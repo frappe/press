@@ -94,6 +94,15 @@ const list = computed(() => {
 		},
 
 		{
+			name: 'Troubleshoot',
+			icon: LucideSparkles,
+			route: '/troubleshoot',
+			isActive: routeName === 'Troubleshoot',
+			condition: onboardingComplete && $team.doc.is_desk_user,
+			disabled: enforce2FA,
+		},
+
+		{
 			name: 'Dev Tools',
 			icon: LucideCode,
 			route: '/devtools',

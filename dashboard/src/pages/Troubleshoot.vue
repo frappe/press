@@ -1,0 +1,130 @@
+<template>
+	<div class="flex min-h-full flex-col">
+		<Header class="sticky top-0 z-10 bg-surface-white">
+			<Breadcrumbs
+				:items="[{ label: 'Troubleshoot', route: '/troubleshoot' }]"
+			/>
+			<Button v-if="!conversation.isEmpty" @click="startOver">
+				<template #prefix><LucideSquarePen class="size-4" /></template>
+				New chat
+			</Button>
+		</Header>
+
+		<div
+			v-if="conversation.isEmpty"
+			class="flex flex-1 items-center justify-center px-4 py-10"
+		>
+			<div class="flex w-full flex-col gap-6" :class="columnWidth">
+				<div class="flex flex-col items-center gap-2 text-center">
+					<h1 class="text-2xl font-semibold text-ink-gray-9">
+						What's going wrong?
+					</h1>
+					<p class="text-base text-ink-gray-6">
+						Describe the problem. Troubleshoot checks the site's metrics, logs
+						and recent changes.
+					</p>
+				</div>
+				<ChatComposer
+					ref="composer"
+					v-model:site="conversation.site"
+					placeholder="My site has been slow since 11am…"
+					@send="(text) => conversation.send(text)"
+				/>
+				<div class="flex flex-wrap justify-center gap-2">
+					<Button
+						v-for="suggestion in suggestions"
+						:key="suggestion"
+						variant="outline"
+						@click="composer?.fill(suggestion)"
+					>
+						{{ suggestion }}
+					</Button>
+				</div>
+			</div>
+		</div>
+
+		<template v-else>
+			<div
+				class="mx-auto flex w-full flex-1 flex-col gap-8 px-4 py-8"
+				:class="columnWidth"
+			>
+				<ChatMessage
+					v-for="message in conversation.messages"
+					:key="message.id"
+					:message
+					:layout="tweaks.layout"
+					@retry="conversation.retry()"
+				/>
+			</div>
+
+			<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
+				<div class="mx-auto flex w-full flex-col gap-2" :class="columnWidth">
+					<ChatComposer
+						ref="composer"
+						v-model:site="conversation.site"
+						placeholder="Ask a follow-up"
+						:busy="conversation.isReplying"
+						@send="(text) => conversation.send(text)"
+					/>
+					<p class="text-center text-xs text-ink-gray-5">
+						Troubleshoot can be wrong. Check what it finds before you act on it.
+					</p>
+				</div>
+			</div>
+		</template>
+
+		<TweakPanel v-if="isDev" v-model="tweaks" />
+	</div>
+</template>
+
+<script setup lang="ts">
+import { Breadcrumbs, Button } from 'frappe-ui'
+import { computed, nextTick, ref, watch } from 'vue'
+import Header from '@/components/Header.vue'
+import ChatComposer from '@/components/troubleshoot/ChatComposer.vue'
+import ChatMessage from '@/components/troubleshoot/ChatMessage.vue'
+import { useConversation } from '@/components/troubleshoot/conversation'
+import TweakPanel from '@/components/troubleshoot/TweakPanel.vue'
+import type { Tweaks } from '@/components/troubleshoot/tweaks'
+
+const isDev = import.meta.env.DEV
+const suggestions = [
+	'My site has been slow since this morning',
+	'Pages fail with 504 Gateway Timeout',
+	'The site shows 502 Bad Gateway',
+	'Background jobs are stuck in the queue',
+]
+
+const conversation = useConversation()
+const composer = ref<InstanceType<typeof ChatComposer>>()
+const tweaks = ref<Tweaks>({
+	layout: 'bubbles',
+	width: 'narrow',
+	preview: 'live',
+})
+const columnWidth = computed(() =>
+	tweaks.value.width === 'narrow' ? 'max-w-2xl' : 'max-w-4xl',
+)
+
+watch(() => tweaks.value.preview, showPreview)
+watch(() => conversation.messages.length, scrollToBottom, { flush: 'post' })
+
+function startOver() {
+	conversation.reset()
+	tweaks.value.preview = 'live'
+	nextTick(() => composer.value?.focus())
+}
+
+async function showPreview(preview: Tweaks['preview']) {
+	if (preview === 'live') return conversation.reset()
+	const { sampleConversations } = await import(
+		'@/components/troubleshoot/sampleConversation'
+	)
+	conversation.load(sampleConversations[preview])
+}
+
+function scrollToBottom() {
+	const container = document.getElementById('scrollContainer')
+	container?.scrollTo({ top: container.scrollHeight, behavior: 'smooth' })
+}
+</script>

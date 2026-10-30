@@ -529,6 +529,12 @@ let router = createRouter({
 			meta: { title: 'Reply to Review' },
 		},
 		{
+			path: '/troubleshoot',
+			name: 'Troubleshoot',
+			component: () => import('./pages/Troubleshoot.vue'),
+			meta: { title: 'Troubleshoot' },
+		},
+		{
 			path: '/sql-playground',
 			name: 'SQL Playground',
 			component: () =>
