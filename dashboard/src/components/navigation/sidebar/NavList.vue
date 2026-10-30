@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+import { canUseTroubleshoot } from '@/components/troubleshoot/availability'
 import { unreadNotificationsCount } from '@/data/notifications'
 import { session } from '@/data/session'
 import { getTeam } from '@/data/team'
@@ -98,7 +99,7 @@ const list = computed(() => {
 			icon: LucideSparkles,
 			route: '/troubleshoot',
 			isActive: routeName === 'Troubleshoot',
-			condition: onboardingComplete && $team.doc.is_desk_user,
+			condition: onboardingComplete && canUseTroubleshoot(),
 			disabled: enforce2FA,
 		},
 
