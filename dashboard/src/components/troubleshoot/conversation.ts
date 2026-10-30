@@ -1,5 +1,4 @@
 import { call } from 'frappe-ui'
-import { reactive } from 'vue'
 
 export type Role = 'user' | 'assistant'
 export type MessageStatus = 'pending' | 'done' | 'error'
@@ -18,11 +17,27 @@ export interface Message {
 	error?: string
 }
 
+export type MessageInput = Omit<Message, 'id'>
+
 let lastId = 0
 
 export class Conversation {
-	messages: Message[] = []
+	id = ++lastId
+	messages: Message[]
 	site: string | undefined = undefined
+	updatedAt: Date
+
+	constructor(messages: MessageInput[] = [], updatedAt = new Date()) {
+		this.messages = messages.map(createMessage)
+		this.updatedAt = updatedAt
+	}
+
+	get title() {
+		return (
+			this.messages.find((message) => message.role === 'user')?.content ??
+			'New chat'
+		)
+	}
 
 	get isEmpty() {
 		return this.messages.length === 0
@@ -36,6 +51,7 @@ export class Conversation {
 		const text = content.trim()
 		if (!text || this.isReplying) return
 		this.messages.push(createMessage({ role: 'user', content: text }))
+		this.updatedAt = new Date()
 		this.reply()
 	}
 
@@ -43,14 +59,6 @@ export class Conversation {
 		if (this.messages.at(-1)?.status !== 'error') return
 		this.messages.pop()
 		this.reply()
-	}
-
-	reset() {
-		this.messages = []
-	}
-
-	load(messages: Omit<Message, 'id'>[]) {
-		this.messages = messages.map(createMessage)
 	}
 
 	private async reply() {
@@ -74,10 +82,6 @@ export class Conversation {
 			.filter((message) => message.status === 'done')
 			.map(({ role, content }) => ({ role, content }))
 	}
-}
-
-export function useConversation() {
-	return reactive(new Conversation()) as Conversation
 }
 
 function createMessage(message: Partial<Message>): Message {

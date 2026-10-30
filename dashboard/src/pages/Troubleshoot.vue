@@ -1,77 +1,86 @@
 <template>
-	<div class="flex min-h-full flex-col">
-		<Header class="sticky top-0 z-10 bg-surface-white">
-			<Breadcrumbs
-				:items="[{ label: 'Troubleshoot', route: '/troubleshoot' }]"
-			/>
-			<Button v-if="!conversation.isEmpty" @click="startOver">
-				<template #prefix><LucideSquarePen class="size-4" /></template>
-				New chat
-			</Button>
-		</Header>
+	<div class="flex min-h-full">
+		<ChatHistory @new="startOver" @open="open" />
 
-		<div
-			v-if="conversation.isEmpty"
-			class="flex flex-1 items-center justify-center px-4 py-10"
-		>
-			<div class="flex w-full flex-col gap-6" :class="columnWidth">
-				<div class="flex flex-col items-center gap-2 text-center">
-					<h1 class="text-2xl font-semibold text-ink-gray-9">
-						What's going wrong?
-					</h1>
-					<p class="text-base text-ink-gray-6">
-						Describe the problem. Troubleshoot checks the site's metrics, logs
-						and recent changes.
-					</p>
-				</div>
-				<ChatComposer
-					ref="composer"
-					v-model:site="conversation.site"
-					placeholder="My site has been slow since 11am…"
-					@send="(text) => conversation.send(text)"
+		<div class="flex min-w-0 flex-1 flex-col">
+			<Header class="sticky top-0 z-10 bg-surface-white">
+				<Breadcrumbs
+					:items="[{ label: 'Troubleshoot', route: '/troubleshoot' }]"
 				/>
-				<div class="flex flex-wrap justify-center gap-2">
-					<Button
-						v-for="suggestion in suggestions"
-						:key="suggestion"
-						variant="outline"
-						@click="composer?.fill(suggestion)"
-					>
-						{{ suggestion }}
-					</Button>
-				</div>
-			</div>
-		</div>
+				<Button
+					v-if="!conversation.isEmpty"
+					class="md:hidden"
+					@click="startOver"
+				>
+					<template #prefix><LucideSquarePen class="size-4" /></template>
+					New chat
+				</Button>
+			</Header>
 
-		<template v-else>
 			<div
-				class="mx-auto flex w-full flex-1 flex-col gap-8 px-4 py-8"
-				:class="columnWidth"
+				v-if="conversation.isEmpty"
+				class="flex flex-1 items-center justify-center px-4 py-10"
 			>
-				<ChatMessage
-					v-for="message in conversation.messages"
-					:key="message.id"
-					:message
-					:layout="tweaks.layout"
-					@retry="conversation.retry()"
-				/>
-			</div>
-
-			<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
-				<div class="mx-auto flex w-full flex-col gap-2" :class="columnWidth">
+				<div class="flex w-full flex-col gap-6" :class="columnWidth">
+					<div class="flex flex-col items-center gap-2 text-center">
+						<h1 class="text-2xl font-semibold text-ink-gray-9">
+							What's going wrong?
+						</h1>
+						<p class="text-base text-ink-gray-6">
+							Describe the problem. Troubleshoot checks the site's metrics, logs
+							and recent changes.
+						</p>
+					</div>
 					<ChatComposer
 						ref="composer"
 						v-model:site="conversation.site"
-						placeholder="Ask a follow-up"
-						:busy="conversation.isReplying"
-						@send="(text) => conversation.send(text)"
+						placeholder="My site has been slow since 11am…"
+						@send="(text) => history.send(text)"
 					/>
-					<p class="text-center text-xs text-ink-gray-5">
-						Troubleshoot can be wrong. Check what it finds before you act on it.
-					</p>
+					<div class="flex flex-wrap justify-center gap-2">
+						<Button
+							v-for="suggestion in suggestions"
+							:key="suggestion"
+							variant="outline"
+							@click="composer?.fill(suggestion)"
+						>
+							{{ suggestion }}
+						</Button>
+					</div>
 				</div>
 			</div>
-		</template>
+
+			<template v-else>
+				<div
+					class="mx-auto flex w-full flex-1 flex-col gap-8 px-4 py-8"
+					:class="columnWidth"
+				>
+					<ChatMessage
+						v-for="message in conversation.messages"
+						:key="message.id"
+						:message
+						:layout="tweaks.layout"
+						@retry="conversation.retry()"
+					/>
+				</div>
+
+				<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
+					<div class="mx-auto flex w-full flex-col gap-2" :class="columnWidth">
+						<ChatComposer
+							ref="composer"
+							v-model:site="conversation.site"
+							placeholder="Ask a follow-up"
+							:busy="conversation.isReplying"
+							@send="(text) => history.send(text)"
+						/>
+						<p class="text-center text-xs text-ink-gray-5">
+							Troubleshoot can be wrong. Check what it finds before you act on
+							it.
+						</p>
+					</div>
+				</div>
+			</template>
+		</div>
 
 		<TweakPanel v-if="isDev" v-model="tweaks" />
 	</div>
@@ -82,8 +91,10 @@ import { Breadcrumbs, Button } from 'frappe-ui'
 import { computed, nextTick, ref, watch } from 'vue'
 import Header from '@/components/Header.vue'
 import ChatComposer from '@/components/troubleshoot/ChatComposer.vue'
+import ChatHistory from '@/components/troubleshoot/ChatHistory.vue'
 import ChatMessage from '@/components/troubleshoot/ChatMessage.vue'
-import { useConversation } from '@/components/troubleshoot/conversation'
+import type { Conversation } from '@/components/troubleshoot/conversation'
+import { history } from '@/components/troubleshoot/history'
 import TweakPanel from '@/components/troubleshoot/TweakPanel.vue'
 import type { Tweaks } from '@/components/troubleshoot/tweaks'
 
@@ -95,7 +106,7 @@ const suggestions = [
 	'Background jobs are stuck in the queue',
 ]
 
-const conversation = useConversation()
+const conversation = computed(() => history.active)
 const composer = ref<InstanceType<typeof ChatComposer>>()
 const tweaks = ref<Tweaks>({
 	layout: 'bubbles',
@@ -107,20 +118,27 @@ const columnWidth = computed(() =>
 )
 
 watch(() => tweaks.value.preview, showPreview)
-watch(() => conversation.messages.length, scrollToBottom, { flush: 'post' })
+watch(
+	() => [conversation.value.id, conversation.value.messages.length],
+	scrollToBottom,
+	{ flush: 'post' },
+)
 
 function startOver() {
-	conversation.reset()
-	tweaks.value.preview = 'live'
+	history.start()
 	nextTick(() => composer.value?.focus())
 }
 
+function open(past: Conversation) {
+	history.open(past)
+}
+
 async function showPreview(preview: Tweaks['preview']) {
-	if (preview === 'live') return conversation.reset()
-	const { sampleConversations } = await import(
+	if (preview === 'live') return history.clear()
+	const { sampleConversations, samplePast } = await import(
 		'@/components/troubleshoot/sampleConversation'
 	)
-	conversation.load(sampleConversations[preview])
+	history.replace(samplePast(), sampleConversations[preview])
 }
 
 function scrollToBottom() {
