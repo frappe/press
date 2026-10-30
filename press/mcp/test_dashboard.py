@@ -1,0 +1,96 @@
+# Copyright (c) 2026, Frappe and Contributors
+# See license.txt
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+
+from press.mcp.dashboard import (
+	SKIP_TEAM_FILTER,
+	get_document,
+	list_doctypes,
+	list_documents,
+)
+from press.overrides import before_request
+from press.press.doctype.press_role.test_press_role import (
+	create_permission_role,
+	create_test_site_record,
+	create_user,
+)
+from press.press.doctype.team.test_team import create_test_team
+
+
+class TestDashboardTools(FrappeTestCase):
+	def setUp(self):
+		super().setUp()
+		self.team = create_test_team()
+		self.granted = self.create_site(self.team, "granted")
+		self.other = self.create_site(self.team, "other")
+		self.elsewhere = self.create_site(create_test_team(), "elsewhere")
+
+	def tearDown(self):
+		if hasattr(frappe.local, "request"):
+			del frappe.local.request
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def create_site(self, team, label: str) -> str:
+		name = f"{label}-{frappe.generate_hash(length=6)}.example.com"
+		create_test_site_record(name, name.split(".")[0], team.name)
+		return name
+
+	def sign_in(self, user: str):
+		"""Sign in with the team picked in the dashboard, the way a request does."""
+		frappe.set_user(user)
+		frappe.local.request = frappe._dict(method="POST", headers={"X-Press-Team": self.team.name})
+		before_request()
+
+	def add_restricted_member(self) -> str:
+		member = create_user(f"{frappe.generate_hash(length=8)}@example.com").name
+		self.team.append("team_members", {"user": member})
+		self.team.save()
+		role = create_permission_role(self.team.name)
+		role.add_user(member)
+		role.add_resource([{"document_type": "Site", "document_name": self.granted}])
+		return member
+
+	def site_names(self, **kwargs) -> set[str]:
+		return {row["name"] for row in list_documents("Site", **kwargs)}
+
+	def test_list_documents_returns_only_the_sites_a_press_role_grants(self):
+		self.sign_in(self.add_restricted_member())
+		self.assertEqual(self.site_names(), {self.granted})
+
+	def test_list_documents_returns_the_teams_sites_and_none_of_another_teams(self):
+		self.sign_in(self.team.user)
+		names = self.site_names()
+		self.assertTrue({self.granted, self.other} <= names)
+		self.assertNotIn(self.elsewhere, names)
+
+	def test_list_documents_ignores_the_filter_that_lets_staff_read_across_teams(self):
+		self.sign_in("Administrator")
+		names = self.site_names(filters={SKIP_TEAM_FILTER: 1})
+		self.assertNotIn(self.elsewhere, names)
+
+	def test_get_document_rejects_a_site_the_press_role_does_not_grant(self):
+		self.sign_in(self.add_restricted_member())
+		with self.assertRaisesRegex(frappe.PermissionError, "permission to access this Site"):
+			get_document("Site", self.other)
+
+	def test_get_document_rejects_a_site_of_another_team_through_frappe_permissions(self):
+		self.sign_in(self.team.user)
+		# Frappe raises a bare PermissionError here; its text goes to frappe.flags.error_message
+		with self.assertRaises(frappe.PermissionError):
+			get_document("Site", self.elsewhere)
+
+	def test_payment_method_is_not_available_to_the_assistant_even_for_its_team(self):
+		self.sign_in(self.team.user)
+		with self.assertRaisesRegex(
+			frappe.PermissionError, "Stripe Payment Method is not available to the assistant"
+		):
+			list_documents("Stripe Payment Method")
+
+	def test_list_doctypes_leaves_out_payment_details_and_credentials(self):
+		doctypes = list_doctypes()
+		self.assertIn("Site", doctypes)
+		for hidden in ("Stripe Payment Method", "Razorpay Mandate", "User SSH Key", "Site Database User"):
+			self.assertNotIn(hidden, doctypes)
