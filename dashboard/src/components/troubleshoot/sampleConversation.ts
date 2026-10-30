@@ -1,4 +1,5 @@
 import type { Message } from './conversation'
+import type { PastConversation } from './history'
 
 type SampleMessage = Omit<Message, 'id'>
 
@@ -61,4 +62,37 @@ export const sampleConversations: Record<string, SampleMessage[]> = {
 			error: 'The investigation timed out while reading the slow query log.',
 		},
 	],
+}
+
+const past: [string, string, number][] = [
+	[
+		'Background jobs are stuck in the queue since the last update',
+		'The long queue worker has been down since the update at 09:40. Restart the bench from **Benches → Actions → Restart**.',
+		0,
+	],
+	[
+		'Reports time out with 504 Gateway Timeout',
+		'`frappe.desk.query_report.run` averages 58 s on this site. The General Ledger report has no date filter, so it reads every row.',
+		1,
+	],
+	[
+		'Disk usage warning on our private bench',
+		'Backups take 71% of the disk. Offsite backups are on, so you can lower the local retention to 3 days.',
+		3,
+	],
+	[
+		'Site shows 502 Bad Gateway after a scheduled update',
+		'The update ended in **Fatal** and left the web worker stopped. Recover the update from the site page, then check the error log.',
+		12,
+	],
+]
+
+export function samplePast(): PastConversation[] {
+	return past.map(([question, answer, daysAgo]) => ({
+		messages: [
+			{ role: 'user', content: question, status: 'done' },
+			{ role: 'assistant', content: answer, status: 'done' },
+		],
+		updatedAt: new Date(Date.now() - daysAgo * 86_400_000 - 3_600_000),
+	}))
 }
