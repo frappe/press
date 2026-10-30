@@ -1,0 +1,64 @@
+import type { Message } from './conversation'
+
+type SampleMessage = Omit<Message, 'id'>
+
+const question: SampleMessage = {
+	role: 'user',
+	content:
+		'Our site has been really slow since about 11am. Opening Sales Invoice list takes 20+ seconds.',
+}
+
+const answer: SampleMessage = {
+	role: 'assistant',
+	status: 'done',
+	steps: [
+		{ label: 'Platform incidents', detail: 'None on the server or cluster' },
+		{ label: 'App server CPU', detail: 'Normal, peak 41%' },
+		{
+			label: 'Database server CPU',
+			detail: 'Spike to 96% from 10:52 to 12:20',
+		},
+		{
+			label: 'Slow queries',
+			detail: '5 normalized queries, top one 6.8 s average',
+		},
+	],
+	content: [
+		'The slowness comes from one database query, not from the server or a neighbor.',
+		'',
+		'**What I found**',
+		'- Database CPU went to 96% at 10:52, the same time the slowness started.',
+		'- 82% of the slow-query time in that window came from this site.',
+		'- The top query reads `tabSales Invoice` filtered by `customer_name`. It examines about 1.9 million rows to return 20.',
+		'',
+		'**Likely cause.** `customer_name` has no index, so every list load scans the whole table.',
+		'',
+		'**Next steps**',
+		'1. Add an index on `customer_name` from **Customize Form** → Sales Invoice.',
+		'2. Reload the list and check the time again.',
+	].join('\n'),
+}
+
+const followUp: SampleMessage = {
+	role: 'user',
+	content: 'Could another site on the same server be the cause?',
+}
+
+export const sampleConversations: Record<string, SampleMessage[]> = {
+	sample: [question, answer],
+	thinking: [
+		question,
+		answer,
+		followUp,
+		{ role: 'assistant', content: '', status: 'pending' },
+	],
+	error: [
+		question,
+		{
+			role: 'assistant',
+			content: '',
+			status: 'error',
+			error: 'The investigation timed out while reading the slow query log.',
+		},
+	],
+}
