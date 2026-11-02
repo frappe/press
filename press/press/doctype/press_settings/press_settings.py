@@ -189,6 +189,7 @@ class PressSettings(Document):
 		github_app_public_link: DF.Data | None
 		github_pat_token: DF.Data | None
 		github_webhook_secret: DF.Data | None
+		gst_home_state: DF.Data | None
 		gst_percentage: DF.Float
 		helpdesk_api_key: DF.Data | None
 		helpdesk_api_secret: DF.Password | None
