@@ -452,7 +452,7 @@ scheduler_events = {
 		"0 9 * * 2": [
 			"press.press.doctype.build_metric.build_metric.create_build_metric",
 		],
-		"45 23 28-31 * *": [
+		"5 0 1 * *": [
 			"press.press.doctype.enterprise_contract.partner_contribution.send_partner_transactions",
 		],
 		"*/30 * 1 * *": [
