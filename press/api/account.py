@@ -1085,6 +1085,14 @@ def redirect_to(location):
 	)
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+@rate_limit(limit=30, seconds=60)
+def login_with_frappe_io():
+	"""Send the browser to the frappe.io login page, or to the home page."""
+	frappe.local.response.type = "redirect"
+	frappe.local.response.location = get_frappe_io_auth_url() or "/"
+
+
 def get_frappe_io_auth_url() -> str | None:
 	"""Get auth url for oauth login with frappe.io."""
 

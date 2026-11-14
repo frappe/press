@@ -5,12 +5,14 @@ from unittest.mock import Mock, patch
 
 import frappe
 import pyotp
+from frappe.core.utils import find
 from frappe.tests.ui_test_helpers import create_test_user
 
 from press.api.account import (
 	accept_team_invite,
 	disable_2fa,
 	leave_team,
+	login_with_frappe_io,
 	reactivate_account,
 	set_2fa_recovery_code_reminders,
 	signup,
@@ -626,3 +628,38 @@ class TestReactivateAccount(TestCase):
 				"You don't have a disabled account to reactivate.",
 				reactivate_account,
 			)
+
+
+class TestLoginWithFrappeIo(TestCase):
+	def setUp(self):
+		self.response = frappe.local.response
+		frappe.local.response = frappe._dict({"docs": []})
+
+	def tearDown(self):
+		# Later tests append to response.docs, so give back the original response
+		frappe.local.response = self.response
+		frappe.db.rollback()
+
+	@patch("press.api.account.get_frappe_io_auth_url", return_value="https://frappe.io/oauth")
+	def test_login_with_frappe_io_redirects_to_frappe_io(self, _):
+		login_with_frappe_io()
+
+		self.assertEqual(frappe.local.response.type, "redirect")
+		self.assertEqual(frappe.local.response.location, "https://frappe.io/oauth")
+
+	@patch("press.api.account.get_frappe_io_auth_url", return_value=None)
+	def test_login_with_frappe_io_redirects_home_without_social_login(self, _):
+		login_with_frappe_io()
+
+		self.assertEqual(frappe.local.response.location, "/")
+
+	def test_tear_down_gives_back_the_original_response(self):
+		self.tearDown()
+
+		self.assertIs(frappe.local.response, self.response)
+
+	def test_dashboard_login_route_redirects_to_login_endpoint(self):
+		hooks = frappe.get_module("press.hooks")
+
+		redirect = find(hooks.website_redirects, lambda r: r["source"] == "/dashboard/f-login")
+		self.assertEqual(redirect["target"], "/api/method/press.api.account.login_with_frappe_io")
