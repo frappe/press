@@ -500,6 +500,7 @@ override_whitelisted_methods = {
 
 override_doctype_class = {
 	"User": "press.overrides.CustomUser",
+	"Scheduled Job Type": "press.overrides.PressScheduledJobType",
 	"System Console": "press.access.data_console.PressSystemConsole",
 }
 
