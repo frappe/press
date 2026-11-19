@@ -447,10 +447,15 @@ class Team(Document):
 		"""Create new team along with user (user created first)."""
 		full_phone = phone or None
 
+		if not user_exists:
+			user = cls.create_user(first_name, last_name, account_request.email, password)
+		else:
+			user = frappe.get_doc("User", get_user_by_email(str(account_request.email)))
+
 		team: "Team" = frappe.get_doc(
 			{
 				"doctype": "Team",
-				"user": account_request.email,
+				"user": user.name,
 				"country": country,
 				"phone_number": full_phone,
 				"enabled": 1,
@@ -459,11 +464,6 @@ class Team(Document):
 				"account_request": account_request.name,
 			}
 		)
-
-		if not user_exists:
-			user = team.create_user(first_name, last_name, account_request.email, password)
-		else:
-			user = frappe.get_doc("User", account_request.email)
 
 		if frappe.db.exists("Team", {"user": user.name}):
 			frappe.throw("You have already an account with same email. Please login using the same email.")
@@ -518,8 +518,9 @@ class Team(Document):
 		skip_validations=False,
 		role=None,
 	):
-		user = frappe.db.get_value("User", email, ["name"], as_dict=True)
-		if not user:
+		if name := get_user_by_email(email):
+			user = frappe._dict(name=name)
+		else:
 			user = self.create_user(first_name, last_name, email, password)
 
 		self.append("team_members", {"user": user.name, "role": role})
