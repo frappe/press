@@ -24,6 +24,7 @@ from press.press.doctype.marketplace_app.marketplace_app import (
 )
 from press.utils import docs, get_app_tag, get_current_team, get_last_doc, is_user_part_of_team, unique
 from press.utils.billing import get_frappe_io_connection
+from press.utils.user import get_user_display_id
 
 if TYPE_CHECKING:
 	from press.marketplace.doctype.marketplace_app_plan.marketplace_app_plan import MarketplaceAppPlan
@@ -1315,7 +1316,7 @@ def communication(name: str):
 def add_reply(name: str, message: str):
 	doctype = "Marketplace App"
 	app = frappe.get_doc(doctype, name)
-	recipients = ", ".join(list(app.get_assigned_users()) or [])
+	recipients = ", ".join(frappe.get_all("User", {"name": ("in", app.get_assigned_users())}, pluck="email"))
 	doc = frappe.get_doc(
 		{
 			"doctype": "Communication",
@@ -1324,7 +1325,7 @@ def add_reply(name: str, message: str):
 			"reference_doctype": doctype,
 			"reference_name": name,
 			"subject": f"Marketplace App Review: {name}, New message!",
-			"sender": frappe.session.user,
+			"sender": get_user_display_id(frappe.session.user),
 			"content": message,
 			"is_notification": True,
 			"recipients": recipients,

@@ -100,7 +100,7 @@ class User2FA(Document):
 			}
 
 			frappe.sendmail(
-				recipients=[self.user],
+				recipients=[frappe.utils.get_email_address(self.user)],
 				subject="Your 2FA Recovery Codes Were Viewed",
 				template="2fa_recovery_codes_viewed",
 				args=args,
@@ -120,7 +120,7 @@ def send_recovery_code_reminder(user: str):
 	"""Mail one reminder and note when it went out, so the next one is a month away."""
 
 	frappe.sendmail(
-		recipients=[user],
+		recipients=[frappe.utils.get_email_address(user)],
 		subject="Review Your 2FA Recovery Codes",
 		template="2fa_recovery_codes_yearly_reminder",
 		args={"link": frappe.utils.get_url("/dashboard/settings/profile")},

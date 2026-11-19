@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 
 import frappe
+from frappe.utils import get_email_address
 
 if frappe.TYPE_CHECKING:
 	from frappe.core.doctype.user.user import User
@@ -38,6 +39,14 @@ def get_user_by_email(email: str) -> str | None:
 	return frappe.db.get_value(
 		"User", {"email": email.strip().lower(), "name": ("not in", frappe.STANDARD_USERS)}
 	)
+
+
+def get_user_display_id(user: str) -> str:
+	"""Return how to refer to a user in text: their email, or the ID for Administrator, Guest
+	and users that no longer exist."""
+	if user in frappe.STANDARD_USERS:
+		return user
+	return get_email_address(user) or user
 
 
 @contextmanager

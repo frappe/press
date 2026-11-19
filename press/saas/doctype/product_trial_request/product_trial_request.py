@@ -92,7 +92,7 @@ class ProductTrialRequest(Document):
 	}
 
 	def get_email(self):
-		return frappe.db.get_value("Team", self.team, "user")
+		return frappe.utils.get_email_address(frappe.db.get_value("Team", self.team, "user"))
 
 	@redis_cache(ttl=2 * 60)
 	def is_first_trial_request(self) -> bool:
@@ -419,7 +419,7 @@ class ProductTrialRequest(Document):
 					self.status = "Adding Domain"
 					self.save()
 
-			user_mail = frappe.db.get_value("Team", self.team, "user")
+			user_mail = frappe.utils.get_email_address(frappe.db.get_value("Team", self.team, "user"))
 			frappe.get_doc(
 				{
 					"doctype": "Site User",
@@ -549,7 +549,7 @@ class ProductTrialRequest(Document):
 		if site.additional_system_user_created and site.is_setup_wizard_complete():
 			# go to setup wizard as admin only
 			# they'll log in as user after setup wizard
-			email = frappe.db.get_value("Team", self.team, "user")
+			email = frappe.utils.get_email_address(frappe.db.get_value("Team", self.team, "user"))
 			sid = site.get_login_sid(user=email)
 			return f"https://{self.domain or self.site}{redirect_to_after_login}?sid={sid}"
 

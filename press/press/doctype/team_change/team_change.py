@@ -174,7 +174,7 @@ class TeamChange(Document):
 			as_dict=True,
 		)
 		if pending:
-			to_email = frappe.db.get_value("Team", pending.to_team, "user")
+			to_email = frappe.utils.get_email_address(frappe.db.get_value("Team", pending.to_team, "user"))
 			frappe.throw(
 				f"A transfer request for this {self.label} was already sent to {to_email}. "
 				f"You can send a new request after {format_datetime(pending.expires_on, 'd MMM yyyy, h:mm a')}, "
@@ -214,7 +214,7 @@ class TeamChange(Document):
 		self.save(ignore_permissions=True)  # Team Change is System Manager only; the caller checks the team
 
 	def send_confirmation_email(self, title: str):
-		to_email = frappe.db.get_value("Team", self.to_team, "user")
+		to_email = frappe.utils.get_email_address(frappe.db.get_value("Team", self.to_team, "user"))
 		extra_args = (
 			self.server_transfer.email_details(self.to_team) if self.document_type == "Server" else {}
 		)
@@ -229,7 +229,9 @@ class TeamChange(Document):
 			args={
 				"name": title,
 				"type": self.label,
-				"old_team": frappe.db.get_value("Team", self.from_team, "user"),
+				"old_team": frappe.utils.get_email_address(
+					frappe.db.get_value("Team", self.from_team, "user")
+				),
 				"new_team": to_email,
 				"transfer_url": link,
 				"expires_on": format_datetime(self.expires_on, "d MMM yyyy, h:mm a"),

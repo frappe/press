@@ -76,7 +76,7 @@ class PartnerApprovalRequest(Document):
 		partner_manager = client.get_value("Partner", "success_manager", {"email": email})
 		if not partner_manager:
 			frappe.throw("Failed to create approval request. Please contact support.")
-		customer = frappe.db.get_value("Team", self.requested_by, "user")
+		customer = frappe.utils.get_email_address(frappe.db.get_value("Team", self.requested_by, "user"))
 
 		link = get_url(f"/api/method/press.api.partner.approve_partner_request?key={self.key}")
 

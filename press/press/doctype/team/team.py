@@ -358,7 +358,7 @@ class Team(Document):
 
 	def set_partner_email(self):
 		if self.erpnext_partner and not self.partner_email:
-			self.partner_email = self.user
+			self.partner_email = frappe.utils.get_email_address(self.user)
 
 	def validate_disable(self):
 		if self.has_value_changed("enabled") and self.enabled == 0 and has_unsettled_invoices(self.name):
@@ -644,7 +644,11 @@ class Team(Document):
 				ar: "AccountRequest" = frappe.get_doc("Account Request", self.account_request)
 				# Only capture if it's not a saas signup or invited by parent team
 				if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-					capture("added_card_or_prepaid_credits", "fc_signup", self.user)
+					capture(
+						"added_card_or_prepaid_credits",
+						"fc_signup",
+						frappe.utils.get_email_address(self.user),
+					)
 
 	def on_update(self):
 		if not self.enabled:
@@ -753,7 +757,7 @@ class Team(Document):
 		frappe.only_for(["Partner Manager", "System Manager"], message=True)
 		self.erpnext_partner = 1
 		if not self.partner_email:
-			self.partner_email = self.user
+			self.partner_email = frappe.utils.get_email_address(self.user)
 		self.frappe_partnership_date = self.get_partnership_start_date()
 		self.servers_enabled = 1
 		self.partner_status = "Active"
@@ -835,7 +839,9 @@ class Team(Document):
 	def create_stripe_customer(self):
 		if not self.stripe_customer_id:
 			stripe = get_stripe()
-			customer = stripe.Customer.create(email=self.user, name=get_fullname(self.user))
+			customer = stripe.Customer.create(
+				email=frappe.utils.get_email_address(self.user), name=get_fullname(self.user)
+			)
 			self.stripe_customer_id = customer.id
 			self.save()
 
@@ -845,7 +851,7 @@ class Team(Document):
 			customer = client.customer.create(
 				{
 					"name": self.billing_name or get_fullname(self.user),
-					"email": self.user,
+					"email": frappe.utils.get_email_address(self.user),
 					"fail_existing": "0",  # Don't fail if customer already exists
 					"notes": {"team": self.name},
 				}
@@ -884,7 +890,7 @@ class Team(Document):
 			if self.account_request:
 				ar: "AccountRequest" = frappe.get_doc("Account Request", self.account_request)
 				if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-					capture("added_billing_address", "fc_signup", self.user)
+					capture("added_billing_address", "fc_signup", frappe.utils.get_email_address(self.user))
 			address_doc = frappe.new_doc("Address")
 			address_doc.address_title = billing_details.billing_name or self.billing_name
 			address_doc.append(
@@ -1718,7 +1724,9 @@ class Team(Document):
 		if isinstance(invoice, str):
 			invoice = frappe.get_doc("Invoice", invoice)
 
-		email = get_communication_info("Email", "Billing", "Team", self.name) or [self.user]
+		email = get_communication_info("Email", "Billing", "Team", self.name) or [
+			frappe.utils.get_email_address(self.user)
+		]
 		subject = "UPI Autopay Payment Failed for Frappe Cloud Subscription"
 
 		frappe.sendmail(
@@ -1736,7 +1744,9 @@ class Team(Document):
 		)
 
 	def send_email_for_mandate_amount_capped(self, requested_amount, confirmed_amount):
-		email = get_communication_info("Email", "Billing", "Team", self.name) or [self.user]
+		email = get_communication_info("Email", "Billing", "Team", self.name) or [
+			frappe.utils.get_email_address(self.user)
+		]
 		subject = "Your UPI Autopay limit was adjusted by your bank"
 		frappe.sendmail(
 			recipients=email,
@@ -1754,7 +1764,9 @@ class Team(Document):
 		if isinstance(invoice, str):
 			invoice = frappe.get_doc("Invoice", invoice)
 
-		email = get_communication_info("Email", "Billing", "Team", self.name) or [self.user]
+		email = get_communication_info("Email", "Billing", "Team", self.name) or [
+			frappe.utils.get_email_address(self.user)
+		]
 		subject = "Card on Frappe Cloud could not be charged"
 
 		frappe.sendmail(
@@ -1950,7 +1962,9 @@ def handle_payment_intent_succeeded(payment_intent):  # noqa: C901
 		if team.account_request:
 			ar: "AccountRequest" = frappe.get_doc("Account Request", team.account_request)
 			if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-				capture("added_card_or_prepaid_credits", "fc_signup", team.user)
+				capture(
+					"added_card_or_prepaid_credits", "fc_signup", frappe.utils.get_email_address(team.user)
+				)
 
 	# latest stripe API sets charge id in latest_charge
 	charge = payment_intent.get("latest_charge")

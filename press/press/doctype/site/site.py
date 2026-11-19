@@ -931,7 +931,7 @@ class Site(Document, TagHelpers):
 		if frappe.db.count("Site", {"team": team.name}) <= 1 and team.account_request:
 			account_request: AccountRequest = frappe.get_doc("Account Request", team.account_request)
 			if not (account_request.is_saas_signup() or account_request.invited_by_parent_team):
-				capture(event, "fc_signup", team.user)
+				capture(event, "fc_signup", frappe.utils.get_email_address(team.user))
 
 	def on_update(self):
 		if self.status == "Active" and self.has_value_changed("host_name"):
@@ -2545,7 +2545,7 @@ class Site(Document, TagHelpers):
 		"""Not whitelisted: the caller checks consent and logs the activity."""
 		if self.additional_system_user_created:
 			team_user = frappe.db.get_value("Team", self.team, "user")
-			sid = self.get_login_sid(user=team_user)
+			sid = self.get_login_sid(user=frappe.utils.get_email_address(team_user))
 			if self.standby_for_product and self.is_setup_wizard_complete():
 				redirect_route = (
 					frappe.db.get_value("Product Trial", self.standby_for_product, "redirect_to_after_login")
@@ -3575,7 +3575,7 @@ class Site(Document, TagHelpers):
 			user_first_name = ar.first_name
 			user_last_name = ar.last_name
 		else:
-			user_email = frappe.db.get_value("Team", self.team, "user")
+			user_email = frappe.utils.get_email_address(frappe.db.get_value("Team", self.team, "user"))
 			user = frappe.db.get_value(
 				"User", {"email": user_email}, ["first_name", "last_name"], as_dict=True
 			)

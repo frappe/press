@@ -80,6 +80,7 @@ def execute(filters=None):
 	MarketplaceAppVersion = frappe.qb.DocType("Marketplace App Version")
 	AppSource = frappe.qb.DocType("App Source")
 	Team = frappe.qb.DocType("Team")
+	User = frappe.qb.DocType("User")
 	data = (
 		frappe.qb.from_(MarketplaceApp)
 		.join(MarketplaceAppVersion)
@@ -88,9 +89,11 @@ def execute(filters=None):
 		.on(MarketplaceAppVersion.source == AppSource.name)
 		.join(Team)
 		.on(MarketplaceApp.team == Team.name)
+		.left_join(User)
+		.on(Team.user == User.name)
 		.select(
 			MarketplaceApp.name.as_("app_name"),
-			Team.user.as_("team"),
+			User.email.as_("team"),
 			AppSource.repository_url.as_("repository_url"),
 		)
 		.where((AppSource.enabled == 1) & (MarketplaceApp.status == "Published"))
