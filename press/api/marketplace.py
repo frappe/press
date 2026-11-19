@@ -1167,7 +1167,7 @@ def login_via_token(token: str, team: str, site: str):
 		doc = frappe.get_doc("Saas Remote Login", token_exists)
 		doc.status = "Used"
 		doc.save(ignore_permissions=True)
-		frappe.local.login_manager.login_as(team)
+		frappe.local.login_manager.login_as(frappe.db.get_value("Team", team, "user"))
 		frappe.local.response["type"] = "redirect"
 		frappe.local.response["location"] = f"/dashboard/sites/{site}/overview"
 	else:
