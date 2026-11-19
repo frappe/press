@@ -20,6 +20,7 @@ from press.api.saas import (
 from press.press.doctype.site.saas_site import get_saas_domain
 from press.utils import log_error
 from press.utils.telemetry import capture, identify
+from press.utils.user import get_user_by_email
 
 os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
 
@@ -105,7 +106,8 @@ def callback(code=None, state=None):
 		)
 	else:
 		# fc login or signup
-		if not frappe.db.exists("User", email):
+		user = get_user_by_email(email)
+		if not user:
 			account_request = create_account_request(
 				email=email,
 				first_name=id_info.get("given_name"),
@@ -116,9 +118,9 @@ def callback(code=None, state=None):
 			frappe.local.response.location = f"/dashboard/setup-account/{account_request.request_key}"
 		# login
 		else:
-			frappe.local.login_manager.login_as(email)
+			frappe.local.login_manager.login_as(user)
 			# route lookup fails for a disabled team, the dashboard asks them to reactivate
-			team_name = frappe.db.get_value("Team", {"user": email, "enabled": 1}, "name")
+			team_name = frappe.db.get_value("Team", {"user": user, "enabled": 1}, "name")
 			route = frappe.get_doc("Team", team_name).get_route_on_login() if team_name else ""
 			frappe.local.response.type = "redirect"
 			frappe.response.location = f"/dashboard{route}"
@@ -157,7 +159,8 @@ def saas_setup(key, app, country, subdomain):
 
 	# create team and user
 	account_request = get_account_request_from_key(key)
-	if not frappe.db.exists("Team", {"user": account_request.email}):
+	user = get_user_by_email(account_request.email)
+	if not (user and frappe.db.exists("Team", {"user": user})):
 		setup_account(
 			key=key,
 			first_name=account_request.first_name,

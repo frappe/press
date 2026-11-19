@@ -37,7 +37,7 @@ from press.utils.billing import (
 )
 from press.utils.jobs import has_job_timeout_exceeded
 from press.utils.telemetry import capture, capture_pulse
-from press.utils.user import is_desk_user
+from press.utils.user import get_user_by_email, is_desk_user
 
 from .team_members import get_invitations, get_roles
 
@@ -1253,7 +1253,10 @@ class Team(Document):
 
 		frappe.utils.validate_email_address(email, True)
 
-		if frappe.db.exists("Team Member", {"user": email, "parent": self.name, "parenttype": "Team"}):
+		user = get_user_by_email(email)
+		if user and frappe.db.exists(
+			"Team Member", {"user": user, "parent": self.name, "parenttype": "Team"}
+		):
 			frappe.throw(_("Team member already exists"))
 
 		if frappe.db.exists(

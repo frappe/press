@@ -14,6 +14,8 @@ from frappe.query_builder.functions import Coalesce
 from frappe.rate_limiter import rate_limit
 from frappe.utils.verified_command import verify_request
 
+from press.utils.user import get_user_by_email
+
 # Where the unsubscribe link in the reminder mail points.
 UNSUBSCRIBE_METHOD = (
 	"/api/method/press.press.doctype.user_2fa.user_2fa.unsubscribe_from_recovery_code_reminders"
@@ -182,8 +184,9 @@ def unsubscribe_from_recovery_code_reminders(email: str):
 	if not frappe.in_test and not verify_request():
 		return None
 
-	frappe.db.set_value("User 2FA", email, "unsubscribed_from_recovery_code_reminders", 1)
-	frappe.db.commit()
+	if user := get_user_by_email(email):
+		frappe.db.set_value("User 2FA", user, "unsubscribed_from_recovery_code_reminders", 1)
+		frappe.db.commit()
 
 	return frappe.respond_as_web_page(
 		_("Unsubscribed"),

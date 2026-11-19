@@ -12,6 +12,7 @@ from frappe.utils.user import is_system_user
 
 from press.guards import role_guard
 from press.utils import get_current_team
+from press.utils.user import get_user_by_email
 
 
 def is_lead_team(lead: str) -> bool:
@@ -934,7 +935,8 @@ def update_lead_status(lead_name: str, status: str, **kwargs: str) -> None:  # n
 			amount = calculate_total_amount(result[0].name)
 
 		elif team:
-			team_id = frappe.db.exists("Team", {"user": team, "enabled": 1})
+			user = get_user_by_email(team)
+			team_id = user and frappe.db.exists("Team", {"user": user, "enabled": 1})
 			if not team_id:
 				frappe.throw(
 					"We couldn't find an active team with that email on Frappe Cloud. Please check the team's email address and try again."

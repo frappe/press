@@ -60,7 +60,8 @@ def signup(
 	frappe.utils.validate_email_address(email, True)
 
 	email = email.strip().lower()
-	exists, enabled = frappe.db.get_value("Team", {"user": email}, ["name", "enabled"]) or [0, 0]
+	user = user_utils.get_user_by_email(email)
+	exists, enabled = (user and frappe.db.get_value("Team", {"user": user}, ["name", "enabled"])) or [0, 0]
 
 	account_request = None
 	if exists and not enabled:
@@ -112,10 +113,8 @@ def verify_otp(account_request: str, otp: str) -> str:
 	ip_tracker = get_login_attempt_tracker(frappe.local.request_ip)
 
 	# ensure no team has been created with this email
-	if (
-		frappe.db.exists("Team", {"user": account_request_doc.email})
-		and not account_request_doc.product_trial
-	):
+	user = user_utils.get_user_by_email(str(account_request_doc.email))
+	if user and frappe.db.exists("Team", {"user": user}) and not account_request_doc.product_trial:
 		ip_tracker and ip_tracker.add_failure_attempt()
 		frappe.throw("Invalid OTP. Please try again.")
 	if not account_request_doc.signup_otp.consume(otp):
@@ -161,7 +160,7 @@ def verify_otp_and_login(email: str, otp: str):
 
 	ip_tracker and ip_tracker.add_success_attempt()
 
-	return frappe.local.login_manager.login_as(email)
+	return frappe.local.login_manager.login_as(user_utils.get_user_by_email(email))
 
 
 @frappe.whitelist(allow_guest=True)
@@ -171,10 +170,8 @@ def resend_otp(account_request: str):
 	throttle_otp(account_request_doc.signup_otp)
 
 	# ensure no team has been created with this email
-	if (
-		frappe.db.exists("Team", {"user": account_request_doc.email})
-		and not account_request_doc.product_trial
-	):
+	user = user_utils.get_user_by_email(str(account_request_doc.email))
+	if user and frappe.db.exists("Team", {"user": user}) and not account_request_doc.product_trial:
 		frappe.throw("Invalid Email")
 
 	send_otp_mail(str(account_request_doc.email), account_request_doc.signup_otp.generate())
@@ -190,7 +187,7 @@ def send_otp(email: str, for_2fa_keys: bool = False):
 
 	# Answer an unknown address the same way, throttle included, so the response
 	# does not tell a caller which addresses have accounts.
-	if not frappe.db.exists("User", email):
+	if not user_utils.get_user_by_email(email):
 		code.hold_resend()
 		return
 
@@ -319,7 +316,7 @@ def setup_account(  # noqa: C901
 		capture("created_account", "fc_product_trial", account_request.name)
 	else:
 		capture("completed_signup", "fc_signup", account_request.email)
-	frappe.local.login_manager.login_as(email)
+	frappe.local.login_manager.login_as(user_utils.get_user_by_email(email))
 
 	account_request.db_set("request_key", None)
 
@@ -335,7 +332,7 @@ def _get_v2_login_url(account_request: AccountRequest, first_name, last_name, ph
 	# The setup form hides the name fields for an existing user, and Central rejects an empty first name.
 	if not first_name:
 		first_name, last_name = frappe.db.get_value(
-			"User", account_request.email, ["first_name", "last_name"]
+			"User", {"email": account_request.email}, ["first_name", "last_name"]
 		)
 
 	return central.create_signup(
@@ -360,7 +357,7 @@ def accept_team_invite(key: str):
 	if not account_request.invited_by:
 		frappe.throw("You are not invited by any team")
 
-	if frappe.session.user != account_request.email:
+	if frappe.session.user != user_utils.get_user_by_email(account_request.email):
 		frappe.throw(
 			"This invite can't be accepted with the current account. Please sign in with the invited account or request a new invite."
 		)
@@ -374,7 +371,7 @@ def accept_team_invite(key: str):
 
 
 def add_invited_member_to_team(account_request):
-	if is_user_part_of_team(account_request.email, account_request.team):
+	if is_user_part_of_team(user_utils.get_user_by_email(account_request.email), account_request.team):
 		return
 
 	team_doc = frappe.get_doc("Team", account_request.team, ignore_permissions=True)
@@ -393,12 +390,13 @@ def add_invited_member_to_team(account_request):
 @rate_limit(limit=5, seconds=60 * 60)
 def send_login_link(email):
 	# Silent for an unknown address, so the response does not reveal accounts.
-	if not frappe.db.exists("User", email):
+	user = user_utils.get_user_by_email(email)
+	if not user:
 		return
 
 	key = frappe.generate_hash("Login Link", 20)
 	minutes = 10
-	frappe.cache().set_value(f"one_time_login_key:{key}", email, expires_in_sec=minutes * 60)
+	frappe.cache().set_value(f"one_time_login_key:{key}", user, expires_in_sec=minutes * 60)
 
 	link = get_url(f"/api/method/press.api.account.login_using_key?key={key}")
 
@@ -420,11 +418,11 @@ def send_login_link(email):
 @rate_limit(limit=5, seconds=60 * 60)
 def login_using_key(key):
 	cache_key = f"one_time_login_key:{key}"
-	email = frappe.cache().get_value(cache_key)
+	user = frappe.cache().get_value(cache_key)
 
-	if email:
+	if user:
 		frappe.cache().delete_value(cache_key)
-		frappe.local.login_manager.login_as(email)
+		frappe.local.login_manager.login_as(user)
 		frappe.response.type = "redirect"
 		frappe.response.location = "/dashboard"
 	else:
@@ -450,12 +448,13 @@ def active_servers():
 @frappe.whitelist()
 def disable_account(totp_code: str | None):
 	user = frappe.session.user
+	email = frappe.utils.get_email_address(user)
 	team = get_current_team(get_doc=True)
 
-	if is_2fa_enabled(user):
+	if is_2fa_enabled(email):
 		if not totp_code:
 			frappe.throw("Please enter the code from your authenticator app to continue.")
-		if not verify_2fa(user, totp_code):
+		if not verify_2fa(email, totp_code):
 			frappe.throw(
 				f"The two-factor authentication code is incorrect or has expired. Please enter the current code from your authenticator app. {docs.doc_link(docs.TWO_FACTOR_AUTH)}."
 			)
@@ -567,7 +566,7 @@ def validate_request_key(key, timezone=None):
 			"last_name": account_request.last_name,
 			"country": possible_country,
 			"countries": get_countries_with_isd_codes(),
-			"user_exists": frappe.db.exists("User", account_request.email),
+			"user_exists": user_utils.get_user_by_email(account_request.email),
 			"team": account_request.team,
 			"is_invitation": frappe.db.get_value("Team", account_request.team, "enabled"),
 			"invited_by": account_request.invited_by,
@@ -898,13 +897,14 @@ def send_reset_password_email(email: str):
 	frappe.utils.validate_email_address(email, throw=True)
 
 	# Abort if user does not exist.
-	if not frappe.db.exists("User", email):
+	user = user_utils.get_user_by_email(email)
+	if not user:
 		return
 
 	key = frappe.generate_hash()
 	url = get_url("/dashboard/reset-password/" + key)
-	frappe.db.set_value("User", email, "reset_password_key", sha256_hash(key))
-	frappe.db.set_value("User", email, "last_reset_password_key_generated_on", frappe.utils.now_datetime())
+	frappe.db.set_value("User", user, "reset_password_key", sha256_hash(key))
+	frappe.db.set_value("User", user, "last_reset_password_key_generated_on", frappe.utils.now_datetime())
 
 	frappe.sendmail(
 		recipients=email,
@@ -932,7 +932,7 @@ def get_user_for_reset_password_key(key):
 	user_doc = frappe.db.get_value(
 		"User",
 		{"reset_password_key": hashed_key},
-		["name", "last_reset_password_key_generated_on"],
+		["email", "last_reset_password_key_generated_on"],
 		as_dict=True,
 	)
 	if not user_doc:
@@ -945,7 +945,7 @@ def get_user_for_reset_password_key(key):
 		if frappe.utils.now_datetime() > expiry_time:
 			frappe.throw(_("Key has expired. Please retry resetting your password."))
 
-	return user_doc.name
+	return user_doc.email
 
 
 @frappe.whitelist()
@@ -1314,12 +1314,14 @@ def get_user_ssh_keys():
 @frappe.whitelist(allow_guest=True)
 @rate_limit(limit=20, seconds=60 * 60)
 def is_2fa_enabled(user: str) -> bool:
-	return bool(frappe.db.get_value("User 2FA", user, "enabled"))
+	user_id = user_utils.get_user_by_email(user)
+	return bool(user_id and frappe.db.get_value("User 2FA", user_id, "enabled"))
 
 
 @frappe.whitelist(allow_guest=True)
 @rate_limit(limit=5, seconds=60 * 60)
 def verify_2fa(user, totp_code):
+	user = user_utils.get_user_by_email(user)
 	user_totp_secret = get_decrypted_password("User 2FA", user, "totp_secret")
 	verified = pyotp.TOTP(user_totp_secret).verify(totp_code)
 
@@ -1440,7 +1442,7 @@ def set_2fa_recovery_code_reminders(enabled: bool | str):
 def recover_2fa(user: str, recovery_code: str):
 	"""Recover 2FA using a recovery code."""
 	# Get the User 2FA document.
-	two_fa = frappe.get_doc("User 2FA", user)
+	two_fa = frappe.get_doc("User 2FA", user_utils.get_user_by_email(user))
 
 	# Check if the user has 2FA enabled.
 	if not two_fa.enabled:
@@ -1473,7 +1475,7 @@ def get_2fa_recovery_codes(verification_code: int):
 	if not frappe.db.exists("User 2FA", {"user": frappe.session.user, "enabled": 1}):
 		frappe.throw("2FA is not enabled for this user")
 
-	code = OneTimePassword(otp_purpose.TWO_FACTOR_RECOVERY, frappe.session.user)
+	code = OneTimePassword(otp_purpose.TWO_FACTOR_RECOVERY, frappe.utils.get_email_address())
 	if not code.consume(verification_code):
 		frappe.throw("Invalid OTP. Please try again.")
 

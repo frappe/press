@@ -70,6 +70,7 @@ from press.press.doctype.team_change.team_change import request_transfer
 from press.saas.doctype.product_trial.product_trial import create_free_app_subscription
 from press.utils.jobs import has_job_timeout_exceeded
 from press.utils.telemetry import capture
+from press.utils.user import get_user_by_email
 from press.utils.webhook import create_webhook_event
 
 try:
@@ -2926,7 +2927,11 @@ class Site(Document, TagHelpers):
 		self.team = (
 			frappe.db.get_value(
 				"Team",
-				{"user": frappe.db.get_value("Account Request", self.account_request, "email")},
+				{
+					"user": get_user_by_email(
+						frappe.db.get_value("Account Request", self.account_request, "email")
+					)
+				},
 				"name",
 			)
 			if self.team == "Administrator"

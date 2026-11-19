@@ -17,6 +17,7 @@ from press.press.doctype.site.saas_site import (
 from press.press.doctype.team.team import Team
 from press.utils import log_error
 from press.utils.telemetry import capture, identify
+from press.utils.user import get_user_by_email
 
 if TYPE_CHECKING:
 	from press.press.doctype.site.site import Site
@@ -54,7 +55,8 @@ def account_request(
 		)
 	country = country_name
 
-	team = frappe.db.get_value("Team", {"user": email})
+	user = get_user_by_email(email)
+	team = user and frappe.db.get_value("Team", {"user": user})
 	if team and frappe.db.exists("Invoice", {"team": team, "status": "Unpaid", "type": "Subscription"}):
 		frappe.throw(f"Account {email} already exists with unpaid invoices. Please clear the previous dues.")
 
@@ -314,9 +316,9 @@ def create_team(account_request, get_stripe_id=False):
 	"""
 	Create team and return doc
 	"""
-	email = account_request.email
+	user = get_user_by_email(account_request.email)
 
-	if not frappe.db.exists("Team", {"user": email}):
+	if not (user and frappe.db.exists("Team", {"user": user})):
 		team_doc = Team.create_new(
 			account_request,
 			account_request.first_name,
@@ -324,10 +326,10 @@ def create_team(account_request, get_stripe_id=False):
 			country=account_request.country,
 			is_us_eu=account_request.is_us_eu,
 			via_erpnext=True,
-			user_exists=frappe.db.exists("User", email),
+			user_exists=bool(user),
 		)
 	else:
-		team_doc = frappe.get_doc("Team", {"user": email})
+		team_doc = frappe.get_doc("Team", {"user": user})
 
 	if get_stripe_id:
 		return team_doc.stripe_customer_id

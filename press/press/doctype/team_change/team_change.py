@@ -11,6 +11,7 @@ from frappe.model.document import Document
 from frappe.utils import format_datetime, get_url, now_datetime
 
 from press.utils import get_current_team
+from press.utils.user import get_user_by_email
 
 LINK_VALIDITY = timedelta(hours=48)
 
@@ -254,7 +255,8 @@ def request_transfer(doc: Document, team_mail_id: str, reason: str | None, title
 			"Please switch to the owning team and try again."
 		)
 
-	to_team = frappe.db.get_value("Team", {"user": team_mail_id, "enabled": 1})
+	user = get_user_by_email(team_mail_id)
+	to_team = user and frappe.db.get_value("Team", {"user": user, "enabled": 1})
 	if not to_team:
 		frappe.throw(
 			"We couldn't find an active team with that email. Please check the address and make sure "

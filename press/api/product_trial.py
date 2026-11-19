@@ -13,6 +13,7 @@ from press.api.account import get_account_request_from_key
 from press.press.doctype.team.team import Team
 from press.saas.doctype.product_trial.product_trial import ProductTrial, send_verification_mail_for_login
 from press.utils.telemetry import capture
+from press.utils.user import get_user_by_email
 
 
 def _get_active_site(product: str, team: str | None) -> str | None:
@@ -41,8 +42,11 @@ def _get_active_site(product: str, team: str | None) -> str | None:
 
 @frappe.whitelist(allow_guest=True)
 def send_verification_code_for_login(email: str, product: str):
-	is_user_exists = frappe.db.exists("Team", {"user": email}) and _get_active_site(
-		product, frappe.db.get_value("Team", {"user": email}, "name")
+	user = get_user_by_email(email)
+	is_user_exists = (
+		user
+		and frappe.db.exists("Team", {"user": user})
+		and _get_active_site(product, frappe.db.get_value("Team", {"user": user}, "name"))
 	)
 	if not is_user_exists:
 		frappe.throw("You have no active sites for this product. Please try signing up.")
@@ -60,13 +64,14 @@ def send_verification_code_for_login(email: str, product: str):
 @frappe.whitelist(allow_guest=True)
 @rate_limit(limit=10, seconds=300)
 def login_using_code(email: str, product: str, code: str):
-	team_exists = frappe.db.exists("Team", {"user": email})
-	site = _get_active_site(product, frappe.db.get_value("Team", {"user": email}, "name"))
+	user = get_user_by_email(email)
+	team_exists = user and frappe.db.exists("Team", {"user": user})
 	if not team_exists:
 		frappe.throw("You have no active sites for this product. Please try signing up.")
+	site = _get_active_site(product, frappe.db.get_value("Team", {"user": user}, "name"))
 
 	# check if team has 2fa enabled and active
-	team = frappe.get_value("Team", {"user": email}, ["name", "enforce_2fa", "enabled"], as_dict=True)
+	team = frappe.db.get_value("Team", {"user": user}, ["name", "enforce_2fa", "enabled"], as_dict=True)
 	if not team.enabled:
 		frappe.throw("Your account is disabled. Please contact support.")
 	if team.enforce_2fa:
@@ -83,8 +88,8 @@ def login_using_code(email: str, product: str, code: str):
 	frappe.cache.delete_value(f"product_trial_login_verification_code:{email}")
 
 	# login as user
-	frappe.set_user(email)
-	frappe.local.login_manager.login_as(email)
+	frappe.set_user(user)
+	frappe.local.login_manager.login_as(user)
 
 	# send the product trial request name
 	return frappe.get_value(
@@ -97,7 +102,9 @@ def login_using_code(email: str, product: str, code: str):
 @frappe.whitelist(allow_guest=True)
 @rate_limit(limit=5, seconds=60)
 def get_account_request_for_product_signup():
-	return frappe.db.get_value("Account Request", {"email": frappe.session.user}, "name")
+	if frappe.session.user == "Guest":
+		return None
+	return frappe.db.get_value("Account Request", {"email": frappe.utils.get_email_address()}, "name")
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -121,29 +128,28 @@ def setup_account(key: str, country: str | None = None):
 
 	frappe.set_user("Administrator")
 	# check if team already exists
-	if frappe.db.exists("Team", {"user": ar.email}):
+	user = get_user_by_email(ar.email)
+	if user and frappe.db.exists("Team", {"user": user}):
 		# Update first name and last name
-		team = frappe.get_doc("Team", {"user": ar.email})
+		team = frappe.get_doc("Team", {"user": user})
 		team.first_name = ar.first_name
 		team.last_name = ar.last_name
 		team.save(ignore_permissions=True)
 	# create team
 	else:
-		# check if user exists
-		is_user_exists = frappe.db.exists("User", ar.email)
 		team = Team.create_new(
 			account_request=ar,
 			first_name=ar.first_name,
 			last_name=ar.last_name,
 			country=ar.country,
 			is_us_eu=ar.is_us_eu,
-			user_exists=is_user_exists,
+			user_exists=bool(user),
 		)
 	# Telemetry: Created account
 	capture("completed_signup", "fc_product_trial", ar.email)
 	# login
-	frappe.set_user(ar.email)
-	frappe.local.login_manager.login_as(ar.email)
+	frappe.set_user(team.user)
+	frappe.local.login_manager.login_as(team.user)
 	if _get_active_site(ar.product_trial, team.name):
 		return {
 			"account_request": ar.name,

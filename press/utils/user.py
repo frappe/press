@@ -33,6 +33,13 @@ def is_desk_user(user: str | None = None) -> bool:
 	return user_doc.user_type == "System User"
 
 
+def get_user_by_email(email: str) -> str | None:
+	"""Return the ID of the user with this email, or None. Administrator and Guest are left out."""
+	return frappe.db.get_value(
+		"User", {"email": email.strip().lower(), "name": ("not in", frappe.STANDARD_USERS)}
+	)
+
+
 @contextmanager
 def as_administrator():
 	"""Run the block as Administrator, and keep the caller's session intact.
