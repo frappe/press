@@ -524,7 +524,7 @@ def get_invoice_items(invoice: str) -> list[dict] | None:
 	for d in data:
 		team = frappe.db.get_value(d.document_type, d.document_name, "team")
 		values = frappe.db.get_value("Team", team, ["user", "billing_name"], as_dict=True)
-		d["user"] = values.user
+		d["user"] = frappe.utils.get_email_address(values.user)
 		d["billing_name"] = values.billing_name
 
 	return data
@@ -677,7 +677,12 @@ def get_partner_customers() -> list[dict] | None:
 		{"enabled": 1, "erpnext_partner": 0, "partner_email": team.partner_email},
 		["name", "user", "payment_mode", "billing_name", "currency"],
 	)
-	return customers  # noqa: RET504
+	emails = dict(
+		frappe.get_all("User", {"name": ("in", [c.user for c in customers])}, ["name", "email"], as_list=True)
+	)
+	for customer in customers:
+		customer.user = emails.get(customer.user)
+	return customers
 
 
 @frappe.whitelist()

@@ -1350,7 +1350,7 @@ def get_2fa_qr_code_url():
 		).insert()
 
 	return pyotp.totp.TOTP(user_totp_secret).provisioning_uri(
-		name=frappe.session.user, issuer_name="Frappe Cloud"
+		name=frappe.utils.get_email_address(), issuer_name="Frappe Cloud"
 	)
 
 
@@ -1405,7 +1405,7 @@ def disable_2fa(totp_code):
 	if frappe.db.exists("User 2FA", frappe.session.user):
 		user_totp_secret = get_decrypted_password("User 2FA", frappe.session.user, "totp_secret")
 	else:
-		frappe.throw(f"2FA is not enabled for {frappe.session.user}")
+		frappe.throw(f"2FA is not enabled for {user_utils.get_user_display_id(frappe.session.user)}")
 
 	if pyotp.totp.TOTP(user_totp_secret).verify(totp_code):
 		# Save the doc, not set_value, so the version log records it
@@ -1427,7 +1427,7 @@ def set_2fa_recovery_code_reminders(enabled: bool | str):
 	"""
 
 	if not frappe.db.exists("User 2FA", frappe.session.user):
-		frappe.throw(f"2FA is not enabled for {frappe.session.user}")
+		frappe.throw(f"2FA is not enabled for {user_utils.get_user_display_id(frappe.session.user)}")
 
 	frappe.db.set_value(
 		"User 2FA",

@@ -32,6 +32,7 @@ from press.press.doctype.site_backup.site_backup import (
 	process_backup_site_job_update,
 )
 from press.utils import log_error
+from press.utils.user import get_user_display_id
 
 if TYPE_CHECKING:
 	from frappe.types.DF import Link
@@ -800,7 +801,8 @@ class SiteMigration(Document):
 
 	@property
 	def scheduled_by_consultant(self):
-		return self.owner.endswith("@erpnext.com") or self.owner.endswith("@frappe.io")
+		owner = get_user_display_id(self.owner)
+		return owner.endswith("@erpnext.com") or owner.endswith("@frappe.io")
 
 	def upgrade_plan(self, site: "Site", dest_server: Server):
 		if not dest_server.public and site.team == dest_server.team and not site.is_on_dedicated_plan:

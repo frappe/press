@@ -41,7 +41,7 @@ class PartnerApprovalRequest(Document):
 		data = query.run(as_dict=True)
 		for d in data:
 			user = frappe.db.get_value("Team", d.requested_by, "user")
-			d.update({"customer_email": user})
+			d.update({"customer_email": frappe.utils.get_email_address(user)})
 		return list(data)
 
 	def before_insert(self):

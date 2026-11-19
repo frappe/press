@@ -1009,6 +1009,7 @@ def get_subscriptions_list(marketplace_app: str) -> list:
 	site = frappe.qb.DocType("Site")
 	usage_record = frappe.qb.DocType("Usage Record")
 	team = frappe.qb.DocType("Team")
+	user = frappe.qb.DocType("User")
 
 	conditions = app_plan.price_usd > 0
 	conditions = conditions & (app_sub.document_name == marketplace_app)
@@ -1017,6 +1018,8 @@ def get_subscriptions_list(marketplace_app: str) -> list:
 		frappe.qb.from_(app_sub)
 		.left_join(team)
 		.on(app_sub.team == team.name)
+		.left_join(user)
+		.on(team.user == user.name)
 		.join(app_plan)
 		.on(app_sub.plan == app_plan.name)
 		.join(site)
@@ -1028,7 +1031,7 @@ def get_subscriptions_list(marketplace_app: str) -> list:
 		.select(
 			frappe.query_builder.functions.Count("*").as_("active_days"),
 			app_sub.site,
-			team.user.as_("user_contact"),
+			user.email.as_("user_contact"),
 			app_sub.plan.as_("app_plan"),
 			app_plan.price_usd.as_("price_usd"),
 			app_plan.price_inr.as_("price_inr"),

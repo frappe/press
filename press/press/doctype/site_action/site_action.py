@@ -22,6 +22,7 @@ from press.press.doctype.deploy_candidate_build.deploy_candidate_build import (
 )
 from press.press.doctype.site_migration.site_migration import get_ongoing_migration
 from press.utils.jobs import has_job_timeout_exceeded
+from press.utils.user import get_user_display_id
 
 if TYPE_CHECKING:
 	import datetime
@@ -690,7 +691,7 @@ class SiteAction(Document):
 		if step:
 			self.stop_step(step)
 			step.status = StepStatus.Failure
-			step.error_message = f"Migration stopped by {frappe.session.user}"
+			step.error_message = f"Migration stopped by {get_user_display_id(frappe.session.user)}"
 			step.end = now_datetime()
 
 		self._archive_newly_created_release_group()
@@ -718,7 +719,7 @@ class SiteAction(Document):
 				"Stopping it now would leave the site between two benches. Wait for it to finish."
 			)
 
-		move.fail_with_notification(f"a stop requested by {frappe.session.user}")
+		move.fail_with_notification(f"a stop requested by {get_user_display_id(frappe.session.user)}")
 
 	def lock_move(self, step: SiteActionStep) -> SiteMigration | SiteUpdate:
 		"""Take the row `start()` holds while it dispatches, so the two cannot interleave. Never

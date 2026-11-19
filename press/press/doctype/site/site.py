@@ -70,7 +70,7 @@ from press.press.doctype.team_change.team_change import request_transfer
 from press.saas.doctype.product_trial.product_trial import create_free_app_subscription
 from press.utils.jobs import has_job_timeout_exceeded
 from press.utils.telemetry import capture
-from press.utils.user import get_user_by_email
+from press.utils.user import get_user_by_email, get_user_display_id
 from press.utils.webhook import create_webhook_event
 
 try:
@@ -438,7 +438,7 @@ class Site(Document, TagHelpers):
 			pluck="name",
 		)
 		doc.frappe_updated_on = get_frappe_release_timestamp(self.bench)
-		doc.owner_email = frappe.db.get_value("Team", self.team, "user")
+		doc.owner_email = frappe.utils.get_email_address(frappe.db.get_value("Team", self.team, "user"))
 		doc.current_plan = get("Site Plan", self.plan) if self.plan else None
 		doc.can_manage_backup_schedule = (
 			self.offsite_backups_available() or self.plan_allows_backup_schedule()
@@ -524,7 +524,9 @@ class Site(Document, TagHelpers):
 
 		return {
 			# every scheduled archival runs as Administrator, which means nothing to a customer
-			"archived_by": "Frappe Cloud" if activity.owner == "Administrator" else activity.owner,
+			"archived_by": "Frappe Cloud"
+			if activity.owner == "Administrator"
+			else get_user_display_id(activity.owner),
 			"archived_on": activity.creation,
 			"reason": activity.reason,
 		}
@@ -3191,7 +3193,7 @@ class Site(Document, TagHelpers):
 
 		self.is_monitoring_disabled = True
 		if not reason:
-			reason = f"Monitoring disabled by user ({frappe.session.user})"
+			reason = f"Monitoring disabled by user ({get_user_display_id(frappe.session.user)})"
 		self.reason_for_disabling_monitoring = reason
 		self.save()
 
@@ -4415,7 +4417,7 @@ class Site(Document, TagHelpers):
 		else:
 			response["error"] = result["error"]
 		self.add_comment(
-			text=f"{frappe.session.user} attempted to forcefully remove site from {bench}.<br><pre>{json.dumps(response, indent=1)}</pre>"
+			text=f"{get_user_display_id(frappe.session.user)} attempted to forcefully remove site from {bench}.<br><pre>{json.dumps(response, indent=1)}</pre>"
 		)
 		return response
 

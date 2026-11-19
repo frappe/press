@@ -32,6 +32,7 @@ from frappe.utils.caching import redis_cache, site_cache
 from press.guards import mfa
 from press.utils import ssrf
 from press.utils.email_validator import validate_email
+from press.utils.user import get_user_display_id
 
 if TYPE_CHECKING:
 	from press.press.doctype.team.team import Team
@@ -148,7 +149,7 @@ def get_current_team(get_doc=False) -> Team | str:
 
 	if not team:
 		frappe.throw(
-			f"User {frappe.session.user} is not part of any team",
+			f"User {get_user_display_id(frappe.session.user)} is not part of any team",
 			frappe.AuthenticationError,
 		)
 

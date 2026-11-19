@@ -1284,7 +1284,7 @@ class Team(Document):
 				"doctype": "Account Request",
 				"team": self.name,
 				"email": email,
-				"invited_by": self.user,
+				"invited_by": frappe.utils.get_email_address(self.user),
 				"send_email": True,
 			}
 		)
@@ -1840,7 +1840,7 @@ def get_team_members(team):
 				User.last_name,
 				User.full_name,
 				User.user_image,
-				User.name.as_("email"),
+				User.email,
 				GroupConcat(HasRole.role).as_("roles"),
 			)
 			.where(User.name.isin(member_emails))
@@ -2184,7 +2184,7 @@ def send_budget_alert_email(team_info, invoice):
 		invoice (dict): Invoice that exceeded the budget alert threshold
 	"""
 	try:
-		team_user = team_info["user"]
+		team_user = frappe.utils.get_email_address(team_info["user"])
 		currency = "₹" if team_info["currency"] == "INR" else "$"
 
 		invoice_amount = f"{currency}{invoice['total']}"

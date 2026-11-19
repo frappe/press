@@ -10,6 +10,7 @@ from press.api.client import dashboard_whitelist
 from press.press.doctype.communication_info.communication_info import get_communication_info
 from press.press.doctype.press_notification.reference import find_reference
 from press.utils.redact import redact_secrets
+from press.utils.user import get_user_display_id
 
 
 class PressNotification(Document):
@@ -198,7 +199,7 @@ def notify_backup_access(
 	document: Document, reference_doctype: str, reference_name: str, site: str, team: str | None = None
 ):
 	"""Tell the owning team that the session got a download link for a backup of `site`."""
-	message = f"{frappe.session.user} got a download link for a backup of {site}."
+	message = f"{get_user_display_id(frappe.session.user)} got a download link for a backup of {site}."
 	title = f"Backup of {site} accessed"
 	notify_resource_access(document, reference_doctype, reference_name, title, message, team)
 

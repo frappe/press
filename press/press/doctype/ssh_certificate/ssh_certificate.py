@@ -18,6 +18,7 @@ from press.access.actions import ReleaseGroupActions
 from press.access.support_access import can_perform
 from press.press.doctype.press_notification.press_notification import notify_resource_access
 from press.utils import log_error
+from press.utils.user import get_user_display_id
 
 if TYPE_CHECKING:
 	from press.press.doctype.ssh_certificate_authority.ssh_certificate_authority import (
@@ -131,7 +132,7 @@ class SSHCertificate(Document):
 		if self.certificate_type != "User" or not self.group:
 			return
 		title = escape_html(cstr(frappe.db.get_value("Release Group", self.group, "title")))
-		message = f'{self.user} got SSH access to the bench group "{title}" for {self.validity}.'
+		message = f'{get_user_display_id(self.user)} got SSH access to the bench group "{title}" for {self.validity}.'
 		notify_resource_access(self, "Release Group", self.group, f'SSH access to "{title}"', message)
 
 	def generate_certificate(self):
