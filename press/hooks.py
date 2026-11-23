@@ -419,6 +419,9 @@ scheduler_events = {
 			"press.press.doctype.site_backup.site_backup.delete_agent_job_records_for_archived_sites",
 			"press.press.doctype.site_backup.site_backup.delete_site_activity_records_for_archived_sites",
 			"press.press.doctype.server.server_monitoring.alert_on_servers_with_stuck_agent_jobs",
+			"press.press.doctype.agent_job.agent_job_cleanup.delete_old_cleanup_unused_files_jobs",
+			"press.press.doctype.agent_job.agent_job_cleanup.delete_agent_jobs_for_archived_benches",
+			"press.press.doctype.agent_job.agent_job_cleanup.delete_site_updates_for_archived_sites",
 		],
 		"15,45 * * * *": [
 			"press.press.doctype.site.site_usages.update_cpu_usages",
