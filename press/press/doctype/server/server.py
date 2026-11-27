@@ -3758,6 +3758,23 @@ class Server(BaseServer):
 			nfs_volume_detachment.insert(ignore_permissions=True)
 
 	@frappe.whitelist()
+	def force_cleanup_unused_files(self):
+		"""Clean up over SSH, because a full disk keeps agent jobs, the cleanup job too, pending."""
+		frappe.enqueue_doc(self.doctype, self.name, "_force_cleanup_unused_files", queue="long", timeout=8000)
+
+	def _force_cleanup_unused_files(self) -> AnsiblePlay:
+		self.break_glass()
+		try:
+			return Ansible(
+				playbook="force_cleanup_unused_files.yml",
+				server=self,
+				user=self._ssh_user(),
+				port=self._ssh_port(),
+			).run()
+		finally:
+			self._restore_glass_file()
+
+	@frappe.whitelist()
 	def setup_ncdu(self):
 		frappe.enqueue_doc(self.doctype, self.name, "_setup_ncdu", queue="long", timeout=3600)
 

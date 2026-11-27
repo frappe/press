@@ -1,0 +1,9 @@
+---
+- name: Force Cleanup Unused Files
+  hosts: all
+  become: yes
+  become_user: root
+  gather_facts: no
+
+  roles:
+    - force_cleanup_unused_files
