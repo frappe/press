@@ -836,3 +836,17 @@ class TestReleaseGroup(FrappeTestCase):
 
 		with self.assertRaisesRegex(frappe.ValidationError, "is not part of this bench group"):
 			group.remove_region("Mumbai")
+
+	def test_get_actions_lists_ssh_access_for_a_private_bench_group(self):
+		group = create_test_release_group([create_test_app()])
+
+		actions = [action["action"] for action in group.get_actions()]
+
+		self.assertIn("SSH Access", actions)
+
+	def test_get_actions_hides_ssh_access_for_a_public_bench_group(self):
+		group = create_test_release_group([create_test_app()], public=True)
+
+		actions = [action["action"] for action in group.get_actions()]
+
+		self.assertNotIn("SSH Access", actions)

@@ -247,6 +247,17 @@ class ReleaseGroup(Document, TagHelpers):
 		)
 
 	def get_actions(self):
+		ssh_actions = []
+		if not self.public:
+			ssh_actions.append(
+				{
+					"action": "SSH Access",
+					"description": "Get an SSH certificate for the latest active bench of this group",
+					"button_label": "Open",
+					"doc_method": "generate_certificate",
+				}
+			)
+
 		return [
 			{
 				"action": "Rename Bench",
@@ -254,6 +265,7 @@ class ReleaseGroup(Document, TagHelpers):
 				"button_label": "Rename",
 				"doc_method": "rename",
 			},
+			*ssh_actions,
 			transfer_action(
 				self,
 				{
