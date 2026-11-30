@@ -53,7 +53,7 @@ class TestRenewal(EnterpriseContractTestCase):
 		self.team.allocate_credit_amount(3000000, source="Prepaid Credits")
 		dashboard = contract_api.get_contract(self.contract.name)["contract"]
 		self.assertTrue(dashboard["lapsed"])
-		self.assertIn("Your warranty ended on", dashboard["activity"][-1]["description"])
+		self.assertIn("Your support ended on", dashboard["activity"][-1]["description"])
 
 		contract_api.pay("credits")
 

@@ -157,10 +157,12 @@ const list = computed(() => {
 		},
 
 		{
-			name: 'Enterprise Warranty',
+			name: 'Enterprise Application Support',
 			icon: LucideFileSignature,
-			route: '/enterprise-warranty',
-			isActive: ['Enterprise Warranty', 'Contract'].includes(routeName),
+			route: '/enterprise-support',
+			isActive: ['Enterprise Application Support', 'Contract'].includes(
+				routeName,
+			),
 			condition: $team.doc?.is_desk_user || $session.hasBillingAccess,
 			disabled: enforce2FA,
 		},

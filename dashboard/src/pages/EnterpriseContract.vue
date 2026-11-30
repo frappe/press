@@ -2,12 +2,12 @@
 	<div class="sticky top-0 z-10 shrink-0">
 		<Header>
 			<Breadcrumbs
-				:items="[{ label: 'Enterprise Warranty', route: '/enterprise-warranty' }]"
+				:items="[{ label: 'Enterprise Application Support', route: '/enterprise-support' }]"
 			/>
 			<Button
 				v-if="ordering"
 				class="ml-auto"
-				label="Back to contracts"
+				label="Back"
 				@click="ordering = false"
 			/>
 			<template v-else-if="contracts.length">

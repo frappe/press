@@ -250,14 +250,14 @@ let router = createRouter({
 			],
 		},
 		{
-			name: 'Enterprise Warranty',
-			path: '/enterprise-warranty',
+			name: 'Enterprise Application Support',
+			path: '/enterprise-support',
 			component: () => import('./pages/EnterpriseContract.vue'),
-			meta: { title: 'Enterprise Warranty' },
+			meta: { title: 'Enterprise Application Support' },
 		},
 		{
 			name: 'Contract',
-			path: '/enterprise-warranty/:name',
+			path: '/enterprise-support/:name',
 			component: () => import('./pages/EnterpriseContractDetail.vue'),
 			props: true,
 			meta: { title: 'Contract' },

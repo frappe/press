@@ -4,8 +4,8 @@
 			<div class="flex items-center gap-2">
 				<Breadcrumbs
 					:items="[
-						{ label: 'Enterprise Warranty', route: '/enterprise-warranty' },
-						{ label: name, route: `/enterprise-warranty/${name}` },
+						{ label: 'Enterprise Application Support', route: '/enterprise-support' },
+						{ label: name, route: `/enterprise-support/${name}` },
 					]"
 				/>
 				<Badge
