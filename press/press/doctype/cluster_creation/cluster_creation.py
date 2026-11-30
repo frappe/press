@@ -81,7 +81,7 @@ class ClusterCreation(WorkflowBuilder):
 
 		self.add_servers_to_public_benches()
 		self.enable_new_servers_for_placement()
-		self.mark_new_cluster_public()
+		# self.mark_new_cluster_public()
 
 	@task
 	def create_cluster_record(self):
