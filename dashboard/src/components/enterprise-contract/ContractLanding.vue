@@ -67,10 +67,7 @@
 						</span>
 						<span class="text-base text-ink-gray-6">/ year</span>
 					</div>
-					<div class="text-sm text-ink-gray-6">
-						{{ money(plan.yearly_price / 12, plan.currency) }}
-						a month, billed yearly. Excluding taxes.
-					</div>
+					<div class="text-sm text-ink-gray-6">{{ billingNote(plan) }}</div>
 					<div v-if="orderBlocked" class="mt-2 text-base text-ink-gray-7">
 						{{ orderBlocked }}
 					</div>
@@ -172,6 +169,15 @@ const STEPS = [
 		text: 'Renewal opens before the year ends. We never charge you automatically.',
 	},
 ]
+
+// The monthly figure only when it is exact, so twelve of them add up to the yearly price.
+function billingNote(plan) {
+	const monthly = plan.yearly_price / 12
+	const prefix = Number.isInteger(monthly)
+		? `${money(monthly, plan.currency)} a month, billed yearly.`
+		: 'Billed yearly.'
+	return `${prefix} Excluding taxes.`
+}
 
 const DEFAULT_DESCRIPTION =
 	'For organizations that run Frappe apps on their own servers. You get a signed agreement and priority support directly from Frappe, the maker of the apps.'

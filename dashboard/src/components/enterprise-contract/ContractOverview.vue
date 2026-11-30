@@ -150,7 +150,7 @@ const banner = computed(() => {
 		return {
 			type: 'info',
 			title:
-				'Your order is placed. Pay by bank transfer below. Your support starts on the day we confirm the payment. You can pay later: this contract stays under Enterprise Application Support in the sidebar.',
+				'Your order is placed. Pay by bank transfer below. Your support starts on the day we confirm the payment. You can pay later: this contract stays under Enterprise Support in the sidebar.',
 		}
 	if (c.status === 'Awaiting Payment')
 		return {
