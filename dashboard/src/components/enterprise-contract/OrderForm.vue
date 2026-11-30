@@ -44,7 +44,7 @@
 					</div>
 					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						<div
-							v-for="item in plan.coverage"
+							v-for="item in [...plan.apps, ...plan.coverage, ...plan.limits]"
 							:key="item"
 							class="flex items-center gap-2 text-ink-gray-8"
 						>

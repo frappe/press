@@ -14,7 +14,11 @@
 		"price_usd",
 		"max_price_lock_years",
 		"coverage_section",
-		"coverage"
+		"apps_covered",
+		"coverage",
+		"column_break_coverage",
+		"servers_covered",
+		"sites_covered"
 	],
 	"fields": [
 		{
@@ -75,14 +79,36 @@
 			"label": "Coverage"
 		},
 		{
-			"description": "One item per line",
+			"description": "One app per line",
+			"fieldname": "apps_covered",
+			"fieldtype": "Small Text",
+			"label": "Apps Covered"
+		},
+		{
+			"description": "What Frappe gives, one item per line",
 			"fieldname": "coverage",
 			"fieldtype": "Small Text",
-			"label": "Coverage"
+			"label": "Support Included"
+		},
+		{
+			"fieldname": "column_break_coverage",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "A number, or Unlimited. Leave empty to not show it.",
+			"fieldname": "servers_covered",
+			"fieldtype": "Data",
+			"label": "Servers Covered"
+		},
+		{
+			"description": "A number, or Unlimited. Leave empty to not show it.",
+			"fieldname": "sites_covered",
+			"fieldtype": "Data",
+			"label": "Sites Covered"
 		}
 	],
 	"links": [],
-	"modified": "2026-11-18 14:00:00.000000",
+	"modified": "2026-11-30 16:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Enterprise Warranty Plan",
