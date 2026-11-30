@@ -46,6 +46,13 @@ def create_invoice_with_site_item(team: Team, discount_percentage: float = 0, **
 	return invoice.insert()
 
 
+def seed_partner_discount(invoice: Invoice, status: str = "Draft") -> None:
+	invoice.items[0].discount_percentage = 10
+	invoice.items[0].db_update()
+	invoice.db_set({"discount_note": PARTNER_DISCOUNT_NOTE, "status": status})
+	invoice.reload()
+
+
 @patch.object(Invoice, "create_invoice_on_frappeio", new=Mock())
 @patch.object(AgentJob, "enqueue_http_request", new=Mock())
 class TestPartnerDiscount(FrappeTestCase):
@@ -65,11 +72,8 @@ class TestPartnerDiscount(FrappeTestCase):
 	def test_draft_invoice_drops_partner_discount_after_partner_becomes_inactive(self):
 		team = create_partner_team("Inactive")
 		invoice = create_invoice_with_site_item(team)
-		invoice.items[0].discount_percentage = 10
-		invoice.db_set("discount_note", PARTNER_DISCOUNT_NOTE)
-		invoice.items[0].db_update()
+		seed_partner_discount(invoice)
 
-		invoice.reload()
 		invoice.save()
 
 		self.assertEqual(invoice.items[0].discount_percentage, 0)
@@ -79,11 +83,8 @@ class TestPartnerDiscount(FrappeTestCase):
 	def test_unpaid_invoice_keeps_partner_discount_after_partner_becomes_inactive(self):
 		team = create_partner_team("Inactive")
 		invoice = create_invoice_with_site_item(team)
-		invoice.items[0].discount_percentage = 10
-		invoice.items[0].db_update()
-		invoice.db_set({"discount_note": PARTNER_DISCOUNT_NOTE, "status": "Unpaid"})
+		seed_partner_discount(invoice, status="Unpaid")
 
-		invoice.reload()
 		invoice.save()
 
 		self.assertEqual(invoice.items[0].discount_percentage, 10)
