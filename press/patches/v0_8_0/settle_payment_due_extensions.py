@@ -1,22 +1,15 @@
 import frappe
 
-from press.press.doctype.payment_due_extension.payment_due_extension import PaymentDueExtension
+from press.press.doctype.payment_due_extension.payment_due_extension import remove_payment_due_extension
 
 
 def execute():
 	"""Give every submitted or cancelled extension a status that matches its dates.
 	Suspension now reads the extension, not the removed Team flag."""
-	today = frappe.utils.today()
-	for name in frappe.get_all(
-		"Payment Due Extension",
-		{"docstatus": 1, "extension_date": ("<", today), "status": ("not in", ("Paid", "Expired"))},
-		pluck="name",
-	):
-		PaymentDueExtension("Payment Due Extension", name).close()
-
+	remove_payment_due_extension()
 	frappe.db.set_value(
 		"Payment Due Extension",
-		{"docstatus": 1, "extension_date": (">=", today), "status": ("!=", "Active")},
+		{"docstatus": 1, "extension_date": (">=", frappe.utils.today()), "status": ("!=", "Active")},
 		"status",
 		"Active",
 	)
