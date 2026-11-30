@@ -285,7 +285,7 @@ class TestServer(FrappeTestCase):
 		self.assertFalse(any(s.server == server.name for s in group2.servers))
 
 	@patch.object(BaseServer, "_archive", new=Mock())
-	@patch.object(BaseServer, "disable_subscription", new=Mock())
+	@patch.object(BaseServer, "disable_subscriptions", new=Mock())
 	def test_release_group_modifications_on_archival(self):
 		server = create_test_server()
 		other_servers = create_test_server()
@@ -983,7 +983,7 @@ class TestServer(FrappeTestCase):
 		self.assertFalse(server.stream_backups)
 
 	@patch.object(BaseServer, "_archive", new=Mock())
-	@patch.object(BaseServer, "disable_subscription", new=Mock())
+	@patch.object(BaseServer, "disable_subscriptions", new=Mock())
 	def test_archival_uninstalls_wazuh_agent_when_installed(self):
 		server = create_test_server()
 		server.db_set("is_wazuh_agent_installed", True)
@@ -992,7 +992,7 @@ class TestServer(FrappeTestCase):
 		uninstall_wazuh_agent.assert_called_once()
 
 	@patch.object(BaseServer, "_archive", new=Mock())
-	@patch.object(BaseServer, "disable_subscription", new=Mock())
+	@patch.object(BaseServer, "disable_subscriptions", new=Mock())
 	def test_archival_skips_wazuh_uninstall_when_not_installed(self):
 		server = create_test_server()
 		server.db_set("is_wazuh_agent_installed", False)
@@ -1001,7 +1001,7 @@ class TestServer(FrappeTestCase):
 		uninstall_wazuh_agent.assert_not_called()
 
 	@patch.object(BaseServer, "_archive", new=Mock())
-	@patch.object(BaseServer, "disable_subscription", new=Mock())
+	@patch.object(BaseServer, "disable_subscriptions", new=Mock())
 	def test_archival_deregisters_wazuh_agent_when_api_configured(self):
 		create_test_press_settings()
 		frappe.db.set_single_value("Press Settings", "wazuh_api_url", "https://wazuh.example.com:55000")
@@ -1011,7 +1011,7 @@ class TestServer(FrappeTestCase):
 		deregister_wazuh_agent.assert_called_once()
 
 	@patch.object(BaseServer, "_archive", new=Mock())
-	@patch.object(BaseServer, "disable_subscription", new=Mock())
+	@patch.object(BaseServer, "disable_subscriptions", new=Mock())
 	def test_archival_skips_wazuh_deregister_when_api_unconfigured(self):
 		create_test_press_settings()
 		frappe.db.set_single_value("Press Settings", "wazuh_api_url", "")

@@ -282,7 +282,7 @@ class DatabaseServer(BaseServer):
 		if self.public:
 			self.auto_add_storage_min = max(self.auto_add_storage_min, PUBLIC_SERVER_AUTO_ADD_STORAGE_MIN)
 
-		self.disable_subscription_if_archived()
+		self.disable_subscriptions_if_archived()
 
 	def publish_linked_server_realtime_update(self):
 		with contextlib.suppress(Exception):
