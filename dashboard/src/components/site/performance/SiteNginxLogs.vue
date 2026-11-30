@@ -4,32 +4,21 @@
 		:site="name"
 		:reportOptions="nginxLogsOptions"
 	>
-		<div class="mb-4 rounded border">
-			<div class="flex items-center justify-between px-3 pt-2">
-				<span class="text-sm text-ink-gray-6">
-					Requests from {{ formatTime(start) }} to {{ formatTime(end) }}. Drag
-					on the chart to zoom in.
-				</span>
-				<Button v-if="zoomed" label="Reset zoom" @click="setDay(date)" />
-			</div>
-			<BarChart
-				:key="histogram"
-				:data="histogram"
-				unit="requests"
-				:chartTheme="statusColors"
-				:loading="$resources.logs.loading"
-				:showCard="false"
-				class="h-60 p-2"
-				@datazoom="zoom"
-			/>
-		</div>
+		<LogHistogram
+			:histogram="histogram"
+			:loading="$resources.logs.loading"
+			:start="start"
+			:end="end"
+			:zoomed="zoomed"
+			@zoom="zoom"
+			@reset="setDay(date)"
+		/>
 	</PerformanceReport>
 </template>
 
 <script>
 import dayjs from '../../../utils/dayjs'
-import { theme } from '../../../utils/theme'
-import BarChart from '../../charts/BarChart.vue'
+import LogHistogram from './LogHistogram.vue'
 import PerformanceReport from './PerformanceReport.vue'
 
 const emptyHistogram = { labels: [], datasets: [] }
@@ -38,7 +27,7 @@ export default {
 	name: 'SiteNginxLogs',
 	props: ['name'],
 	components: {
-		BarChart,
+		LogHistogram,
 		PerformanceReport,
 	},
 	data() {
@@ -49,11 +38,6 @@ export default {
 			start: dayjs(today).startOf('day'),
 			end: dayjs(today).endOf('day'),
 			zoomed: false,
-			statusColors: [
-				theme.colors.green[500],
-				theme.colors.yellow[500],
-				theme.colors.red[500],
-			],
 		}
 	},
 	resources: {
@@ -134,20 +118,10 @@ export default {
 			this.end = dayjs(date).endOf('day')
 			this.zoomed = false
 		},
-		zoom({ startDate, endDate }) {
-			// The chart fires several events during one drag
-			clearTimeout(this._zoomTimeout)
-			this._zoomTimeout = setTimeout(() => {
-				// A label is the start of its bucket, so add one bucket to the end
-				const [first, second] = this.histogram.labels
-				const bucketWidth = second ? dayjs(second).diff(dayjs(first)) : 0
-				this.start = dayjs(startDate)
-				this.end = dayjs(endDate).add(bucketWidth, 'millisecond')
-				this.zoomed = true
-			}, 500)
-		},
-		formatTime(time) {
-			return time.format('D MMM HH:mm:ss')
+		zoom({ start, end }) {
+			this.start = start
+			this.end = end
+			this.zoomed = true
 		},
 	},
 }
