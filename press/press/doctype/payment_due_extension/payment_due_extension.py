@@ -6,6 +6,8 @@ import frappe
 from frappe.model.document import Document
 from frappe.query_builder.functions import Coalesce
 
+from press.press.doctype.team.team import Team
+
 FINAL_STATUSES = ("Paid", "Expired", "Cancelled")
 
 
@@ -46,7 +48,7 @@ class PaymentDueExtension(Document):
 
 	def close(self):
 		"""End the extension: Paid when the team owes nothing, otherwise Expired."""
-		self.db_set("status", "Expired" if team_has_unpaid_invoices(self.team) else "Paid")
+		self.db_set("status", "Expired" if Team("Team", self.team).owes_subscription_invoices() else "Paid")
 
 
 def running_extension(team: str) -> str | None:
@@ -66,14 +68,6 @@ def teams_with_running_extension():
 			(extension.docstatus == 1)
 			& (extension.status == "Active")
 			& (extension.extension_date >= frappe.utils.today())
-		)
-	)
-
-
-def team_has_unpaid_invoices(team: str) -> bool:
-	return bool(
-		frappe.db.exists(
-			"Invoice", {"team": team, "status": "Unpaid", "type": "Subscription", "docstatus": ("<", 2)}
 		)
 	)
 
