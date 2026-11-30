@@ -40,6 +40,10 @@ class PlanChange(Document):
 		return rows
 
 	def validate(self):
+		if frappe.db.get_value(self.document_type, self.document_name, "status") == "Archived":
+			frappe.throw(
+				_("Cannot change the plan of archived {0} {1}").format(self.document_type, self.document_name)
+			)
 		self.team = frappe.db.get_value(self.document_type, self.document_name, "team")
 		if self.from_plan and not self.type:
 			from_plan_value = frappe.db.get_value("Server Plan", self.from_plan, "price_usd")

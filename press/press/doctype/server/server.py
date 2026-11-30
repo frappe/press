@@ -1659,14 +1659,20 @@ class BaseServer(Document, TagHelpers):
 		self.disable_subscription()
 
 	def disable_subscription(self):
-		subscription = self.subscription
-		if subscription:
-			subscription.disable()
+		"""Disable every subscription on the server, whatever its plan or plan type."""
+		for name in frappe.get_all(
+			"Subscription",
+			{"document_type": self.doctype, "document_name": self.name, "enabled": 1},
+			pluck="name",
+		):
+			frappe.get_doc("Subscription", name).disable()
 
-		# disable add-on storage subscription
-		add_on_storage_subscription = self.add_on_storage_subscription
-		if add_on_storage_subscription:
-			add_on_storage_subscription.disable()
+	def disable_subscription_if_archived(self):
+		if self.has_value_changed("status") and self.status == "Archived":
+			self.disable_subscription()
+
+	def can_charge_for_subscription(self, subscription=None):
+		return self.status != "Archived"
 
 	def can_change_plan(  # noqa: C901
 		self, ignore_card_setup: bool, new_plan: ServerPlan, upgrade_disk: bool = False
@@ -3488,6 +3494,8 @@ class Server(BaseServer):
 		if self.has_value_changed("enable_malware_scan") and self.enable_malware_scan:
 			self.scan_for_malware()
 
+		self.disable_subscription_if_archived()
+
 	def scan_for_malware(self):
 		from press.press.doctype.malware_scan.malware_scan import is_scan_active
 
@@ -3581,6 +3589,8 @@ class Server(BaseServer):
 		cancel_transfer_requests(self)
 
 	def update_subscription(self):
+		if self.status == "Archived":
+			return  # an archived server keeps its subscriptions disabled
 		subscription = self.subscription
 		if subscription:
 			if sub := frappe.db.get_value(
