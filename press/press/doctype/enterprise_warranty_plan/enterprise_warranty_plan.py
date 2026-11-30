@@ -74,11 +74,9 @@ class EnterpriseWarrantyPlan(Document):
 
 	# Apps, what Frappe gives, and how many servers and sites, as the dashboard shows them.
 	def coverage_view(self) -> dict:
-		limits = [covered_line(self.servers_covered, "server"), covered_line(self.sites_covered, "site")]
 		return {
-			"apps": lines(self.apps_covered) or [ALL_APPS],
+			**covered_view(self.apps_covered, self.servers_covered, self.sites_covered),
 			"coverage": lines(self.coverage),
-			"limits": [line for line in limits if line],
 		}
 
 
@@ -86,16 +84,24 @@ class EnterpriseWarrantyPlan(Document):
 ALL_APPS = "All core apps built by Frappe"
 
 
+# A contract copies these from its plan at order time, so both show them the same way.
+def covered_view(apps_covered: str | None, servers_covered: str | None, sites_covered: str | None) -> dict:
+	limits = [covered_line(servers_covered, "server"), covered_line(sites_covered, "site")]
+	return {"apps": lines(apps_covered) or [ALL_APPS], "limits": [line for line in limits if line]}
+
+
 def lines(text: str | None) -> list[str]:
 	return [line.strip() for line in (text or "").splitlines() if line.strip()]
 
 
 # "2" shows as "Up to 2 servers", "Unlimited" as "Unlimited servers".
+# Values saved before validation cleaned them are read the same way, and anything else is left out.
 def covered_line(value: str | None, noun: str) -> str | None:
-	if not value:
-		return None
-	if value == "Unlimited":
+	value = (value or "").strip()
+	if value.casefold() == "unlimited":
 		return f"Unlimited {noun}s"
+	if not re.fullmatch(r"[0-9]+", value) or not int(value):
+		return None
 	count = int(value)
 	return f"Up to {count} {noun}{'' if count == 1 else 's'}"
 
