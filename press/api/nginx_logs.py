@@ -4,37 +4,27 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 import frappe
-from elasticsearch import Elasticsearch
 from frappe.utils import convert_utc_to_timezone, get_datetime
-from frappe.utils.password import get_decrypted_password
 
-from press.api.analytics import auto_timespan_timegrain, parse_iso_datetime
+from press.api.analytics import parse_iso_datetime
+from press.api.log_histogram import histogram_aggregation, log_server_client, time_range, to_histogram
 from press.api.site import protected
 from press.guards import site
 
-if TYPE_CHECKING:
-	from datetime import datetime
-
 LIMIT: Final[int] = 200
 MINIMUM_STATUS: Final[dict[str, int]] = {"All": 0, "Errors (4xx, 5xx)": 400, "Server Errors (5xx)": 500}
+STATUS_FIELD: Final[str] = "http.response.status_code"
 # No url.query: login and password reset links carry keys in it
 FIELDS: Final[list[str]] = [
 	"@timestamp",
 	"http.request.method",
 	"url.path",
-	"http.response.status_code",
+	STATUS_FIELD,
 	"http.request.duration",
 	"source.ip",
-]
-
-
-STATUS_CLASSES: Final[list[dict]] = [
-	{"key": "2xx, 3xx", "to": 400},
-	{"key": "4xx", "from": 400, "to": 500},
-	{"key": "5xx", "from": 500},
 ]
 
 
@@ -45,8 +35,8 @@ def get(name: str, timezone: str, start: str, end: str, status: str = "All") -> 
 	start_time, end_time = parse_iso_datetime(start), parse_iso_datetime(end)
 	query = site_query(name)
 	query["bool"]["filter"] += [
-		{"range": {"@timestamp": {"gte": start_time.isoformat(), "lte": end_time.isoformat()}}},
-		{"range": {"http.response.status_code": {"gte": MINIMUM_STATUS[status]}}},
+		time_range(start_time, end_time),
+		{"range": {STATUS_FIELD: {"gte": MINIMUM_STATUS[status]}}},
 	]
 	response = log_server_client().search(
 		index="filebeat-*",
@@ -54,42 +44,11 @@ def get(name: str, timezone: str, start: str, end: str, status: str = "All") -> 
 		sort=[{"@timestamp": "desc"}],
 		size=LIMIT,
 		source=FIELDS,
-		aggs={"histogram": histogram_aggregation(start_time, end_time, timezone)},
+		aggs={"histogram": histogram_aggregation(start_time, end_time, timezone, STATUS_FIELD)},
 	)
 	return {
 		"rows": [to_row(hit["_source"], timezone) for hit in response["hits"]["hits"]],
 		"histogram": to_histogram(response["aggregations"]["histogram"]["buckets"]),
-	}
-
-
-def histogram_aggregation(start: datetime, end: datetime, timezone: str) -> dict:
-	"""Request counts in about 60 buckets, split by status class, labelled in the viewer's timezone."""
-	_, interval = auto_timespan_timegrain(start, end)
-	return {
-		"date_histogram": {
-			"field": "@timestamp",
-			"fixed_interval": f"{max(interval, 1)}s",
-			"time_zone": timezone,
-			"format": "yyyy-MM-dd HH:mm:ss",
-			"min_doc_count": 0,
-			"extended_bounds": {"min": start.isoformat(), "max": end.isoformat()},
-		},
-		"aggs": {"status": {"range": {"field": "http.response.status_code", "ranges": STATUS_CLASSES}}},
-	}
-
-
-def to_histogram(buckets: list[dict]) -> dict:
-	"""Shape the buckets for the dashboard BarChart: one stacked dataset per status class."""
-	return {
-		"labels": [bucket["key_as_string"] for bucket in buckets],
-		"datasets": [
-			{
-				"path": status_class["key"],
-				"stack": "status",
-				"values": [bucket["status"]["buckets"][index]["doc_count"] for bucket in buckets],
-			}
-			for index, status_class in enumerate(STATUS_CLASSES)
-		],
 	}
 
 
@@ -105,14 +64,6 @@ def site_query(site_name: str) -> dict:
 			"minimum_should_match": 1,
 		}
 	}
-
-
-def log_server_client() -> Elasticsearch:
-	log_server = frappe.db.get_single_value("Press Settings", "log_server")
-	password = get_decrypted_password("Log Server", log_server, "kibana_password")
-	return Elasticsearch(
-		f"https://{log_server}/elasticsearch", basic_auth=("frappe", password), request_timeout=30
-	)
 
 
 def to_row(source: dict, timezone: str) -> dict:

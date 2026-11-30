@@ -6,7 +6,8 @@ from __future__ import annotations
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from press.api.nginx_logs import get, site_query, to_histogram
+from press.api.log_histogram import request_logs, to_histogram
+from press.api.nginx_logs import get, site_query
 from press.press.doctype.marketplace_app.test_marketplace_app import create_team_with_press_user
 from press.press.doctype.site.test_site import create_test_site
 from press.press.doctype.site_domain.test_site_domain import create_test_site_domain
@@ -41,6 +42,16 @@ class TestNginxLogs(FrappeTestCase):
 		frappe.set_user(create_team_with_press_user().user)
 		with self.assertRaisesRegex(frappe.PermissionError, "Not Permitted"):
 			get(
+				name=self.site.name,
+				timezone="Asia/Kolkata",
+				start="2026-11-26T11:25:00Z",
+				end="2026-11-26T11:35:00Z",
+			)
+
+	def test_user_of_another_team_cannot_read_the_request_log_histogram_of_the_site(self):
+		frappe.set_user(create_team_with_press_user().user)
+		with self.assertRaisesRegex(frappe.PermissionError, "Not Permitted"):
+			request_logs(
 				name=self.site.name,
 				timezone="Asia/Kolkata",
 				start="2026-11-26T11:25:00Z",
