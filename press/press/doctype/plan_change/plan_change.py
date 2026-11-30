@@ -40,14 +40,11 @@ class PlanChange(Document):
 		return rows
 
 	def validate(self):
-		if (
-			self.is_new()
-			and frappe.db.get_value(self.document_type, self.document_name, "status") == "Archived"
-		):
-			frappe.throw(
-				_("Cannot change the plan of archived {0} {1}").format(self.document_type, self.document_name)
-			)
-		self.team = frappe.db.get_value(self.document_type, self.document_name, "team")
+		document = frappe.db.get_value(
+			self.document_type, self.document_name, ["status", "team"], as_dict=True
+		)
+		self.validate_document_not_archived(document.status)
+		self.team = document.team
 		if self.from_plan and not self.type:
 			from_plan_value = frappe.db.get_value("Server Plan", self.from_plan, "price_usd")
 			to_plan_value = frappe.db.get_value("Server Plan", self.to_plan, "price_usd")
@@ -58,6 +55,12 @@ class PlanChange(Document):
 
 		if self.is_new():
 			snapshot_plans(self, "Server Plan", SERVER_PLAN_FIELDS)
+
+	def validate_document_not_archived(self, status: str):
+		if self.is_new() and status == "Archived":
+			frappe.throw(
+				_("Cannot change the plan of archived {0} {1}").format(self.document_type, self.document_name)
+			)
 
 	def after_insert(self):
 		if self.type == "Initial Plan":
