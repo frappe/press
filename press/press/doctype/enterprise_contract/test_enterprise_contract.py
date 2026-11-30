@@ -132,11 +132,33 @@ class TestEnterpriseContract(EnterpriseContractTestCase):
 	def test_contract_keeps_the_apps_servers_and_sites_it_was_sold_with(self):
 		self.plan.update({"apps_covered": "ERPNext", "servers_covered": "2", "sites_covered": "5"}).save()
 		contract = create_contract(self.team, self.make_order())
-		self.plan.update({"apps_covered": "ERPNext\nFrappe HR", "servers_covered": "Unlimited"}).save()
+		self.plan.update(
+			{
+				"apps_covered": "ERPNext\nFrappe HR",
+				"servers_covered": "Unlimited",
+				"sites_covered": "Unlimited",
+				"coverage": "Bug fixes",
+			}
+		).save()
 
 		view = frappe.get_doc("Enterprise Contract", contract.name).as_dashboard()
 		self.assertEqual(view["apps"], ["ERPNext"])
 		self.assertEqual(view["limits"], ["Up to 2 servers", "Up to 5 sites"])
+		# What Frappe gives is not a contract term, so it follows the plan.
+		self.assertEqual(view["coverage"], ["Bug fixes"])
+
+	def test_patch_copies_coverage_to_contracts_made_before_they_kept_it(self):
+		from press.patches.v0_8_0.copy_coverage_to_enterprise_contracts import execute
+
+		contract = create_contract(self.team, self.make_order())
+		contract.db_set({"apps_covered": None, "servers_covered": None, "sites_covered": None})
+		self.plan.db_set({"apps_covered": "ERPNext", "servers_covered": "2"})
+
+		execute()
+
+		view = frappe.get_doc("Enterprise Contract", contract.name).as_dashboard()
+		self.assertEqual(view["apps"], ["ERPNext"])
+		self.assertEqual(view["limits"], ["Up to 2 servers"])
 
 	def test_indian_team_order_is_priced_in_inr_paid_by_bank_transfer_and_waits_for_payment(self):
 		contract = create_contract(self.team, self.make_order())

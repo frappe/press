@@ -188,6 +188,7 @@ press.patches.v0_8_0.minimize_account_request_geo_location
 press.patches.v0_8_0.allow_dns_to_metadata_address_on_oci_servers
 press.patches.v0_8_0.delete_team_deletion_request
 press.patches.v0_8_0.delete_cookie_preference_log
+press.patches.v0_8_0.copy_coverage_to_enterprise_contracts
 # run by hand after deploy, with the execute command
 # press.patches.v0_8_0.bump_v16_nightly_node_version_to_24_22_1
 # press.patches.v0_8_0.reapply_slave_connections_needed_for_purge
