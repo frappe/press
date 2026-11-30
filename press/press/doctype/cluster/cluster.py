@@ -2141,6 +2141,7 @@ class Cluster(Document):
 		kms_key_id: str | None = None,
 		is_secondary: bool = False,
 		primary: str | None = None,
+		public: bool = False,
 	) -> tuple[BaseServer | MonitorServer | LogServer, PressJob]:
 		"""Creates a server for the cluster
 
@@ -2246,6 +2247,10 @@ class Cluster(Document):
 
 		if create_subscription:
 			server.plan = plan.name
+
+		# Server.on_update syncs the public flag to the linked Database Server.
+		if public and doctype == "Server":
+			server.public = True
 
 		server.save()
 
