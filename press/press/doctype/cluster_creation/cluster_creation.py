@@ -38,6 +38,9 @@ class ClusterCreation(WorkflowBuilder):
 
 	# end: auto-generated types
 
+	# The engine leaves the default in-memory store, which a later task cannot read.
+	kv_store_type = "workflow_store"
+
 	def before_insert(self):
 		if frappe.db.exists("Cluster", self.new_cluster_name):
 			frappe.throw(f"Cluster {self.new_cluster_name} already exists")
