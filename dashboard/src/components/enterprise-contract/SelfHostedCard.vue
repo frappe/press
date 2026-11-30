@@ -12,14 +12,14 @@
 				Running Frappe on your own servers?
 			</h2>
 			<p class="text-base text-ink-gray-7">
-				Get a yearly Enterprise Warranty from Frappe for the apps you run. No
+				Get Enterprise Application Support from Frappe for the apps you run. No
 				hosting on Frappe Cloud needed.
 			</p>
 		</div>
 		<Button
 			variant="solid"
-			label="See Enterprise Warranty"
-			:route="{ name: 'Enterprise Warranty' }"
+			label="See Enterprise Support"
+			:route="{ name: 'Enterprise Application Support' }"
 		/>
 	</div>
 </template>

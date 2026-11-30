@@ -150,7 +150,7 @@ const banner = computed(() => {
 		return {
 			type: 'info',
 			title:
-				'Your order is placed. Pay by bank transfer below. Your warranty starts on the day we confirm the payment. You can pay later: this contract stays under Enterprise Warranty in the sidebar.',
+				'Your order is placed. Pay by bank transfer below. Your support starts on the day we confirm the payment. You can pay later: this contract stays under Enterprise Application Support in the sidebar.',
 		}
 	if (c.status === 'Awaiting Payment')
 		return {
@@ -161,13 +161,13 @@ const banner = computed(() => {
 	if (c.lapsed)
 		return {
 			type: 'warning',
-			title: `Your warranty ended on ${formatDate(latest.value.period_end)}. Renew for <b>${total}</b> to restart it. The new year starts on the day you pay.`,
+			title: `Your support ended on ${formatDate(latest.value.period_end)}. Renew for <b>${total}</b> to restart it. The new year starts on the day you pay.`,
 			action: props.canPay ? payActionLabel(c) : null,
 		}
 	if (c.payment_due)
 		return {
 			type: 'warning',
-			title: `Your paid year ends on ${formatDate(latest.value.period_end)}. Renew for <b>${total}</b> to keep your warranty.`,
+			title: `Your paid year ends on ${formatDate(latest.value.period_end)}. Renew for <b>${total}</b> to keep your support.`,
 			action: props.canPay ? payActionLabel(c) : null,
 		}
 	if (c.status === 'Pending Signature')
@@ -212,7 +212,7 @@ const periodCards = computed(() => {
 		lapsed: {
 			period: {
 				value: 'Not covered',
-				hint: `Warranty ended ${formatDate(latest.value?.period_end)}`,
+				hint: `Support ended ${formatDate(latest.value?.period_end)}`,
 			},
 			renewal: {
 				value: 'Open now',
