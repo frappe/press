@@ -20,31 +20,31 @@ export default {
 				},
 				data: () => [
 					{
-						title: 'Request Log Report',
+						title: 'Request Logs',
 						description:
 							'View detailed logs of all HTTP requests made to the website.',
 						route: 'Site Performance Request Logs',
 					},
 					{
-						title: 'Nginx Log Report',
+						title: 'Nginx Logs',
 						description:
 							'View the requests that reached the proxy, with their status codes. Use it to find errors that the site did not log.',
 						route: 'Site Performance Nginx Logs',
 					},
 					{
-						title: 'Process List Report',
+						title: 'Process List',
 						description:
 							'Monitor active database processes, their status, and resource usage.',
 						route: 'Site Performance Process List',
 					},
 					{
-						title: 'Slow Queries Report',
+						title: 'Slow Queries',
 						description:
 							'Identify and optimize slow-running database queries to improve performance.',
 						route: 'Site Performance Slow Queries',
 					},
 					{
-						title: 'Deadlock Report',
+						title: 'Query Deadlocks',
 						description: 'Shows database conflicts that block transactions.',
 						route: 'Site Performance Deadlock Report',
 					},

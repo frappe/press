@@ -1,6 +1,6 @@
 <template>
 	<PerformanceReport
-		title="Request Log Report"
+		title="Request Logs"
 		:site="name"
 		:reportOptions="requestLogsOptions"
 	>
