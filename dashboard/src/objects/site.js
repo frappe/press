@@ -220,6 +220,7 @@ export default {
 					'Site Performance Slow Queries',
 					'Site Performance Process List',
 					'Site Performance Request Log',
+					'Site Performance Nginx Logs',
 					'Site Performance Deadlock Report',
 				],
 				nestedChildrenRoutes: [
