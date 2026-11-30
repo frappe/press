@@ -87,12 +87,11 @@ class ClusterCreation(WorkflowBuilder):
 			return
 
 		source: Cluster = self.source_cluster_doc
-		root_name = source.derived_cluster_from or source.name
 
 		cluster_data: dict = {
 			"doctype": "Cluster",
 			"name": self.new_cluster_name,
-			"title": source.title or root_name,
+			"title": source.title or source.name,
 			"status": "Active",
 			"cloud_provider": source.cloud_provider,
 			"region": source.region,
@@ -118,7 +117,6 @@ class ClusterCreation(WorkflowBuilder):
 			"enable_periodic_flush_table": source.enable_periodic_flush_table,
 			"flush_table_execution_hour": source.flush_table_execution_hour,
 			"disable_public_ips_for_servers": source.disable_public_ips_for_servers,
-			"derived_cluster_from": root_name,
 		}
 
 		if source.cloud_provider == "AWS EC2":

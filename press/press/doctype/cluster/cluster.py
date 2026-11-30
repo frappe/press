@@ -82,7 +82,6 @@ class Cluster(Document):
 		default_app_server_plan_type: DF.Link | None
 		default_db_server_plan: DF.Link | None
 		default_db_server_plan_type: DF.Link | None
-		derived_cluster_from: DF.Link | None
 		description: DF.Data | None
 		digital_ocean_api_token: DF.Password | None
 		disable_public_ips_for_servers: DF.Check
