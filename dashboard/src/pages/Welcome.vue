@@ -1,8 +1,8 @@
 <template>
 	<div class="flex flex-col gap-5 px-5 py-10" v-if="$team?.doc">
 		<Onboarding @payment-mode-added="routeToSourcePage" />
-		<!-- Self-hosters sign up only for the warranty, so they need a way to it from here. -->
-		<SelfHostedCard v-if="canOrderWarranty" />
+		<!-- Self-hosters sign up only for enterprise support, so they need a way to it from here. -->
+		<SelfHostedCard v-if="canOrderSupport" />
 	</div>
 </template>
 <script>
@@ -19,7 +19,7 @@ export default {
 		SelfHostedCard,
 	},
 	computed: {
-		canOrderWarranty() {
+		canOrderSupport() {
 			return session.hasBillingAccess && !this.$team.doc.erpnext_partner
 		},
 	},

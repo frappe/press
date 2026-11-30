@@ -76,7 +76,7 @@ def renewal_step(contract: EnterpriseContract) -> dict:
 			"Next renewal",
 			"Pending",
 			None,
-			f"Your warranty ended on {ended}. Renew to restart it from the day you pay.",
+			f"Your support ended on {ended}. Renew to restart it from the day you pay.",
 		)
 	if contract.renewal_open():
 		return step("Next renewal", "Pending", None, f"Renewal is open. Renew before {start}.")
