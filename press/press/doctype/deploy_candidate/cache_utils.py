@@ -223,7 +223,7 @@ def get_cached_apps() -> dict[str, list[str]]:
 		cache_target="/home/frappe/.cache",
 	)
 
-	apps = dict()
+	apps: dict[str, list[str]] = {}
 	if result["returncode"] != 0:
 		return apps
 
