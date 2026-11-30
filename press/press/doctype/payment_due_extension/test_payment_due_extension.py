@@ -7,6 +7,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils.data import add_days, add_months, get_first_day, get_last_day, today
 
+from press.patches.v0_8_0.settle_payment_due_extensions import execute as settle_payment_due_extensions
 from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.invoice.invoice import Invoice
 from press.press.doctype.payment_due_extension.payment_due_extension import (
@@ -139,6 +140,27 @@ class TestPaymentDueExtension(FrappeTestCase):
 
 		end_extension(extension)
 		self.assertIn(self.team.name, teams_to_suspend())
+
+	def test_patch_activates_running_and_cancels_cancelled_extensions_without_status(self):
+		cancelled = create_extension(self.team.name)
+		cancelled.cancel()
+		cancelled.db_set("status", None)
+		running = create_extension(self.team.name)
+		running.db_set("status", None)
+		frappe.db.set_value("Team", self.team.name, "extend_payment_due_suspension", 0)
+
+		settle_payment_due_extensions()
+
+		self.assertEqual(frappe.db.get_value(running.doctype, running.name, "status"), "Active")
+		self.assertEqual(frappe.db.get_value(cancelled.doctype, cancelled.name, "status"), "Cancelled")
+		self.assertTrue(self.team_flag())
+
+	def test_patch_unticks_the_flag_of_a_team_without_a_running_extension(self):
+		frappe.db.set_value("Team", self.team.name, "extend_payment_due_suspension", 1)
+
+		settle_payment_due_extensions()
+
+		self.assertFalse(self.team_flag())
 
 
 def teams_to_suspend() -> list[str]:
