@@ -16,6 +16,14 @@ frappe.listview_settings['Cluster'] = {
 						options: 'Cluster',
 						reqd: 1,
 					},
+					{
+						label: __('App Server Count'),
+						fieldname: 'app_server_count',
+						fieldtype: 'Int',
+						description: __('App Server + Database Server pairs to create'),
+						default: 2,
+						reqd: 1,
+					},
 				],
 				(values) => {
 					frappe.db
