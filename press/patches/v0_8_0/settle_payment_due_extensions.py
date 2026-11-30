@@ -12,8 +12,8 @@ def execute():
 	"""Give every submitted or cancelled extension a status that matches its dates,
 	then set each team's flag from its running extension."""
 	extension = frappe.qb.DocType("Payment Due Extension")
-	running = (extension.docstatus == 1) & (extension.extension_date >= frappe.utils.today())
-	set_status(running & Coalesce(extension.status, "").notin(FINAL_STATUSES), "Active")
+	not_ended = (extension.docstatus == 1) & (extension.extension_date >= frappe.utils.today())
+	set_status(not_ended & Coalesce(extension.status, "").notin(FINAL_STATUSES), "Active")
 	set_status((extension.docstatus == 2) & (Coalesce(extension.status, "") != "Cancelled"), "Cancelled")
 	remove_payment_due_extension()
 	sync_team_flags()
