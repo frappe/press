@@ -1,6 +1,6 @@
 <template>
 	<PerformanceReport
-		title="Nginx Log Report"
+		title="Nginx Logs"
 		:site="name"
 		:reportOptions="nginxLogsOptions"
 	>
