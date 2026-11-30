@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from press.press.doctype.cluster.cluster import Cluster
 from press.press.doctype.cluster.test_cluster import create_test_cluster
 from press.press.doctype.cluster_creation.cluster_creation import ClusterCreation
 
@@ -56,3 +57,15 @@ class TestClusterCreation(FrappeTestCase):
 
 		self.assertEqual(creation.status, "Pending")
 		self.assertEqual(creation.app_server_count, 2)
+
+	@patch.object(Cluster, "after_insert", new=MagicMock())  # don't provision on insert
+	def test_new_cluster_gets_the_given_name_and_the_settings_of_the_source_cluster(self):
+		creation = create_test_cluster_creation(self.source.name, "Mumbai 2")
+
+		creation.create_cluster_record()
+
+		new_cluster = Cluster("Cluster", "Mumbai 2")
+		self.assertEqual(creation.new_cluster, "Mumbai 2")
+		self.assertEqual(new_cluster.region, self.source.region)
+		self.assertEqual(new_cluster.backup_bucket, self.source.backup_bucket)
+		self.assertEqual(new_cluster.public, 0)
