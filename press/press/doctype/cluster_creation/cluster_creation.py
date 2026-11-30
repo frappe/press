@@ -98,6 +98,7 @@ class ClusterCreation(WorkflowBuilder):
 			"region": source.region,
 			"availability_zone": source.availability_zone,
 			"ssh_key": source.ssh_key,
+			"backup_bucket": source.backup_bucket,
 			# Stay non-public throughout provisioning; mark_new_cluster_public
 			# flips this on only once benches are deployed and ready.
 			"public": 0,
