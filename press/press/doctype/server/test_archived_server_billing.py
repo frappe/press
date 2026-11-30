@@ -109,7 +109,6 @@ class TestArchivedServerBilling(FrappeTestCase):
 	def test_team_change_on_archived_server_keeps_its_subscription_disabled(self):
 		server = create_billed_server()
 		add_on_storage_subscription(server)  # re-enabled by update_subscription whatever the plan
-		server.reload()  # Subscription.on_update saved the server
 		archive(server)
 
 		server.reload()
