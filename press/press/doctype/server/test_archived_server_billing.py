@@ -31,7 +31,7 @@ def create_billed_database_server() -> DatabaseServer:
 	return DatabaseServer("Database Server", server.name)
 
 
-def add_on_storage_subscription(server: DatabaseServer) -> Subscription:
+def add_on_storage_subscription(server: Server | DatabaseServer) -> Subscription:
 	return frappe.get_doc(
 		doctype="Subscription",
 		team=server.team,
@@ -108,13 +108,15 @@ class TestArchivedServerBilling(FrappeTestCase):
 
 	def test_team_change_on_archived_server_keeps_its_subscription_disabled(self):
 		server = create_billed_server()
+		add_on_storage_subscription(server)  # re-enabled by update_subscription whatever the plan
+		server.reload()  # Subscription.on_update saved the server
 		archive(server)
 
 		server.reload()
 		server.team = create_test_team().name
 		server.save()
 
-		self.assertEqual([s.enabled for s in subscriptions_of(server)], [0])
+		self.assertEqual([s.enabled for s in subscriptions_of(server)], [0, 0])
 
 	def test_plan_change_on_archived_server_is_refused(self):
 		server = create_billed_server()
