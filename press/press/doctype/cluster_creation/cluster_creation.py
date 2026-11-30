@@ -5,7 +5,6 @@ from __future__ import annotations
 import typing
 
 import frappe
-from frappe.model.naming import make_autoname
 from frappe.utils import now_datetime
 
 from press.utils import log_error
@@ -28,14 +27,25 @@ class ClusterCreation(WorkflowBuilder):
 	from typing import TYPE_CHECKING
 
 	if TYPE_CHECKING:
+		app_server_count: DF.Int
 		duration: DF.Duration | None
 		end: DF.Datetime | None
 		new_cluster: DF.Link | None
+		new_cluster_name: DF.Data
 		source_cluster: DF.Link
 		start: DF.Datetime | None
 		status: DF.Literal["Pending", "Running", "Success", "Failure"]
 
 	# end: auto-generated types
+
+	def before_insert(self):
+		if frappe.db.exists("Cluster", self.new_cluster_name):
+			frappe.throw(f"Cluster {self.new_cluster_name} already exists")
+		if in_progress := frappe.db.exists(
+			"Cluster Creation",
+			{"source_cluster": self.source_cluster, "status": ("in", ("Pending", "Running"))},
+		):
+			frappe.throw(f"Cluster Creation {in_progress} is already in progress for {self.source_cluster}")
 
 	def after_insert(self):
 		self.db_set({"start": now_datetime(), "status": "Running"})
@@ -46,24 +56,6 @@ class ClusterCreation(WorkflowBuilder):
 
 	def on_workflow_failure(self, workflow: "PressWorkflow"):
 		self.db_set({"status": "Failure", "end": now_datetime()})
-		self._revert_source_cluster()
-		self._create_cluster_creation_incident(workflow)
-
-	def _revert_source_cluster(self):
-		"""Re-expose the source cluster on workflow failure.
-
-		The threshold trigger marked the source cluster non-public and set
-		``auto_cluster_triggered`` so no new servers land on it while the
-		successor is provisioned.  If provisioning fails the source would be
-		stranded (non-public + triggered = never retried), so re-publish it and
-		clear the flag to allow a retry on the next threshold hit.  The incident
-		raised alongside this keeps a human in the loop.
-		"""
-		frappe.db.set_value(
-			"Cluster",
-			self.source_cluster,
-			{"public": 1, "auto_cluster_triggered": 0},
-		)
 
 	@property
 	def source_cluster_doc(self) -> "Cluster":
@@ -80,7 +72,7 @@ class ClusterCreation(WorkflowBuilder):
 		self.setup_proxy_ssh()
 		self.setup_proxy_proxysql()
 
-		for i in range(1, (self.source_cluster_doc.auto_cluster_app_server_count or 1) + 1):
+		for i in range(1, (self.app_server_count or 1) + 1):
 			self.create_server_pairs(i)
 			self.wait_for_server_pairs(i)
 
@@ -96,11 +88,10 @@ class ClusterCreation(WorkflowBuilder):
 
 		source: Cluster = self.source_cluster_doc
 		root_name = source.derived_cluster_from or source.name
-		new_name = make_autoname(f"{root_name}-.#")
 
 		cluster_data: dict = {
 			"doctype": "Cluster",
-			"name": new_name,
+			"name": self.new_cluster_name,
 			"title": source.title or root_name,
 			"status": "Active",
 			"cloud_provider": source.cloud_provider,
@@ -126,10 +117,7 @@ class ClusterCreation(WorkflowBuilder):
 			"enable_periodic_flush_table": source.enable_periodic_flush_table,
 			"flush_table_execution_hour": source.flush_table_execution_hour,
 			"disable_public_ips_for_servers": source.disable_public_ips_for_servers,
-			"enable_auto_cluster": source.enable_auto_cluster,
-			"max_servers": source.max_servers,
 			"derived_cluster_from": root_name,
-			"auto_cluster_app_server_count": source.auto_cluster_app_server_count or 1,
 		}
 
 		if source.cloud_provider == "AWS EC2":
@@ -292,7 +280,7 @@ class ClusterCreation(WorkflowBuilder):
 			proxy.db_set("status", "Broken")
 
 	def _new_app_servers(self) -> list[str]:
-		count = self.source_cluster_doc.auto_cluster_app_server_count or 1
+		count = self.app_server_count or 1
 		return [self.kv.get(f"app_server_{i}") for i in range(1, count + 1)]
 
 	def _public_release_groups(self) -> list[str]:
@@ -324,42 +312,3 @@ class ClusterCreation(WorkflowBuilder):
 	def mark_new_cluster_public(self):
 		"""Mark New Cluster as Public"""
 		frappe.db.set_value("Cluster", self.new_cluster, "public", 1)
-
-	def _create_cluster_creation_incident(self, workflow: "PressWorkflow") -> None:
-		cluster = self.new_cluster or self.source_cluster
-		subject = f"Auto Cluster creation failed for {cluster}"
-
-		open_incident = frappe.db.exists(
-			"Incident",
-			{
-				"cluster": cluster,
-				"subject": subject,
-				"status": ["not in", ["Resolved", "Auto-Resolved", "Press-Resolved"]],
-			},
-		)
-		if open_incident:
-			return
-
-		description = (
-			f"Auto cluster creation failed for cluster {cluster}. "
-			f"Source cluster: {self.source_cluster}. "
-			f"Workflow: {workflow.name}. "
-			"Review the workflow traceback and Press Job logs for details."
-		)
-
-		try:
-			frappe.get_doc(
-				{
-					"doctype": "Incident",
-					"cluster": cluster,
-					"type": "Server Down",
-					"subject": subject,
-					"description": description,
-				}
-			).insert(ignore_permissions=True)
-		except Exception:
-			log_error(
-				"Failed to create cluster creation incident",
-				cluster=cluster,
-				workflow=workflow.name,
-			)
