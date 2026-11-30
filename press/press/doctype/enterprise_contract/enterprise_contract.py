@@ -331,7 +331,7 @@ class EnterpriseContract(Document):
 			"payment_unfinished": self.payment_unfinished(),
 			"lapsed": self.lapsed(),
 			"renewal_opens_on": self.renewal_opens_on(),
-			"coverage": (self.plan_doc.coverage or "").strip().splitlines(),
+			**self.plan_doc.coverage_view(),
 			"activity": contract_activity(self),
 		}
 

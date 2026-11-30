@@ -53,6 +53,25 @@ class TestEnterpriseWarrantyPlan(FrappeTestCase):
 		self.assertEqual(plan.as_dashboard("INR")["coverage"], ["Bug fixes", "Security fixes"])
 		self.assertEqual(plan.as_dashboard("INR")["price_lock_years"], [1, 2, 3])
 
+	def test_dashboard_view_lists_apps_and_the_servers_and_sites_covered(self):
+		plan = create_test_enterprise_plan(
+			apps_covered="ERPNext\n\nFrappe HR ", servers_covered="2", sites_covered="Unlimited"
+		)
+		view = plan.as_dashboard("USD")
+
+		self.assertEqual(view["apps"], ["ERPNext", "Frappe HR"])
+		self.assertEqual(view["limits"], ["Up to 2 servers", "Unlimited sites"])
+
+	def test_servers_and_sites_are_optional(self):
+		plan = create_test_enterprise_plan(sites_covered="1")
+
+		self.assertEqual(plan.as_dashboard("USD")["limits"], ["Up to 1 site"])
+
+	def test_servers_covered_must_be_a_number_or_unlimited(self):
+		for value in ("0", "two", "5 servers"):
+			with self.assertRaises(frappe.ValidationError):
+				create_test_enterprise_plan(servers_covered=value)
+
 	def test_dashboard_view_charges_gst_on_inr_but_not_when_paid_with_credits(self):
 		frappe.db.set_single_value("Press Settings", "gst_percentage", 0.18)
 		view = create_test_enterprise_plan().as_dashboard("INR")

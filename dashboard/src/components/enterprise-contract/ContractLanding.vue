@@ -12,7 +12,7 @@
 					</h2>
 					<p class="text-base text-green-800">
 						Sites on these servers are already covered. You do not need a
-						warranty contract for them.
+						separate support contract for them.
 					</p>
 				</div>
 			</div>
@@ -40,48 +40,73 @@
 		<div
 			v-for="plan in plans"
 			:key="plan.name"
-			class="flex flex-col gap-6 rounded-md border p-6 md:flex-row"
+			class="overflow-hidden rounded-md border"
 		>
-			<div class="flex flex-1 flex-col gap-2">
-				<div
-					class="text-sm font-medium uppercase tracking-wide text-ink-gray-6"
-				>
-					OEM support from Frappe
+			<div class="flex flex-col gap-6 p-6 md:flex-row">
+				<div class="flex flex-1 flex-col gap-2">
+					<div
+						class="text-sm font-medium uppercase tracking-wide text-ink-gray-6"
+					>
+						OEM support from Frappe
+					</div>
+					<h2 class="text-2xl font-semibold text-ink-gray-9">
+						{{ plan.title }}
+					</h2>
+					<p
+						class="whitespace-pre-line text-base leading-relaxed text-ink-gray-7"
+					>
+						{{ plan.description || DEFAULT_DESCRIPTION }}
+					</p>
 				</div>
-				<h2 class="text-2xl font-semibold text-ink-gray-9">{{ plan.title }}</h2>
-				<p
-					class="whitespace-pre-line text-base leading-relaxed text-ink-gray-7"
+				<div
+					class="flex flex-col justify-center gap-2 border-t pt-6 md:w-64 md:border-l md:border-t-0 md:pl-6 md:pt-0"
 				>
-					{{ plan.description ||
-						"A yearly contract with Frappe for the apps you run, on Frappe Cloud or on your own servers." }}
-				</p>
-				<ul class="mt-2 flex flex-col gap-2 text-base text-ink-gray-8">
-					<li v-for="point in points(plan)" :key="point" class="flex gap-2">
-						<lucide-check class="mt-0.5 size-4 shrink-0 text-green-600" />
-						{{ point }}
-					</li>
-				</ul>
+					<div class="flex items-baseline gap-1.5">
+						<span class="text-3xl font-semibold text-ink-gray-9">
+							{{ money(plan.yearly_price, plan.currency) }}
+						</span>
+						<span class="text-base text-ink-gray-6">/ year</span>
+					</div>
+					<div class="text-sm text-ink-gray-6">
+						{{ money(plan.yearly_price / 12, plan.currency) }}
+						a month, billed yearly. Excluding taxes.
+					</div>
+					<div v-if="orderBlocked" class="mt-2 text-base text-ink-gray-7">
+						{{ orderBlocked }}
+					</div>
+					<Button
+						v-else
+						class="mt-2"
+						variant="solid"
+						size="md"
+						label="Get Started"
+						@click="emit('order')"
+					/>
+					<Button
+						size="md"
+						label="Talk to our team"
+						link="https://frappe.io/contact-us"
+					/>
+				</div>
 			</div>
 			<div
-				class="flex flex-col justify-center gap-3 border-t pt-6 md:w-64 md:border-l md:border-t-0 md:pl-6 md:pt-0"
+				class="grid grid-cols-1 border-t bg-surface-gray-1 md:auto-cols-fr md:grid-flow-col"
 			>
-				<div class="flex items-baseline gap-1.5">
-					<span class="text-3xl font-semibold text-ink-gray-9">
-						{{ money(plan.yearly_price, plan.currency) }}
-					</span>
-					<span class="text-base text-ink-gray-6">/ year</span>
+				<div
+					v-for="group in groups(plan)"
+					:key="group.title"
+					class="flex flex-col gap-3 border-b p-5 last:border-b-0 md:border-b-0 md:border-r md:last:border-r-0"
+				>
+					<h3 class="text-base font-medium text-ink-gray-9">
+						{{ group.title }}
+					</h3>
+					<ul class="flex flex-col gap-2 text-base text-ink-gray-8">
+						<li v-for="item in group.items" :key="item" class="flex gap-2">
+							<lucide-check class="mt-0.5 size-4 shrink-0 text-green-600" />
+							{{ item }}
+						</li>
+					</ul>
 				</div>
-				<div class="text-sm text-ink-gray-6">Excluding taxes</div>
-				<div v-if="orderBlocked" class="text-base text-ink-gray-7">
-					{{ orderBlocked }}
-				</div>
-				<Button
-					v-else
-					variant="solid"
-					size="md"
-					label="Get Started"
-					@click="emit('order')"
-				/>
 			</div>
 		</div>
 
@@ -102,6 +127,22 @@
 					</span>
 				</li>
 			</ol>
+		</div>
+
+		<div
+			v-if="!premiumServers.length"
+			class="flex flex-wrap items-center gap-4 rounded-md border p-5"
+		>
+			<div class="flex min-w-60 flex-1 flex-col gap-1">
+				<h3 class="text-base font-medium text-ink-gray-9">
+					Want Frappe to host it instead?
+				</h3>
+				<p class="text-base text-ink-gray-7">
+					Enterprise Hosting on Frappe Cloud gives you dedicated servers with
+					this support included. No separate contract is needed.
+				</p>
+			</div>
+			<Button label="Compare plans" link="https://frappe.io/enterprise" />
 		</div>
 	</div>
 </template>
@@ -132,13 +173,23 @@ const STEPS = [
 	},
 ]
 
-// The plan's coverage lines first, as staff wrote them, then what every contract gives.
-function points(plan) {
+const DEFAULT_DESCRIPTION =
+	'For organizations that run Frappe apps on their own servers. You get a signed agreement and priority support directly from Frappe, the maker of the apps.'
+
+// Staff write the apps and support lines on the plan. Every contract also gives the rest.
+function groups(plan) {
 	return [
-		...plan.coverage,
-		'All the legal entities you name on the contract',
-		'Signed agreement from Frappe, downloadable from the contract page',
-		'The same price on renewal during the price lock period',
-	]
+		{ title: 'Apps covered', items: plan.apps },
+		{ title: 'Support from Frappe', items: plan.coverage },
+		{
+			title: 'Your contract',
+			items: [
+				...plan.limits,
+				'All the legal entities you name',
+				'Signed agreement, downloadable here',
+				'Same price on renewal during the price lock',
+			],
+		},
+	].filter((group) => group.items.length)
 }
 </script>

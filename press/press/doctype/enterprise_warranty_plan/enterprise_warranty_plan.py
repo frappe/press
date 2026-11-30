@@ -17,18 +17,28 @@ class EnterpriseWarrantyPlan(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		apps_covered: DF.SmallText | None
 		coverage: DF.SmallText | None
 		description: DF.LongText | None
 		enabled: DF.Check
 		max_price_lock_years: DF.Int
 		price_inr: DF.Currency
 		price_usd: DF.Currency
+		servers_covered: DF.Data | None
+		sites_covered: DF.Data | None
 		title: DF.Data
 	# end: auto-generated types
 
 	def validate(self):
 		if self.max_price_lock_years < 1:
 			frappe.throw("Max price lock period must be at least 1 year. Please enter 1 or more.")
+		for field in ("servers_covered", "sites_covered"):
+			value = (self.get(field) or "").strip()
+			if value and not (value.isdigit() and int(value) > 0) and value.casefold() != "unlimited":
+				label = self.meta.get_label(field)
+				frappe.throw(
+					f"{label} must be a number above 0, or Unlimited. Please correct it or leave it empty."
+				)
 
 	def get_price(self, currency: str) -> float:
 		return self.price_inr if currency == "INR" else self.price_usd
@@ -48,8 +58,32 @@ class EnterpriseWarrantyPlan(Document):
 			"amount_due": amount_due(price, currency),
 			"amount_due_with_credits": amount_due(price, currency, with_gst=False),
 			"price_lock_years": self.price_lock_years,
-			"coverage": (self.coverage or "").strip().splitlines(),
+			**self.coverage_view(),
 		}
+
+	# Apps, what Frappe gives, and how many servers and sites, as the dashboard shows them.
+	def coverage_view(self) -> dict:
+		limits = [covered_line(self.servers_covered, "server"), covered_line(self.sites_covered, "site")]
+		return {
+			"apps": lines(self.apps_covered),
+			"coverage": lines(self.coverage),
+			"limits": [line for line in limits if line],
+		}
+
+
+def lines(text: str | None) -> list[str]:
+	return [line.strip() for line in (text or "").splitlines() if line.strip()]
+
+
+# "2" shows as "Up to 2 servers", "Unlimited" as "Unlimited servers".
+def covered_line(value: str | None, noun: str) -> str | None:
+	value = (value or "").strip()
+	if not value:
+		return None
+	if value.isdigit():
+		count = int(value)
+		return f"Up to {count} {noun}{'' if count == 1 else 's'}"
+	return f"{value.capitalize()} {noun}s"
 
 
 def enabled_plans(currency: str) -> list[dict]:
