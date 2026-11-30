@@ -157,7 +157,7 @@ const list = computed(() => {
 		},
 
 		{
-			name: 'Enterprise Application Support',
+			name: 'Enterprise Support',
 			icon: LucideFileSignature,
 			route: '/enterprise-support',
 			isActive: ['Enterprise Application Support', 'Contract'].includes(
