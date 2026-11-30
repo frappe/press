@@ -58,11 +58,15 @@ class TestPaymentDueExtension(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 
+	def team_flag(self) -> int:
+		return frappe.db.get_value("Team", self.team.name, "extend_payment_due_suspension")
+
 	def test_submitted_extension_is_active_and_running(self):
 		extension = create_extension(self.team.name)
 
 		self.assertEqual(extension.status, "Active")
 		self.assertEqual(running_extension(self.team.name), extension.name)
+		self.assertTrue(self.team_flag())
 
 	def test_cancelled_extension_is_cancelled_and_no_longer_running(self):
 		extension = create_extension(self.team.name)
@@ -71,6 +75,7 @@ class TestPaymentDueExtension(FrappeTestCase):
 
 		self.assertEqual(frappe.db.get_value(extension.doctype, extension.name, "status"), "Cancelled")
 		self.assertIsNone(running_extension(self.team.name))
+		self.assertFalse(self.team_flag())
 
 	def test_paying_the_last_unpaid_invoice_marks_the_extension_paid(self):
 		invoice = create_unpaid_invoice(self.team.name)
@@ -81,6 +86,7 @@ class TestPaymentDueExtension(FrappeTestCase):
 
 		self.assertEqual(frappe.db.get_value(extension.doctype, extension.name, "status"), "Paid")
 		self.assertIsNone(running_extension(self.team.name))
+		self.assertFalse(self.team_flag())
 
 	def test_paying_one_of_two_unpaid_invoices_keeps_the_extension_active(self):
 		invoice = create_unpaid_invoice(self.team.name)
@@ -91,6 +97,7 @@ class TestPaymentDueExtension(FrappeTestCase):
 		invoice.unsuspend_sites_if_applicable()
 
 		self.assertEqual(frappe.db.get_value(extension.doctype, extension.name, "status"), "Active")
+		self.assertTrue(self.team_flag())
 
 	def test_ended_extension_with_money_owed_expires(self):
 		create_unpaid_invoice(self.team.name)
@@ -100,6 +107,7 @@ class TestPaymentDueExtension(FrappeTestCase):
 		remove_payment_due_extension()
 
 		self.assertEqual(frappe.db.get_value(extension.doctype, extension.name, "status"), "Expired")
+		self.assertFalse(self.team_flag())
 
 	def test_ended_extension_with_nothing_owed_is_paid(self):
 		extension = create_extension(self.team.name)

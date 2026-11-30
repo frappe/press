@@ -42,6 +42,7 @@ class PaymentDueExtension(Document):
 		self.status = "Active"
 
 	def on_submit(self):
+		frappe.db.set_value("Team", self.team, "extend_payment_due_suspension", 1)
 		frappe.get_doc("Team", self.team).unsuspend_sites(reason=self.reason)
 
 	def on_cancel(self):
@@ -53,6 +54,8 @@ class PaymentDueExtension(Document):
 
 	def end(self, status: str):
 		self.db_set("status", status)
+		if not running_extension(self.team):
+			frappe.db.set_value("Team", self.team, "extend_payment_due_suspension", 0)
 
 
 def running_extensions(*fields: str):
