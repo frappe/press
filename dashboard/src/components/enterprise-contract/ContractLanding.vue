@@ -90,7 +90,7 @@
 				</div>
 			</div>
 			<div
-				class="grid grid-cols-1 border-t bg-surface-gray-1 md:auto-cols-fr md:grid-flow-col"
+				class="grid grid-cols-1 border-t bg-surface-gray-1 md:grid-cols-none md:auto-cols-fr md:grid-flow-col"
 			>
 				<div
 					v-for="group in groups(plan)"
@@ -101,7 +101,7 @@
 						{{ group.title }}
 					</h3>
 					<ul class="flex flex-col gap-2 text-base text-ink-gray-8">
-						<li v-for="item in group.items" :key="item" class="flex gap-2">
+						<li v-for="(item, i) in group.items" :key="i" class="flex gap-2">
 							<lucide-check class="mt-0.5 size-4 shrink-0 text-green-600" />
 							{{ item }}
 						</li>

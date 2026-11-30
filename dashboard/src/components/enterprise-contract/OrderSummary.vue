@@ -90,7 +90,7 @@ const rows = computed(() => {
 		{ label: 'Billing Name', value: props.billingName || '—' },
 		{
 			label: 'Applications',
-			value: props.plan.apps.join(', ') || 'All core apps built by Frappe',
+			value: props.plan.apps.join(', '),
 		},
 		{
 			label: 'Price Lock',

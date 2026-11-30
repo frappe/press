@@ -63,13 +63,20 @@ class TestEnterpriseWarrantyPlan(FrappeTestCase):
 		self.assertEqual(view["limits"], ["Up to 2 servers", "Unlimited sites"])
 
 	def test_servers_and_sites_are_optional(self):
-		plan = create_test_enterprise_plan(sites_covered="1")
+		view = create_test_enterprise_plan(sites_covered="1").as_dashboard("USD")
 
-		self.assertEqual(plan.as_dashboard("USD")["limits"], ["Up to 1 site"])
+		self.assertEqual(view["limits"], ["Up to 1 site"])
+		self.assertEqual(view["apps"], ["All core apps built by Frappe"])
+
+	def test_servers_and_sites_are_stored_as_typed_cleanly(self):
+		plan = create_test_enterprise_plan(servers_covered="  unlimited ", sites_covered=" 05")
+
+		self.assertEqual((plan.servers_covered, plan.sites_covered), ("Unlimited", "5"))
+		self.assertEqual(plan.as_dashboard("USD")["limits"], ["Unlimited servers", "Up to 5 sites"])
 
 	def test_servers_covered_must_be_a_number_or_unlimited(self):
-		for value in ("0", "two", "5 servers"):
-			with self.assertRaises(frappe.ValidationError):
+		for value in ("0", "00", "-1", "two", "5 servers", "²"):
+			with self.assertRaisesRegex(frappe.ValidationError, "must be a number above 0, or Unlimited"):
 				create_test_enterprise_plan(servers_covered=value)
 
 	def test_dashboard_view_charges_gst_on_inr_but_not_when_paid_with_credits(self):

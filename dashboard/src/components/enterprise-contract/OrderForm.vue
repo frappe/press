@@ -44,8 +44,8 @@
 					</div>
 					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						<div
-							v-for="item in [...plan.apps, ...plan.coverage, ...plan.limits]"
-							:key="item"
+							v-for="(item, i) in [...plan.apps, ...plan.coverage, ...plan.limits]"
+							:key="i"
 							class="flex items-center gap-2 text-ink-gray-8"
 						>
 							<LucideCheck class="h-4 w-4 shrink-0 text-ink-gray-6" />

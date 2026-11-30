@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import re
+
 import frappe
 from frappe.model.document import Document
 from frappe.utils import flt
@@ -32,13 +34,22 @@ class EnterpriseWarrantyPlan(Document):
 	def validate(self):
 		if self.max_price_lock_years < 1:
 			frappe.throw("Max price lock period must be at least 1 year. Please enter 1 or more.")
+		self.validate_covered_counts()
+
+	# Stored as a whole number above 0, as "Unlimited", or empty.
+	def validate_covered_counts(self):
 		for field in ("servers_covered", "sites_covered"):
 			value = (self.get(field) or "").strip()
-			if value and not (value.isdigit() and int(value) > 0) and value.casefold() != "unlimited":
-				label = self.meta.get_label(field)
-				frappe.throw(
-					f"{label} must be a number above 0, or Unlimited. Please correct it or leave it empty."
-				)
+			if value.casefold() == "unlimited":
+				value = "Unlimited"
+			elif value:
+				if not (re.fullmatch(r"[0-9]+", value) and int(value) > 0):
+					label = self.meta.get_label(field)
+					frappe.throw(
+						f"{label} must be a number above 0, or Unlimited. Please correct it or leave it empty."
+					)
+				value = str(int(value))
+			self.set(field, value or None)
 
 	def get_price(self, currency: str) -> float:
 		return self.price_inr if currency == "INR" else self.price_usd
@@ -65,10 +76,14 @@ class EnterpriseWarrantyPlan(Document):
 	def coverage_view(self) -> dict:
 		limits = [covered_line(self.servers_covered, "server"), covered_line(self.sites_covered, "site")]
 		return {
-			"apps": lines(self.apps_covered),
+			"apps": lines(self.apps_covered) or [ALL_APPS],
 			"coverage": lines(self.coverage),
 			"limits": [line for line in limits if line],
 		}
+
+
+# Shown when staff leave Apps Covered empty.
+ALL_APPS = "All core apps built by Frappe"
 
 
 def lines(text: str | None) -> list[str]:
@@ -77,13 +92,12 @@ def lines(text: str | None) -> list[str]:
 
 # "2" shows as "Up to 2 servers", "Unlimited" as "Unlimited servers".
 def covered_line(value: str | None, noun: str) -> str | None:
-	value = (value or "").strip()
 	if not value:
 		return None
-	if value.isdigit():
-		count = int(value)
-		return f"Up to {count} {noun}{'' if count == 1 else 's'}"
-	return f"{value.capitalize()} {noun}s"
+	if value == "Unlimited":
+		return f"Unlimited {noun}s"
+	count = int(value)
+	return f"Up to {count} {noun}{'' if count == 1 else 's'}"
 
 
 def enabled_plans(currency: str) -> list[dict]:

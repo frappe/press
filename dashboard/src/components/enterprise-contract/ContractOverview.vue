@@ -263,8 +263,7 @@ const information = computed(() => {
 		{ label: 'Contract', value: c.name },
 		{
 			label: 'Covers',
-			value:
-				[...c.apps, ...c.limits].join('\n') || 'All core apps built by Frappe',
+			value: [...c.apps, ...c.limits].join('\n'),
 		},
 		{ label: 'Legal entities', value: c.legal_entities_covered || '—' },
 		{ label: 'Billing name', value: c.billing_name || '—' },
