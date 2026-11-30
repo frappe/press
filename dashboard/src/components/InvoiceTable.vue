@@ -152,6 +152,7 @@
 </template>
 <script>
 import { getPlans } from '../data/plans'
+import { downloadCSV } from '../utils/csv'
 
 export default {
 	name: 'InvoiceTable',
@@ -178,25 +179,24 @@ export default {
 					}
 				},
 				onSuccess(data) {
-					const filename = `${this.invoiceId}.csv`
-					this.downloadAsCSV(data, filename)
+					downloadCSV(data, `${this.invoiceId}.csv`)
 				},
 			}
 		},
 		fetchServerName() {
 			return {
-				url: 'frappe.client.get_value',
+				url: 'press.api.client.get',
 				makeParams(snapshotName) {
 					return {
 						doctype: 'Server Snapshot',
-						filters: { name: snapshotName },
-						fieldname: 'app_server',
+						name: snapshotName,
 					}
 				},
 				onSuccess(r) {
-					const snapshotName =
-						this.$resources.fetchServerName.params.filters.name
-					this.serverSnapshotServers[snapshotName] = r.app_server
+					// params is shared by every snapshot row, so key by the response
+					if (r?.app_server) {
+						this.serverSnapshotServers[r.name] = r.app_server
+					}
 				},
 			}
 		},
@@ -221,7 +221,11 @@ export default {
 	},
 	methods: {
 		fetchServer(snapshotName) {
-			return this.$resources.fetchServerName.submit(snapshotName)
+			// Called from the template: fill the cache first, or the re-render
+			// that submit() triggers calls this again in a loop
+			this.serverSnapshotServers[snapshotName] = snapshotName
+			this.$resources.fetchServerName.submit(snapshotName)
+			return snapshotName
 		},
 		formatPlan(plan) {
 			let planDoc = getPlans().find((p) => p.name === plan)
@@ -237,22 +241,6 @@ export default {
 			if (!this.doc) return
 			let currency = this.doc.currency
 			return this.$format.currency(value, currency)
-		},
-		downloadAsCSV(data, filename) {
-			if (!data || data.length === 0) return
-			let result = []
-			result[0] = Object.keys(data[0])
-			data.forEach((row) => {
-				result.push(Object.values(row))
-			})
-			const csv = result.map((row) => Object.values(row).join(',')).join('\n')
-			const blob = new Blob([csv], { type: 'text/csv' })
-			const url = window.URL.createObjectURL(blob)
-			const a = document.createElement('a')
-			a.href = url
-			a.download = filename
-			a.click()
-			window.URL.revokeObjectURL(url)
 		},
 	},
 }

@@ -247,10 +247,16 @@ def process_add_domain_to_upstream_job_update(job):
 	if updated_status != domain_status:
 		frappe.db.set_value("Site Domain", domain, "status", updated_status)
 
-	if job.status in ["Failure", "Delivery Failure"] and (
-		request := frappe.db.get_value("Product Trial Request", {"domain": domain})
+		# Domains activated via this path must also land in the site's `domains`
+		# config (same as `process_new_host_job_update`), else they're missing from
+		# `frappe.conf.domains` and reports opened on them fail PDF generation.
+		if updated_status == "Active":
+			frappe.get_doc("Site", job.site).add_domain_to_config(domain)
+	if job.status in ["Success", "Failure", "Delivery Failure"] and (
+		request := frappe.db.get_value("Product Trial Request", {"site": job.site})
 	):
-		frappe.get_doc("Product Trial Request", request).update_status_from_agent_jobs(job.data)
+		error = None if job.status == "Success" else job.data
+		frappe.get_doc("Product Trial Request", request).update_status_from_agent_jobs(error)
 
 
 def update_dns_type():

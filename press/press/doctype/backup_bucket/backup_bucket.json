@@ -7,8 +7,8 @@
 	"editable_grid": 1,
 	"engine": "InnoDB",
 	"field_order": [
-		"cluster",
 		"bucket_name",
+		"provider",
 		"region",
 		"endpoint_url",
 		"replication_enabled",
@@ -18,20 +18,23 @@
 	],
 	"fields": [
 		{
-			"fieldname": "cluster",
-			"fieldtype": "Link",
-			"in_list_view": 1,
-			"in_standard_filter": 1,
-			"label": "Cluster",
-			"options": "Cluster"
-		},
-		{
 			"fieldname": "bucket_name",
 			"fieldtype": "Data",
 			"in_list_view": 1,
 			"in_standard_filter": 1,
 			"label": "Bucket Name",
 			"unique": 1
+		},
+		{
+			"default": "AWS S3",
+			"fieldname": "provider",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Provider",
+			"options": "AWS S3\nOCI",
+			"reqd": 1,
+			"description": "Press uses the keys of this provider from Press Settings"
 		},
 		{
 			"fieldname": "region",
@@ -43,7 +46,9 @@
 		{
 			"fieldname": "endpoint_url",
 			"fieldtype": "Data",
-			"label": "Endpoint URL"
+			"label": "Endpoint URL",
+			"mandatory_depends_on": "eval: doc.provider == \"OCI\"",
+			"description": "For OCI: https://<namespace>.compat.objectstorage.<region>.oraclecloud.com"
 		},
 		{
 			"default": "0",
@@ -76,8 +81,13 @@
 	],
 	"grid_page_length": 50,
 	"index_web_pages_for_search": 1,
-	"links": [],
-	"modified": "2026-03-24 15:27:04.797966",
+	"links": [
+		{
+			"link_doctype": "Cluster",
+			"link_fieldname": "backup_bucket"
+		}
+	],
+	"modified": "2026-11-26 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Backup Bucket",
@@ -95,6 +105,25 @@
 			"role": "System Manager",
 			"share": 1,
 			"write": 1
+		},
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Infrastructure Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Infrastructure Reader"
 		}
 	],
 	"row_format": "Dynamic",

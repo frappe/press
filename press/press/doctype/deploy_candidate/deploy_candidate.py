@@ -213,7 +213,9 @@ class DeployCandidate(Document):
 		servers = [server_ref.server for server_ref in self.release_group.servers]
 
 		if frappe.get_value("Server", {"name": ("in", servers)}, "stop_deployments"):
-			frappe.throw("Deployments on this server are currently halted!")
+			frappe.throw(
+				"Deployments on this server are currently halted. Please resume deployments for the server, or try again later."
+			)
 
 		kwargs.update(
 			{"doctype": "Deploy Candidate Build", "deploy_candidate": self.name},
@@ -401,23 +403,28 @@ class DeployCandidate(Document):
 
 		For Example:
 		```
-		[deploy.dependencies.apt]
-		packages = [
+		[tool.frappe-cloud]
+		apt-dependencies = [
 			"ffmpeg",
 			"libsm6",
 			"libxext6",
 		]
 		```
 
-		For each app, these are grouped together into a single package row.
+		The legacy `[deploy.dependencies.apt]` table with a `packages` key
+		also works. For each app, these are grouped together into a single
+		package row.
 		"""
 		for app in self.apps:
 			pyproject = pmf[app.app]["pyproject"] or {}
-			deps = pyproject.get("deploy", {}).get("dependencies", {})
-			pkgs = deps.get("apt", {}).get("packages", [])
+			# Legacy key, not valid per PEP 518 (only [tool.*] is open to tools)
+			legacy_pkgs = (
+				pyproject.get("deploy", {}).get("dependencies", {}).get("apt", {}).get("packages", [])
+			)
+			tool_pkgs = pyproject.get("tool", {}).get("frappe-cloud", {}).get("apt-dependencies", [])
 
 			app_packages = []
-			for p in pkgs:
+			for p in [*legacy_pkgs, *tool_pkgs]:
 				p = p.strip()
 				if p in existing_apt_packages:
 					continue
@@ -599,7 +606,7 @@ class DeployCandidate(Document):
 
 			dc.remove(app)
 
-		self.save()
+		dc.save()
 		return dc
 
 	def has_app(self, name: str) -> bool:
@@ -702,7 +709,7 @@ get_permission_query_conditions = get_permission_query_conditions_for_doctype("D
 
 @frappe.whitelist()
 def toggle_builds(suspend):
-	frappe.only_for("System Manager")
+	frappe.only_for(["System Manager", "Press Release Manager", "Press Support Engineer"])
 	frappe.db.set_single_value("Press Settings", "suspend_builds", suspend)
 
 

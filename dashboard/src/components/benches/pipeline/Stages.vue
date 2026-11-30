@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import Collapsable from '@/components/common/Collapsable.vue'
-import { duration, secsToDuration } from '@/utils/format'
+import { finishedDuration, secsToDuration } from '@/utils/format'
 import StatusIcon from './StatusIcon.vue'
 import { Spinner } from 'frappe-ui'
 
@@ -94,7 +94,7 @@ const isStageDisabled = (x) => {
 					:disabled="build_step.status =='Pending'"
 				>
 					<StatusIcon :status="build_step.status" />
-					<span class="mr-3 truncate">
+					<span class="mr-3">
 						{{ build_step.stage }}
 						- {{ build_step.step }}
 					</span>
@@ -111,7 +111,6 @@ const isStageDisabled = (x) => {
 					headerCss="ml-6 py-2 pr-2 -mt-1"
 					:key="bench.name"
 					:opened="true"
-					:disabled="!bench?.jobs || bench?.jobs?.length == 0"
 				>
 					<template #prefix>
 						<LucideBoxes class="size-4 shrink-0" />
@@ -139,7 +138,7 @@ const isStageDisabled = (x) => {
 							{{ jobstep.step_name }}
 
 							<span class="text-ink-gray-5 ml-auto pr-1">
-								{{ jobstep.duration ? duration(jobstep.duration) : '' }}
+								{{ finishedDuration(jobstep.duration, jobstep.status) }}
 							</span>
 						</button>
 					</template>

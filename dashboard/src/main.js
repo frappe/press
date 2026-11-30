@@ -19,6 +19,11 @@ import {
 } from './data/notifications.js';
 import registerGlobalComponents from './components/global/register';
 import './vendor/posthog.js';
+import { pulse } from './telemetry/pulse.js';
+
+// Temporarily kills browser-side Sentry (init, tracing, replay, envelopes).
+// Flip back to false to re-enable.
+const DISABLE_SENTRY = true;
 
 const request = (options) => {
 	const _options = options || {};
@@ -56,6 +61,10 @@ getInitialData().then(() => {
 	app.config.globalProperties.$socket = socket;
 	window.$socket = socket;
 	subscribeToJobUpdates(socket);
+
+	// Pulse analytics — config served in dashboard boot
+	pulse.init(window.pulse_telemetry);
+	app.config.globalProperties.$pulse = pulse;
 	if (session.isLoggedIn) {
 		fetchPlans();
 		session.userPermissions.fetch();
@@ -63,7 +72,10 @@ getInitialData().then(() => {
 		unreadSupportNotificationsCount.fetch();
 	}
 
-	if (window.press_dashboard_sentry_dsn.includes('https://')) {
+	if (
+		!DISABLE_SENTRY &&
+		window.press_dashboard_sentry_dsn.includes('https://')
+	) {
 		Sentry.init({
 			app,
 			dsn: window.press_dashboard_sentry_dsn,
@@ -165,7 +177,7 @@ getInitialData().then(() => {
 	}
 
 	importGlobals().then(() => {
-		app.mount('#app');
+		router.isReady().then(() => app.mount('#app'));
 	});
 
 	if (workingHours()) {

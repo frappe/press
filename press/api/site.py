@@ -29,7 +29,11 @@ from press.press.doctype.marketplace_app.marketplace_app import (
 	get_plans_for_app,
 	get_total_installs_by_app,
 )
-from press.press.doctype.remote_file.remote_file import get_remote_key
+from press.press.doctype.remote_file.remote_file import (
+	BACKUP_FILE_KEYS,
+	get_remote_key,
+	validate_files_belong_to_team,
+)
 from press.press.doctype.root_domain.root_domain import get_matching_domain
 from press.press.doctype.server.server import is_dedicated_server
 from press.press.doctype.site.site import (
@@ -42,14 +46,18 @@ from press.press.doctype.site.site_plan_utils import (
 	get_next_allowed_dedicated_product_warranty_change_date,
 	is_product_warranty_enabled_for_plan_,
 )
+from press.press.doctype.site_config.site_config import parse_json_config_value
 from press.press.doctype.site_plan.plan import Plan
 from press.press.doctype.site_update.site_update import benches_with_available_update
+from press.press.doctype.team_change.team_change import confirm_transfer
 from press.utils import (
+	_system_user,
 	get_client_blacklisted_keys,
 	get_current_team,
 	get_frappe_backups,
 	get_last_doc,
 	log_error,
+	ssrf,
 	unique,
 )
 from press.utils.dns import check_dns_cname_a
@@ -93,16 +101,25 @@ def protected(doctypes):
 		if not (docname := get_protected_doctype_name(args, kwargs, doctypes)):
 			frappe.throw("Name not found, API access not permitted", frappe.PermissionError)  # nosemgrep
 
+		# A list would match any of its names in the team check below
+		if not isinstance(docname, (str, int)):
+			frappe.throw("Invalid name, API access not permitted", frappe.PermissionError)  # nosemgrep
+
 		current_team = get_current_team()
 		for doctype in doctypes:
-			document_team = frappe.db.get_value(doctype, docname, "team")
-			if document_team == current_team or has_support_access(doctype, docname):
+			if has_protected_access(doctype, docname, current_team):
 				return wrapped(*args, **kwargs)
 
 		frappe.throw("Not Permitted", frappe.PermissionError)  # nosemgrep
 		return None
 
 	return wrapper
+
+
+def has_protected_access(doctype: str, docname: str, team: str) -> bool:
+	if frappe.db.get_value(doctype, docname, "team") == team:
+		return role_guard.permits(doctype, docname)
+	return has_support_access(doctype, docname)
 
 
 def get_protected_doctype_name(args: list, kwargs: dict, doctypes: list[str]):
@@ -140,6 +157,14 @@ def get_name_from_filters(filters: dict):
 	return None
 
 
+def validate_files_for_new_site(files: dict, team: str):
+	"""Site Replication creates the site from desk, under the operator's own team."""
+	if _system_user():
+		return
+
+	validate_files_belong_to_team(files, team)
+
+
 def _new(site, server: str | None = None, ignore_plan_validation: bool = False):
 	team = get_current_team(get_doc=True)
 	if not team.enabled:
@@ -148,6 +173,7 @@ def _new(site, server: str | None = None, ignore_plan_validation: bool = False):
 		)
 
 	files = site.get("files", {})
+	validate_files_for_new_site(files, team.name)
 
 	apps = [{"app": app} for app in site["apps"]]
 
@@ -331,10 +357,21 @@ def _is_plan_allowed_on_server(server: str, new_site_plan: dict) -> bool:
 		return False
 	if not new_site_plan.get("restrict_based_on_dedicated_server_plan", 0):
 		return True
-	app_server_plan = frappe.db.get_value("Server", server, "plan")
 	min_price = new_site_plan.get("minimum_server_price_usd", 0)
-	app_server_price = frappe.db.get_value("Server Plan", app_server_plan, "price_usd")
-	return app_server_price >= min_price
+	return get_dedicated_server_price(server) >= min_price
+
+
+def get_dedicated_server_price(server: str) -> float:
+	"""Combined monthly USD cost of a dedicated server: app server plan + its database server plan."""
+	app_server_plan, database_server = frappe.db.get_value("Server", server, ["plan", "database_server"])
+	app_server_price = frappe.db.get_value("Server Plan", app_server_plan, "price_usd") or 0
+
+	database_server_price = 0
+	if database_server:
+		database_server_plan = frappe.db.get_value("Database Server", database_server, "plan")
+		database_server_price = frappe.db.get_value("Server Plan", database_server_plan, "price_usd") or 0
+
+	return app_server_price + database_server_price
 
 
 @validate_argument_types
@@ -705,6 +742,22 @@ def running_jobs(name):
 
 @frappe.whitelist()
 @protected("Site")
+def backup_history(name: str, start_date: str, end_date: str, refresh: bool = False):
+	"""Whether a backup was taken on each day of the range, answered even for days the list hides.
+
+	Deliberately not a doc method: the page asks repeatedly while a trail is being built,
+	and run_doc_method returns the whole Site document with every answer.
+	"""
+	from press.press.doctype.site_backup.backup_history import get_backup_history
+
+	if not isinstance(name, str):
+		frappe.throw("Could not read the site name. Give it as text, for example demo.frappe.cloud.")
+
+	return get_backup_history(name, start_date, end_date, refresh=cint(refresh))
+
+
+@frappe.whitelist()
+@protected("Site")
 def backups(name):
 	available_offsite_backups = frappe.db.get_single_value("Press Settings", "offsite_backups_count") or 30
 	fields = [
@@ -750,7 +803,7 @@ def backups(name):
 @frappe.whitelist()
 @protected("Site")
 def get_backup_link(name, backup, file):
-	if file not in ["database", "public", "private", "config"]:
+	if file not in BACKUP_FILE_KEYS:
 		frappe.throw("Invalid file type")  # nosemgrep
 
 	try:
@@ -759,7 +812,7 @@ def get_backup_link(name, backup, file):
 			{"name": backup, "site": name},
 			f"remote_{file}_file",
 		)
-		return frappe.get_doc("Remote File", remote_file).download_link
+		return frappe.get_doc("Remote File", remote_file).get_download_link()
 	except ClientError:
 		log_error(title="Offsite Backup Response Exception")
 
@@ -778,33 +831,6 @@ def domains(name):
 		primary.primary = True
 	domains.sort(key=lambda domain: not domain.primary)
 	return domains
-
-
-@frappe.whitelist()
-def activities(filters=None, order_by=None, limit_start=None, limit_page_length=None):
-	# get all site activity except Backup by Administrator
-	SiteActivity = frappe.qb.DocType("Site Activity")
-	activities = (
-		frappe.qb.from_(SiteActivity)
-		.select(
-			SiteActivity.action,
-			SiteActivity.reason,
-			SiteActivity.creation,
-			SiteActivity.owner,
-		)
-		.where(SiteActivity.site == filters["site"])
-		.where((SiteActivity.action != "Backup") | (SiteActivity.owner != "Administrator"))
-		.orderby(SiteActivity.creation, order=frappe.qb.desc)
-		.offset(limit_start)
-		.limit(limit_page_length)
-		.run(as_dict=True)
-	)
-
-	for activity in activities:
-		if activity.action == "Create":
-			activity.action = "Site Created"
-
-	return activities
 
 
 @frappe.whitelist()
@@ -953,10 +979,14 @@ def _get_team_dedicated_server_info(for_server: str | None = None):
 			"cluster",
 			"provider",
 			"plan",
-			"plan.price_usd as price_usd",
 			"public",
 		],
 	)
+
+	for server in servers:
+		# Combined app server + database server cost, matching the gate in
+		# `_is_plan_allowed_on_server` so the UI and backend agree.
+		server["price_usd"] = get_dedicated_server_price(server["name"])
 
 	if for_server:
 		servers = attach_warranty_info_to_dedicated_servers(servers)
@@ -1250,6 +1280,8 @@ def set_bench_and_clusters(version, for_bench):
 			allowed_cluster_names = list(set(public_servers_clusters))
 
 		filters = {"name": ("in", allowed_cluster_names)}
+		if not for_bench:
+			filters["public"] = 1
 
 		version.group.clusters = frappe.db.get_all(
 			"Cluster",
@@ -1303,7 +1335,7 @@ def get_additional_clusters_for_private_benches(existing_clusters, cloud_provide
 
 		cluster_info = frappe.db.get_value(
 			"Cluster",
-			cluster_name,
+			{"name": cluster_name, "public": 1},
 			["name", "title", "image", "beta", "cloud_provider"],
 			as_dict=True,
 		)
@@ -2161,9 +2193,10 @@ def clear_cache(name):
 def restore(name, files, skip_failing_patches=False):
 	if not files.get("database") and not files.get("public") and not files.get("private"):
 		frappe.throw(
-			"At least one file must be provided for restoration. Please provide either of database, public or private file to begin restoration of the site {name}."
+			f"At least one file must be provided for restoration. Please provide either of database, public or private file to begin restoration of the site {name}."
 		)
 
+	validate_files_belong_to_team(files, frappe.db.get_value("Site", name, "team"))
 	frappe.db.set_value(
 		"Site",
 		name,
@@ -2192,7 +2225,12 @@ def validate_restoration_space_requirements(
 		public_file_size=public_file_size,
 		private_file_size=private_file_size,
 	)
-	required_space_on_db_server = site.get_restore_space_required_on_db(db_file_size=db_file_size)
+	required_space_on_db_server = site.db_server_restore_space(
+		server,
+		database_server,
+		site.get_restore_space_required_on_db(db_file_size=db_file_size),
+		required_space_on_app_server,
+	)
 
 	free_space_on_app_server = server.free_space(server.guess_data_disk_mountpoint())
 	free_space_on_db_server = database_server.free_space(database_server.guess_data_disk_mountpoint())
@@ -2347,7 +2385,7 @@ def update_config(name, config):
 		elif c.type == "Boolean":
 			c.value = bool(sbool(c.value))
 		elif c.type == "JSON":
-			c.value = frappe.parse_json(c.value)
+			c.value = parse_json_config_value(c.key, c.value)
 		elif c.type == "Password" and c.value == "*******":
 			c.value = frappe.get_value("Site Config", {"key": c.key, "parent": name}, "value")
 		sanitized_config.append(c)
@@ -2461,8 +2499,9 @@ def uploaded_backup_info(file=None, path=None, type=None, size=None, url=None):
 def get_backup_links(url, email, password):
 	try:
 		files = get_frappe_backups(url, email, password)
-	except requests.RequestException as e:
-		frappe.throw(f"Could not fetch backups from {url}. Error: {e}")  # nosemgrep
+	except (requests.RequestException, ssrf.SSRFError):
+		log_error("Backups Retrieval Error - Magic Migration", url=url)
+		frappe.throw("Could not fetch backups from the site. Please check the site URL and try again.")
 	remote_files = []
 	for file_type, file_url in files.items():
 		file_name = file_url.split("backups/")[1].split("?sid=")[0]
@@ -2523,54 +2562,7 @@ def send_change_team_request(name, team_mail_id, reason):
 
 @frappe.whitelist(allow_guest=True)
 def confirm_site_transfer(key: str):
-	from frappe import _
-
-	if frappe.session.user == "Guest":
-		return frappe.respond_as_web_page(
-			_("Not Permitted"),
-			_("You need to be logged in to confirm the site transfer."),
-			http_status_code=403,
-			indicator_color="red",
-			primary_action="/dashboard/login",
-			primary_label=_("Login"),
-		)
-
-	if not isinstance(key, str):
-		return frappe.respond_as_web_page(
-			_("Not Permitted"),
-			_("The link you are using is invalid."),
-			http_status_code=403,
-			indicator_color="red",
-		)
-
-	if team_change := frappe.db.get_value("Team Change", {"key": key}):
-		team_change = frappe.get_doc("Team Change", team_change)
-		to_team = team_change.to_team
-		if not frappe.db.get_value(
-			"Team Member",
-			{"user": frappe.session.user, "parent": to_team, "parenttype": "Team"},
-		):
-			return frappe.respond_as_web_page(
-				_("Not Permitted"),
-				_("You are not a member of the team to which the site is being transferred."),
-				http_status_code=403,
-				indicator_color="red",
-			)
-
-		team_change.transfer_completed = True
-		team_change.save()
-		frappe.db.commit()
-
-		frappe.response.type = "redirect"
-		frappe.response.location = f"/dashboard/sites/{team_change.document_name}"
-		return None
-
-	return frappe.respond_as_web_page(
-		_("Not Permitted"),
-		_("The link you are using is invalid or expired."),
-		http_status_code=403,
-		indicator_color="red",
-	)
+	return confirm_transfer(key, "Site")
 
 
 @frappe.whitelist()

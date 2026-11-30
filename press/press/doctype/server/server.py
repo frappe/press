@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import hashlib
 import ipaddress
 import json
+import random
 import shlex
 import typing
 from contextlib import suppress
@@ -26,13 +28,16 @@ from frappe.utils.password import get_decrypted_password
 from frappe.utils.synchronization import filelock
 from frappe.utils.user import is_system_user
 
+from press.access.server_console import check_console_access
+from press.access.staff_roles import needs_staff_role, safe_for_readers
 from press.agent import Agent
 from press.api.account import is_limits_exceeded
 from press.api.client import dashboard_whitelist
-from press.exceptions import VolumeResizeLimitError
-from press.guards import role_guard
+from press.exceptions import OngoingAgentJob, VolumeResizeLimitError
+from press.guards import role_guard, team_guard
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.add_on_storage_log.add_on_storage_log import (
+	disk_space_actions,
 	insert_addon_storage_log,
 )
 from press.press.doctype.ansible_console.ansible_console import AnsibleAdHoc
@@ -45,11 +50,18 @@ from press.press.doctype.communication_info.communication_info import (
 	get_communication_info,
 )
 from press.press.doctype.resource_tag.tag_helpers import TagHelpers
+from press.press.doctype.server.server_monitoring import RAVEN_SERVER_ALERTS_CHANNEL
 from press.press.doctype.server_activity.server_activity import log_server_activity
 from press.press.doctype.static_ip_log.static_ip_log import create_static_ip_log
+from press.press.doctype.team_change.pending_request import cancel_transfer_requests, transfer_action
+from press.press.doctype.team_change.team_change import request_transfer
 from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.runner import Ansible
-from press.utils import fmt_timedelta, log_error
+from press.security import fail2ban
+from press.utils import docs, fmt_timedelta, log_error
+from press.utils.raven import send_raven_message
+from press.utils.user import is_desk_user
+from press.wazuh import WazuhManager
 
 if typing.TYPE_CHECKING:
 	from press.infrastructure.doctype.arm_build_record.arm_build_record import (
@@ -100,6 +112,10 @@ class AutoScaleTriggerRow(TypedDict):
 PUBLIC_SERVER_AUTO_ADD_STORAGE_MIN = 50
 MARIADB_DATA_MNT_POINT = "/opt/volumes/mariadb"
 BENCH_DATA_MNT_POINT = "/opt/volumes/benches"
+GLASS_FILE_SIZE = 200 * 1024 * 1024  # /root/glass, see glass_file.yml
+DISK_RESIZE_PROVIDERS = ("AWS EC2", "OCI", "Frappe Compute")
+# clamscan holds about 1 GB of signatures in memory, too much for small servers
+MALWARE_SCAN_MIN_RAM = 8192  # MB
 
 
 class BaseServer(Document, TagHelpers):
@@ -125,7 +141,17 @@ class BaseServer(Document, TagHelpers):
 
 	@staticmethod
 	def get_list_query(query, filters=None, **list_args):
+		from press.press.doctype.cluster.cluster import archived_clusters
+
 		Server = frappe.qb.DocType("Server")
+
+		# not a real field, so validate_filters strips it before it reaches the
+		# base query; the dashboard labels a server with its title but a server is
+		# addressed by its name (the hostname), so search both
+		search_term = filters.get("_search")
+		if search_term:
+			like_term = f"%{search_term}%"
+			query = query.where(Server.name.like(like_term) | Server.title.like(like_term))
 
 		status = filters.get("status")
 		if status == "Archived":
@@ -138,6 +164,8 @@ class BaseServer(Document, TagHelpers):
 			)
 
 		query = query.where(Server.is_for_recovery != 1).where(Server.team == frappe.local.team().name)
+		# A server in an archived region cannot be reached, so the dashboard omits it.
+		query = query.where(Server.cluster.notin(archived_clusters()))
 		results = query.run(as_dict=True)
 
 		for result in results:
@@ -166,6 +194,7 @@ class BaseServer(Document, TagHelpers):
 	def get_doc(self, doc):  # noqa: C901
 		from press.api.client import get
 		from press.api.server import usage
+		from press.press.doctype.alertmanager_webhook_log.alertmanager_webhook_log import disk_full_servers
 
 		warn_at_storage_percentage = 0.8
 
@@ -209,6 +238,7 @@ class BaseServer(Document, TagHelpers):
 		)
 		doc.usage = usage(self.name)
 		doc.actions = self.get_actions()
+		doc.is_server_disk_full = self.name in disk_full_servers()
 
 		if not self.is_self_hosted:
 			doc.disk_size = self.get_data_disk_size()
@@ -236,10 +266,12 @@ class BaseServer(Document, TagHelpers):
 		if self.doctype == "Server":
 			doc.secondary_server = self.secondary_server
 			doc.scaled_up = self.scaled_up
+			doc.malware_scan = self.get_malware_scan_summary()
 
 		return doc
 
 	@dashboard_whitelist()
+	@safe_for_readers
 	def get_communication_infos(self):
 		return (
 			[{"channel": c.channel, "type": c.type, "value": c.value} for c in self.communication_infos]
@@ -250,7 +282,9 @@ class BaseServer(Document, TagHelpers):
 	@dashboard_whitelist()
 	def update_communication_infos(self, values: list[dict]):
 		if self.doctype != "Server":
-			frappe.throw("Setting up communication info is only allowed for App Server")
+			frappe.throw(
+				"Communication info can only be set up on an App Server. Please configure notifications on the app server instead."
+			)
 			return
 
 		from press.press.doctype.communication_info.communication_info import (
@@ -260,6 +294,7 @@ class BaseServer(Document, TagHelpers):
 		update_infos("Server", self.name, values)
 
 	@dashboard_whitelist()
+	@safe_for_readers
 	def get_storage_usage(self):
 		"""Get storage usage of the application server"""
 		try:
@@ -277,10 +312,10 @@ class BaseServer(Document, TagHelpers):
 		current_disk_usage: int | None = None,
 	) -> None:
 		add_on_storage_log = None
-		storage_parameters = {
+		storage_parameters: dict[str, typing.Any] = {
 			"doctype": "Add On Storage Log",
 			"adding_storage": increment,
-			is_auto_triggered: is_auto_triggered,
+			"is_auto_triggered": is_auto_triggered,
 		}
 
 		if not isinstance(server, str):
@@ -288,7 +323,9 @@ class BaseServer(Document, TagHelpers):
 
 		storage_price = frappe.db.get_value("Server Storage Plan", {"enabled": 1}, "price_usd") or 0
 		if is_limits_exceeded(storage_price * increment):
-			frappe.throw("Cannot increase storage as spending limit has been exceeded.")
+			frappe.throw(
+				f"Increasing storage would exceed your team's spending limit. Please raise your spending limit in billing, then try again. {docs.doc_link(docs.STORAGE_ADDONS)}."
+			)
 
 		storage_parameters.update({"database_server" if server[0] == "m" else "server": server})
 
@@ -401,22 +438,24 @@ class BaseServer(Document, TagHelpers):
 		"""Get clusters which have autoscaling enabled"""
 		return frappe.db.get_all("Cluster", {"enable_autoscaling": 1}, pluck="name")
 
-	def get_actions(self):
-		server_type = ""
+	@property
+	def server_type_for_actions(self) -> str:
+		"""What to call this server in action descriptions and action group titles."""
 		if self.doctype == "Server":
-			server_type = "application server" if not getattr(self, "is_unified_server", False) else "server"
-		elif self.doctype == "Database Server":
+			return "server" if getattr(self, "is_unified_server", False) else "application server"
+		if self.doctype == "Database Server":
 			if self.is_replication_setup:
-				server_type = "replication server"
-			else:
-				server_type = (
-					"database server" if not getattr(self, "is_unified_server", False) else "database"
-				)
+				return "replication server"
+			return "database" if getattr(self, "is_unified_server", False) else "database server"
+		return ""
+
+	def get_actions(self):
+		server_type = self.server_type_for_actions
 
 		actions = [
 			{
 				"action": "Manage On-Prem Replication",
-				"description": "Manage On-Prem Replication & Failover",
+				"description": "Manage On-Prem Replication &amp; Failover",
 				"button_label": "Manage",
 				"condition": self.status == "Active"
 				and self.doctype == "Server"
@@ -623,7 +662,18 @@ class BaseServer(Document, TagHelpers):
 			log_error("Route 53 Record Creation Error", domain=domain.name, server=self.name)
 
 	def add_to_public_groups(self):
-		groups = frappe.get_all("Release Group", {"public": True, "enabled": True}, "name")
+		groups_table = frappe.qb.DocType("Release Group")
+		versions_table = frappe.qb.DocType("Frappe Version")
+		groups = (
+			frappe.qb.from_(groups_table)
+			.join(versions_table)
+			.on(groups_table.version == versions_table.name)
+			.select(groups_table.name)
+			.where(groups_table.public == 1)
+			.where(groups_table.enabled == 1)
+			.where(versions_table.status != "End of Life")  # signup hides these versions
+			.run(pluck=True)
+		)
 		for group_name in groups:
 			group: ReleaseGroup = frappe.get_doc("Release Group", group_name)
 			with suppress(frappe.ValidationError):
@@ -632,7 +682,9 @@ class BaseServer(Document, TagHelpers):
 	@frappe.whitelist()
 	def enable_for_new_benches_and_sites(self):
 		if not self.public:
-			frappe.throw("Action only allowed for public servers")
+			frappe.throw(
+				"This action is only available for public servers. This server is private, so it can't be enabled for new benches and sites."
+			)
 
 		server = self.get_server_enabled_for_new_benches_and_sites()
 		self.add_to_public_groups()
@@ -730,11 +782,13 @@ class BaseServer(Document, TagHelpers):
 		return settings.branch or "master"
 
 	@frappe.whitelist()
+	@safe_for_readers
 	def ping_agent(self):
 		agent = Agent(self.name, self.doctype)
 		return agent.ping()
 
 	@frappe.whitelist()
+	@safe_for_readers
 	def ping_mariadb(self) -> bool:
 		try:
 			agent = Agent(self.name, self.doctype)
@@ -817,6 +871,7 @@ class BaseServer(Document, TagHelpers):
 				user=self._ssh_user(),
 				port=self._ssh_port(),
 				variables={
+					"fail2ban_ignore_ips": fail2ban.ignore_ips(),
 					"server": self.name,
 					"private_ip": self.private_ip,
 					"proxy_ip": self.get_proxy_ip(),
@@ -828,7 +883,7 @@ class BaseServer(Document, TagHelpers):
 					"monitoring_password": self.get_monitoring_password(),
 					"log_server": log_server,
 					"kibana_password": kibana_password,
-					"certificate_private_key": certificate.private_key,
+					"certificate_private_key": certificate.get_private_key(),
 					"certificate_full_chain": certificate.full_chain,
 					"certificate_intermediate_chain": certificate.intermediate_chain,
 					"docker_depends_on_mounts": self.docker_depends_on_mounts,
@@ -838,6 +893,7 @@ class BaseServer(Document, TagHelpers):
 					"server_id": database_server.server_id,
 					"allocator": database_server.memory_allocator.lower(),
 					"mariadb_root_password": database_server_config.mariadb_root_password,
+					"mariadb_monitor_password": database_server_config.mariadb_monitor_password,
 					"mariadb_depends_on_mounts": database_server_config.mariadb_depends_on_mounts,
 					"nat_gateway_ip": self.get_nat_gateway_ip(),
 					**self.get_mount_variables(),  # Currently same as database server since no volumes
@@ -849,7 +905,11 @@ class BaseServer(Document, TagHelpers):
 
 			if play.status == "Success":
 				self.status = "Active"
+				self.is_server_setup = True
+				self.set_auditd_setup_from_base_playbook()
 				database_server.status = "Active"
+				database_server.is_server_setup = True
+				database_server.set_auditd_setup_from_base_playbook()
 			else:
 				self.status = "Broken"
 				database_server.status = "Broken"
@@ -894,7 +954,7 @@ class BaseServer(Document, TagHelpers):
 
 	@frappe.whitelist()
 	def install_filebeat(self):
-		frappe.enqueue_doc(self.doctype, self.name, "_install_filebeat", queue="long", timeout=1200)
+		frappe.enqueue_doc(self.doctype, self.name, "_install_filebeat", queue="long", timeout=3600)
 
 	def _install_filebeat(self):
 		log_server = frappe.db.get_single_value("Press Settings", "log_server")
@@ -920,6 +980,93 @@ class BaseServer(Document, TagHelpers):
 		except Exception:
 			log_error("Filebeat Install Exception", server=self.as_dict())
 
+	def install_wazuh_agent_if_configured(self):
+		if is_wazuh_configured():
+			self.install_wazuh_agent()
+
+	@frappe.whitelist()
+	def install_wazuh_agent(self):
+		if not is_wazuh_configured():
+			frappe.throw("Please configure Wazuh Server and Wazuh Agent Version in Press Settings")
+		# Stamped before the enqueue, so a server we cannot even queue still yields its turn.
+		# db_set, not frappe.db.set_value, so a later self.save() sees the new modified
+		self.db_set("wazuh_install_last_attempt", frappe.utils.now_datetime())
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"_install_wazuh_agent",
+			wazuh_server=frappe.db.get_single_value("Press Settings", "wazuh_server"),
+			wazuh_agent_version=frappe.db.get_single_value("Press Settings", "wazuh_agent_version"),
+			queue="long",
+			timeout=3600,
+			# The hourly reconcile must not queue a second play while one is still running
+			job_id=f"wazuh_install:{self.doctype}:{self.name}",
+			deduplicate=True,
+		)
+
+	def _install_wazuh_agent(self, wazuh_server: str, wazuh_agent_version: str):
+		try:
+			ansible = Ansible(
+				playbook="wazuh_agent_install.yml",
+				server=self,
+				user=self._ssh_user(),
+				port=self._ssh_port(),
+				variables={
+					"wazuh_manager": wazuh_server,
+					"wazuh_agent_name": self.name,
+					"wazuh_agent_version": wazuh_agent_version,
+					# Re-register even if a stale key is left over, the manager has dropped us
+					"wazuh_force_enrollment": self.wazuh_agent_status == UNREGISTERED_WAZUH_AGENT_STATUS,
+				},
+			)
+			play = ansible.run()
+			if play.status == "Success":
+				# Not save(), so an unrelated validation error cannot hide a successful play
+				frappe.db.set_value(self.doctype, self.name, "is_wazuh_agent_installed", True)
+		except Exception:
+			log_error("Wazuh Agent Install Exception", server=self.as_dict())
+
+	@frappe.whitelist()
+	def uninstall_wazuh_agent(self):
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"_uninstall_wazuh_agent",
+			queue="long",
+			timeout=1200,
+		)
+
+	def _uninstall_wazuh_agent(self):
+		if not self.is_wazuh_agent_installed:
+			return
+		try:
+			ansible = Ansible(
+				playbook="wazuh_agent_uninstall.yml",
+				server=self,
+				user=self._ssh_user(),
+				port=self._ssh_port(),
+			)
+			play = ansible.run()
+			if play.status == "Success":
+				frappe.db.set_value(
+					self.doctype,
+					self.name,
+					{"is_wazuh_agent_installed": False, "wazuh_agent_status": None},
+				)
+		except Exception:
+			log_error("Wazuh Agent Uninstall Exception", server=self.as_dict())
+
+	@frappe.whitelist()
+	def deregister_wazuh_agent(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_deregister_wazuh_agent")
+
+	def _deregister_wazuh_agent(self):
+		try:
+			WazuhManager().delete_agent(self.name)
+			frappe.db.set_value(self.doctype, self.name, "wazuh_agent_status", None)
+		except Exception:
+			log_error("Wazuh Agent Deregister Exception", server=self.as_dict())
+
 	@frappe.whitelist()
 	def install_exporters(self):
 		frappe.enqueue_doc(self.doctype, self.name, "_install_exporters", queue="long", timeout=1200)
@@ -939,10 +1086,35 @@ class BaseServer(Document, TagHelpers):
 			return None
 
 	@frappe.whitelist()
+	def restore_truncated_configs_ansible(self):
+		frappe.enqueue_doc(self.doctype, self.name, "restore_truncated_configs", queue="long", timeout=1200)
+
+	def restore_truncated_configs(self, wait_for_reboot: bool = False) -> AnsiblePlay:
+		"""Restore the config files that a truncated write left unreadable."""
+		ansible = Ansible(
+			playbook="restore_truncated_configs.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+			variables={"wait_for_reboot": wait_for_reboot},
+		)
+		play = ansible.run()
+		if play.status != "Success":
+			frappe.throw(f"Failed to restore truncated configs on server: {self.name}")
+		return play
+
+	@frappe.whitelist()
 	def update_agent_ansible(self):
-		frappe.enqueue_doc(self.doctype, self.name, "_update_agent_ansible")
+		self.validate_agent_update_allowed()
+		# ponytail: 1h, not the long queue's 1500s — a busy rq worker's warm shutdown alone is 1500s
+		frappe.enqueue_doc(self.doctype, self.name, "_update_agent_ansible", queue="long", timeout=3600)
+
+	def validate_agent_update_allowed(self):
+		if self.disable_agent_update:
+			frappe.throw(f"Agent update is disabled on {self.name}")
 
 	def _update_agent_ansible(self, throw_on_failure: bool = False):
+		self.validate_agent_update_allowed()
 		try:
 			agent_branch = frappe.get_value("Press Settings", "Press Settings", "branch")
 			if not agent_branch:
@@ -991,18 +1163,26 @@ class BaseServer(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@frappe.whitelist()
-	def cleanup_unused_files(self, force: bool = False):
-		if self.is_build_server():
-			return
+	def cleanup_unused_files(self, force: bool = True):
+		# User-triggered cleanup forces; the scheduled sweep passes force=False.
+		if self.running_cleanup_job():
+			frappe.throw(
+				"A cleanup job is already running on this server. Please wait for it to finish before starting another.",
+				OngoingAgentJob,
+			)
 
+		self._cleanup_unused_files(force=force)
+
+	@dashboard_whitelist()
+	def running_cleanup_job(self) -> str | None:
+		"""The cleanup job that blocks a new cleanup. The dashboard links to it."""
 		with suppress(frappe.DoesNotExistError):
 			cleanup_job: "AgentJob" = frappe.get_last_doc(
 				"Agent Job", {"server": self.name, "job_type": "Cleanup Unused Files"}
 			)
 			if cleanup_job.status in ["Running", "Pending"]:
-				frappe.throw("Cleanup job is already running")
-
-		self._cleanup_unused_files(force=force)
+				return cleanup_job.name
+		return None
 
 	def is_build_server(self) -> bool:
 		# Not a field in all subclasses
@@ -1026,10 +1206,18 @@ class BaseServer(Document, TagHelpers):
 		return False
 
 	def _cleanup_unused_files(self, force: bool = False):
-		agent = Agent(self.name, self.doctype)
-		if agent.should_skip_requests():
+		if self.is_build_server():
 			return
+		agent = Agent(self.name, self.doctype)
+		if not force and agent.should_skip_requests():
+			return
+		if force and self.agent_disk_full():
+			self.break_glass()
 		agent.cleanup_unused_files(force)
+
+	def agent_disk_full(self) -> bool:
+		# On unified servers the agent shares the data disk; a full data volume starves it.
+		return self.free_space("/") < GLASS_FILE_SIZE
 
 	def on_trash(self):
 		plays = frappe.get_all("Ansible Play", filters={"server": self.name})
@@ -1173,11 +1361,12 @@ class BaseServer(Document, TagHelpers):
 			return 0
 
 		diff = frappe.utils.now_datetime() - last_updated_at
-		return diff if diff < timedelta(hours=6) else 0
+		remaining = timedelta(hours=6) - diff
+		return remaining if remaining > timedelta(0) else 0
 
 	@frappe.whitelist()
 	def increase_disk_size(self, increment=50, mountpoint=None, log: str | None = None):
-		if self.provider not in ("AWS EC2", "OCI", "Frappe Compute"):
+		if self.provider not in DISK_RESIZE_PROVIDERS:
 			return
 		if self.provider == "AWS EC2" and self.time_to_wait_before_updating_volume:
 			frappe.throw(
@@ -1388,6 +1577,7 @@ class BaseServer(Document, TagHelpers):
 			if vm_status == "Terminated":
 				self.status = "Archived"
 				self.save()
+				self.disable_subscription()
 				return
 
 		if frappe.db.exists(
@@ -1419,16 +1609,14 @@ class BaseServer(Document, TagHelpers):
 					"Cannot archive a server with sites on it. Please archive all the sites before performing the drop action."
 				)
 			)
-		if frappe.get_all(
-			"Bench",
-			filters={"server": self.name, "status": ("!=", "Archived")},
-			ignore_ifnull=True,
-		):
-			frappe.throw(
-				_(
-					"The server has a few benches on it. Please archive them from their respective dashboards before attempting a drop."
-				)
-			)
+
+		self.archive_benches()
+
+		if self.is_wazuh_agent_installed:
+			self.uninstall_wazuh_agent()
+
+		if frappe.db.get_single_value("Press Settings", "wazuh_api_url"):
+			self.deregister_wazuh_agent()
 
 		self.status = "Pending"
 		self.save()
@@ -1451,8 +1639,44 @@ class BaseServer(Document, TagHelpers):
 		self.disable_subscription()
 		self.remove_from_release_groups()
 
+	def archive_benches(self):
+		"""Archive the bench records left on the server.
+
+		The server has no sites left and its machine is about to be terminated,
+		so nothing has to be removed from it. Asking the user to archive the
+		benches first only blocks the drop: a bench that never came up cannot be
+		archived through the agent, and the dashboard offers no archive action.
+		"""
+		from press.press.doctype.bench.bench import Bench
+
+		benches = [
+			Bench("Bench", name)
+			for name in frappe.get_all(
+				"Bench",
+				filters={"server": self.name, "status": ("!=", "Archived")},
+				pluck="name",
+				ignore_ifnull=True,
+			)
+		]
+
+		# Check every bench before archiving any. check_unarchived_sites commits,
+		# so a bench that fails the check halfway would leave the earlier ones
+		# archived while the server archive aborts.
+		for bench in benches:
+			bench.check_unarchived_sites()
+
+		for bench in benches:
+			if bench.is_ssh_proxy_setup:
+				bench.remove_ssh_user()
+			frappe.db.set_value("Bench", bench.name, "status", "Archived")
+
 	def _archive(self, reason=None):
 		self.run_press_job("Archive Server", arguments={"reason": reason})
+
+	def mark_provisioning_failed(self):
+		"""The machine is gone, so stop billing for a server that cannot come up."""
+		frappe.db.set_value(self.doctype, self.name, "status", "Broken")
+		self.disable_subscription()
 
 	def disable_subscription(self):
 		subscription = self.subscription
@@ -1487,7 +1711,9 @@ class BaseServer(Document, TagHelpers):
 			)
 
 		if is_limits_exceeded(new_plan.price_usd):
-			frappe.throw("You cannot change plan as total subscribed plans exceeds your spending limit.")
+			frappe.throw(
+				f"Changing to this plan would push your subscriptions over your team's spending limit. Please raise your spending limit in billing, or choose a cheaper plan. {docs.doc_link(docs.SERVER_PLAN)}."
+			)
 
 		cluster: Cluster = frappe.get_doc("Cluster", self.cluster)
 		instance_id = frappe.db.get_value("Virtual Machine", self.virtual_machine, "instance_id")
@@ -1553,7 +1779,7 @@ class BaseServer(Document, TagHelpers):
 				"virtual_machine": self.virtual_machine,
 				"arguments": json.dumps(arguments, indent=2, sort_keys=True),
 			}
-		).insert()
+		).insert(ignore_permissions=True)
 
 	def get_certificate(self):
 		certificate_name = frappe.db.get_value(
@@ -1602,6 +1828,7 @@ class BaseServer(Document, TagHelpers):
 				server=self,
 				user=self._ssh_user(),
 				port=self._ssh_port(),
+				variables={"fail2ban_ignore_ips": fail2ban.ignore_ips()},
 			)
 			ansible.run()
 		except Exception:
@@ -1701,9 +1928,24 @@ class BaseServer(Document, TagHelpers):
 				user=self._ssh_user(),
 				port=self._ssh_port(),
 			)
-			ansible.run()
+			return ansible.run()
 		except Exception:
 			log_error("Add Glass File Exception", doc=self)
+			return None
+
+	def restore_glass_file(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_restore_glass_file", enqueue_after_commit=True)
+
+	def _restore_glass_file(self):
+		play = self._add_glass_file()
+		if play and play.status == "Success":
+			return
+		send_raven_message(
+			f"⚠️ Could not restore break-glass file on "
+			f"[{self.name}]({frappe.utils.get_url_to_form(self.doctype, self.name)}) "
+			f"after cleanup — server has no emergency disk buffer.",
+			RAVEN_SERVER_ALERTS_CHANNEL,
+		)
 
 	@frappe.whitelist()
 	def setup_mysqldump(self):
@@ -1752,6 +1994,17 @@ class BaseServer(Document, TagHelpers):
 		except Exception:
 			log_error("Swappiness Setup Exception", doc=self)
 
+	def block_sctp(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_block_sctp")
+
+	def _block_sctp(self):
+		Ansible(
+			playbook="block_sctp.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+		).run()
+
 	@frappe.whitelist()
 	def update_tls_certificate(self, throw_on_failure: bool = False):
 		from press.press.doctype.tls_certificate.tls_certificate import (
@@ -1773,11 +2026,13 @@ class BaseServer(Document, TagHelpers):
 		update_server_tls_certifcate(self, certificate, throw_on_failure=throw_on_failure)
 
 	@frappe.whitelist()
+	@safe_for_readers
 	def show_agent_version(self) -> str:
 		return self.agent.get_version()["commit"]
 
 	@frappe.whitelist()
 	def show_agent_password(self) -> str:
+		frappe.only_for("System Manager")
 		return self.get_password("agent_password")
 
 	@property
@@ -1806,6 +2061,32 @@ class BaseServer(Document, TagHelpers):
 		except Exception:
 			log_error("Set SSH Session Logging Exception", server=self.as_dict())
 
+	@frappe.whitelist()
+	def setup_auditd(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_setup_auditd", queue="long", timeout=1200)
+
+	def _setup_auditd(self):
+		try:
+			ansible = Ansible(
+				playbook="auditd.yml",
+				server=self,
+				user=self._ssh_user(),
+				port=self._ssh_port(),
+			)
+			play = ansible.run()
+			self.reload()
+			if play.status == "Success":
+				self.is_auditd_setup = True
+				self.save()
+		except Exception:
+			log_error("Auditd Setup Exception", server=self.as_dict())
+
+	def set_auditd_setup_from_base_playbook(self):
+		"""The base setup playbooks (server/database/proxy/unified) bundle the auditd
+		role; their self-hosted variants do not. Call after a successful base setup."""
+		if not getattr(self, "is_self_hosted", False):
+			self.is_auditd_setup = True
+
 	@property
 	def real_ram(self):
 		"""Ram detected by OS after h/w reservation"""
@@ -1817,17 +2098,28 @@ class BaseServer(Document, TagHelpers):
 		return real_ram
 
 	@frappe.whitelist()
+	@needs_staff_role("Press Infrastructure Manager")
 	def reboot_with_serial_console(self):
 		if self.provider != "AWS EC2":
 			raise NotImplementedError
+		check_console_access(self.doctype, self.name)
 		console = frappe.new_doc("Serial Console Log")
 		console.server_type = self.doctype
 		console.server = self.name
 		console.virtual_machine = self.virtual_machine
 		console.action = "reboot"
-		console.save()
+		# Staff only read their logs, so the console writes the log for them.
+		console.save(ignore_permissions=True)
 		console.reload()
 		console.run_sysrq()
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"restore_truncated_configs",
+			wait_for_reboot=True,
+			queue="long",
+			timeout=1200,
+		)
 
 	@dashboard_whitelist()
 	def reboot(self):
@@ -1841,11 +2133,44 @@ class BaseServer(Document, TagHelpers):
 			raise NotImplementedError
 		virtual_machine = frappe.get_doc("Virtual Machine", self.virtual_machine)
 		virtual_machine.reboot()
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"restore_truncated_configs",
+			wait_for_reboot=True,
+			queue="long",
+			timeout=1200,
+		)
 
 	@dashboard_whitelist()
 	def rename(self, title):
 		self.title = title
 		self.save()
+
+	@frappe.whitelist()
+	def setup_fail2ban(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_setup_fail2ban", queue="long", timeout=1200)
+
+	def _setup_fail2ban(self):
+		Ansible(
+			playbook="fail2ban.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+			variables={"fail2ban_ignore_ips": fail2ban.ignore_ips()},
+		).run()
+
+	@frappe.whitelist()
+	def remove_fail2ban(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_remove_fail2ban", queue="long", timeout=1200)
+
+	def _remove_fail2ban(self):
+		Ansible(
+			playbook="fail2ban_remove.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+		).run()
 
 	def validate_mounts(self):
 		if not self.virtual_machine:
@@ -2072,10 +2397,12 @@ class BaseServer(Document, TagHelpers):
 	@frappe.whitelist()
 	def install_nat_iptables(self):
 		if self.ip:
-			frappe.throw("NAT Iptables can only be installed on servers without public IP")
+			frappe.throw(
+				"NAT iptables can only be installed on servers without a public IP. This server has a public IP, so it isn't needed."
+			)
 
 		if not getattr(self, "nat_server", None):
-			frappe.throw("NAT Iptables requires a NAT server to be set")
+			frappe.throw("Please set a NAT server on this server before installing NAT iptables.")
 
 		frappe.enqueue_doc(self.doctype, self.name, "_install_nat_iptables")
 
@@ -2102,6 +2429,7 @@ class BaseServer(Document, TagHelpers):
 			return ansible.run()
 		except Exception:
 			log_error("NAT Iptables Setup Exception", server=self.as_dict())
+			return None
 
 	@frappe.whitelist()
 	def remove_nat_iptables(self):
@@ -2115,7 +2443,7 @@ class BaseServer(Document, TagHelpers):
 				user=self._ssh_user(),
 				port=self._ssh_port(),
 			)
-			return ansible.run()
+			ansible.run()
 		except Exception:
 			log_error("NAT Iptables Removal Exception", server=self.as_dict())
 
@@ -2302,8 +2630,9 @@ class BaseServer(Document, TagHelpers):
 			60,
 			60,
 		)["datasets"]
-		if response:
-			return response[0]["values"][-1]
+		value = _latest_prometheus_bytes(response)
+		if value is not None:
+			return value
 		return 50 * 1024 * 1024 * 1024  # Assume 50GB free space
 
 	def is_disk_full(self, mountpoint: str) -> bool:
@@ -2321,9 +2650,10 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			120,
 			120,
 		)["datasets"]
-		if not response:
+		value = _latest_prometheus_bytes(response)
+		if value is None:
 			return -20 * 1024 * 1024 * 1024
-		return response[0]["values"][-1]
+		return value
 
 	def disk_capacity(self, mountpoint: str) -> int:
 		from press.api.server import prometheus_query
@@ -2335,8 +2665,9 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			120,
 			120,
 		)["datasets"]
-		if response:
-			return response[0]["values"][-1]
+		value = _latest_prometheus_bytes(response)
+		if value is not None:
+			return value
 		return frappe.db.get_value("Virtual Machine", self.virtual_machine, "disk_size") * 1024 * 1024 * 1024
 
 	def size_to_increase_by_for_20_percent_available(self, mountpoint: str):  # min 50 GB, max 250 GB
@@ -2386,17 +2717,30 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				"available_disk_space": f"{disk_capacity_flt} GiB",
 				"used_storage_percentage": "80%",
 				"increase_by": f"{recommended_increase} GiB",
+				"actions": disk_space_actions(server),
 			},
 		)
+
+	def can_auto_increase_storage(self, mountpoint: str | None) -> bool:
+		"""Whether a disk alert on this mountpoint should resize it without asking the team"""
+		if self.provider not in DISK_RESIZE_PROVIDERS:
+			return False
+		return bool(self.auto_increase_storage or (self.has_data_volume and mountpoint == "/"))
+
+	def disk_increase_skip_reason(self) -> str:
+		if self.provider not in DISK_RESIZE_PROVIDERS:
+			return f"Press can't resize disks on provider {self.provider}"
+		return "auto disk increase disabled by user"
 
 	def calculated_increase_disk_size(
 		self,
 		mountpoint: str,
 		additional: int = 0,
-	):
+	) -> bool:
 		"""
 		Calculate required disk increase for servers and handle notifications accordingly.
-				- For servers with `auto_increase_storage` enabled:
+		Returns True if the disk was increased, False if it was left as is.
+				- For servers with `auto_increase_storage` enabled, on a provider Press can resize:
 					- Compute the required storage increase.
 					- Automatically apply the increase.
 					- Send an email notification about the auto-added storage.
@@ -2412,11 +2756,11 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 
 		current_disk_usage = round((disk_capacity - self.free_space(mountpoint)) / 1024 / 1024 / 1024, 2)
 
-		if not server.auto_increase_storage and (not server.has_data_volume or mountpoint != "/"):
+		if not server.can_auto_increase_storage(mountpoint):
 			TelegramMessage.enqueue(
 				f"Not increasing disk (mount point {mountpoint}) on "
 				f"[{self.name}]({frappe.utils.get_url_to_form(self.doctype, self.name)}) "
-				f"by {buffer + additional}G as auto disk increase disabled by user",
+				f"by {buffer + additional}G as {server.disk_increase_skip_reason()}",
 				"Information",
 			)
 			insert_addon_storage_log(
@@ -2434,7 +2778,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				server=server.name if server.name[0] == "f" else None,
 			)
 
-			return
+			return False
 
 		TelegramMessage.enqueue(
 			f"Increasing disk (mount point {mountpoint}) on "
@@ -2450,6 +2794,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			is_auto_triggered=True,
 			current_disk_usage=current_disk_usage,
 		)
+		return True
 
 	def prune_docker_system(self):
 		frappe.enqueue_doc(
@@ -2490,6 +2835,22 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		return None
 
 	@frappe.whitelist()
+	def set_docker_mtu(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_set_docker_mtu", queue="long", timeout=1200)
+
+	def _set_docker_mtu(self, throw_on_failure: bool = False):
+		ansible = Ansible(
+			playbook="docker_mtu.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+		)
+		play = ansible.run()
+		if play.status != "Success" and throw_on_failure:
+			frappe.throw("Failed to set docker MTU")  # nosemgrep
+		return play
+
+	@frappe.whitelist()
 	def reload_nginx(self):
 		agent = Agent(self.name, server_type=self.doctype)
 		agent.reload_nginx()
@@ -2503,6 +2864,25 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		if not hasattr(self, "ssh_port"):
 			return 22
 		return self.ssh_port or 22
+
+	@dashboard_whitelist()
+	def get_ssh_command(self):
+		"""SSH command that hops through the press server and the cluster's proxy."""
+		if not is_desk_user():
+			frappe.throw("Only system users can get the SSH command", frappe.PermissionError)
+
+		port = "" if self._ssh_port() == 22 else f" -p {self._ssh_port()}"
+		command = f"ssh{self._jump_through_proxy()} {self._ssh_user()}@{self.name}{port}"
+		return f"ssh frappe@{frappe.db.get_single_value('Press Settings', 'domain')} -t '{command}'"
+
+	def _jump_through_proxy(self):
+		"""Servers are reachable only through their proxy server."""
+		proxy = self.get("proxy_server") or frappe.db.get_value(
+			"Proxy Server", {"status": "Active", "cluster": self.cluster}, "name"
+		)
+		if not proxy or proxy == self.name:
+			return ""
+		return f" -J root@{proxy}"
 
 	def get_primary_frappe_public_key(self):
 		if primary_public_key := frappe.db.get_value(self.doctype, self.primary, "frappe_public_key"):
@@ -2575,12 +2955,14 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		"""Set both `Server` and `Database Server` additional config for Unified Servers"""
 		# Common config for both Server and Database Server
 		self.set_swappiness()
+		self.block_sctp()
 		self.add_glass_file()
 		self.install_filebeat()
 
 		# Server specific config
 		self.setup_mysqldump()
 		self.install_earlyoom()
+		self.install_wazuh_agent_if_configured()
 		self.setup_ncdu()
 		self.setup_iptables()
 		self.install_cadvisor()
@@ -2621,8 +3003,10 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				self.add_or_update_mariadb_variable("tmpdir", "value_str", "/opt/volumes/mariadb/tmp")
 
 		self.set_swappiness()
+		self.block_sctp()
 		self.add_glass_file()
 		self.install_filebeat()
+		self.install_wazuh_agent_if_configured()
 		self.setup_logrotate()
 
 		if self.doctype == "Server":
@@ -2672,7 +3056,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				{
 					"domain": domain.domain,
 					"certificate": {
-						"privkey.pem": certificate.private_key,
+						"privkey.pem": certificate.get_private_key(),
 						"fullchain.pem": certificate.full_chain,
 						"chain.pem": certificate.intermediate_chain,
 					},
@@ -2711,7 +3095,15 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 	@frappe.whitelist()
 	def get_static_ip(self):
 		if self.provider == "AWS EC2":
-			return self.get_aws_static_ip()
+			frappe.enqueue_doc(
+				self.doctype,
+				self.name,
+				"get_aws_static_ip",
+				timeout=1200,
+				deduplicate=True,
+				job_id=f"get_static_ip||{self.doctype}||{self.name}",
+			)
+			return "Queued the static IP job. The IP shows here once it finishes. Check Ansible Plays if not."
 		if self.provider == "OCI":
 			return self.get_oci_static_ip()
 
@@ -2719,6 +3111,15 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		return None
 
 	def get_aws_static_ip(self):
+		try:
+			self._get_aws_static_ip()
+		except Exception as e:
+			# Queued job: a comment on the form is where staff see the failure
+			self.add_comment(text=f"Get Static IP failed: {e}")
+			frappe.db.commit()
+			raise
+
+	def _get_aws_static_ip(self):
 		cluster_doc = frappe.get_doc("Cluster", self.cluster)
 		region_name = cluster_doc.region
 		aws_access_key_id = cluster_doc.aws_access_key_id
@@ -2737,24 +3138,108 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			region_name=region_name,
 		)
 
-		# Allocate new Elastic IP
-		allocation = ec2_client.allocate_address(Domain="vpc")
-		allocation_id = allocation["AllocationId"]
-		public_ip = allocation["PublicIp"]
+		allocation_id, association_id = self._attach_elastic_ip(ec2_client, instance_id)
 
-		# Associate with instance
-		ec2_client.associate_address(InstanceId=instance_id, AllocationId=allocation_id)
+		# Before the sync saves the IP, so Ansible still connects over the private IP
+		if getattr(self, "nat_server", None):
+			self._remove_nat_route_for_static_ip(ec2_client, allocation_id, association_id)
 
 		# Trigger VM sync
 		vm_doc.sync()
 
-		return f"Static IP {public_ip} alloted to the VM (Allocation ID: {allocation_id})"
+	def _attach_elastic_ip(self, ec2_client, instance_id: str) -> tuple[str, str]:
+		"""Reuse an Elastic IP that a failed earlier run left attached, else allocate one."""
+		addresses = ec2_client.describe_addresses(Filters=[{"Name": "instance-id", "Values": [instance_id]}])
+		if addresses["Addresses"]:
+			address = addresses["Addresses"][0]
+			return address["AllocationId"], address["AssociationId"]
+
+		allocation_id = ec2_client.allocate_address(Domain="vpc")["AllocationId"]
+		association = ec2_client.associate_address(InstanceId=instance_id, AllocationId=allocation_id)
+		return allocation_id, association["AssociationId"]
+
+	def _remove_nat_route_for_static_ip(self, ec2_client, allocation_id: str, association_id: str):
+		"""Send replies out through the new static IP, not the NAT server."""
+		play = Ansible(
+			playbook="remove_nat_iptables.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+		).run()
+		if play.status != "Success":
+			self._restore_nat_route_and_release_static_ip(ec2_client, allocation_id, association_id, play)
+
+		for doctype in ("Server", "Database Server"):
+			frappe.db.set_value(doctype, {"virtual_machine": self.virtual_machine}, "nat_server", None)
+
+	def _restore_nat_route_and_release_static_ip(
+		self, ec2_client, allocation_id: str, association_id: str, failed_play
+	):
+		"""Release the static IP only once the NAT route is surely back, so the server keeps egress."""
+		restore_play = self._install_nat_iptables()
+		if not restore_play or restore_play.status != "Success":
+			frappe.throw(
+				f"Could not remove the NAT route (Ansible Play {failed_play.name}) or restore it. "
+				"Kept the static IP attached so the server keeps outbound traffic."
+			)
+
+		ec2_client.disassociate_address(AssociationId=association_id)
+		ec2_client.release_address(AllocationId=allocation_id)
+		frappe.throw(
+			f"Could not remove the NAT route (Ansible Play {failed_play.name}). "
+			"Restored the NAT route and released the static IP."
+		)
+
+	@frappe.whitelist()
+	def add_hetzner_public_ip(self, primary_ip=None):
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"_add_hetzner_public_ip",
+			queue="long",
+			timeout=3600,
+			primary_ip=primary_ip,
+		)
+
+	def _add_hetzner_public_ip(self, primary_ip=None):
+		vm_doc: VirtualMachine = frappe.get_doc("Virtual Machine", self.virtual_machine)
+		vm_doc.associate_hetzner_public_ip(primary_ip)
+
+		try:
+			ansible = Ansible(
+				playbook="hetzner_public_ip.yml",
+				server=self,
+				user=self._ssh_user(),
+				port=self._ssh_port(),
+				variables={
+					"cloud_provider": vm_doc.cloud_provider,
+				},
+			)
+			play = ansible.run()
+			self.reload()
+
+			if play.status == "Success":
+				self.nat_server = None
+				self.save()
+			else:
+				log_error(
+					"Hetzner Public IP Ansible Playbook Failed",
+					server=self.as_dict(),
+				)
+				frappe.throw("Failed to add Hetzner public IP. Please check the logs.")
+
+		except Exception:
+			log_error(
+				"Hetzner Public IP Exception",
+				server=self.as_dict(),
+			)
+			raise
 
 	def get_oci_static_ip(self):
 		import oci
 
 		vm_doc = frappe.get_doc("Virtual Machine", self.virtual_machine)
-		cluster_doc = frappe.get_doc("Cluster", self.cluster)
+		cluster_doc: Cluster = frappe.get_doc("Cluster", self.cluster)
 		config = cluster_doc.get_oci_config()
 
 		compute_client = oci.core.ComputeClient(config)
@@ -2778,11 +3263,19 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			frappe.throw("Primary Private IP not found.")  # nosemgrep
 
 		# 3. Check for existing Public IP and remove it if it exists
-		existing_public_ip = network_client.get_public_ip_by_private_ip_id(
-			get_public_ip_by_private_ip_id_details=oci.core.models.GetPublicIpByPrivateIpIdDetails(
-				private_ip_id=primary_private_ip.id
-			)
-		).data
+		from oci.exceptions import ServiceError
+
+		try:
+			existing_public_ip = network_client.get_public_ip_by_private_ip_id(
+				get_public_ip_by_private_ip_id_details=oci.core.models.GetPublicIpByPrivateIpIdDetails(
+					private_ip_id=primary_private_ip.id
+				)
+			).data
+		except ServiceError as e:
+			if e.status == 404:
+				existing_public_ip = None
+			else:
+				raise
 
 		if existing_public_ip:
 			# If it's ephemeral, we can just delete/detach it
@@ -2796,6 +3289,9 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		)
 
 		reserved_ip_response = network_client.create_public_ip(reserved_ip_details).data
+
+		# 5. Update VNIC route table to the default one (if its a private VM) - this call is idempotent
+		cluster_doc.attach_route_table_to_instance_vnic_oci(vm_doc, cluster_doc.route_table_id)
 
 		vm_doc.sync()
 		return f"Static IP {reserved_ip_response.ip_address} allotted to the VM (OCID: {reserved_ip_response.id})"
@@ -2858,8 +3354,10 @@ class Server(BaseServer):
 		database_server: DF.Link | None
 		db_healthcheck_token: DF.Password | None
 		disable_agent_job_auto_retry: DF.Check
+		disable_agent_update: DF.Check
 		domain: DF.Link | None
 		enable_logical_replication_during_site_update: DF.Check
+		enable_malware_scan: DF.Check
 		enable_on_prem_failover_support: DF.Check
 		exclude_for_scheduling: DF.Check
 		frappe_public_key: DF.Code | None
@@ -2871,6 +3369,7 @@ class Server(BaseServer):
 		ignore_incidents_till: DF.Datetime | None
 		ip: DF.Data | None
 		ipv6: DF.Data | None
+		is_auditd_setup: DF.Check
 		is_for_recovery: DF.Check
 		is_managed_database: DF.Check
 		is_monitoring_disabled: DF.Check
@@ -2888,6 +3387,9 @@ class Server(BaseServer):
 		is_static_ip: DF.Check
 		is_unified_server: DF.Check
 		is_upstream_setup: DF.Check
+		is_wazuh_agent_installed: DF.Check
+		wazuh_agent_status: DF.Data | None
+		wazuh_install_last_attempt: DF.Datetime | None
 		keep_files_on_server_in_offsite_backup: DF.Check
 		managed_database_service: DF.Link | None
 		mounts: DF.Table[ServerMount]
@@ -2942,6 +3444,7 @@ class Server(BaseServer):
 		super().validate()
 		self.set_db_healthcheck_token()
 		self.validate_managed_database_service()
+		self.validate_malware_scan_ram()
 
 	def set_db_healthcheck_token(self):
 		if not self.db_healthcheck_token:
@@ -2954,6 +3457,11 @@ class Server(BaseServer):
 			self.database_server = ""
 		else:
 			self.managed_database_service = ""
+
+	def validate_malware_scan_ram(self):
+		turned_on = self.has_value_changed("enable_malware_scan") and self.enable_malware_scan
+		if turned_on and (self.ram or 0) < MALWARE_SCAN_MIN_RAM:
+			frappe.throw(_("Malware scan needs a server with at least 8 GB of RAM"))
 
 	def on_update(self):  # noqa: C901
 		# If Database Server is changed for the server then change it for all the benches
@@ -2997,6 +3505,35 @@ class Server(BaseServer):
 		if self.is_new() and is_dedicated_server(self.name):
 			self.set_dedicated_server_site_warranty_quota_and_cooldown()
 
+		if self.has_value_changed("enable_malware_scan") and self.enable_malware_scan:
+			self.scan_for_malware()
+
+	def scan_for_malware(self):
+		from press.press.doctype.malware_scan.malware_scan import is_scan_active
+
+		if is_scan_active(self.name):
+			return
+		frappe.get_doc({"doctype": "Malware Scan", "server_type": self.doctype, "server": self.name}).insert()
+
+	@dashboard_whitelist()
+	def toggle_malware_scan(self, enable: bool):
+		self.enable_malware_scan = enable
+		self.save()
+
+	def get_malware_scan_summary(self) -> dict:
+		last_scan = frappe.db.get_value(
+			"Malware Scan",
+			{"server": self.name},
+			["status", "modified", "scanned_files"],
+			as_dict=True,
+			order_by="creation desc",
+		)
+		return {
+			"enabled": self.enable_malware_scan,
+			"has_enough_ram": (self.ram or 0) >= MALWARE_SCAN_MIN_RAM,
+			"last_scan": last_scan,
+		}
+
 	def update_db_server(self):
 		if not self.database_server:
 			return
@@ -3019,19 +3556,49 @@ class Server(BaseServer):
 
 	def get_actions(self):
 		server_actions = super().get_actions()
+		group = "Application Server Actions" if not self.is_unified_server else "Server Actions"
 
-		return [
+		actions = [
 			{
 				"action": "Notification Settings",
 				"description": "Manage notification channels",
 				"button_label": "Manage",
 				"doc_method": "dummy",
-				"group": ("Application Server Actions" if not self.is_unified_server else "Server Actions"),
+				"group": group,
 				"server_doctype": "Server",
 				"server_name": self.name,
 			},
 			*server_actions,
 		]
+		transfer = transfer_action(
+			self,
+			{
+				"action": "Transfer server",
+				"description": "Transfer ownership of this server to another team",
+				"button_label": "Transfer",
+				"doc_method": "send_change_team_request",
+				"group": group,
+				"server_doctype": "Server",
+				"server_name": self.name,
+			},
+		)
+		# A pending request can always be cancelled, even once the server can't be transferred
+		is_cancel_row = transfer["doc_method"] == "cancel_change_team_request"
+		if is_cancel_row or (self.status == "Active" and not self.is_self_hosted):
+			actions.append(transfer)
+		return actions
+
+	@dashboard_whitelist()
+	@team_guard.only_admin()
+	def send_change_team_request(self, team_mail_id: str, reason: str | None = None):
+		"""Send email to team to accept server transfer request"""
+		request_transfer(self, team_mail_id, reason, title=self.title or self.name)
+
+	@dashboard_whitelist()
+	@team_guard.only_admin()
+	def cancel_change_team_request(self):
+		"""Withdraw the transfer request before the receiving team accepts it"""
+		cancel_transfer_requests(self)
 
 	def update_subscription(self):
 		subscription = self.subscription
@@ -3212,16 +3779,51 @@ class Server(BaseServer):
 
 	@frappe.whitelist()
 	def setup_ncdu(self):
-		frappe.enqueue_doc(self.doctype, self.name, "_setup_ncdu")
+		frappe.enqueue_doc(self.doctype, self.name, "_setup_ncdu", queue="long", timeout=3600)
+
+	@frappe.whitelist()
+	def setup_agent_volume(self):
+		# The play only checks the live mount, so an unmounted data volume would slip past it
+		if self.has_data_volume:
+			frappe.throw("This server has a data volume. It does not need an agent volume.")
+		self.run_press_job("Setup Agent Volume")
+
+	def _setup_agent_volume(self):
+		self._run_agent_volume_play("agent_volume.yml")
+
+	@frappe.whitelist()
+	def increase_agent_volume(self, size: int = 2):
+		size = int(size)
+		if size < 1:
+			frappe.throw("The size to add must be 1 GB or more. Enter a whole number of GB, such as 2.")
+		frappe.enqueue_doc(self.doctype, self.name, "_increase_agent_volume", size=size)
+
+	def _increase_agent_volume(self, size: int):
+		self._run_agent_volume_play("increase_agent_volume.yml", {"agent_volume_increase": size})
+
+	def _restore_agent_directory(self):
+		self._run_agent_volume_play("restore_agent_directory.yml")
+
+	def _run_agent_volume_play(self, playbook: str, variables: dict | None = None):
+		# Raises, so the Create Server job and the enqueued job both fail with the play
+		play = Ansible(
+			playbook=playbook,
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+			variables=variables,
+		).run()
+		if play.status != "Success":
+			raise Exception(f"{playbook} failed on {self.name}. See Ansible Play {play.name}.")
 
 	@frappe.whitelist()
 	def setup_rclone(self):
-		frappe.enqueue_doc(self.doctype, self.name, "_setup_rclone")
+		frappe.enqueue_doc(self.doctype, self.name, "_setup_rclone", queue="long", timeout=1200)
 
 	@frappe.whitelist()
 	def install_nfs_common(self):
 		"""Install nfs common on this server"""
-		frappe.enqueue_doc(self.doctype, self.name, "_install_nfs_common")
+		frappe.enqueue_doc(self.doctype, self.name, "_install_nfs_common", queue="long", timeout=3600)
 
 	def _install_nfs_common(self):
 		try:
@@ -3247,7 +3849,7 @@ class Server(BaseServer):
 		except Exception:
 			log_error("Install and ncdu Setup Exception", server=self.as_dict())
 
-	def _setup_rclone(self):
+	def _setup_rclone(self) -> AnsiblePlay | None:
 		try:
 			ansible = Ansible(
 				playbook="install_rclone.yml",
@@ -3255,9 +3857,20 @@ class Server(BaseServer):
 				user=self._ssh_user(),
 				port=self._ssh_port(),
 			)
-			ansible.run()
+			return ansible.run()
 		except Exception:
 			log_error("Install Rclone Exception", server=self.as_dict())
+			return None
+
+	def enable_backup_streaming(self):
+		"""Install rclone, then let this server stream offsite backups.
+
+		The agent rejects a streamed backup when rclone is missing, so the flag
+		must not be set until the play has actually succeeded.
+		"""
+		play = self._setup_rclone()
+		if play and play.status == "Success":
+			self.db_set("stream_backups", True)
 
 	@frappe.whitelist()
 	def add_upstream_to_proxy(self):
@@ -3328,6 +3941,7 @@ class Server(BaseServer):
 				user=self._ssh_user(),
 				port=self._ssh_port(),
 				variables={
+					"fail2ban_ignore_ips": fail2ban.ignore_ips(),
 					"server": self.name,
 					"private_ip": self.private_ip,
 					"proxy_ip": self.get_proxy_ip(),
@@ -3339,7 +3953,7 @@ class Server(BaseServer):
 					"monitoring_password": self.get_monitoring_password(),
 					"log_server": log_server,
 					"kibana_password": kibana_password,
-					"certificate_private_key": certificate.private_key,
+					"certificate_private_key": certificate.get_private_key(),
 					"certificate_full_chain": certificate.full_chain,
 					"certificate_intermediate_chain": certificate.intermediate_chain,
 					"docker_depends_on_mounts": self.docker_depends_on_mounts,
@@ -3362,6 +3976,7 @@ class Server(BaseServer):
 			if play.status == "Success":
 				self.status = "Active"
 				self.is_server_setup = True
+				self.set_auditd_setup_from_base_playbook()
 				if self.provider == "DigitalOcean":
 					# To adjust docker permissions
 					self.reboot()
@@ -3437,34 +4052,6 @@ class Server(BaseServer):
 			ansible.run()
 		except Exception:
 			log_error("Agent Sentry Setup Exception", server=self.as_dict())
-
-	@frappe.whitelist()
-	def whitelist_ipaddress(self):
-		frappe.enqueue_doc(self.doctype, self.name, "_whitelist_ip", queue="short", timeout=1200)
-
-	def _whitelist_ip(self):
-		proxy_server = frappe.get_value("Server", self.name, "proxy_server")
-		proxy_server_ip = frappe.get_doc("Proxy Server", proxy_server).ip
-
-		try:
-			ansible = Ansible(
-				playbook="whitelist_ipaddress.yml",
-				server=self,
-				user=self._ssh_user(),
-				port=self._ssh_port(),
-				variables={"ip_address": proxy_server_ip},
-			)
-			play = ansible.run()
-			self.reload()
-			self.reload()
-			if play.status == "Success":
-				self.status = "Active"
-			else:
-				self.status = "Broken"
-		except Exception:
-			self.status = "Broken"
-			log_error("Proxy IP Whitelist Exception", server=self.as_dict())
-		self.save()
 
 	@frappe.whitelist()
 	def agent_set_proxy_ip(self):
@@ -3642,7 +4229,7 @@ class Server(BaseServer):
 					"monitoring_password": monitoring_password,
 					"log_server": log_server,
 					"kibana_password": kibana_password,
-					"certificate_private_key": certificate.private_key,
+					"certificate_private_key": certificate.get_private_key(),
 					"certificate_full_chain": certificate.full_chain,
 					"certificate_intermediate_chain": certificate.intermediate_chain,
 				},
@@ -3672,6 +4259,7 @@ class Server(BaseServer):
 		)
 
 	@dashboard_whitelist()
+	@needs_staff_role("Press Infrastructure Manager")
 	def generate_on_prem_failover_config(self):
 		if not self.enable_on_prem_failover_support:
 			frappe.throw("On-Prem Failover support is not enabled for this server.")  # nosemgrep
@@ -3900,6 +4488,8 @@ class Server(BaseServer):
 			self.doctype,
 			self.name,
 			"_install_earlyoom",
+			queue="long",
+			timeout=3600,
 		)
 
 	def _install_earlyoom(self):
@@ -3913,54 +4503,6 @@ class Server(BaseServer):
 			ansible.run()
 		except Exception:
 			log_error("Earlyoom Install Exception", server=self.as_dict())
-
-	@frappe.whitelist()
-	def install_wazuh_agent(self):
-		wazuh_server = frappe.get_value("Press Settings", "Press Settings", "wazuh_server")
-		if not wazuh_server:
-			frappe.throw("Please configure Wazuh Server in Press Settings")
-		frappe.enqueue_doc(
-			self.doctype,
-			self.name,
-			"_install_wazuh_agent",
-			wazuh_server=wazuh_server,
-		)
-
-	def _install_wazuh_agent(self, wazuh_server: str):
-		try:
-			ansible = Ansible(
-				playbook="wazuh_agent_install.yml",
-				server=self,
-				user=self._ssh_user(),
-				port=self._ssh_port(),
-				variables={
-					"wazuh_manager": wazuh_server,
-					"wazuh_agent_name": self.name,
-				},
-			)
-			ansible.run()
-		except Exception:
-			log_error("Wazuh Agent Install Exception", server=self.as_dict())
-
-	@frappe.whitelist()
-	def uninstall_wazuh_agent(self):
-		frappe.enqueue_doc(
-			self.doctype,
-			self.name,
-			"_uninstall_wazuh_agent",
-		)
-
-	def _uninstall_wazuh_agent(self):
-		try:
-			ansible = Ansible(
-				playbook="wazuh_agent_uninstall.yml",
-				server=self,
-				user=self._ssh_user(),
-				port=self._ssh_port(),
-			)
-			ansible.run()
-		except Exception:
-			log_error("Wazuh Agent Uninstall Exception", server=self.as_dict())
 
 	@property
 	def docker_depends_on_mounts(self):
@@ -4258,6 +4800,120 @@ class Server(BaseServer):
 		# Return the next server plan document
 		return frappe.get_doc("Server Plan", next_plan)
 
+	def teams_with_active_sites(self) -> dict[str, list[str]]:
+		"""Map each team to the names of its non-archived sites on this server.
+
+		Suspended sites are included: suspending only disables a site, its files and database
+		stay on the server, so it is lost when the server is decommissioned unless it is moved
+		or archived first. Only archived sites (already dropped from the server) are excluded.
+		"""
+		sites = frappe.get_all(
+			"Site",
+			filters={"server": self.name, "status": ("!=", "Archived")},
+			fields=["name", "team"],
+		)
+		teams: dict[str, list[str]] = {}
+		for site in sites:
+			if site.team:
+				teams.setdefault(site.team, []).append(site.name)
+		return teams
+
+	def decommission_notice_message_id(self, team: str, args: dict) -> str:
+		"""Deterministic Message-Id for the notice, unique per team and set of parameters.
+
+		Used as the idempotency key: the same notice with the same parameters to the same team
+		yields the same id, so a re-run finds the earlier Email Queue row and skips, while any
+		changed parameter (e.g. a new deadline) yields a new id that sends again.
+		"""
+		return notice_message_id("decommission-notice", team, args)
+
+	def check_duplicate_dispatch_within_days(self, message_id: str, days: int) -> frappe._dict | None:
+		return find_recent_notice_dispatch(message_id, days)
+
+	def notify_teams_before_decommission(
+		self,
+		deadline: str,
+		migration_window: str,
+		migration_start_time: str,
+		expected_downtime: str,
+		reason: str = "It runs on DigitalOcean and has reached its disk capacity limits.",
+		recommended_destination: str | None = None,
+		action_url: str = "https://cloud.frappe.io/dashboard",
+		duplicate_window_days: int = 15,
+		verbose: bool = False,
+	):
+		"""Email every team with active sites here that this server is being decommissioned.
+
+		Meant to be run from the console for a shared server that is going away, so that
+		customers can migrate their sites before the automatic migration window. Idempotent
+		within duplicate_window_days: a team already sent the same notice in that window is skipped.
+		Pass verbose=True to print progress per team.
+		"""
+		subject = f"We're moving your site off {self.name} to a new server"
+		args = {
+			"server": self.name,
+			"action_url": action_url,
+			"deadline": deadline,
+			"migration_window": migration_window,
+			"migration_start_time": migration_start_time,
+			"expected_downtime": expected_downtime,
+			"reason": reason,
+			"recommended_destination": recommended_destination,
+		}
+		teams = self.teams_with_active_sites()
+		if verbose:
+			print(f"Notifying {len(teams)} team(s) with active sites on {self.name}")
+		for team, sites in teams.items():
+			message_id = self.decommission_notice_message_id(team, args)
+			duplicate = self.check_duplicate_dispatch_within_days(message_id, duplicate_window_days)
+			if duplicate:
+				if verbose:
+					sent_on = frappe.utils.formatdate(duplicate.creation)
+					link = frappe.utils.get_url_to_form("Email Queue", duplicate.name)
+					print(f"  {team}: not sending this as already sent on ({sent_on}) [{link}]")
+				continue
+			recipients = get_communication_info("Email", "General", "Team", team)
+			if not recipients:
+				if verbose:
+					print(f"  skipped {team}: no recipients for {len(sites)} site(s)")
+				continue
+			frappe.sendmail(
+				recipients=recipients,
+				subject=subject,
+				template="server_decommission_migration",
+				args={**args, "site_name": ", ".join(sites), "site_count": len(sites)},
+				reference_doctype="Team",
+				reference_name=team,
+				message_id=message_id,
+			)
+			if verbose:
+				print(f"  queued {team}: {len(sites)} site(s) -> {', '.join(recipients)}")
+
+
+def notice_message_id(kind: str, team: str, args: dict) -> str:
+	"""Deterministic Message-Id for a console-sent notice, unique per kind, team and parameters."""
+	payload = json.dumps({"team": team, **args}, sort_keys=True, default=str)
+	digest = hashlib.sha256(payload.encode()).hexdigest()[:24]
+	return f"{kind}-{digest}@frappecloud.com"
+
+
+def find_recent_notice_dispatch(message_id: str, days: int) -> frappe._dict | None:
+	"""Most recent sent or in-flight Email Queue row with this Message-Id within `days`, else None.
+	A failed ("Error") send does not count, so it doesn't suppress a retry."""
+	since = frappe.utils.add_days(frappe.utils.now_datetime(), -days)
+	dispatches = frappe.get_all(
+		"Email Queue",
+		filters={
+			"message_id": message_id,
+			"status": ("in", ["Not Sent", "Sending", "Sent", "Partially Sent"]),
+			"creation": (">", since),
+		},
+		fields=["name", "creation"],
+		order_by="creation desc",
+		limit=1,
+	)
+	return dispatches[0] if dispatches else None
+
 
 def scale_workers(now=False):
 	servers = frappe.get_all("Server", {"status": "Active", "is_primary": True})
@@ -4290,9 +4946,112 @@ def cleanup_unused_files():
 	servers = frappe.get_all("Server", fields=["name"], filters={"status": "Active"})
 	for server in servers:
 		try:
-			frappe.get_doc("Server", server.name).cleanup_unused_files()
+			frappe.get_doc("Server", server.name)._cleanup_unused_files(force=False)
 		except Exception:
 			log_error("Server File Cleanup Error", server=server)
+
+
+def process_cleanup_unused_files_job_update(job):
+	# A forced cleanup breaks glass for room; restore the buffer once it settles.
+	if job.status not in ("Success", "Failure"):
+		return
+	if not json.loads(job.request_data or "{}").get("force"):
+		return
+	frappe.get_doc(job.server_type, job.server).restore_glass_file()
+
+
+WAZUH_SERVER_TYPES = (
+	"Server",
+	"Database Server",
+	"Proxy Server",
+	"Monitor Server",
+	"Log Server",
+	"Registry Server",
+	"Analytics Server",
+	"Trace Server",
+	"NAT Server",
+	"NFS Server",
+)
+WAZUH_INSTALL_BATCH_SIZE = 20
+# The manager holds no record of the agent, so the install never registered it. A "never_connected"
+# agent is registered and simply cannot reach the manager, which no re-install repairs.
+UNREGISTERED_WAZUH_AGENT_STATUS = "unknown"
+
+
+def is_wazuh_configured() -> bool:
+	return bool(
+		frappe.db.get_single_value("Press Settings", "wazuh_server")
+		and frappe.db.get_single_value("Press Settings", "wazuh_agent_version")
+	)
+
+
+def install_missing_wazuh_agents():
+	"""Install the Wazuh agent on the active servers that have waited longest for a working one."""
+	if not is_wazuh_configured():
+		return
+	for server_type, name in servers_needing_wazuh_agent()[:WAZUH_INSTALL_BATCH_SIZE]:
+		try:
+			frappe.get_doc(server_type, name).install_wazuh_agent()
+		except Exception:
+			# A full queue or one broken server must not take the rest of the batch with it
+			log_error("Wazuh Agent Enqueue Exception", server_type=server_type, server=name)
+
+
+def servers_needing_wazuh_agent() -> list[tuple[str, str]]:
+	"""Active servers with no agent, and those the manager has no record of despite the flag."""
+	return longest_waiting_servers(
+		"wazuh_install_last_attempt",
+		or_filters={
+			"is_wazuh_agent_installed": 0,
+			"wazuh_agent_status": UNREGISTERED_WAZUH_AGENT_STATUS,
+		},
+	)
+
+
+def longest_waiting_servers(
+	attempt_field: str, filters: dict | None = None, or_filters: dict | None = None
+) -> list[tuple[str, str]]:
+	"""Active servers matching the filters, the ones waiting longest for their turn first.
+
+	Longest wait first, so a server that keeps failing cannot outrank one never tried.
+	"""
+	candidates = []
+	for server_type in WAZUH_SERVER_TYPES:
+		server_filters = {"status": "Active", "is_server_setup": 1} | (filters or {})
+		if frappe.get_meta(server_type).has_field("is_self_hosted"):
+			server_filters["is_self_hosted"] = 0
+		candidates += [
+			(server.get(attempt_field), server_type, server.name)
+			for server in frappe.get_all(
+				server_type,
+				filters=server_filters,
+				or_filters=or_filters,
+				fields=["name", attempt_field],
+				order_by=f"{attempt_field} asc",
+				limit=WAZUH_INSTALL_BATCH_SIZE,
+			)
+		]
+	# Every server starts with no attempt recorded, and a stable sort would leave those ties in
+	# WAZUH_SERVER_TYPES order, letting "Server" take every batch until it runs out.
+	random.shuffle(candidates)
+	# Never attempted first, then the longest wait. None does not compare to a datetime.
+	candidates.sort(key=lambda candidate: (candidate[0] is not None, candidate[0]))
+	return [(server_type, name) for _, server_type, name in candidates]
+
+
+def sync_wazuh_agent_status():
+	"""Reconcile each server's Wazuh agent connection status from the manager."""
+	if not frappe.db.get_single_value("Press Settings", "wazuh_api_url"):
+		return
+	try:
+		statuses = WazuhManager().agent_statuses()
+	except Exception:
+		log_error("Wazuh Agent Status Sync Exception")
+		return
+	for server_type in WAZUH_SERVER_TYPES:
+		filters = {"is_wazuh_agent_installed": 1, "status": ("!=", "Archived")}
+		for name in frappe.get_all(server_type, filters=filters, pluck="name"):
+			frappe.db.set_value(server_type, name, "wazuh_agent_status", statuses.get(name, "unknown"))
 
 
 def process_running_benches_on_server():
@@ -4335,7 +5094,7 @@ def get_hostname_abbreviation(hostname):
 
 def is_dedicated_server(server_name):
 	if not isinstance(server_name, str):
-		frappe.throw("Invalid argument")
+		frappe.throw("A server name is required and must be text. Please pass a valid server name.")
 	is_public = frappe.db.get_value("Server", server_name, "public")
 	return not is_public
 
@@ -4511,6 +5270,18 @@ def _refresh_bench_pool_and_raise_capacity_incidents(
 				available_memory_bytes=available_memory,
 				minimum_required_memory_bytes=minimum_bench_memory_bytes,
 			)
+
+
+def _latest_prometheus_bytes(datasets: list[dict]) -> int | None:
+	"""Return the newest byte value of the first series, or None if there is no sample.
+
+	prometheus_query fills empty time slots with None. The last slot is often
+	empty because the query window can end after the newest scrape.
+	"""
+	if not datasets:
+		return None
+	value = next((v for v in reversed(datasets[0]["values"]) if v is not None), None)
+	return None if value is None else int(value)
 
 
 def _get_public_primary_servers_by_cluster() -> tuple[list[str], dict[str, list[str]]]:

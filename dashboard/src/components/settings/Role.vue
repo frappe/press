@@ -16,6 +16,14 @@
 
 		<Button
 			v-if="session.userPermissions.data.owner || session.isTeamAdmin"
+			label="Rename"
+			icon-left="edit"
+			variant="subtle"
+			@click="renameRole"
+		/>
+
+		<Button
+			v-if="session.userPermissions.data.owner || session.isTeamAdmin"
 			label="Delete"
 			icon-left="trash-2"
 			theme="red"
@@ -85,17 +93,14 @@
 	/>
 	<RoleResources
 		v-else-if="tab === 'resources'"
-		:key="role.doc?.resources"
 		:resources="role.doc?.resources"
-		@include="role.add_resource.submit($event)"
-		@remove="
-			(document_type, document_name) => {
+		:include="(resources) => role.add_resource.submit(resources)"
+		:remove="
+			(document_type, document_name) =>
 				role.remove_resource.submit({
 					document_type,
 					document_name,
-				});
-				role.reload();
-			}
+				})
 		"
 	/>
 	<RolePermissions
@@ -104,6 +109,7 @@
 		:all_servers="role.doc?.all_servers"
 		:all_sites="role.doc?.all_sites"
 		:all_release_groups="role.doc?.all_release_groups"
+		:all_repositories="role.doc?.all_repositories"
 		:allow_bench_creation="role.doc?.allow_bench_creation"
 		:allow_apps="role.doc?.allow_apps"
 		:allow_billing="role.doc?.allow_billing"
@@ -115,6 +121,7 @@
 		:allow_customer="role.doc?.allow_customer"
 		:allow_leads="role.doc?.allow_leads"
 		:allow_contribution="role.doc?.allow_contribution"
+		:allow_local_payment="role.doc?.allow_local_payment"
 		:disabled="user != team.doc?.user"
 		@update="
 			(key: string, value: boolean) => {
@@ -157,4 +164,20 @@ const role = createDocumentResource({
 		remove_resource: 'remove_resource',
 	},
 })
+
+function renameRole() {
+	confirmDialog({
+		title: 'Rename Role',
+		fields: [
+			{
+				label: 'Enter new title for the role',
+				fieldname: 'title',
+				default: role.doc?.title,
+			},
+		],
+		primaryAction: { label: 'Rename' },
+		onSuccess: ({ hide, values }) =>
+			role.setValue.submit({ title: values.title }).then(hide),
+	})
+}
 </script>

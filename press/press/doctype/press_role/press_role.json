@@ -16,6 +16,7 @@
 		"all_servers",
 		"all_sites",
 		"all_release_groups",
+		"all_repositories",
 		"allow_partner",
 		"column_break_todb",
 		"allow_site_creation",
@@ -28,10 +29,12 @@
 		"column_break_hocg",
 		"allow_customer",
 		"allow_contribution",
+		"allow_local_payment",
 		"section_break_zdiv",
 		"users",
 		"section_break_wcgd",
-		"resources"
+		"resources",
+		"repositories"
 	],
 	"fields": [
 		{
@@ -149,12 +152,24 @@
 			"fieldtype": "Check",
 			"label": "Allow Contribution"
 		},
+		{
+			"default": "0",
+			"fieldname": "allow_local_payment",
+			"fieldtype": "Check",
+			"label": "Allow Local Payment"
+		},
 		{ "fieldname": "section_break_wcgd", "fieldtype": "Section Break" },
 		{
 			"fieldname": "resources",
 			"fieldtype": "Table",
 			"label": "Resources",
 			"options": "Press Role Resource"
+		},
+		{
+			"fieldname": "repositories",
+			"fieldtype": "Table",
+			"label": "Repositories",
+			"options": "Press Role Repository"
 		},
 		{
 			"default": "0",
@@ -176,11 +191,17 @@
 			"fieldtype": "Check",
 			"label": "All Release Groups",
 			"search_index": 1
+		},
+		{
+			"default": "1",
+			"fieldname": "all_repositories",
+			"fieldtype": "Check",
+			"label": "All Repositories"
 		}
 	],
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-02-18 18:52:22.107986",
+	"modified": "2026-11-27 14:00:00.000000",
 	"modified_by": "hello@ssiyad.com",
 	"module": "Press",
 	"name": "Press Role",
@@ -210,6 +231,25 @@
 			"role": "Press User",
 			"share": 1,
 			"write": 1
+		},
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Support Engineer",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Support L1"
 		}
 	],
 	"row_format": "Dynamic",
@@ -217,5 +257,6 @@
 	"sort_field": "modified",
 	"sort_order": "DESC",
 	"states": [],
-	"title_field": "title"
+	"title_field": "title",
+	"track_changes": 1
 }

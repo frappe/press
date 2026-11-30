@@ -21,6 +21,12 @@ if typing.TYPE_CHECKING:
 	from press.press.doctype.app_source.app_source import AppSource
 
 
+VERSIONING_DOCS = (
+	"See <a href='https://docs.frappe.io/cloud/custom-apps/app-versioning/versioning'>"
+	"declaring app versions</a> for how to set this up in pyproject.toml."
+)
+
+
 class VersioningError(Exception): ...
 
 
@@ -186,14 +192,20 @@ def get_lower_bound_major(spec: sv.NpmSpec) -> int | None:
 		if getattr(c, "operator", None) in ("<", "<=") and getattr(c, "target", None) is not None
 	]
 
-	# Ensure that there is no overlap or inconsistency between upper and lower bounds
+	# Ensure that there is no overlap or inconsistency between upper and lower bounds.
+	# A prerelease bound also lands a companion clause on the opposite side here —
+	# `<=17.0.0-dev` yields `>=17.0.0`, `>=16.0.0-dev` yields `<16.0.1` — which is why a
+	# range that reads fine can still trip this. See NpmSpec.parse in semantic_version/base.py
+	# and https://github.com/npm/node-semver#prerelease-tags for the rule it implements.
+	lowest = min(lowers)
 	if any(upper.major < lower.major for upper in uppers for lower in lowers):
 		frappe.throw(
-			"Invalid version range: There is an inconsistency between the upper and lower bound major versions. "
-			"Please ensure the version range specifies valid major versions."
+			f"Invalid version range '{spec}': the upper bound's major version is below the lower bound's. "
+			"A prerelease upper bound does this on its own — '<=X.0.0-dev' also implies '>=X.0.0'. "
+			f"Use a stable upper bound, e.g. '>={lowest} <{lowest.major + 1}.0.0'. {VERSIONING_DOCS}"
 		)
 
-	return min(lowers).major
+	return lowest.major
 
 
 def map_frappe_version(
@@ -207,16 +219,17 @@ def map_frappe_version(
 	try:
 		version_string = version_string.replace(" ", "").replace(",", " ")
 		spec = sv.NpmSpec(version_string)
-	except ValueError:
+	except (AttributeError, TypeError, ValueError):
 		frappe.throw(
-			f"Invalid version format for app '{app_title}'. Please use NPM-style semver ranges (e.g. '>=15.0.0 <16.0.0')."
+			f"Invalid version format for app '{app_title}'. Please use NPM-style semver ranges "
+			f"(e.g. '>=15.0.0 <16.0.0'). {VERSIONING_DOCS}"
 		)
 
 	if not is_bounded(spec):
 		frappe.throw(
 			f"Version range must be bounded for app '{app_title}'. "
 			"Please provide both a lower and an upper bound "
-			"(e.g. '>=15.0.0 <16.0.0')."
+			f"(e.g. '>=15.0.0 <16.0.0'). {VERSIONING_DOCS}"
 		)
 
 	highest_supported_stable_version = sv.Version(
@@ -273,13 +286,16 @@ def parse_frappe_version(
 	return set(map_frappe_version(version_string, frappe_versions, app_title, ease_versioning_constrains))
 
 
-def get_app_source_from_supported_versions(app: str, supported_versions: set[str]) -> AppSource | None:
-	"""From the provided versions fetch the app source which supports the latest version.
-	In case no app supports the latest version the just get whatever app source supports any of the provided versions.
-	"""
+def get_app_source_from_supported_versions(
+	app: str, supported_versions: set[str], filters: dict[str, str] | None = None
+) -> AppSource | None:
+	"""From the provided versions, fetch the app source that supports the highest version."""
 	version_numbers = frappe.get_all(
 		"Frappe Version", {"name": ("in", supported_versions)}, ["name", "number"]
 	)
+	if not version_numbers:
+		return None
+
 	version_numbers = sorted(version_numbers, key=lambda x: x["number"], reverse=True)
 
 	app_source = frappe.qb.DocType("App Source")
@@ -295,15 +311,14 @@ def get_app_source_from_supported_versions(app: str, supported_versions: set[str
 		.limit(1)
 	)
 
-	highest_priority_query = base_query.where(app_source_version.version == version_numbers[0]["name"])
-	highest_priority_app_source = highest_priority_query.run(pluck=True)
+	for field, value in (filters or {}).items():
+		base_query = base_query.where(app_source[field] == value)
 
-	if highest_priority_app_source:
-		return frappe.get_doc("App Source", highest_priority_app_source[0])
+	for version in version_numbers:
+		if app_source_name := base_query.where(app_source_version.version == version["name"]).run(pluck=True):
+			return frappe.get_doc("App Source", app_source_name[0])
 
-	any_matching_app_source = base_query.where(app_source_version.version.isin(supported_versions))
-	any_matching_app_source = any_matching_app_source.run(pluck=True)
-	return frappe.get_doc("App Source", any_matching_app_source[0]) if any_matching_app_source else None
+	return None
 
 
 def get_latest_release_of_app_from_source(app_source: AppSource) -> AppRelease | None:

@@ -20,6 +20,11 @@
 		"ignore_incidents_till",
 		"section_break_mequ",
 		"is_server_setup",
+		"is_wazuh_agent_installed",
+		"wazuh_agent_status",
+		"wazuh_install_last_attempt",
+		"is_auditd_setup",
+		"enable_malware_scan",
 		"is_server_prepared",
 		"is_server_renamed",
 		"is_provisioning_press_job_completed",
@@ -30,6 +35,7 @@
 		"use_agent_job_callbacks",
 		"is_pyspy_setup",
 		"halt_agent_jobs",
+		"disable_agent_update",
 		"stop_deployments",
 		"is_for_recovery",
 		"is_monitoring_disabled",
@@ -154,6 +160,39 @@
 			"fieldtype": "Check",
 			"label": "Is Server Setup",
 			"read_only": 1
+		},
+		{
+			"default": "0",
+			"fieldname": "is_wazuh_agent_installed",
+			"fieldtype": "Check",
+			"label": "Is Wazuh Agent Installed",
+			"read_only": 1
+		},
+		{
+			"fieldname": "wazuh_agent_status",
+			"fieldtype": "Data",
+			"label": "Wazuh Agent Status",
+			"read_only": 1
+		},
+		{
+			"fieldname": "wazuh_install_last_attempt",
+			"fieldtype": "Datetime",
+			"label": "Wazuh Install Last Attempt",
+			"read_only": 1
+		},
+		{
+			"default": "0",
+			"fieldname": "is_auditd_setup",
+			"fieldtype": "Check",
+			"label": "Is Auditd Setup",
+			"read_only": 1
+		},
+		{
+			"default": "0",
+			"description": "Scan uploaded site files with ClamAV every day. Needs at least 8 GB of RAM. Alerts go through a Webhook on Malware Scan.",
+			"fieldname": "enable_malware_scan",
+			"fieldtype": "Check",
+			"label": "Enable ClamAV Scan"
 		},
 		{
 			"default": "0",
@@ -508,7 +547,7 @@
 		},
 		{
 			"default": "0",
-			"description": "Stream backups directly to offsite storage instead of staging them on the server",
+			"description": "Stream backups directly to offsite storage instead of staging them on the server. Set during provisioning once rclone is installed",
 			"fieldname": "stream_backups",
 			"fieldtype": "Check",
 			"label": "Stream Backups"
@@ -618,6 +657,13 @@
 			"fieldname": "halt_agent_jobs",
 			"fieldtype": "Check",
 			"label": "Halt Agent Jobs"
+		},
+		{
+			"default": "0",
+			"description": "Don't update the agent on this server",
+			"fieldname": "disable_agent_update",
+			"fieldtype": "Check",
+			"label": "Disable Agent Update"
 		},
 		{
 			"default": "x86_64",
@@ -821,7 +867,7 @@
 			"link_fieldname": "app_server"
 		}
 	],
-	"modified": "2026-06-18 10:49:09.702133",
+	"modified": "2026-11-14 20:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Server",
@@ -843,6 +889,39 @@
 			"create": 1,
 			"read": 1,
 			"role": "Press User",
+			"write": 1
+		},
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Infrastructure Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Support Engineer",
+			"write": 1
+		},
+		{
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Support L1"
+		},
+		{
+			"export": 1,
+			"read": 1,
+			"role": "Site Manager",
 			"write": 1
 		}
 	],

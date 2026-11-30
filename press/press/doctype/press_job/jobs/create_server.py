@@ -45,6 +45,18 @@ class CreateServerJob(PressJob):
 			self.configure_mariadb_replica()
 			self.start_mariadb_replica()
 
+		# Before set_additional_config, because it reboots the server and
+		# set_additional_config only enqueues its plays (filebeat, cadvisor,
+		# wazuh, ...) - they'd still be running when the reboot lands
+		self.set_docker_mtu_hetzner()
+
+		# Before set_additional_config, so provisioning waits for rclone instead of
+		# racing the apt plays that step enqueues
+		self.enable_backup_streaming()
+
+		# Before set_additional_config, so the agent stop does not race the plays that step enqueues
+		self.setup_agent_volume()
+
 		self.set_additional_config()
 
 		if self.is_fs_server:
@@ -55,6 +67,13 @@ class CreateServerJob(PressJob):
 		return self.server_type == "Database Server" and self.arguments_dict.get(
 			"setup_db_replication", False
 		)
+
+	@property
+	def is_virtual_machine_terminated(self) -> bool:
+		# Read fresh: provisioning terminates the machine after this job loaded it
+		if not self.virtual_machine:
+			return False
+		return frappe.db.get_value("Virtual Machine", self.virtual_machine, "status") == "Terminated"
 
 	@property
 	def is_fs_server(self):
@@ -238,6 +257,15 @@ class CreateServerJob(PressJob):
 		elif server.doctype == "Database Server":
 			server.set_mariadb_mount_dependency(now=True)
 
+	@task(queue="long", timeout=1200)
+	def set_docker_mtu_hetzner(self):
+		# The image ships docker on MTU 1500, which breaks traffic over Hetzner's 1450 private network
+		server = self.server_doc
+		if server.provider != "Hetzner" or server.doctype != "Server":
+			return
+
+		server._set_docker_mtu(throw_on_failure=True)
+
 	@task
 	def update_tls_certificate(self):
 		self.server_doc.update_tls_certificate(throw_on_failure=True)
@@ -246,7 +274,7 @@ class CreateServerJob(PressJob):
 	def update_agent(self):
 		self.server_doc._update_agent_ansible(throw_on_failure=True)
 
-	@task(queue="long", timeout=1800)
+	@task(queue="long", timeout=3600)
 	def upgrade_mariadb(self):
 		if self.server_type == "Database Server":
 			play = self.server_doc._upgrade_mariadb()
@@ -257,7 +285,7 @@ class CreateServerJob(PressJob):
 			database_server: DatabaseServer = frappe.get_doc(
 				"Database Server", self.server_doc.database_server
 			)
-			database_server._upgrade_mariadb()
+			database_server._upgrade_mariadb(throw_on_failure=True)
 
 	@task(queue="long", timeout=1200)
 	def prepare_mariadb_replica(self):
@@ -279,6 +307,21 @@ class CreateServerJob(PressJob):
 			return
 
 		self.server_doc.start_replication()
+
+	@task(queue="long", timeout=1200)
+	def enable_backup_streaming(self):
+		if self.server_type != "Server":
+			return
+
+		self.server_doc.enable_backup_streaming()
+
+	# Agent workers get up to 1500 seconds (stopwaitsecs) to finish their running jobs
+	@task(queue="long", timeout=3600)
+	def setup_agent_volume(self):
+		if self.server_type != "Server" or self.server_doc.has_data_volume:
+			return
+
+		self.server_doc._setup_agent_volume()
 
 	@task
 	def set_additional_config(self):
@@ -338,6 +381,9 @@ class CreateServerJob(PressJob):
 	def on_press_job_failure(self, _):
 		if self.server_type not in ["Server", "Database Server"]:
 			return
+
+		if self.is_virtual_machine_terminated:
+			self.server_doc.mark_provisioning_failed()
 
 		# Mark Server Snapshot Recovery as failed if the server provisioning was for recovery
 		if self.server_doc.is_for_recovery:

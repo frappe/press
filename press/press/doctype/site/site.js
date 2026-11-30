@@ -21,6 +21,11 @@ frappe.ui.form.on('Site', {
 		})
 	},
 	refresh: async function (frm) {
+		frm.add_custom_button(
+			__('Transfer to Team'),
+			() => press.new_team_change(frm.doc.team, 'Specific Resources', frm.doc),
+			__('Actions'),
+		)
 		frm.dashboard.set_headline_alert(
 			`<div class="container-fluid">
 				<div class="row">
@@ -160,13 +165,18 @@ frappe.ui.form.on('Site', {
 				),
 			],
 			[__('Show Admin Password'), 'show_admin_password'],
+			[
+				__('Empty Creation Failed'),
+				'empty_creation_failed',
+				frm.doc.creation_failed,
+			],
 		].forEach(([label, method, condition]) => {
 			if (typeof condition === 'undefined' || condition) {
 				frm.add_custom_button(
 					label,
 					() => {
 						frappe.confirm(
-							`Are you sure you want to ${label.toLowerCase()} this site?`,
+							`Are you sure you want to <b>${label.toLowerCase()}</b> this site?`,
 							() => frm.call(method).then((r) => frm.refresh()),
 						)
 					},
@@ -186,13 +196,38 @@ frappe.ui.form.on('Site', {
 		frm.add_custom_button(
 			__('Force Archive'),
 			() => {
-				frappe.confirm(`Are you sure you want to force drop this site?`, () =>
-					frm.call('archive', { force: true }).then((r) => frm.refresh()),
+				frappe.confirm(
+					`Are you sure you want to <b>force drop</b> this site?`,
+					() => frm.call('archive', { force: true }).then((r) => frm.refresh()),
 				)
 			},
 			__('Actions'),
 		)
 
+		frm.add_custom_button(
+			__('Rotate Database Password'),
+			() => {
+				frappe.confirm(
+					`Rotate this site's database password? The site can't reach its database for a few seconds, until the new password is in its site config.`,
+					() => frm.call('rotate_database_password').then(() => frm.refresh()),
+				)
+			},
+			__('Actions'),
+		)
+
+		frm.add_custom_button(
+			__('Rotate Communication Secret'),
+			() => {
+				frappe.confirm(
+					`Rotate this site's Frappe Cloud communication secret? Billing inside the site fails for a few seconds, until the new secret is in its site config.`,
+					() =>
+						frm
+							.call('rotate_saas_communication_secret')
+							.then(() => frm.refresh()),
+				)
+			},
+			__('Actions'),
+		)
 		;[
 			[__('Suspend'), 'suspend'],
 			[__('Unsuspend'), 'unsuspend'],
@@ -223,15 +258,31 @@ frappe.ui.form.on('Site', {
 		frm.add_custom_button(
 			__('Investigate'),
 			() => {
-				frappe
-					.call({
-						method:
-							'press.incident_management.doctype.support_agent_investigation.support_agent_investigation.create_investigation',
-						args: { site: frm.doc.name },
-					})
-					.then((r) => {
-						frappe.set_route('Form', 'Support Agent Investigation', r.message)
-					})
+				frappe.prompt(
+					{
+						fieldname: 'incident_time',
+						fieldtype: 'Datetime',
+						label: __('Incident Time'),
+						description: __('Optional'),
+					},
+					({ incident_time }) => {
+						frappe
+							.call({
+								method:
+									'press.incident_management.doctype.support_agent_investigation.support_agent_investigation.create_investigation',
+								args: { site: frm.doc.name, incident_time },
+							})
+							.then((r) => {
+								frappe.set_route(
+									'Form',
+									'Support Agent Investigation',
+									r.message,
+								)
+							})
+					},
+					__('Investigate Site'),
+					__('Investigate'),
+				)
 			},
 			__('Actions'),
 		)
@@ -460,11 +511,43 @@ ${r.message.error}
 			},
 			__('Dangerous Actions'),
 		)
+		frm.add_custom_button(
+			__('Restore Tables'),
+			() => {
+				const dialog = new frappe.ui.Dialog({
+					title: __('Restore Tables'),
+					fields: [
+						{
+							fieldtype: 'HTML',
+							options: `<p class="text-muted">Restores this site's tables from the
+								backup its last update took. Any data written after the update
+								started is lost.</p>`,
+						},
+						{
+							fieldtype: 'Check',
+							label: __('Force'),
+							fieldname: 'force',
+							description: __(
+								'Restore even if the site has no failed update, a newer update ran after it, or the database server does not report itself up. A restore already running, and an update with no table dump, are never skipped.',
+							),
+						},
+					],
+				})
 
+				dialog.set_primary_action(__('Restore Tables'), (args) => {
+					frm.call('restore_tables', { force: args.force }).then(() => {
+						dialog.hide()
+						frm.refresh()
+					})
+				})
+
+				dialog.show()
+			},
+			__('Dangerous Actions'),
+		)
 		;[
 			[__('Reinstall'), 'reinstall'],
 			[__('Restore'), 'restore_site'],
-			[__('Restore Tables'), 'restore_tables'],
 			[__('Archive'), 'archive', frm.doc.status !== 'Archived'],
 			[__('Cleanup after Archive'), 'cleanup_after_archive'],
 		].forEach(([label, method]) => {
@@ -472,7 +555,7 @@ ${r.message.error}
 				label,
 				() => {
 					frappe.confirm(
-						`Are you sure you want to perform the action on this site ?`,
+						`Are you sure you want to perform <b>${label.toLowerCase()}</b> action on this site ?`,
 						() => frm.call(method).then((r) => frm.refresh()),
 					)
 				},

@@ -17,17 +17,27 @@ from urllib.parse import urlencode, urlparse
 import frappe
 import jwt
 import requests
+import semantic_version as sv
 import tomli
+from frappe import _
 from frappe.utils.verified_command import get_secret
 
-from press.utils import get_current_team, log_error
+from press.press.doctype.github_installation.github_installation import (
+	get_selector_options,
+	get_selector_repositories,
+	is_enabled_for_team,
+	validate_member_can_connect,
+	validate_team_can_use_repository,
+)
+from press.utils import docs, get_current_team, log_error
 
 if TYPE_CHECKING:
 	from press.press.doctype.github_webhook_log.github_webhook_log import GitHubWebhookLog
 
 
 DEFAULT_GITHUB_REDIRECT_PATH = "/dashboard"
-GITHUB_OAUTH_STATE_MAX_AGE = timedelta(minutes=10)
+GITHUB_OAUTH_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
+GITHUB_OAUTH_STATE_MAX_AGE = timedelta(minutes=30)
 
 
 class GithubFetchError(Exception):
@@ -76,6 +86,7 @@ def hook(*args, **kwargs):
 
 
 def get_installation_data(team: str, redirect_url: str | None = None) -> dict[str, str]:
+	validate_member_can_connect(team)
 	public_link = frappe.db.get_single_value("Press Settings", "github_app_public_link")
 	return {
 		"installation_url": f"{public_link}/installations/new",
@@ -162,6 +173,12 @@ def get_access_token(installation_id: str | None = None):
 
 
 @frappe.whitelist()
+def get_installation_url(redirect_url: str | None = None):
+	# Minted on click, so the state's validity window starts when the user leaves for GitHub
+	return get_installation_data(get_current_team(), redirect_url)
+
+
+@frappe.whitelist()
 def clear_token_and_get_installation_url(redirect_url: str | None = None):
 	team = get_current_team()
 	clear_current_team_access_token(team)
@@ -174,16 +191,26 @@ def clear_current_team_access_token(team: str | None = None):
 
 
 @frappe.whitelist()
-def options(redirect_url: str | None = None):
+def options():
 	team = get_current_team()
-	token = frappe.db.get_value("Team", team, "github_access_token")
-	installation_data = get_installation_data(team, redirect_url)
+	if is_enabled_for_team(team):
+		return get_selector_options(team)
 
+	token = frappe.db.get_value("Team", team, "github_access_token")
 	return {
 		"authorized": bool(token),
-		**installation_data,
 		"installations": installations(token) if token else [],
 	}
+
+
+@frappe.whitelist()
+def installation_repositories(installation: str):
+	team = get_current_team()
+	if is_enabled_for_team(team):
+		return get_selector_repositories(team, installation)
+
+	token = frappe.db.get_value("Team", team, "github_access_token")
+	return repositories(installation, token)
 
 
 def get_safe_github_redirect_url(redirect_url: str | None = None) -> str:
@@ -212,12 +239,26 @@ def get_safe_github_redirect_url(redirect_url: str | None = None) -> str:
 	return redirect_path
 
 
+def get_github_authorize_url(state: str) -> str:
+	"""User-authorization URL used to obtain a fresh OAuth code (and token).
+
+	GitHub redirects back to the app's registered callback (/github/authorize),
+	so we don't pass a redirect_uri and avoid a callback URL mismatch.
+	"""
+	client_id = frappe.db.get_single_value("Press Settings", "github_app_client_id")
+	return f"{GITHUB_OAUTH_AUTHORIZE_URL}?{urlencode({'client_id': client_id, 'state': state})}"
+
+
 def get_github_callback_login_redirect(code: str | None, state: str | None) -> str:
 	login_url = "/dashboard/login"
-	if not (code and state):
+	if not state:
 		return frappe.utils.get_url(login_url)
 
-	callback_url = f"/github/authorize?{urlencode({'code': code, 'state': state})}"
+	params = {}
+	if code:
+		params["code"] = code
+	params["state"] = state
+	callback_url = f"/github/authorize?{urlencode(params)}"
 	return frappe.utils.get_url(f"{login_url}?{urlencode({'redirect': callback_url})}")
 
 
@@ -267,7 +308,6 @@ def installations(token):
 				"login": installation["account"]["login"],
 				"url": installation["html_url"],
 				"image": installation["account"]["avatar_url"],
-				"repos": repositories(installation["id"], token),
 			}
 		)
 
@@ -275,6 +315,10 @@ def installations(token):
 
 
 def repositories(installation, token):
+	return fetch_repositories(f"https://api.github.com/user/installations/{installation}/repositories", token)
+
+
+def fetch_repositories(url: str, token: str | None) -> list[dict]:
 	headers = {
 		"Authorization": f"token {token}",
 		"Accept": "application/vnd.github.machine-man-preview+json",
@@ -282,11 +326,10 @@ def repositories(installation, token):
 	repositories = []
 	current_page, is_last_page = 1, False
 	while not is_last_page:
-		response = requests.get(
-			f"https://api.github.com/user/installations/{installation}/repositories",
-			params={"per_page": 100, "page": current_page},
-			headers=headers,
-		)
+		response = requests.get(url, params={"per_page": 100, "page": current_page}, headers=headers)
+		if not response.ok:
+			message = response.json().get("message", "Unknown error")
+			frappe.throw(_("Error fetching repositories from GitHub: {0}").format(message))
 		if len(response.json().get("repositories", [])) < 100:
 			is_last_page = True
 
@@ -307,6 +350,7 @@ def repositories(installation, token):
 
 @frappe.whitelist()
 def repository(owner: str, name: str, installation: str | None = None):
+	validate_team_can_use_repository(get_current_team(), installation, f"{owner}/{name}")
 	token = ""
 	if not installation:
 		token = frappe.db.get_value("Press Settings", "github_access_token")
@@ -342,6 +386,11 @@ def repository(owner: str, name: str, installation: str | None = None):
 
 @frappe.whitelist()
 def app(owner: str, repository: str, branch: str, installation: str | None = None):
+	validate_team_can_use_repository(get_current_team(), installation, f"{owner}/{repository}")
+	return get_app_info(owner, repository, branch, installation)
+
+
+def get_app_info(owner: str, repository: str, branch: str, installation: str | None = None):
 	headers = get_auth_headers(installation)
 	response = requests.get(
 		f"https://api.github.com/repos/{owner}/{repository}/branches/{branch}",
@@ -364,7 +413,9 @@ def app(owner: str, repository: str, branch: str, installation: str | None = Non
 	# Force pyproject.toml as a setup file
 	if "pyproject.toml" not in tree:
 		reason = "pyproject.toml does not exist in app directory."
-		frappe.throw(f"Not a valid Frappe App! {reason}")
+		frappe.throw(
+			f"This repository isn't a valid Frappe app. {reason} Please add a pyproject.toml at the app's root and try again. {docs.doc_link(docs.CUSTOM_APP)}."
+		)
 
 	app_name, title = _get_app_name_and_title_from_hooks(
 		owner,
@@ -374,11 +425,15 @@ def app(owner: str, repository: str, branch: str, installation: str | None = Non
 		tree,
 	)
 
-	frappe_version = _get_compatible_frappe_version_from_pyproject(
-		owner,
-		repository,
-		branch_info,
-		headers,
+	frappe_version = (
+		None
+		if app_name == "frappe"
+		else _get_compatible_frappe_version_from_pyproject(
+			owner,
+			repository,
+			branch_info,
+			headers,
+		)
 	)
 
 	return {"name": app_name, "title": title, "frappe_version": frappe_version}
@@ -389,9 +444,22 @@ def branches(owner: str, name: str, installation: str | None = None, app_source:
 	"""
 	Return ALL branches for the repo, following GitHub pagination.
 	"""
-	if not installation and app_source:
-		installation = frappe.db.get_value("App Source", app_source, "github_installation_id")
+	if app_source and not installation:
+		return get_branches_for_app_source(app_source)
 
+	validate_team_can_use_repository(get_current_team(), installation, f"{owner}/{name}")
+	return get_branches(owner, name, installation)
+
+
+def get_branches_for_app_source(app_source: str) -> list[dict]:
+	source = frappe.get_doc("App Source", app_source)
+	if not source.public and not source.has_permission("read"):
+		frappe.throw(_("You don't have access to this app source."), frappe.PermissionError)
+
+	return get_branches(source.repository_owner, source.repository, source.github_installation_id)
+
+
+def get_branches(owner: str, name: str, installation: str | None = None) -> list[dict]:
 	headers = get_auth_headers(installation)
 
 	out: list[dict] = []
@@ -403,6 +471,8 @@ def branches(owner: str, name: str, installation: str | None = None, app_source:
 			headers=headers,
 			timeout=20,
 		)
+		if resp.status_code == 404:
+			frappe.throw(f"Repository {owner}/{name} not found on GitHub")
 		if not resp.ok:
 			frappe.throw("Error fetching branch list from GitHub: " + resp.text)
 
@@ -432,7 +502,7 @@ def _get_compatible_frappe_version_from_pyproject(
 	owner: str, repository: str, branch_info: dict, headers: dict[str, str]
 ) -> str:
 	"""Get frappe version from pyproject.toml file."""
-	compatible_frappe_version = None
+	compatible_frappe_version: str | None = None
 	pyproject = requests.get(
 		f"https://api.github.com/repos/{owner}/{repository}/contents/pyproject.toml",
 		params={"ref": branch_info["name"]},
@@ -440,7 +510,9 @@ def _get_compatible_frappe_version_from_pyproject(
 	).json()
 
 	if "content" not in pyproject:
-		frappe.throw("Could not fetch pyproject.toml file.")
+		frappe.throw(
+			"We couldn't read the pyproject.toml file from this repository. Please make sure it exists at the app's root and that the selected branch is correct."
+		)
 
 	pyproject = b64decode(pyproject["content"]).decode()
 
@@ -465,7 +537,7 @@ def _get_compatible_frappe_version_from_pyproject(
 		frappe.throw(out_s)
 
 	with contextlib.suppress(Exception):
-		compatible_frappe_version = str(
+		compatible_frappe_version = (
 			pyproject.get("tool", {})
 			.get("bench", {})
 			.get("frappe-dependencies", {})
@@ -476,13 +548,47 @@ def _get_compatible_frappe_version_from_pyproject(
 
 	if not compatible_frappe_version:
 		frappe.throw(
-			"Could not find compatible Frappe version in pyproject.toml file. "
+			f"Could not find a compatible Frappe version in pyproject.toml for app '{repository}'. "
 			"Please ensure '[tool.bench.frappe-dependencies]' is defined. "
 			"Click <a class='underline' href='https://docs.frappe.io/cloud/benches/custom-app#note'>here</a> for more details."
 		)
 		raise  # for mypy: NoReturn
 
 	return compatible_frappe_version
+
+
+@frappe.whitelist()
+def get_frappe_branch_major_version(
+	owner: str, repository: str, branch: str, installation: str | None = None
+) -> int:
+	validate_team_can_use_repository(get_current_team(), installation, f"{owner}/{repository}")
+	return fetch_frappe_branch_major_version(owner, repository, branch, installation)
+
+
+def fetch_frappe_branch_major_version(
+	owner: str, repository: str, branch: str, installation: str | None = None
+) -> int:
+	"""Get the major Frappe version declared in `frappe/__init__.py` of the given branch."""
+	headers = get_auth_headers(installation)
+	init_file = requests.get(
+		f"https://api.github.com/repos/{owner}/{repository}/contents/frappe/__init__.py",
+		params={"ref": branch},
+		headers=headers,
+	).json()
+
+	if "content" not in init_file:
+		frappe.throw(
+			f"We couldn't read frappe/__init__.py from branch {branch}. "
+			"Please make sure the selected branch is correct."
+		)
+
+	content = b64decode(init_file["content"]).decode()
+	match = re.search(r"""__version__\s*=\s*["']([\d.]+)""", content)
+	if not match:
+		frappe.throw(f"Could not find __version__ in frappe/__init__.py on branch {branch}.")
+		raise  # for mypy: NoReturn
+
+	return sv.Version.coerce(match.group(1)).major
 
 
 def _get_app_name_and_title_from_hooks(

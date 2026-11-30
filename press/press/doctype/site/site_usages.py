@@ -2,14 +2,24 @@ import functools
 from typing import TYPE_CHECKING
 
 import frappe
+import frappe.utils
 import rq
+from frappe.query_builder import Order
+from frappe.query_builder.functions import Abs, Cast
+from pypika.analytics import RowNumber
 
 from press.api.analytics import get_current_cpu_usage_for_sites_on_server
+from press.press.doctype.communication_info.communication_info import get_communication_info
+from press.press.doctype.server.server import find_recent_notice_dispatch, notice_message_id
 from press.press.doctype.site_plan.site_plan import get_plan_config
 from press.utils import log_error
+from press.utils.jobs import has_job_timeout_exceeded
 
 if TYPE_CHECKING:
 	from press.press.doctype.site.site import Site
+
+DAILY_COMPUTE_WARNING_THRESHOLD = 80
+DAILY_COMPUTE_NOTICE_WINDOW_DAYS = 1
 
 
 @functools.lru_cache(maxsize=128)
@@ -74,60 +84,59 @@ def update_cpu_usage_server(server):
 			frappe.db.rollback()
 
 
+def get_changed_disk_usages():
+	"""Latest Site Usage of each site in the past 12 hours, where it moved more than 1% of the plan"""
+	SiteUsage = frappe.qb.DocType("Site Usage")
+	Subscription = frappe.qb.DocType("Subscription")
+	SiteTable = frappe.qb.DocType("Site")
+	SitePlan = frappe.qb.DocType("Site Plan")
+
+	usage = (
+		frappe.qb.from_(SiteUsage)
+		.select(
+			SiteUsage.site,
+			SiteUsage.database,
+			(SiteUsage.public + SiteUsage.private).as_("disk"),
+			RowNumber().over(SiteUsage.site).orderby(SiteUsage.creation, order=Order.desc).as_("rank"),
+		)
+		.where(SiteUsage.creation > frappe.utils.add_to_date(frappe.utils.now(), hours=-12))
+	).as_("usage")
+
+	joined = (
+		frappe.qb.from_(usage)
+		.join(Subscription)
+		.on(usage.site == Subscription.document_name)
+		.left_join(SiteTable)
+		.on(usage.site == SiteTable.name)
+		.left_join(SitePlan)
+		.on(Subscription.plan == SitePlan.name)
+		.select(
+			usage.site,
+			SiteTable.current_database_usage,
+			SiteTable.current_disk_usage,
+			Cast(usage.database / SitePlan.max_database_usage * 100, "INTEGER").as_("latest_database_usage"),
+			Cast(usage.disk / SitePlan.max_storage_usage * 100, "INTEGER").as_("latest_disk_usage"),
+		)
+		.where(usage.rank == 1)
+		.where(Subscription.document_type == "Site")
+		.where(SiteTable.status != "Archived")
+	).as_("joined")
+
+	return (
+		frappe.qb.from_(joined)
+		.select(joined.site, joined.latest_database_usage, joined.latest_disk_usage)
+		.where(
+			(Abs(joined.latest_database_usage - joined.current_database_usage) > 1)
+			| (Abs(joined.latest_disk_usage - joined.current_disk_usage) > 1)
+		)
+		.run(as_dict=True)
+	)
+
+
 def update_disk_usages():
 	"""Update Storage and Database Usages fields Site.current_database_usage and Site.current_disk_usage for sites that have Site Usage documents"""
 
-	latest_disk_usages = frappe.db.sql(
-		"""WITH disk_usage AS (
-			SELECT
-				`site`,
-				`database`,
-				`public` + `private` as disk,
-				ROW_NUMBER() OVER (PARTITION BY `site` ORDER BY `creation` DESC) AS 'rank'
-			FROM
-				`tabSite Usage`
-			WHERE
-				`creation` > %s
-		),
-		joined AS (
-			SELECT
-				u.site,
-				site.current_database_usage,
-				site.current_disk_usage,
-				CAST(u.database / plan.max_database_usage * 100 AS INTEGER) AS latest_database_usage,
-				CAST(u.disk / plan.max_storage_usage * 100 AS INTEGER) AS latest_disk_usage
-			FROM
-				disk_usage u
-			INNER JOIN
-				`tabSubscription` s
-			ON
-				u.site = s.document_name
-			LEFT JOIN
-				`tabSite` site
-			ON
-				u.site = site.name
-			LEFT JOIN
-				`tabSite Plan` plan
-			ON
-				s.plan = plan.name
-			WHERE
-				`rank` = 1 AND
-				s.`document_type` = 'Site' AND
-				site.`status` != "Archived"
-		)
-		SELECT
-			j.site,
-			j.latest_database_usage,
-			j.latest_disk_usage
-		FROM
-			joined j
-		WHERE
-			ABS(j.latest_database_usage - j.current_database_usage ) > 1 OR
-			ABS(j.latest_disk_usage - j.current_disk_usage) > 1
-	""",
-		values=(frappe.utils.add_to_date(frappe.utils.now(), hours=-12),),
-		as_dict=True,
-	)
+	latest_disk_usages = get_changed_disk_usages()
 
 	for usage in latest_disk_usages:
 		try:
@@ -142,3 +151,82 @@ def update_disk_usages():
 		except Exception:
 			log_error("Site Disk Usage Update Error", usage=usage)
 			frappe.db.rollback()
+
+
+@functools.lru_cache(maxsize=128)
+def get_daily_compute_hours(plan):
+	"""Hours of compute the plan includes each day. Zero means the plan sets no daily limit."""
+	return frappe.db.get_value("Site Plan", plan, "cpu_time_per_day") or 0
+
+
+def enforces_a_daily_compute_limit(site) -> bool:
+	"""Only a shared server rate limits a site, and only when its plan sets a daily limit."""
+	if not get_daily_compute_hours(site.plan):
+		return False
+	return bool(frappe.get_cached_value("Server", site.server, "public"))
+
+
+def sites_nearing_daily_compute_limit(threshold: int) -> list[frappe._dict]:
+	"""Paid live sites that have used `threshold`% or more of the compute their plan allows today."""
+	free_teams = frappe.get_all("Team", filters={"free_account": True, "enabled": True}, pluck="name")
+	sites = frappe.get_all(
+		"Site",
+		filters={
+			"status": "Active",
+			"free": False,
+			"team": ("not in", free_teams),
+			"current_cpu_usage": (">=", threshold),
+		},
+		fields=["name", "team", "plan", "server", "current_cpu_usage"],
+	)
+	return [site for site in sites if enforces_a_daily_compute_limit(site)]
+
+
+def notify_sites_nearing_daily_compute_limit(threshold: int = DAILY_COMPUTE_WARNING_THRESHOLD):
+	"""Warn the team of each site that is close to the daily compute limit of its plan."""
+	for site in sites_nearing_daily_compute_limit(threshold):
+		if has_job_timeout_exceeded():
+			return
+		send_daily_compute_limit_warning(site, threshold)
+		frappe.db.commit()
+
+
+def send_daily_compute_limit_warning(site: frappe._dict, threshold: int):
+	"""Mail the site's team once a day. A site over the limit gets its own notice."""
+	over_limit = site.current_cpu_usage >= 100
+	message_id = daily_compute_notice_message_id(site, threshold, over_limit)
+	if find_recent_notice_dispatch(message_id, DAILY_COMPUTE_NOTICE_WINDOW_DAYS):
+		return
+
+	recipients = get_communication_info("Email", "Site Activity", "Site", site.name)
+	if not recipients:
+		return
+
+	frappe.sendmail(
+		recipients=recipients,
+		subject=daily_compute_limit_subject(site.name, over_limit),
+		template="site_nearing_daily_compute_limit",
+		args={
+			"site": site.name,
+			"plan": site.plan,
+			"usage": site.current_cpu_usage,
+			"compute_hours": get_daily_compute_hours(site.plan),
+			"over_limit": over_limit,
+			"action_url": f"{frappe.utils.get_url()}/dashboard/sites/{site.name}/insights",
+		},
+		reference_doctype="Site",
+		reference_name=site.name,
+		message_id=message_id,
+	)
+
+
+def daily_compute_notice_message_id(site: frappe._dict, threshold: int, over_limit: bool) -> str:
+	"""Keyed on over_limit too, so the warning does not suppress the later over-limit notice."""
+	args = {"site": site.name, "threshold": threshold, "over_limit": over_limit}
+	return notice_message_id("daily-compute-limit-notice", site.team, args)
+
+
+def daily_compute_limit_subject(site: str, over_limit: bool) -> str:
+	if over_limit:
+		return f"Action needed: {site} has used up its daily compute limit"
+	return f"{site} is close to its daily compute limit"

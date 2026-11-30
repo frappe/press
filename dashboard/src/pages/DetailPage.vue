@@ -8,10 +8,21 @@
 					v-if="$resources.document?.doc && badge"
 					v-bind="badge"
 				/>
+				<Badge
+					v-for="extraBadge in extraBadges"
+					:key="extraBadge.label"
+					class="hidden sm:inline-flex"
+					v-bind="extraBadge"
+				/>
 			</div>
 			<div class="flex justify-between items-center mt-1 space-x-2 sm:mt-0">
-				<div class="sm:hidden">
+				<div class="sm:hidden space-x-2">
 					<Badge v-if="$resources.document?.doc && badge" v-bind="badge" />
+					<Badge
+						v-for="extraBadge in extraBadges"
+						:key="extraBadge.label"
+						v-bind="extraBadge"
+					/>
 				</div>
 				<AccessRequestButton
 					:doctype="object.doctype"
@@ -34,6 +45,7 @@
 		</div>
 	</Header>
 	<div>
+		<PageBanner v-if="banner" v-bind="banner" />
 		<TabsWithRouter
 			v-if="!$resources.document.get.error && $resources.document.get.fetched"
 			:document="$resources.document?.doc"
@@ -74,6 +86,8 @@ import { Breadcrumbs } from 'frappe-ui';
 import { getObject } from '../objects';
 import TabsWithRouter from '../components/TabsWithRouter.vue';
 import AccessRequestButton from '../components/AccessRequestButton.vue';
+import PageBanner from '../components/PageBanner.vue';
+import { leafTitle, pageTitle } from '../utils/title';
 
 let subscribed = {};
 
@@ -94,7 +108,11 @@ export default {
 		Header,
 		ActionButton,
 		TabsWithRouter,
+		PageBanner,
 		FBreadcrumbs: Breadcrumbs,
+	},
+	pageMeta() {
+		return { title: pageTitle(this.title, leafTitle(this.$route)) };
 	},
 	resources: {
 		document() {
@@ -153,6 +171,22 @@ export default {
 		badge() {
 			if (this.object.detail.statusBadge) {
 				return this.object.detail.statusBadge({
+					documentResource: this.$resources.document,
+				});
+			}
+			return null;
+		},
+		extraBadges() {
+			if (this.object.detail.extraBadges && this.$resources.document?.doc) {
+				return this.object.detail.extraBadges({
+					documentResource: this.$resources.document,
+				});
+			}
+			return [];
+		},
+		banner() {
+			if (this.object.detail.banner && this.$resources.document?.doc) {
+				return this.object.detail.banner({
 					documentResource: this.$resources.document,
 				});
 			}

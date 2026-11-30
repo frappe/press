@@ -7,9 +7,13 @@ from unittest.mock import MagicMock, Mock, patch
 import boto3
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from hcloud.locations.domain import Location
+from hcloud.server_types.domain import ServerType, ServerTypeLocation
 from moto import mock_aws
 
+from press.press.doctype.backup_bucket.test_backup_bucket import create_test_backup_bucket
 from press.press.doctype.cluster.cluster import Cluster
+from press.press.doctype.database_server.database_server import DatabaseServer
 from press.press.doctype.proxy_server.proxy_server import ProxyServer
 from press.press.doctype.root_domain.test_root_domain import create_test_root_domain
 from press.press.doctype.server.server import BaseServer
@@ -48,6 +52,7 @@ def create_test_cluster(
 			"public": public,
 			"hybrid": hybrid,
 			"add_default_servers": add_default_servers,
+			"backup_bucket": create_test_backup_bucket(f"{frappe.scrub(name)}.backups.test", region).name,
 		}
 	).insert(ignore_if_duplicate=True)
 	cluster.reload()
@@ -89,6 +94,7 @@ class TestCluster(FrappeTestCase):
 				"aws_access_key_id": aws_access_key_id,
 				"aws_secret_access_key": aws_secret_access_key,
 				"public": public,
+				"backup_bucket": create_test_backup_bucket("mumbai-2.backups.test").name,
 			}
 		)
 		cluster.insert()
@@ -107,6 +113,31 @@ class TestCluster(FrappeTestCase):
 @patch("press.press.doctype.cluster.cluster.frappe.enqueue_doc", new=foreground_enqueue_doc)
 @patch("press.press.doctype.cluster.cluster.frappe.db.commit", new=MagicMock())
 class TestPrivateCluster(TestCluster):
+	def test_new_cluster_gets_a_random_mariadb_monitor_password_instead_of_the_default(self):
+		cluster = create_test_cluster(name="Monitor Password Test")
+		password = cluster.get_password("mariadb_monitor_password")
+		self.assertEqual(len(password), 32)
+		self.assertNotEqual(password, "monitor")
+
+	@patch.object(ProxyServer, "_setup_proxysql_monitor")
+	@patch.object(DatabaseServer, "_update_mariadb_monitor_password")
+	def test_rotating_the_monitor_password_updates_database_servers_before_proxies(
+		self, update_database_server: Mock, setup_proxy_server: Mock
+	):
+		from press.press.doctype.database_server.test_database_server import create_test_database_server
+		from press.press.doctype.proxy_server.test_proxy_server import create_test_proxy_server
+
+		calls = Mock()
+		calls.attach_mock(update_database_server, "database_server")
+		calls.attach_mock(setup_proxy_server, "proxy_server")
+		cluster = create_test_cluster(name="Rotation Test")
+		create_test_database_server(cluster="Rotation Test").db_set("is_primary", 1)
+		create_test_proxy_server(cluster="Rotation Test").db_set("is_proxysql_setup", 1)
+
+		cluster._rotate_mariadb_monitor_password()
+
+		self.assertEqual([call[0] for call in calls.mock_calls], ["database_server", "proxy_server"])
+
 	@mock_aws
 	def test_add_images_copies_VMIs_from_other_region(self):
 		self._setup_fake_vmis(["m", "f"])  # mumbai
@@ -265,8 +296,7 @@ class TestClusterVPCFlowLogs(TestCluster):
 
 	@mock_aws
 	def test_setup_vpc_flow_logs_creates_flow_log_and_enables_flag(self):
-		# moto can't validate an S3 ARN that carries a key prefix (valid on real AWS),
-		# so stub the EC2 client and assert we call create_flow_logs correctly.
+		# Stub the EC2 client and assert we call create_flow_logs correctly.
 		cluster = self._active_aws_cluster_with_vpc()
 		client = MagicMock()
 		client.create_flow_logs.return_value = {"FlowLogIds": ["fl-123"], "Unsuccessful": []}
@@ -280,7 +310,7 @@ class TestClusterVPCFlowLogs(TestCluster):
 		self.assertEqual(kwargs["ResourceIds"], [cluster.vpc_id])
 		self.assertEqual(kwargs["TrafficType"], "ALL")
 		self.assertEqual(kwargs["LogDestinationType"], "s3")
-		self.assertEqual(kwargs["LogDestination"], "arn:aws:s3:::flow-logs-bucket/flow-logs/mumbai/")
+		self.assertEqual(kwargs["LogDestination"], "arn:aws:s3:::flow-logs-bucket")
 
 	@mock_aws
 	def test_setup_vpc_flow_logs_throws_when_bucket_not_set(self):
@@ -302,3 +332,57 @@ class TestClusterVPCFlowLogs(TestCluster):
 		self.assertRaisesRegex(
 			frappe.ValidationError, "only supported on AWS EC2", cluster.setup_vpc_flow_logs
 		)
+
+
+def hetzner_server_type(name: str, **availability_by_location: bool) -> ServerType:
+	return ServerType(
+		name=name,
+		locations=[
+			ServerTypeLocation(
+				location=Location(name=location), deprecation=None, available=available, recommended=available
+			)
+			for location, available in availability_by_location.items()
+		],
+	)
+
+
+class TestHetznerMachineAvailability(FrappeTestCase):
+	def setUp(self):
+		frappe.cache.delete_value("hetzner_available_machine_types:Hetzner - Falkenstein")
+
+	def _hetzner_cluster(self) -> Cluster:
+		return frappe.get_doc(
+			{
+				"doctype": "Cluster",
+				"name": "Hetzner - Falkenstein",
+				"cloud_provider": "Hetzner",
+				"region": "fsn1",
+			}
+		)
+
+	def _hetzner_client_offering(self, *server_types: ServerType) -> MagicMock:
+		client = MagicMock()
+		client.server_types.get_all.return_value = list(server_types)
+		return client
+
+	def test_hetzner_machine_is_available_only_if_its_server_type_is_available_in_the_cluster_region(self):
+		client = self._hetzner_client_offering(
+			hetzner_server_type("cx42", fsn1=True, nbg1=False),
+			hetzner_server_type("cx52", fsn1=False, nbg1=True),
+		)
+		with patch.object(Cluster, "get_hetzner_client", return_value=client):
+			cluster = self._hetzner_cluster()
+			self.assertTrue(cluster.check_machine_availability("cx42"))
+			self.assertEqual(
+				cluster.check_machine_availability(["cx42", "cx52", "cx62"]),
+				{"cx42": True, "cx52": False, "cx62": False},
+			)
+
+	def test_hetzner_availability_is_fetched_once_and_then_served_from_cache_for_the_same_cluster(self):
+		client = self._hetzner_client_offering(hetzner_server_type("cx42", fsn1=True))
+		with patch.object(Cluster, "get_hetzner_client", return_value=client):
+			self.assertTrue(self._hetzner_cluster().check_machine_availability("cx42"))
+			frappe.local.cache.clear()  # a new request starts with an empty local cache
+			self.assertTrue(self._hetzner_cluster().check_machine_availability("cx42"))
+
+		client.server_types.get_all.assert_called_once()
