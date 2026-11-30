@@ -386,7 +386,7 @@ class TestCancelJob(FrappeTestCase):
 
 		job.validate_dashboard_cancellation()  # doesn't raise
 
-	def test_dashboard_cant_cancel_a_site_update_that_skipped_backups(self):
+	def test_dashboard_can_cancel_a_site_update_that_skipped_backups(self):
 		job = create_test_agent_job(job_type="Update Site Migrate", status="Running", job_id=42)
 		site_update = frappe.get_doc(
 			doctype="Site Update",
@@ -397,11 +397,7 @@ class TestCancelJob(FrappeTestCase):
 		)
 		site_update.db_insert()
 
-		self.assertRaisesRegex(
-			frappe.ValidationError,
-			"backups skipped",
-			job.validate_dashboard_cancellation,
-		)
+		job.validate_dashboard_cancellation()  # doesn't raise
 
 
 class TestCancelJobFromDashboard(FrappeTestCase):
@@ -623,6 +619,41 @@ class TestAgentJobNotifications(FrappeTestCase):
 		self.assertFalse(details["is_actionable"])
 		self.assertIsNone(details["assistance_url"])
 
+	FOLDER_IN_BACKUPS_TRACEBACK = (
+		'  File "apps/frappe/frappe/utils/backups.py", line 662, in delete_temp_backups\n'
+		"    os.remove(this_file_path)\n"
+		"IsADirectoryError: [Errno 21] Is a directory: './test.frappe.dev/private/backups/uom-night-20261102'"
+	)
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_folder_in_backups_folder_names_the_folder_to_delete(self):
+		details = get_details(self.backup_job(self.FOLDER_IN_BACKUPS_TRACEBACK), "", "")
+
+		self.assertTrue(details["is_actionable"])
+		self.assertEqual(details["title"], "Backup failed because of a folder in the backups folder")
+		self.assertIn("<code>./test.frappe.dev/private/backups/uom-night-20261102</code>", details["message"])
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_folder_error_outside_backups_folder_is_not_actionable(self):
+		traceback = "IsADirectoryError: [Errno 21] Is a directory: './test.frappe.dev/public/files/reports'"
+
+		details = get_details(self.backup_job(traceback), "", "")
+
+		self.assertFalse(details["is_actionable"])
+
+	def backup_job(self, traceback: str) -> AgentJob:
+		site = create_test_site()
+		return frappe.get_doc(
+			{
+				"doctype": "Agent Job",
+				"job_type": "Backup Site",
+				"site": site.name,
+				"server_type": "Server",
+				"server": site.server,
+				"traceback": traceback,
+			}
+		)
+
 	def site_with_app(
 		self, app_name: str, owned_by_site_team: bool = True, newer_release: bool = False
 	) -> tuple[str, str]:
@@ -766,6 +797,21 @@ class TestAgentJobOutputRedaction(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 
+	def test_creation_log_leaves_out_the_request_that_carries_passwords(self):
+		job = frappe.new_doc("Agent Job")
+		job.job_type = "Create User"
+		job.request_data = json.dumps({"mariadb_root_password": "fake-root-password"})
+		job.request_files = json.dumps({"config": "fake-file-secret"})
+		cache = Mock()
+
+		with patch("press.press.doctype.agent_job.agent_job.frappe.cache", return_value=cache):
+			job.log_creation()
+
+		logged = cache.rpush.call_args.args[1]
+		self.assertNotIn("fake-root-password", logged)
+		self.assertNotIn("fake-file-secret", logged)
+		self.assertEqual(json.loads(logged)["job"]["job_type"], "Create User")
+
 	def test_masks_password_attribute_in_traceback_variables(self):
 		text = "self = BackupGenerator(db_name='_db1', password='fake-db-password', user='_db1')"
 
@@ -805,7 +851,7 @@ class TestAgentJobOutputRedaction(FrappeTestCase):
 	def test_masks_credentials_in_url_and_keeps_commit_hash(self):
 		self.assertEqual(
 			redact_secrets(
-				"hash 6c876ea06963ec90ffbc0673e65b48328680fdd8: https://x-access-token:ghs_abc@github.com/a/b"
+				"hash 6c876ea06963ec90ffbc0673e65b48328680fdd8: https://x-access-token:ghs_abc@github.com/a/b"  # pragma: allowlist secret
 			),
 			"hash 6c876ea06963ec90ffbc0673e65b48328680fdd8: https://********@github.com/a/b",
 		)
@@ -863,3 +909,34 @@ class TestAgentJobOutputRedaction(FrappeTestCase):
 		values = set_value.call_args.args[2]
 		for field in ("output", "traceback", "data"):
 			self.assertNotIn("leaked", values[field])
+
+	def test_update_step_redacts_commands_nested_under_table_results_and_keeps_structure(self):
+		table_result = {
+			"command": "mysqldump -h db -P 3306 -u _db1 -pleaked _db1 tabUser",
+			"output": "",
+			"returncode": 0,
+		}
+		step = {
+			"start": None,
+			"end": None,
+			"duration": None,
+			"status": "Success",
+			"data": {
+				"tables": {"tabUser": table_result},
+				"restored": [{"command": ["mariadb", "-P", 3306, "-u", "_db1", "-pleaked"]}],
+				"command": ["mysqldump", "-P", 3306, "-pleaked"],
+			},
+		}
+
+		with patch("press.press.doctype.agent_job.agent_job.frappe.db.set_value") as set_value:
+			update_step("step-name", step)
+
+		stored = set_value.call_args.args[2]["data"]
+		self.assertNotIn("leaked", stored)
+		data = json.loads(stored)
+		self.assertEqual(
+			data["tables"]["tabUser"]["command"],
+			"mysqldump -h db -P 3306 -u _db1 -p******** _db1 tabUser",
+		)
+		self.assertEqual(data["tables"]["tabUser"]["returncode"], 0)
+		self.assertEqual(data["command"], "mysqldump -P 3306 -p********")

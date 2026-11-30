@@ -5,7 +5,7 @@ import json
 from contextlib import suppress
 from functools import cached_property
 from itertools import chain
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, TypedDict, cast
 from urllib.parse import urlparse
 
 import frappe
@@ -16,22 +16,27 @@ from frappe.core.utils import find, find_all
 from frappe.model.document import Document
 from frappe.model.naming import append_number_if_name_exists
 from frappe.query_builder.functions import Count
-from frappe.utils import cstr, flt, get_url, sbool
+from frappe.utils import cstr, flt, sbool
 from frappe.utils.caching import redis_cache
 from frappe.utils.data import add_to_date
 
 from press.access.actions import ReleaseGroupActions
 from press.access.decorators import action_guard
+from press.access.staff_roles import safe_for_readers
 from press.agent import Agent
 from press.api.client import dashboard_whitelist
-from press.api.github import get_frappe_branch_major_version
+from press.api.github import fetch_frappe_branch_major_version
 from press.exceptions import ImageNotFoundInRegistry, InsufficientSpaceOnServer, VolumeResizeLimitError
-from press.guards import role_guard
+from press.guards import role_guard, team_guard
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.app.app import new_app
 from press.press.doctype.app_source.app_source import AppSource, create_app_source
 from press.press.doctype.deploy_candidate.utils import is_suspended
 from press.press.doctype.deploy_candidate_build.deploy_candidate_build import create_platform_build_and_deploy
+from press.press.doctype.github_installation.github_installation import (
+	validate_member_can_use_repository,
+	validate_team_can_use_repository,
+)
 from press.press.doctype.marketplace_app.marketplace_app import (
 	validate_frappe_version_for_branch,
 )
@@ -39,8 +44,11 @@ from press.press.doctype.resource_tag.tag_helpers import TagHelpers
 from press.press.doctype.server.server import Server
 from press.press.doctype.site_config.site_config import (
 	decode_json_config_value,
+	decode_number_config_value,
 	parse_json_config_value,
 )
+from press.press.doctype.team_change.pending_request import cancel_transfer_requests, transfer_action
+from press.press.doctype.team_change.team_change import request_transfer
 from press.utils import (
 	fmt_timedelta,
 	get_app_tag,
@@ -55,6 +63,7 @@ if TYPE_CHECKING:
 	from datetime import datetime
 	from typing import Any
 
+	from press.press.doctype.bench.bench import Bench
 	from press.press.doctype.team.team import Team
 	from press.press.doctype.user_ssh_key.user_ssh_key import UserSSHKey
 
@@ -168,12 +177,15 @@ class ReleaseGroup(Document, TagHelpers):
 		query = (
 			query.where(ReleaseGroup.team == frappe.local.team().name)
 			.where(ReleaseGroup.enabled == 1)
-			.where(ReleaseGroup.public == 0)
 			.select(
 				site_count_query(server).as_("site_count"),
 				active_bench_count_query(server).as_("active_benches"),
 			)
 		)
+
+		# Public groups host new sites for everyone, so only staff see them in the list
+		if not frappe.local.system_user():
+			query = query.where(ReleaseGroup.public == 0)
 
 		if server:
 			query = (
@@ -241,12 +253,15 @@ class ReleaseGroup(Document, TagHelpers):
 				"button_label": "Rename",
 				"doc_method": "rename",
 			},
-			{
-				"action": "Transfer Bench",
-				"description": "Transfer ownership of this bench to another team",
-				"button_label": "Transfer",
-				"doc_method": "send_change_team_request",
-			},
+			transfer_action(
+				self,
+				{
+					"action": "Transfer Bench",
+					"description": "Transfer ownership of this bench to another team",
+					"button_label": "Transfer",
+					"doc_method": "send_change_team_request",
+				},
+			),
 			{
 				"action": "Drop Bench",
 				"description": "Drop the bench",
@@ -261,6 +276,7 @@ class ReleaseGroup(Document, TagHelpers):
 		self.validate_title()
 		self.validate_frappe_app()
 		self.validate_duplicate_app()
+		self.validate_new_app_repositories()
 		self.validate_servers()
 		self.validate_rq_queues()
 		self.validate_max_min_workers()
@@ -515,7 +531,7 @@ class ReleaseGroup(Document, TagHelpers):
 			row.type = key_type
 
 			if key_type == "Number":
-				key_value = int(row.value) if isinstance(row.value, float | int) else json.loads(row.value)
+				key_value = decode_number_config_value(row.value)
 			elif key_type == "Boolean":
 				key_value = row.value if isinstance(row.value, bool) else bool(json.loads(cstr(row.value)))
 			elif key_type == "JSON":
@@ -683,6 +699,21 @@ class ReleaseGroup(Document, TagHelpers):
 			if app_name in apps:
 				frappe.throw(f"App {app.app} can be added only once", frappe.ValidationError)
 			apps.add(app_name)
+
+	def validate_new_app_repositories(self):
+		"""Press Roles can limit a member to some repositories, also for sources the team already has."""
+		for installation, repository_url in self.get_new_private_source_repositories():
+			validate_member_can_use_repository(self.team, installation, repository_url)
+
+	def get_new_private_source_repositories(self) -> list[tuple]:
+		before = self.get_doc_before_save()
+		known = {row.source for row in before.apps} if before else set()
+		names = [row.source for row in self.apps if row.source not in known]
+		if not names:
+			return []
+		filters = {"name": ("in", names), "public": 0}
+		fields = ["github_installation_id", "repository_url"]
+		return [tuple(row) for row in frappe.get_all("App Source", filters, fields, as_list=True)]
 
 	def validate_app_version(self, source: str):
 		"""App Source must be compatible with the release group's bench version.
@@ -897,10 +928,16 @@ class ReleaseGroup(Document, TagHelpers):
 				continue
 
 			last_image_size = self._get_last_deployed_image_size(server, last_deployed_bench)
+			if not last_image_size:
+				continue
 
-			if last_image_size and (free_space < last_image_size):
+			# New Bench pulls the image and then copies its sites folder out with `cp -LR`,
+			# on the same volume. The sites copy is usually much smaller than the image,
+			# so 1.25x covers it without blocking deploys that 2x (the worst case) blocked.
+			required_size = 1.25 * last_image_size
+			if free_space < required_size:
 				self._try_server_size_increase_or_throw(
-					server, mountpoint, required_size=last_image_size - free_space
+					server, mountpoint, required_size=required_size - free_space
 				)
 
 	def check_auto_scales(self) -> None:
@@ -1089,6 +1126,7 @@ class ReleaseGroup(Document, TagHelpers):
 		)
 
 	@frappe.whitelist()
+	@safe_for_readers
 	def deploy_information(self):
 		out = frappe._dict(update_available=False)
 		last_deployed_bench = get_last_doc(
@@ -1131,6 +1169,7 @@ class ReleaseGroup(Document, TagHelpers):
 		return out
 
 	@dashboard_whitelist()
+	@safe_for_readers
 	def deployed_versions(self):
 		Bench = frappe.qb.DocType("Bench")
 		Server = frappe.qb.DocType("Server")
@@ -1214,6 +1253,7 @@ class ReleaseGroup(Document, TagHelpers):
 		return deployed_versions
 
 	@dashboard_whitelist()
+	@safe_for_readers
 	def get_app_versions(self, bench):
 		apps = frappe.db.get_all(
 			"Bench App",
@@ -1235,54 +1275,23 @@ class ReleaseGroup(Document, TagHelpers):
 		return apps
 
 	@dashboard_whitelist()
+	@team_guard.only_admin()
 	def send_change_team_request(self, team_mail_id: str, reason: str):
 		"""Send email to team to accept bench transfer request"""
+		request_transfer(self, team_mail_id, reason, title=self.title or self.name)
 
-		if self.team != get_current_team():
-			frappe.throw(
-				"Only a member of the team that owns this bench group can transfer it. Please switch to the owning team and try again."
-			)
+	@dashboard_whitelist()
+	@team_guard.only_admin()
+	def cancel_change_team_request(self):
+		"""Withdraw the transfer request before the receiving team accepts it"""
+		cancel_transfer_requests(self)
 
-		if not frappe.db.exists("Team", {"user": team_mail_id, "enabled": 1}):
-			frappe.throw(
-				"We couldn't find an active team with that email. Please check the address and make sure the recipient has an active Frappe Cloud account."
-			)
-
-		old_team = frappe.db.get_value("Team", self.team, "user")
-
-		if old_team == team_mail_id:
-			frappe.throw(f"Bench is already owned by the team {team_mail_id}")
-
-		key = frappe.generate_hash("Release Group Transfer Link", 20)
-		frappe.get_doc(
-			{
-				"doctype": "Team Change",
-				"document_type": "Release Group",
-				"document_name": self.name,
-				"to_team": frappe.db.get_value("Team", {"user": team_mail_id, "enabled": 1}),
-				"from_team": self.team,
-				"reason": reason or "",
-				"key": key,
-			}
-		).insert()
-
-		link = get_url(f"/api/method/press.api.bench.confirm_bench_transfer?key={key}")
-
-		if frappe.conf.developer_mode:
-			print(f"Bench transfer link for {team_mail_id}\n{link}\n")
-
-		frappe.sendmail(
-			recipients=team_mail_id,
-			subject="Transfer Bench Ownership Confirmation",
-			template="transfer_team_confirmation",
-			args={
-				"name": self.title or self.name,
-				"type": "bench",
-				"old_team": old_team,
-				"new_team": team_mail_id,
-				"transfer_url": link,
-			},
-		)
+	@dashboard_whitelist()
+	@safe_for_readers
+	def get_private_apps(self) -> list[str]:
+		"""Apps from private repositories, which the new owner must connect to their own GitHub"""
+		sources = [app.source for app in self.apps]
+		return frappe.get_all("App Source", {"name": ("in", sources), "public": 0}, pluck="app_title")
 
 	@dashboard_whitelist()
 	@action_guard(ReleaseGroupActions.SSHAccess)
@@ -1725,6 +1734,7 @@ class ReleaseGroup(Document, TagHelpers):
 		self.remove_app(source.app)
 
 	@dashboard_whitelist()
+	@action_guard(ReleaseGroupActions.ManageApps)
 	def change_app_branch(self, app: str, to_branch: str) -> None:
 		current_app_source = self.get_app_source(app)
 
@@ -1773,9 +1783,10 @@ class ReleaseGroup(Document, TagHelpers):
 	def _validate_frappe_branch_matches_bench_version(
 		self, current_app_source: AppSource, to_branch: str
 	) -> None:
-		target_major_version = get_frappe_branch_major_version(
-			current_app_source.repository_owner,
-			current_app_source.repository,
+		# App Source validate always sets the repository fields
+		target_major_version = fetch_frappe_branch_major_version(
+			cast("str", current_app_source.repository_owner),
+			cast("str", current_app_source.repository),
 			to_branch,
 			current_app_source.github_installation_id,
 		)
@@ -1842,6 +1853,58 @@ class ReleaseGroup(Document, TagHelpers):
 			frappe.throw(f"No suitable server for new bench in {cluster}")
 
 		self.add_server(server, deploy=True)
+
+	@dashboard_whitelist()
+	def remove_region(self, region: str):
+		"""
+		Remove a region from release group. Archives its benches and unlinks its servers.
+		"""
+		servers = self.get_servers_in_cluster(region)
+		self.validate_region_removal(region, servers)
+		benches = self.get_benches_to_archive(servers)
+		for bench in benches:
+			bench.ready_to_archive()
+
+		self.servers = [row for row in self.servers if row.server not in servers]
+		self.save()
+		for bench in benches:
+			bench.archive()
+
+	def get_servers_in_cluster(self, cluster: str) -> list[str]:
+		servers = [row.server for row in self.servers]
+		return frappe.get_all("Server", {"name": ("in", servers), "cluster": cluster}, pluck="name")
+
+	def validate_region_removal(self, region: str, servers: list[str]):
+		clusters = self.get_clusters()
+		if region not in clusters:
+			frappe.throw(_("Region {0} is not part of this bench group").format(region))
+		if len(clusters) == 1:
+			frappe.throw(_("You cannot remove the only region of a bench group"))
+		if frappe.db.exists(
+			"Site", {"group": self.name, "server": ("in", servers), "status": ("!=", "Archived")}
+		):
+			frappe.throw(_("Move or archive the sites in region {0} before you remove it").format(region))
+		if frappe.db.exists(
+			"Bench",
+			{
+				"group": self.name,
+				"server": ("in", servers),
+				"status": ("in", ("Pending", "Installing", "Updating")),
+			},
+		):
+			frappe.throw(
+				_("A deploy is in progress in region {0}. Try again after it finishes").format(region)
+			)
+
+	def get_benches_to_archive(self, servers: list[str]) -> list[Bench]:
+		from press.press.doctype.bench.bench import Bench
+
+		benches = frappe.get_all(
+			"Bench",
+			{"group": self.name, "server": ("in", servers), "status": ("in", ("Active", "Broken"))},
+			pluck="name",
+		)
+		return [Bench("Bench", bench) for bench in benches]
 
 	def get_last_successful_candidate_build(self, platform: str | None = None) -> DeployCandidateBuild | None:
 		try:
@@ -1940,6 +2003,7 @@ class ReleaseGroup(Document, TagHelpers):
 			Bench("Bench", bench.name).update_bench_config(force=True)
 
 	@dashboard_whitelist()
+	@action_guard(ReleaseGroupActions.ManageApps)
 	def add_app(self, app, is_update: bool = False):
 		if isinstance(app, str):
 			app = json.loads(app)
@@ -1947,6 +2011,9 @@ class ReleaseGroup(Document, TagHelpers):
 		if not (name := app.get("name")):
 			return
 
+		validate_team_can_use_repository(
+			self.team, app.get("github_installation_id"), app.get("repository_url")
+		)
 		if frappe.db.exists("App", name):
 			app_doc: "App" = frappe.get_doc("App", name)
 		else:
@@ -1982,6 +2049,7 @@ class ReleaseGroup(Document, TagHelpers):
 		self.update_source(source, is_update)
 
 	@dashboard_whitelist()
+	@action_guard(ReleaseGroupActions.ManageApps)
 	def remove_app(self, app: str):
 		"""Remove app from release group"""
 
@@ -1993,6 +2061,7 @@ class ReleaseGroup(Document, TagHelpers):
 		return app
 
 	@dashboard_whitelist()
+	@action_guard(ReleaseGroupActions.ManageApps)
 	def fetch_latest_app_update(self, app: str):
 		app_source = self.get_app_source(app)
 		app_source.create_release(force=True)

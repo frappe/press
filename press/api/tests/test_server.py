@@ -19,7 +19,7 @@ from press.press.doctype.database_server.database_server import DatabaseServer
 from press.press.doctype.database_server.test_database_server import create_test_database_server
 from press.press.doctype.press_job.jobs.resize_server import ResizeServerJob
 from press.press.doctype.proxy_server.test_proxy_server import create_test_proxy_server
-from press.press.doctype.server.server import BaseServer
+from press.press.doctype.server.server import BaseServer, Server
 from press.press.doctype.team.test_team import allow_server_creation, create_test_press_admin_team
 from press.press.doctype.virtual_machine.virtual_machine import VirtualMachine
 from press.press.doctype.virtual_machine_image.test_virtual_machine_image import (
@@ -145,6 +145,7 @@ def successful_wait_for_cloud_init(self: BaseServer, *args, **kwargs):
 @patch.object(BaseServer, "update_tls_certificate", new=successful_tls_certificate)
 @patch.object(BaseServer, "update_agent_ansible", new=successful_update_agent_ansible)
 @patch.object(BaseServer, "_update_agent_ansible", new=successful_update_agent_ansible)
+@patch.object(Server, "_setup_agent_volume", new=Mock())
 @patch.object(Cluster, "check_machine_availability", new=available_check_machine_availability)
 class TestAPIServer(FrappeTestCase):
 	@patch.object(Cluster, "provision_on_aws_ec2", new=Mock())
@@ -496,6 +497,20 @@ class TestServerPlansForUpgrade(FrappeTestCase):
 		bigger_legacy = self._plan(platform="arm64", legacy_plan=True, price_usd=20.0)
 
 		self.assertIn(bigger_legacy.name, self._plan_names())
+
+	def test_plans_report_the_root_disk_a_resize_grows_from(self):
+		frappe.db.set_value("Database Server", self.server.name, "provider", "Hetzner")
+		frappe.db.set_value("Virtual Machine", self.server.virtual_machine, "root_disk_size", 160)
+
+		result = plans("Database Server", cluster=self.cluster.name, resource_name=self.server.name)
+
+		self.assertEqual(result["current_root_disk_size"], 160)
+
+	def test_plans_report_no_root_disk_size_when_the_disk_resizes_on_its_own(self):
+		# The server is on AWS EC2, where volumes are independent of the machine type
+		result = plans("Database Server", cluster=self.cluster.name, resource_name=self.server.name)
+
+		self.assertIsNone(result["current_root_disk_size"])
 
 	def test_has_similar_enabled_plans_ignores_legacy_plans(self):
 		self._plan(platform="arm64", legacy_plan=True)

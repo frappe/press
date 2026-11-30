@@ -17,9 +17,10 @@ from frappe.utils import convert_utc_to_system_timezone
 from frappe.utils.caching import site_cache
 from frappe.utils.data import cint
 
+from press.access.staff_roles import safe_for_readers
 from press.agent import Agent
 from press.api.client import dashboard_whitelist
-from press.exceptions import SiteAlreadyArchived, SiteUnderMaintenance
+from press.exceptions import SiteAlreadyArchived, SiteBackupInProgress, SiteUnderMaintenance
 from press.press.doctype.logical_replication_backup.logical_replication_backup import (
 	get_logical_replication_backup_restoration_steps,
 )
@@ -40,6 +41,9 @@ if TYPE_CHECKING:
 
 # Site Usage stores sizes in MB
 LARGE_DATABASE_SIZE_MB = 100 * 1024
+# A disk-bound version upgrade ran over 21 min/GB, so above this size it can pass the 4-hour default.
+LONG_MIGRATE_DATABASE_SIZE_MB = 10 * 1024
+MAXIMUM_AGENT_JOB_TIMEOUT = 24 * 3600  # the agent ignores a longer timeout
 # Above this a recovery migrate risks the statement timeout, so the bump is worthwhile.
 # Well below LARGE_DATABASE_SIZE_MB above, which gates a different thing — read both.
 STATEMENT_TIME_BUMP_SIZE_MB = 2 * 1024
@@ -48,6 +52,9 @@ STATEMENT_TIME_BUMP_SIZE_MB = 2 * 1024
 # and the migration runs there. Everything before it, the backup included, leaves the site
 # untouched — if the backup fails, the job stops and never gets here.
 POINT_OF_NO_RETURN_STEP = "Move Site"
+
+# The scheduler falls back to this when the agent did not report a timezone yet.
+DEFAULT_SITE_TIMEZONE = "Asia/Kolkata"
 
 
 class SiteUpdate(Document):
@@ -162,6 +169,7 @@ class SiteUpdate(Document):
 		self.validate_pending_updates()
 		self.validate_past_failed_updates()
 		self.set_backup_type()
+		self.validate_ongoing_backups()
 
 	def validate_destination_bench(self, differences):
 		if not self.destination_bench:
@@ -206,6 +214,19 @@ class SiteUpdate(Document):
 	def validate_pending_updates(self):
 		if self.has_pending_updates():
 			frappe.throw("An update is already pending for this site", frappe.ValidationError)
+
+	def validate_ongoing_backups(self):
+		"""Ask the user before a migrate that would make the site's running backups fail."""
+		if not self.is_new() or self.scheduled_time or self.deploy_type != "Migrate":
+			return
+		if not self.triggered_by_user or self.flags.cancel_ongoing_backups:
+			return
+		if frappe.get_doc("Site", self.site).get_ongoing_backup_jobs():
+			frappe.throw(
+				"A backup of this site is in progress, and it will fail if the site updates now. "
+				"If you continue, all ongoing backups of this site will be cancelled.",
+				SiteBackupInProgress,
+			)
 
 	@property
 	def triggered_by_user(self):
@@ -394,6 +415,7 @@ class SiteUpdate(Document):
 			return
 
 		self.skip_backups_for_standby_site()
+		self.cancel_ongoing_backups_when_asked(site)
 		if self.use_physical_backup:
 			self.deactivate_site()
 		elif self.use_logical_replication_backup:
@@ -407,6 +429,11 @@ class SiteUpdate(Document):
 		if not self.skipped_backups and frappe.db.get_value("Site", self.site, "is_standby"):
 			self.skipped_backups = True
 			self.save()
+
+	def cancel_ongoing_backups_when_asked(self, site: Site):
+		"""Cancel the site's running backups when the user chose to update anyway."""
+		if self.flags.cancel_ongoing_backups:
+			site.cancel_ongoing_backups()
 
 	def fail_with_notification(self, reason: str):
 		frappe.db.set_value("Site Update", self.name, "status", "Cancelled")
@@ -491,8 +518,15 @@ class SiteUpdate(Document):
 			skip_backups=self.skipped_backups or self.backup_type in ["Physical", "Logical Replication"],
 			before_migrate_scripts=self.get_before_migrate_scripts(),
 			skip_search_index=self.is_destination_above_v12,
+			agent_job_timeout=self.get_migrate_timeout(site),
 		)
 		self.set_update_job_value(job)
+
+	def get_migrate_timeout(self, site: Site) -> int | None:
+		"""A large version upgrade gets the agent maximum. None keeps the agent's default."""
+		if self.group == self.destination_group or site.database_size <= LONG_MIGRATE_DATABASE_SIZE_MB:
+			return None
+		return MAXIMUM_AGENT_JOB_TIMEOUT
 
 	def set_update_job_value(self, job):
 		frappe.db.set_value("Site Update", self.name, "update_job", job.name)
@@ -697,20 +731,17 @@ class SiteUpdate(Document):
 
 			self.bump_max_statement_time_before_recovery(site)
 
-			# Disable maintenance mode for active sites
-			activate = site.status_before_update == "Active"
 			job = agent.update_site_recover_move(
 				site,
 				self.source_bench,
 				self.deploy_type,
-				activate,
+				site.serves_requests_before_update,
 				rollback_scripts=self.get_before_migrate_scripts(rollback=True),
 				restore_touched_tables=(not self.skipped_backups and self.backup_type == "Logical"),
 			)
 		else:
 			# Site is already on the source bench
-			if site.status_before_update == "Active":
-				# Disable maintenance mode for active sites
+			if site.serves_requests_before_update:
 				job = agent.update_site_recover(site)
 			else:
 				# Site is already on source bench and maintenance mode is on
@@ -727,6 +758,7 @@ class SiteUpdate(Document):
 				frappe.get_doc("Virtual Disk Snapshot", snapshot).delete_snapshot()
 
 	@dashboard_whitelist()
+	@safe_for_readers
 	def get_steps(self):  # noqa: C901
 		"""
 		{
@@ -1095,7 +1127,7 @@ def is_site_in_deploy_hours(site: Site):
 	if site.is_standby:
 		return True
 	server_time = datetime.now()
-	timezone = site.timezone or "Asia/Kolkata"
+	timezone = site.timezone or DEFAULT_SITE_TIMEZONE
 	site_timezone = pytz.timezone(timezone)
 	site_time = server_time.astimezone(site_timezone)
 	deploy_hours = frappe.get_hooks("deploy_hours")
@@ -1103,6 +1135,21 @@ def is_site_in_deploy_hours(site: Site):
 	if site_time.hour in deploy_hours:
 		return True
 	return False
+
+
+def get_deploy_hour_windows() -> list[list[int]]:
+	"""Group the `deploy_hours` hook into `[start_hour, end_hour]` windows.
+
+	The hours are hours of the day in the timezone of the site. An end hour of
+	24 is midnight. The dashboard shows these windows to the user.
+	"""
+	windows: list[list[int]] = []
+	for hour in sorted(set(frappe.get_hooks("deploy_hours"))):
+		if windows and windows[-1][1] == hour:
+			windows[-1][1] = hour + 1
+		else:
+			windows.append([hour, hour + 1])
+	return windows
 
 
 def process_physical_backup_restoration_status_update(name: str):

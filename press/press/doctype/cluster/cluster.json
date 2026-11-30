@@ -11,6 +11,7 @@
 		"column_break_2",
 		"status",
 		"monitoring_password",
+		"mariadb_monitor_password",
 		"image",
 		"section_break_ymkq",
 		"public",
@@ -77,6 +78,8 @@
 		"enable_periodic_flush_table",
 		"flush_table_execution_hour",
 		"column_break_vgmf",
+		"backups_section",
+		"backup_bucket",
 		"location_section",
 		"country"
 	],
@@ -92,6 +95,12 @@
 			"fieldtype": "Password",
 			"label": "Monitoring Password",
 			"set_only_once": 1
+		},
+		{
+			"description": "Password of the MariaDB monitor user. ProxySQL and the proxy's mysqld_exporter use it.",
+			"fieldname": "mariadb_monitor_password",
+			"fieldtype": "Password",
+			"label": "MariaDB Monitor Password"
 		},
 		{
 			"default": "Generic",
@@ -451,6 +460,19 @@
 			"label": "Enable Periodic FLUSH TABLE"
 		},
 		{
+			"fieldname": "backups_section",
+			"fieldtype": "Section Break",
+			"label": "Backups"
+		},
+		{
+			"description": "Offsite backups of the sites and servers in this cluster go to this bucket",
+			"fieldname": "backup_bucket",
+			"fieldtype": "Link",
+			"label": "Backup Bucket",
+			"options": "Backup Bucket",
+			"reqd": 1
+		},
+		{
 			"fieldname": "location_section",
 			"fieldtype": "Section Break",
 			"label": "Location"
@@ -506,7 +528,8 @@
 		{
 			"fieldname": "frappe_compute_api_key",
 			"fieldtype": "Data",
-			"label": "Frappe Compute API Key"
+			"label": "Frappe Compute API Key",
+			"permlevel": 1
 		},
 		{
 			"fieldname": "frappe_compute_api_secret",
@@ -572,6 +595,37 @@
 			"report": 1,
 			"role": "System Manager",
 			"share": 1,
+			"write": 1
+		},
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Infrastructure Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Infrastructure Reader"
+		},
+		{
+			"permlevel": 1,
+			"read": 1,
+			"role": "System Manager",
+			"write": 1
+		},
+		{
+			"permlevel": 1,
+			"read": 1,
+			"role": "Press Infrastructure Manager",
 			"write": 1
 		}
 	],

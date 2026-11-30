@@ -21,6 +21,7 @@ from frappe.utils import (
 	now_datetime,
 )
 
+from press.access.staff_roles import safe_for_readers
 from press.access.support_access import has_support_access
 from press.agent import Agent, AgentCallbackException, AgentRequestSkippedException
 from press.api.client import is_owned_by_team
@@ -40,6 +41,8 @@ from press.utils.user import as_administrator
 AGENT_LOG_KEY = "agent-jobs"
 AGENT_JOB_TIMEOUT_HOURS = 4
 CALLBACK_FAILURE_LIMIT = 5000
+# fail_old_jobs gives up on a job this old, so the poller skips it too
+STUCK_JOB_DAYS = 2
 
 BYPASS_AGENT_JOB_HALT = ["Change Bench Directory", "Remove Redis Localhost Bind"]
 
@@ -87,7 +90,9 @@ class AgentJob(Document):
 		server_type: DF.Link
 		site: DF.Link | None
 		start: DF.Datetime | None
-		status: DF.Literal["Undelivered", "Pending", "Running", "Success", "Failure", "Delivery Failure"]
+		status: DF.Literal[
+			"Undelivered", "Pending", "Running", "Success", "Failure", "Delivery Failure", "Cancelled"
+		]
 		traceback: DF.Code | None
 		upstream: DF.Link | None
 	# end: auto-generated types
@@ -202,7 +207,7 @@ class AgentJob(Document):
 			]
 
 			self.status = "Pending"
-			self.save()
+			self.save(ignore_permissions=True)
 		except AgentRequestSkippedException:
 			self.retry_count = 0
 			self.set_status_and_next_retry_at()
@@ -210,7 +215,7 @@ class AgentJob(Document):
 		except Exception:
 			if 400 <= cint(self.flags.get("status_code", 0)) <= 499:
 				self.status = "Failure"
-				self.save()
+				self.save(ignore_permissions=True)
 				frappe.db.commit()
 
 				process_job_updates(self.name)
@@ -225,10 +230,14 @@ class AgentJob(Document):
 			else:
 				monitor = None
 
+			job = self.as_dict()
+			# The request carries passwords such as mariadb_root_password, and the log file keeps them
+			job.pop("request_data", None)
+			job.pop("request_files", None)
 			data = {
 				"monitor": monitor,
 				"timestamp": frappe.utils.now(),
-				"job": self.as_dict(),
+				"job": job,
 			}
 			serialized = json.dumps(data, sort_keys=True, default=str, separators=(",", ":"))
 			frappe.cache().rpush(AGENT_LOG_KEY, serialized)
@@ -254,7 +263,7 @@ class AgentJob(Document):
 		self.status = "Undelivered"
 		self.next_retry_at = next_retry_at
 
-		self.save()
+		self.save(ignore_permissions=True)
 		frappe.db.commit()
 
 	def create_agent_job_steps(self):
@@ -269,7 +278,7 @@ class AgentJob(Document):
 					"duration": "00:00:00",
 				}
 			)
-			doc.insert()
+			doc.insert(ignore_permissions=True)
 
 	def validate_not_a_superseded_password_rotation(self):
 		# Resending an older rotation's db_password after a newer rotation would break the site
@@ -305,7 +314,7 @@ class AgentJob(Document):
 				"request_files": self.request_files,
 				"request_method": self.request_method,
 			}
-		).insert()
+		).insert(ignore_permissions=True)
 
 	@frappe.whitelist()
 	def retry_in_place(self):
@@ -314,6 +323,7 @@ class AgentJob(Document):
 		frappe.db.commit()
 
 	@frappe.whitelist()
+	@safe_for_readers
 	def get_agent_endpoint(self):
 		return Agent(self.server, server_type=self.server_type).get_request_url(f"jobs/{self.job_id}")
 
@@ -342,13 +352,13 @@ class AgentJob(Document):
 	@frappe.whitelist()
 	def succeed_and_process_job_updates(self):
 		self.status = "Success"
-		self.save()
+		self.save(ignore_permissions=True)
 		self.process_job_updates()
 
 	@frappe.whitelist()
 	def fail_and_process_job_updates(self):
 		self.status = "Failure"
-		self.save()
+		self.save(ignore_permissions=True)
 		self.process_job_updates()
 
 	@frappe.whitelist()
@@ -366,20 +376,24 @@ class AgentJob(Document):
 			Agent(self.server, server_type=self.server_type).cancel_job(self.job_id)
 		self.add_comment("Info", "Cancelled the job")
 
+	def cancel_and_mark_cancelled(self, reason: str):
+		"""Stop the job and record it as Cancelled, which the agent can't report itself."""
+		if self.status in ("Pending", "Running") and self.job_id:
+			Agent(self.server, server_type=self.server_type).cancel_job(self.job_id)
+
+		self.status = "Cancelled"
+		self.save()
+		AgentJobStep = frappe.qb.DocType("Agent Job Step")
+		frappe.qb.update(AgentJobStep).set(AgentJobStep.status, "Failure").where(
+			(AgentJobStep.status == "Running") & (AgentJobStep.agent_job == self.name)
+		).run()
+		skip_pending_steps(self.name)
+		self.add_comment("Info", f"Cancelled the job: {reason}")
+		process_job_updates(self.name)
+
 	def validate_dashboard_cancellation(self):
 		if self.job_type not in DASHBOARD_CANCELLABLE_JOB_TYPES:
 			frappe.throw(f"{self.job_type} jobs can't be cancelled")
-
-		# Without a backup the failed update has nothing to recover from, so
-		# cancelling would leave the site broken on the destination bench.
-		if self.job_type == "Update Site Migrate" and frappe.db.exists(
-			"Site Update", {"update_job": self.name, "skipped_backups": 1}
-		):
-			frappe.throw(
-				"This site update started with backups skipped. "
-				"Without a backup the site cannot be rolled back to the old bench. "
-				"Wait for the update to finish."
-			)
 
 	def on_trash(self):
 		steps = frappe.get_all("Agent Job Step", filters={"agent_job": self.name})
@@ -468,7 +482,7 @@ def job_detail(job):
 
 	if job.status == "Pending":
 		current = {"name": job.job_type, "status": "Waiting", "index": -1}
-	elif job.status in ("Success", "Failure"):
+	elif job.status in ("Success", "Failure", "Cancelled"):
 		current = {"name": job.job_type, "status": job.status, "index": len(steps)}
 
 	current["total"] = len(steps)
@@ -663,7 +677,10 @@ def poll_pending_jobs():
 	"""
 	Poll pending job fetches the status of Pending Jobs from all servers.
 	"""
-	filters = {"status": ("in", ["Pending", "Running", "Undelivered"])}
+	filters = {
+		"status": ("in", ["Pending", "Running", "Undelivered"]),
+		"creation": (">=", add_days(None, -STUCK_JOB_DAYS)),
+	}
 	if random.random() > 0.1:
 		# Experimenting with fewer polls (only for backup jobs)
 		# Reduce poll frequency for Backup Site jobs
@@ -703,7 +720,7 @@ def fail_old_jobs():
 		{
 			"status": ("in", ["Pending", "Running"]),
 			"job_id": ("!=", 0),
-			"creation": ("<", add_days(None, -2)),
+			"creation": ("<", add_days(None, -STUCK_JOB_DAYS)),
 		},
 		limit=100,
 		order_by="RAND()",
@@ -715,7 +732,7 @@ def fail_old_jobs():
 		"Agent Job",
 		{
 			"job_id": 0,
-			"creation": ("<", add_days(None, -2)),
+			"creation": ("<", add_days(None, -STUCK_JOB_DAYS)),
 			"status": ("!=", "Delivery Failure"),
 		},
 		limit=100,
@@ -774,14 +791,26 @@ def lock_doc_updated_by_job(job_name):
 
 
 def redact_job_data(data):
-	# Only the free text fields; other keys carry results that callbacks read back
-	if not isinstance(data, dict):
-		return data
+	# Only the free text fields, at any depth; other keys carry results that callbacks read back
+	if isinstance(data, dict):
+		return {key: _redact_job_value(key, value) for key, value in data.items()}
+	if isinstance(data, list):
+		return [redact_job_data(item) for item in data]
+	return data
 
-	return {
-		**data,
-		**{key: redact_secrets(data[key]) for key in FREE_TEXT_JOB_DATA_KEYS if key in data},
-	}
+
+def _redact_job_value(key, value):
+	# Some steps nest results, e.g. {"tables": {table: {"command": ...}}}
+	if key in FREE_TEXT_JOB_DATA_KEYS and _is_text(value):
+		return redact_secrets(value)
+	return redact_job_data(value)
+
+
+def _is_text(value):
+	# An argv list can hold ints (ports) or None, but not nested results
+	if isinstance(value, list | tuple):
+		return not any(isinstance(part, dict | list | tuple) for part in value)
+	return isinstance(value, str)
 
 
 def update_job(job_name, job):
@@ -1047,6 +1076,7 @@ def process_job_updates(job_name: str, response_data: dict | None = None):  # no
 		)
 		from press.press.doctype.database_server.database_server import (
 			process_add_binlogs_to_indexer_agent_job_update,
+			process_purge_binlogs_by_size_limit_job_update,
 			process_remove_binlogs_from_indexer_agent_job_update,
 		)
 		from press.press.doctype.deploy_candidate_build.deploy_candidate_build import DeployCandidateBuild
@@ -1239,6 +1269,8 @@ def process_job_updates(job_name: str, response_data: dict | None = None):  # no
 			process_remove_binlogs_from_indexer_agent_job_update(job)
 		elif job.job_type == "Upload Binlogs To S3":
 			process_upload_binlogs_to_s3_job_update(job)
+		elif job.job_type == "Purge Binlogs By Size Limit":
+			process_purge_binlogs_by_size_limit_job_update(job)
 		elif job.job_type == "Upload Audit Logs To S3":
 			process_upload_audit_logs_to_s3_job_update(job)
 		elif job.job_type == "Search Sites In Snapshot":
@@ -1333,6 +1365,8 @@ def update_job_step_status():
 
 def on_doctype_update():
 	frappe.db.add_index("Agent Job", ["status", "server"])
+	# Covers poll_pending_jobs, so it reads no table rows
+	frappe.db.add_index("Agent Job", ["status", "creation", "job_type", "server", "server_type"])
 	frappe.db.add_index("Agent Job", ["reference_doctype", "reference_name"])
 	# We don't need modified index, it's harmful on constantly updating tables
 	frappe.db.sql_ddl("drop index if exists modified on `tabAgent Job`")
@@ -1359,7 +1393,6 @@ def flush():
 	try:
 		# Fetch all entries without removing from cache
 		logs = frappe.cache().lrange(AGENT_LOG_KEY, 0, -1)
-		print("LOGS", logs)
 		if logs:
 			logs = list(map(frappe.safe_decode, logs))
 			with open(log_file, "a", os.O_NONBLOCK) as f:

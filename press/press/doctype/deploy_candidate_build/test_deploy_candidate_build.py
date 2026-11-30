@@ -234,7 +234,7 @@ class TestDeployCandidateBuild(FrappeTestCase):
 
 	def test_public_group_with_app_cache_installs_apps_through_the_asset_store(self, _mock_commit):
 		dockerfile = self.generate_dockerfile_with_app_cache(public=True)
-		self.assertIn("COPY get_cached_app.py /usr/local/bin/get_cached_app.py", dockerfile)
+		self.assertIn("COPY get_cached_app.py run_hooks.py* /usr/local/bin", dockerfile)
 		self.assertIn("/usr/local/bin/get_cached_app.py \\\n  erpnext \\", dockerfile)
 		self.assertIn("--mount=type=bind,source=stored_assets/erpnext,", dockerfile)
 		self.assertNotIn("build_token", dockerfile)
@@ -306,6 +306,31 @@ class TestDeployCandidateBuild(FrappeTestCase):
 		build.db_set("build_output", "RUN --mount=type=cache bench build\nModuleNotFoundError")
 
 		self.assertFalse(client.get("Deploy Candidate Build", build.name).is_cache_failure)
+
+	@patch("press.press.doctype.deploy_candidate.deploy_candidate.frappe.enqueue_doc", new=Mock())
+	@patch.object(DeployCandidateBuild, "_process_run_build", new=Mock())
+	@patch.object(Bench, "after_insert", new=Mock())
+	def test_dashboard_masks_credentials_in_build_step_command_and_output(self, mock_commit):
+		build = self.create_failed_build()
+		clone = "git clone https://x-access-token:ghs_abc@github.com/a/b"  # pragma: allowlist secret
+		build.append(
+			"build_steps",
+			{
+				"stage": "Clone",
+				"stage_slug": "clone",
+				"step": "b",
+				"step_slug": "b",
+				"status": "Failure",
+				"command": clone,
+				"output": f"Cloning into 'b'...\nfatal: unable to access {clone}",
+			},
+		)
+		build.build_steps[-1].db_insert()
+
+		step = client.get("Deploy Candidate Build", build.name).build_steps[-1]
+
+		self.assertEqual(step.get("command"), "git clone https://********@github.com/a/b")
+		self.assertNotIn("ghs_abc", step.get("output"))
 
 	def redeploy_and_capture_no_cache(self, no_cache):
 		"""Redeploy a failed build and return the no_cache the new build sends to the agent.

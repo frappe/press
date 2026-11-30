@@ -53,8 +53,7 @@ class IncreaseDiskSizeJob(PressJob):
 			self.wait_for_server_to_be_accessible_oci()
 			self.add_glass_file_oci()
 
-		# TODO: Enable after a manual trial with the button on Server
-		# self.restore_truncated_configs()
+		self.restore_truncated_configs()
 
 		if self.server_type == "Server":
 			self.restart_active_benches()
@@ -70,20 +69,17 @@ class IncreaseDiskSizeJob(PressJob):
 		if self.server_doc.provider != "AWS EC2":
 			return
 
-		plays = frappe.get_all(
+		status = frappe.db.get_value(
 			"Ansible Play",
-			{"server": self.server, "play": "Extend EC2 Volume"},
-			["status"],
+			# Only this job's play counts; one from an earlier resize would skip the wait
+			{"server": self.server, "play": "Extend EC2 Volume", "creation": (">=", self.creation)},
+			"status",
 			order_by="creation desc",
-			limit=1,
 		)
-		if not plays:
-			self.defer_current_task()
-
-		if plays[0].status == "Success":
+		if status == "Success":
 			return
 
-		if plays[0].status == "Failure":
+		if status == "Failure":
 			raise Exception("Failed to extend EC2 volume")
 
 		self.defer_current_task()

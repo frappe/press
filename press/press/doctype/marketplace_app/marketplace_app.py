@@ -15,8 +15,9 @@ from frappe.utils.safe_exec import safe_exec
 from frappe.website.utils import cleanup_page_name
 from frappe.website.website_generator import WebsiteGenerator
 
+from press.access.staff_roles import needs_staff_role, safe_for_readers
 from press.api.client import dashboard_whitelist
-from press.api.github import app, get_access_token
+from press.api.github import get_access_token, get_app_info
 from press.marketplace.doctype.marketplace_app_plan.marketplace_app_plan import (
 	get_app_plan_features,
 )
@@ -26,6 +27,7 @@ from press.press.doctype.app.app import new_app as new_app_doc
 from press.press.doctype.app_release_approval_request.app_release_approval_request import (
 	AppReleaseApprovalRequest,
 )
+from press.press.doctype.github_installation.github_installation import validate_team_can_use_repository
 from press.press.doctype.marketplace_app.utils import get_rating_percentage_distribution
 from press.utils import docs, get_current_team, get_last_doc
 
@@ -118,6 +120,7 @@ class MarketplaceApp(WebsiteGenerator):
 		self.name = self.app
 
 	@dashboard_whitelist()
+	@needs_staff_role("Press Marketplace Manager")
 	def delete(self):
 		if self.status != "Draft":
 			frappe.throw(
@@ -138,11 +141,13 @@ class MarketplaceApp(WebsiteGenerator):
 		frappe.db.delete("Marketplace App Audit", {"marketplace_app": self.name})
 
 	@dashboard_whitelist()
+	@needs_staff_role("Press Marketplace Manager")
 	def create_approval_request(self, app_release: str):
 		"""Create a new Approval Request for given `app_release`"""
 		AppReleaseApprovalRequest.create(self.app, app_release)
 
 	@dashboard_whitelist()
+	@needs_staff_role("Press Marketplace Manager")
 	def cancel_approval_request(self, app_release: str):
 		approval_requests = frappe.get_all(
 			"App Release Approval Request",
@@ -159,6 +164,7 @@ class MarketplaceApp(WebsiteGenerator):
 		frappe.get_doc("App Release Approval Request", approval_requests[0]).cancel()
 
 	@dashboard_whitelist()
+	@needs_staff_role("Press Marketplace Manager")
 	def yank_app_release(self, app_release: str, hash: str):
 		"""Yank app release, this commit hash won't show for any new updates even if in approved state"""
 		team = get_current_team()
@@ -172,11 +178,13 @@ class MarketplaceApp(WebsiteGenerator):
 		).insert()
 
 	@dashboard_whitelist()
+	@needs_staff_role("Press Marketplace Manager")
 	def unyank_app_release(self, hash: str):
 		"""Allow support for unyanking app release (https://peps.pythondiscord.com/pep-0592/)"""
 		frappe.get_doc("Yanked App Release", {"hash": hash}).delete()
 
 	def before_insert(self):
+		self.validate_github_installations()
 		if not frappe.flags.in_test:
 			self.check_if_duplicate()
 			self.create_app_and_source_if_needed()
@@ -190,6 +198,22 @@ class MarketplaceApp(WebsiteGenerator):
 	def check_if_duplicate(self):
 		if frappe.db.exists("Marketplace App", self.name):
 			frappe.throw(f"App {self.name} already exists. Please contact support.")
+
+	def validate_github_installations(self):
+		"""Check the repository passed in and those of sources new to this team."""
+		passed_in = (self.get("github_installation_id"), self.get("repository_url"))
+		for installation, repository_url in {passed_in, *self.get_new_source_repositories()}:
+			validate_team_can_use_repository(self.team, installation, repository_url)
+
+	def get_new_source_repositories(self) -> list[tuple]:
+		before = self.get_doc_before_save()
+		known = {row.source for row in before.sources} if before and before.team == self.team else set()
+		names = [row.source for row in self.sources if row.source not in known]
+		if not names:
+			return []
+		fields = ["github_installation_id", "repository_url"]
+		rows = frappe.get_all("App Source", {"name": ("in", names)}, fields, as_list=True)
+		return [tuple(row) for row in rows]
 
 	def create_app_and_source_if_needed(self):
 		if frappe.db.exists("App", self.app or self.name):
@@ -217,6 +241,8 @@ class MarketplaceApp(WebsiteGenerator):
 
 		self.published = self.status == "Published"
 		self.validate_sources()
+		if not self.is_new():
+			self.validate_github_installations()
 		self.validate_number_of_screenshots()
 		self.validate_summary()
 
@@ -355,6 +381,7 @@ class MarketplaceApp(WebsiteGenerator):
 		self.save()
 
 	@dashboard_whitelist()
+	@needs_staff_role("Press Marketplace Manager")
 	def add_version(self, version: str, repo_owner: str, repo_name: str, branch: str):
 		existing_source = frappe.db.exists(
 			"App Source",
@@ -388,8 +415,8 @@ class MarketplaceApp(WebsiteGenerator):
 		source_doc: "AppSource" = frappe.get_doc("App Source", template_source)
 		validate_frappe_version_for_branch(
 			app_name=self.app,
-			owner=source_doc.repository_owner,
-			repository=source_doc.repository,
+			owner=repo_owner,
+			repository=repo_name,
 			branch=branch,
 			version=version,
 			github_installation_id=source_doc.github_installation_id,
@@ -424,6 +451,7 @@ class MarketplaceApp(WebsiteGenerator):
 		self.save()
 
 	@dashboard_whitelist()
+	@needs_staff_role("Press Marketplace Manager")
 	def remove_version(self, version: str):
 		if self.status == "Published" and len(self.sources) == 1:
 			frappe.throw("Failed to remove. Need at least 1 version for a published app")
@@ -689,6 +717,7 @@ class MarketplaceApp(WebsiteGenerator):
 		return result[0] if result else {"usd_amount": 0, "inr_amount": 0}
 
 	@dashboard_whitelist()
+	@safe_for_readers
 	def site_installs(self):
 		site = frappe.qb.DocType("Site")
 		site_app = frappe.qb.DocType("Site App")
@@ -709,6 +738,7 @@ class MarketplaceApp(WebsiteGenerator):
 		return query.run(as_dict=True)
 
 	@dashboard_whitelist()
+	@safe_for_readers
 	def listing_details(self):
 		return {
 			"support": self.support,
@@ -722,12 +752,14 @@ class MarketplaceApp(WebsiteGenerator):
 		}
 
 	@dashboard_whitelist()
+	@needs_staff_role("Press Marketplace Manager")
 	def mark_app_ready_for_review(self):
 		# TODO: Start security check and auto deploy process here
 		self.status = "In Review"
 		self.save()
 
 	@dashboard_whitelist()
+	@needs_staff_role("Press Marketplace Manager")
 	def update_listing(self, *args):
 		data = frappe._dict(args[0])
 		self.title = data.get("title") or self.title
@@ -798,7 +830,7 @@ def validate_frappe_version_for_branch(
 	"""Check if the version being added is supported by the branch comparing the frappe versions in pyproject.toml
 	Only check for lower bounds major version compatibility in case `ease_versioning_constrains` is set to True
 	"""
-	app_info = app(
+	app_info = get_app_info(
 		owner=owner,
 		repository=repository,
 		branch=branch,

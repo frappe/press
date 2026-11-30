@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 import frappe
 from frappe.utils import now_datetime
 
+from press.press.doctype.server.server_monitoring import RAVEN_SERVER_ALERTS_CHANNEL
+from press.utils.raven import send_raven_message
 from press.workflow_engine.doctype.press_workflow.workflow_builder import WorkflowBuilder
 
 if TYPE_CHECKING:
@@ -18,6 +20,10 @@ if TYPE_CHECKING:
 	from press.workflow_engine.doctype.press_workflow.press_workflow import PressWorkflow
 
 _JOBS_REGISTRY: dict[str, type] = {}
+
+# These failures require human intervention, so notify the server alerts
+# channel when they occur.
+ALERTED_JOB_TYPES = ("Create Server", "Archive Server", "Resize Server", "Setup Agent Volume")
 
 
 def _init_jobs_registry() -> None:
@@ -48,6 +54,7 @@ def _init_jobs_registry() -> None:
 	from press.press.doctype.press_job.jobs.resume_services_after_snapshot import (
 		ResumeServicesAfterSnapshotJob,
 	)
+	from press.press.doctype.press_job.jobs.setup_agent_volume import SetupAgentVolumeJob
 	from press.press.doctype.press_job.jobs.setup_on_prem_failover import SetupOnPremFailoverJob
 	from press.press.doctype.press_job.jobs.snapshot_disk import SnapshotDiskJob
 	from press.press.doctype.press_job.jobs.stop_and_start_server import StopAndStartServerJob
@@ -73,6 +80,7 @@ def _init_jobs_registry() -> None:
 		"Reset Swap": ResetSwapOnServerJob,
 		"Resize Server": ResizeServerJob,
 		"Resume Services After Snapshot": ResumeServicesAfterSnapshotJob,
+		"Setup Agent Volume": SetupAgentVolumeJob,
 		"Setup On-Prem Failover": SetupOnPremFailoverJob,
 		"Snapshot Disk": SnapshotDiskJob,
 		"Stop and Start Server": StopAndStartServerJob,
@@ -80,6 +88,15 @@ def _init_jobs_registry() -> None:
 		"Upgrade MariaDB": UpgradeMariaDBJob,
 		"Warn disk at 80%": WarnDiskJob,
 	}
+
+
+def get_failed_step(workflow: "PressWorkflow") -> str | None:
+	return frappe.db.get_value(
+		"Press Workflow Task",
+		{"workflow": workflow.name, "status": "Failure"},
+		"method_title",
+		order_by="creation desc",
+	)
 
 
 def get_job_class(job_type: str) -> type[PressJob]:
@@ -204,7 +221,7 @@ class PressJob(WorkflowBuilder):
 				save = True
 
 			if save:
-				self.save()
+				self.save(ignore_permissions=True)
 
 	def __init__(self, *args, **kwargs):
 		super().__init__(*args, **kwargs)
@@ -228,17 +245,36 @@ class PressJob(WorkflowBuilder):
 
 	def on_workflow_success(self, workflow: "PressWorkflow"):
 		self.status = "Success"
-		self.save()
+		self.save(ignore_permissions=True)
 
 		if hasattr(self, "on_press_job_success"):
 			self.on_press_job_success(workflow)
 
 	def on_workflow_failure(self, workflow: "PressWorkflow"):
 		self.status = "Failure"
-		self.save()
+		self.save(ignore_permissions=True)
+
+		self.alert_failure(workflow)
 
 		if hasattr(self, "on_press_job_failure"):
 			self.on_press_job_failure(workflow)
+
+	def alert_failure(self, workflow: "PressWorkflow"):
+		if self.job_type not in ALERTED_JOB_TYPES:
+			return
+
+		if frappe.db.get_single_value("Press Settings", "disable_press_job_failure_alerts"):
+			return
+
+		# A background job, so a Raven error or timeout cannot fail the press job
+		frappe.enqueue(
+			send_raven_message,
+			text=f"**{self.job_type} failed** - {self.server}\n\n"
+			f"Step: {get_failed_step(workflow) or 'Unknown'}\n"
+			f"Job: {frappe.utils.get_url_to_form(self.doctype, self.name)}",
+			channel=RAVEN_SERVER_ALERTS_CHANNEL,
+			enqueue_after_commit=True,
+		)
 
 	@frappe.whitelist()
 	def retry(self):
@@ -247,6 +283,6 @@ class PressJob(WorkflowBuilder):
 			return
 
 		self.status = "Pending"
-		self.save()
+		self.save(ignore_permissions=True)
 		self.start_workflow()
 		frappe.db.commit()  # nosemgrep

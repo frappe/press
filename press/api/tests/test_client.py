@@ -16,11 +16,13 @@ from press.api.client import (
 	check_document_write_access,
 	get,
 	get_list,
+	insert,
 	set_value,
 	values_being_set,
 	writable_values,
 )
 from press.overrides import before_request
+from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.agent_job.test_agent_job import create_test_agent_job
 from press.press.doctype.ansible_play.test_ansible_play import create_test_ansible_play
 from press.press.doctype.server.test_server import create_test_server
@@ -50,6 +52,7 @@ class TestOwnershipPolicy(FrappeTestCase):
 				or doctype in ownership.TEAM_FIELDS
 				or doctype in ownership.USER_FIELDS
 				or doctype in ownership.LINKED_OWNERS
+				or doctype in ownership.ANY_LINKED_OWNERS
 				or doctype in ownership.DYNAMICALLY_LINKED_OWNERS
 			):
 				continue
@@ -74,7 +77,11 @@ class TestOwnershipPolicy(FrappeTestCase):
 			self.assertTrue(frappe.get_meta(doctype).has_field(fieldname))
 
 	def test_linked_owners_point_at_doctypes_that_carry_a_team(self):
-		for doctype, (link_field, linked_doctype) in ownership.LINKED_OWNERS.items():
+		links = [(doctype, link) for doctype, link in ownership.LINKED_OWNERS.items()]
+		links += [
+			(doctype, link) for doctype, options in ownership.ANY_LINKED_OWNERS.items() for link in options
+		]
+		for doctype, (link_field, linked_doctype) in links:
 			self.assertTrue(frappe.get_meta(doctype).has_field(link_field))
 			self.assertTrue(
 				frappe.get_meta(linked_doctype).has_field("team"),
@@ -255,6 +262,40 @@ class TestJobAndPlayAccess(FrappeTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			get("Agent Job", job.name)
 
+	def test_get_returns_an_agent_job_on_my_bench_without_a_docperm_read(self):
+		_, job = self.create_job_on_bench_of(self.team)
+
+		sign_in_as(self.team)
+		self.assertFalse(frappe.has_permission("Agent Job", "read", job.name))
+		self.assertEqual(get("Agent Job", job.name).name, job.name)
+
+	def test_get_returns_an_ansible_play_on_my_server_without_a_docperm_read(self):
+		server = create_test_server(team=self.team.name)
+		play = create_test_ansible_play("Set mysqld variable", "mysqld.yml", "Server", server.name)
+
+		sign_in_as(self.team)
+		self.assertEqual(get("Ansible Play", play.name).name, play.name)
+
+	def create_site_job_on_shared_bench(self, site_team):
+		bench, job = self.create_job_on_bench_of(self.other_team)
+		site = create_test_site(bench=bench.name, team=site_team.name)
+		job.db_set("site", site.name)
+		return job
+
+	def test_get_returns_the_job_of_my_site_on_a_bench_another_team_owns(self):
+		job = self.create_site_job_on_shared_bench(site_team=self.team)
+
+		sign_in_as(self.team)
+		self.assertEqual(get("Agent Job", job.name).name, job.name)
+
+	def test_get_denies_the_job_of_another_teams_site_on_a_shared_bench(self):
+		third_team = create_test_press_admin_team()
+		job = self.create_site_job_on_shared_bench(site_team=third_team)
+
+		sign_in_as(self.team)
+		with self.assertRaises(frappe.PermissionError):
+			get("Agent Job", job.name)
+
 	def test_ansible_play_belongs_to_whoever_owns_the_server_it_ran_on(self):
 		server = create_test_server(team=self.other_team.name)
 		play = create_test_ansible_play("Set mysqld variable", "mysqld.yml", "Server", server.name)
@@ -390,6 +431,42 @@ class TestSetValue(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Subscription", subscription.name, "enabled"), 1)
 
 
+@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+@patch("press.press.doctype.site.site._change_dns_record", new=Mock())
+class TestInsertSite(FrappeTestCase):
+	def setUp(self):
+		super().setUp()
+		self.team = create_test_press_admin_team()
+		self.team.allocate_credit_amount(1000, source="Prepaid Credits", remark="Test")
+		self.team.payment_mode = "Prepaid Credits"
+		self.team.save()
+		self.bench = create_test_bench(user=self.team.user)
+		self.domain = frappe.db.get_single_value("Press Settings", "domain")
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def site_payload(self, subdomain: str, **extra) -> dict:
+		"""What the bench list's Add Site dialog sends."""
+		return {
+			"doctype": "Site",
+			"subdomain": subdomain,
+			"apps": [{"app": "frappe"}],
+			"cluster": self.bench.cluster,
+			"group": self.bench.group,
+			"domain": self.domain,
+			**extra,
+		}
+
+	def test_insert_refuses_a_site_without_a_plan_so_it_cannot_go_unbilled(self):
+		sign_in_as(self.team)
+		with self.assertRaisesRegex(frappe.ValidationError, "Please select a plan for the site"):
+			insert(self.site_payload("no-plan-site"))
+
+		self.assertFalse(frappe.db.exists("Site", {"subdomain": "no-plan-site"}))
+
+
 class TestSupportAgentTeamFilter(FrappeTestCase):
 	"""The dashboard shows a support agent a page it must also fill with data.
 
@@ -423,7 +500,7 @@ class TestSupportAgentTeamFilter(FrappeTestCase):
 		).insert(ignore_permissions=True)
 
 	def make_support_agent(self, team):
-		frappe.get_doc("User", team.user).add_roles("Press Support Agent")
+		frappe.get_doc("User", team.user).add_roles("Press Employee")
 
 	def banner_filters(self, skip_team_filter):
 		return {
