@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import frappe
 from frappe.model.document import Document
+from frappe.query_builder import Field
 from frappe.query_builder.functions import Coalesce
 
 from press.press.doctype.team.team import Team
@@ -44,26 +45,22 @@ class PaymentDueExtension(Document):
 		frappe.get_doc("Team", self.team).unsuspend_sites(reason=self.reason)
 
 	def on_cancel(self):
-		self.db_set("status", "Cancelled")
+		self.end("Cancelled")
 
 	def close(self):
 		"""End the extension: Paid when the team owes nothing, otherwise Expired."""
-		self.db_set("status", "Expired" if Team("Team", self.team).owes_subscription_invoices() else "Paid")
+		self.end("Expired" if Team("Team", self.team).owes_subscription_invoices() else "Paid")
+
+	def end(self, status: str):
+		self.db_set("status", status)
 
 
-def running_extension(team: str) -> str | None:
-	return frappe.db.exists(
-		"Payment Due Extension",
-		{"team": team, "docstatus": 1, "status": "Active", "extension_date": (">=", frappe.utils.today())},
-	)
-
-
-def teams_with_running_extension():
-	"""Subquery of teams that suspension jobs must skip."""
+def running_extensions(*fields: str):
+	"""Submitted, Active extensions whose end date has not passed."""
 	extension = frappe.qb.DocType("Payment Due Extension")
 	return (
 		frappe.qb.from_(extension)
-		.select(extension.team)
+		.select(*fields)
 		.where(
 			(extension.docstatus == 1)
 			& (extension.status == "Active")
@@ -72,10 +69,20 @@ def teams_with_running_extension():
 	)
 
 
+def running_extension(team: str) -> str | None:
+	names = running_extensions("name").where(Field("team") == team).limit(1).run(pluck=True)
+	return names[0] if names else None
+
+
+def teams_with_running_extension():
+	"""Subquery of teams that suspension jobs must skip."""
+	return running_extensions("team")
+
+
 def settle_payment_due_extension(team: str):
 	"""Called once a team has paid every invoice: its running extension has done its job."""
 	if name := running_extension(team):
-		frappe.db.set_value("Payment Due Extension", name, "status", "Paid")
+		PaymentDueExtension("Payment Due Extension", name).end("Paid")
 
 
 def remove_payment_due_extension():
