@@ -88,7 +88,10 @@ const rows = computed(() => {
 	const years = Number(props.order.price_lock_years)
 	return [
 		{ label: 'Billing Name', value: props.billingName || '—' },
-		{ label: 'Applications', value: 'All core apps built by Frappe' },
+		{
+			label: 'Applications',
+			value: props.plan.apps.join(', ') || 'All core apps built by Frappe',
+		},
 		{
 			label: 'Price Lock',
 			value: `${money(props.plan.yearly_price, props.plan.currency)} / year for ${years} ${years > 1 ? 'years' : 'year'}`,
