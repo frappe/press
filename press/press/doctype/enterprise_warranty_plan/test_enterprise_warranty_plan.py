@@ -74,6 +74,12 @@ class TestEnterpriseWarrantyPlan(FrappeTestCase):
 		self.assertEqual((plan.servers_covered, plan.sites_covered), ("Unlimited", "5"))
 		self.assertEqual(plan.as_dashboard("USD")["limits"], ["Unlimited servers", "Up to 5 sites"])
 
+	def test_values_saved_before_cleaning_still_show(self):
+		plan = create_test_enterprise_plan()
+		plan.db_set({"servers_covered": " unlimited", "sites_covered": "lots"})
+
+		self.assertEqual(plan.as_dashboard("USD")["limits"], ["Unlimited servers"])
+
 	def test_servers_covered_must_be_a_number_or_unlimited(self):
 		for value in ("0", "00", "-1", "two", "5 servers", "²"):
 			with self.assertRaisesRegex(frappe.ValidationError, "must be a number above 0, or Unlimited"):

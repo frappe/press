@@ -16,7 +16,9 @@ from press.press.doctype.enterprise_contract.contract_activity import contract_a
 from press.press.doctype.enterprise_warranty_plan.enterprise_warranty_plan import (
 	EnterpriseWarrantyPlan,
 	amount_due,
+	covered_view,
 	gst_split,
+	lines,
 )
 
 if TYPE_CHECKING:
@@ -81,6 +83,7 @@ class EnterpriseContract(Document):
 		)
 
 		agreement_date: DF.Date | None
+		apps_covered: DF.SmallText | None
 		billing_address: DF.Link | None
 		billing_email: DF.Data
 		billing_name: DF.Data | None
@@ -97,7 +100,9 @@ class EnterpriseContract(Document):
 		plan_title: DF.Data | None
 		price_lock_years: DF.Int
 		price_locked_until: DF.Date | None
+		servers_covered: DF.Data | None
 		signed_contract: DF.Attach | None
+		sites_covered: DF.Data | None
 		start_date: DF.Date
 		status: DF.Literal["Awaiting Payment", "Pending Signature", "Active", "Cancelled"]
 		team: DF.Link
@@ -115,7 +120,13 @@ class EnterpriseContract(Document):
 		# Set here, not by fetch: the site's default currency fills the field first.
 		self.currency = frappe.db.get_value("Team", self.team, "currency")
 		self.yearly_price = self.plan_doc.get_price(self.currency)
+		self.copy_coverage_from_plan()
 		self.payment_gateway = "Bank Transfer" if self.currency == "INR" else "Stripe"
+
+	# The contract keeps what was sold, even if staff change the plan later.
+	def copy_coverage_from_plan(self):
+		for field in ("apps_covered", "servers_covered", "sites_covered"):
+			self.set(field, self.plan_doc.get(field))
 
 	def onload(self):
 		# Desk shows the bank transfer buttons from these.
@@ -331,7 +342,8 @@ class EnterpriseContract(Document):
 			"payment_unfinished": self.payment_unfinished(),
 			"lapsed": self.lapsed(),
 			"renewal_opens_on": self.renewal_opens_on(),
-			**self.plan_doc.coverage_view(),
+			**covered_view(self.apps_covered, self.servers_covered, self.sites_covered),
+			"coverage": lines(self.plan_doc.coverage),
 			"activity": contract_activity(self),
 		}
 

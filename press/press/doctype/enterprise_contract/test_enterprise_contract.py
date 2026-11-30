@@ -129,6 +129,15 @@ class TestEnterpriseContract(EnterpriseContractTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "no longer available"):
 			create_contract(self.team, self.make_order())
 
+	def test_contract_keeps_the_apps_servers_and_sites_it_was_sold_with(self):
+		self.plan.update({"apps_covered": "ERPNext", "servers_covered": "2", "sites_covered": "5"}).save()
+		contract = create_contract(self.team, self.make_order())
+		self.plan.update({"apps_covered": "ERPNext\nFrappe HR", "servers_covered": "Unlimited"}).save()
+
+		view = frappe.get_doc("Enterprise Contract", contract.name).as_dashboard()
+		self.assertEqual(view["apps"], ["ERPNext"])
+		self.assertEqual(view["limits"], ["Up to 2 servers", "Up to 5 sites"])
+
 	def test_indian_team_order_is_priced_in_inr_paid_by_bank_transfer_and_waits_for_payment(self):
 		contract = create_contract(self.team, self.make_order())
 
