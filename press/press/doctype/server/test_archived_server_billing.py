@@ -131,6 +131,15 @@ class TestArchivedServerBilling(FrappeTestCase):
 
 		self.assertEqual([s.enabled for s in subscriptions_of(server)], [0])
 
+	def test_existing_plan_change_of_archived_server_can_still_be_saved(self):
+		server = create_billed_server()
+		archive(server)
+		plan_change = frappe.get_last_doc("Plan Change", {"document_name": server.name})
+
+		plan_change.save()
+
+		self.assertEqual(plan_change.type, "Initial Plan")
+
 	def test_terminated_virtual_machine_archives_the_database_server_and_disables_its_subscription(self):
 		server = create_billed_database_server()
 		machine = VirtualMachine("Virtual Machine", server.virtual_machine)

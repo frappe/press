@@ -40,7 +40,10 @@ class PlanChange(Document):
 		return rows
 
 	def validate(self):
-		if frappe.db.get_value(self.document_type, self.document_name, "status") == "Archived":
+		if (
+			self.is_new()
+			and frappe.db.get_value(self.document_type, self.document_name, "status") == "Archived"
+		):
 			frappe.throw(
 				_("Cannot change the plan of archived {0} {1}").format(self.document_type, self.document_name)
 			)
