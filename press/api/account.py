@@ -272,13 +272,12 @@ def setup_account(  # noqa: C901
 	account_request.country = country
 	account_request.save()
 
-	is_v2_signup = (
-		account_request.product_trial == "erpnext"
-		and country == "India"
-		and not is_invitation
-		and not user_exists
+	is_v2_redirectable_signup = (
+		account_request.product_trial == "erpnext" and country == "India" and not is_invitation
 	)
-	if is_v2_signup and (login_url := _get_v2_login_url(account_request, first_name, last_name, phone)):
+	if is_v2_redirectable_signup and (
+		login_url := _get_v2_login_url(account_request, first_name, last_name, phone)
+	):
 		account_request.db_set("request_key", None)
 		return {"redirect_url": login_url}
 
@@ -332,6 +331,12 @@ def _get_v2_login_url(account_request: AccountRequest, first_name, last_name, ph
 	central = Central()
 	if not central.is_configured:
 		return None
+
+	# The setup form hides the name fields for an existing user, and Central rejects an empty first name.
+	if not first_name:
+		first_name, last_name = frappe.db.get_value(
+			"User", account_request.email, ["first_name", "last_name"]
+		)
 
 	return central.create_signup(
 		email=account_request.email,
