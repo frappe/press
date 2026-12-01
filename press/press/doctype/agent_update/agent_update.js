@@ -51,7 +51,7 @@ frappe.ui.form.on('Agent Update', {
 			}
 		})
 
-		if (frm.doc.status === 'Pending') {
+		if (frm.doc.status === 'Pending' || frm.doc.status === 'Paused') {
 			frm.add_custom_button(__('Split Update'), () => {
 				const no_of_servers = cur_frm.doc.servers.length
 				const dialog = new frappe.ui.Dialog({
