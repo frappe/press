@@ -98,6 +98,7 @@ const props = withDefaults(
 		allow_server_creation?: number
 		allow_site_creation?: number
 		allow_webhook_configuration?: number
+		allow_creation_on_servers?: number
 		allow_dashboard?: number
 		allow_customer?: number
 		allow_leads?: number
@@ -117,6 +118,7 @@ const props = withDefaults(
 		allow_server_creation: 0,
 		allow_site_creation: 0,
 		allow_webhook_configuration: 0,
+		allow_creation_on_servers: 0,
 		allow_dashboard: 0,
 		allow_customer: 0,
 		allow_leads: 0,
@@ -148,6 +150,10 @@ const permissionsGeneral = [
 	{
 		key: 'allow_bench_creation',
 		label: 'Create Release Groups',
+	},
+	{
+		key: 'allow_creation_on_servers',
+		label: 'Create On Dedicated Servers',
 	},
 	{
 		key: 'allow_apps',
