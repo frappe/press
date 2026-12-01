@@ -24,7 +24,7 @@ classifiers = [
 dependencies = [
     "ansible==3.4.0",
     "beautifulsoup4",
-    "boto3==1.39.14",
+    "boto3==1.44.16",
     "certifi>=2026.10.19",
     "Click",
     "coverage",

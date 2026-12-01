@@ -2370,6 +2370,21 @@ class VirtualMachine(Document):
 		self.sync()
 
 	@frappe.whitelist()
+	def convert_to_gp3a(self, volume_id):
+		if self.cloud_provider != "AWS EC2":
+			return
+		volume = find(self.volumes, lambda v: v.volume_id == volume_id)
+		# TrimOnAttach takes effect only after the volume is reattached (or the instance is stopped and started)
+		self.client().modify_volume(
+			VolumeId=volume.volume_id,
+			VolumeType="gp3a",
+			Iops=max(volume.iops or 0, 3000),
+			Throughput=max(volume.throughput or 0, 125),
+			TrimOnAttach="enabled",
+		)
+		self.sync()
+
+	@frappe.whitelist()
 	@safe_for_readers
 	def get_oci_volume_performance(self):
 		if self.cloud_provider == "OCI":
