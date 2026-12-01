@@ -368,7 +368,7 @@ class BillingAudit(Audit):
 		audits = {
 			"Subscriptions with no usage records created": self.subscriptions_without_usage_record,
 			"Disabled teams with active sites": self.disabled_teams_with_active_sites,
-			"Sites active after trial": self.free_sites_after_trial,
+			"Sites active after trial": self.sites_active_after_trial,
 			"Prepaid Unpaid Invoices with Stripe Invoice ID set": self.prepaid_unpaid_invoices_with_stripe_invoice_id_set,
 			"Subscriptions with duplicate usage records created": self.subscriptions_with_duplicate_usage_records,
 			"Teams with active sites and unpaid Invoices": self.teams_with_active_sites_and_unpaid_invoices,
@@ -429,7 +429,7 @@ class BillingAudit(Audit):
 			pluck="name",
 		)
 
-	def free_sites_after_trial(self):
+	def sites_active_after_trial(self):
 		return sites_active_a_day_after_trial()
 
 	def teams_with_active_sites_and_unpaid_invoices(self):
