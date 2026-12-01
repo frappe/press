@@ -424,9 +424,9 @@ class AgentUpdate(Document):
 
 	@frappe.whitelist()
 	def execute(self):
-		if self.status not in ["Pending", "Running"]:
+		if self.status not in ["Pending", "Running", "Paused"]:
 			frappe.throw(
-				"This update can only be executed while it is Pending or Running. It has already finished, so there's nothing to execute."
+				f"You can start this update only when it is Pending, Running or Paused. It is {self.status} now."
 			)
 
 		if self._process_next_step():
