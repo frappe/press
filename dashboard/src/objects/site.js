@@ -220,6 +220,7 @@ export default {
 					'Site Performance Slow Queries',
 					'Site Performance Process List',
 					'Site Performance Request Log',
+					'Site Performance Nginx Logs',
 					'Site Performance Deadlock Report',
 				],
 				nestedChildrenRoutes: [
@@ -271,6 +272,12 @@ export default {
 						path: 'performance/request-log',
 						component: () =>
 							import('../components/site/performance/SiteRequestLogs.vue'),
+					},
+					{
+						name: 'Site Performance Nginx Logs',
+						path: 'performance/nginx-log',
+						component: () =>
+							import('../components/site/performance/SiteNginxLogs.vue'),
 					},
 					{
 						name: 'Site Performance Deadlock Report',
