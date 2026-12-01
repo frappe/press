@@ -508,4 +508,14 @@ frappe.ui.form.on('Virtual Machine Volume', {
 			__('Update EBS Performance'),
 		)
 	},
+	convert_to_gp3a(frm, cdt, cdn) {
+		let row = frm.selected_doc
+		frappe.confirm(
+			`Are you sure you want to convert volume ${row.volume_id} to gp3a?`,
+			() =>
+				frm
+					.call('convert_to_gp3a', { volume_id: row.volume_id })
+					.then((r) => frm.refresh()),
+		)
+	},
 })
