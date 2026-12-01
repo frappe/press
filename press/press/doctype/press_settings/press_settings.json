@@ -1975,11 +1975,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-<<<<<<< HEAD
-	"modified": "2026-11-24 12:00:00.000000",
-=======
 	"modified": "2026-12-01 16:06:39.339928",
->>>>>>> cfd4a06 (feat(signup): Send India ERPNext signups to Cloud v2)
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",
