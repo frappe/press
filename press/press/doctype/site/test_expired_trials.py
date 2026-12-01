@@ -79,6 +79,19 @@ class TestExpiredTrials(FrappeTestCase):
 		suspend_expired_trial_sites()
 		self.assertEqual(self.status(site), "Active")
 
+	def test_site_of_the_administrator_team_stays_active_after_its_trial_ends(self):
+		if not frappe.db.exists("Team", "Administrator"):
+			frappe.db.set_value("Team", create_test_team().name, "name", "Administrator")
+		site = self.trial_site(team="Administrator")
+		suspend_expired_trial_sites()
+		self.assertEqual(self.status(site), "Active")
+
+	def test_broken_site_is_suspended_after_its_trial_ends(self):
+		site = self.trial_site()
+		frappe.db.set_value("Site", site, "status", "Broken")
+		suspend_expired_trial_sites()
+		self.assertEqual(self.status(site), "Suspended")
+
 	def test_site_of_a_team_with_a_running_payment_extension_stays_active(self):
 		team = create_test_team().name
 		create_extension(team)
