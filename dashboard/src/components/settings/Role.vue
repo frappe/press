@@ -117,6 +117,7 @@
 		:allow_server_creation="role.doc?.allow_server_creation"
 		:allow_site_creation="role.doc?.allow_site_creation"
 		:allow_webhook_configuration="role.doc?.allow_webhook_configuration"
+		:allow_creation_on_servers="role.doc?.allow_creation_on_servers"
 		:allow_dashboard="role.doc?.allow_dashboard"
 		:allow_customer="role.doc?.allow_customer"
 		:allow_leads="role.doc?.allow_leads"
