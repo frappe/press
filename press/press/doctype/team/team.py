@@ -822,6 +822,15 @@ class Team(Document):
 			frappe.db.count("Invoice", {"team": self.name, "status": "Unpaid", "type": "Subscription"}) >= 2
 		)
 
+	def owes_subscription_invoices(self) -> bool:
+		"""Any unpaid subscription invoice, the rule the suspension jobs use."""
+		return bool(
+			frappe.db.exists(
+				"Invoice",
+				{"team": self.name, "status": "Unpaid", "type": "Subscription", "docstatus": ("<", 2)},
+			)
+		)
+
 	def create_stripe_customer(self):
 		if not self.stripe_customer_id:
 			stripe = get_stripe()

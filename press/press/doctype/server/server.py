@@ -49,6 +49,7 @@ from press.press.doctype.auto_scale_record.auto_scale_record import (
 from press.press.doctype.communication_info.communication_info import (
 	get_communication_info,
 )
+from press.press.doctype.payment_due_extension.payment_due_extension import teams_with_running_extension
 from press.press.doctype.resource_tag.tag_helpers import TagHelpers
 from press.press.doctype.server.server_monitoring import RAVEN_SERVER_ALERTS_CHANNEL
 from press.press.doctype.server_activity.server_activity import log_server_activity
@@ -5101,7 +5102,7 @@ def get_teams_with_unpaid_invoices_over_threshold():
 		.where(
 			(team.enabled == 1)
 			& (team.free_account == 0)
-			& (team.extend_payment_due_suspension == 0)
+			& (team.name.notin(teams_with_running_extension()))
 			& (invoice.status == "Unpaid")
 			& (invoice.docstatus < 2)
 			& (invoice.type == "Subscription")

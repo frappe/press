@@ -1,22 +1,17 @@
 from __future__ import annotations
 
-import sys
 from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
-# frappe_mcp is not installed in test environments; stub it so that
-# press.mcp.tools.telemetry.clients can be imported when patching starts.
-sys.modules.setdefault("frappe_mcp", MagicMock())
+import frappe
+from frappe.tests.utils import FrappeTestCase
 
-import frappe  # noqa: E402
-from frappe.tests.utils import FrappeTestCase  # noqa: E402
-
-from press.incident_management.support_agent.collectors import (  # noqa: E402
+from press.incident_management.support_agent.collectors import (
 	TimeWindow,
 	_tenant_share,
 	collect_site_context,
 )
-from press.incident_management.support_agent.report import generate_report  # noqa: E402
+from press.incident_management.support_agent.report import generate_report
 
 _SITE_NAME = "test.frappe.cloud"
 _BENCH_NAME = "test-bench-001"
