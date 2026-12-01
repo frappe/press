@@ -1,12 +1,8 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # For license information, please see license.txt
 
-"""End the trial of sites whose trial has ended without a paid plan.
-
-A site is picked by its trial end date and the lack of a paid plan, not by the
-name of its plan: a site whose trial request failed never got a trial plan.
-Partner teams move to the partner plan. Every other site is suspended.
-"""
+"""Suspend sites whose trial ended without a paid plan (partners move to a paid plan).
+Sites are picked by trial end date, not plan name: failed trial requests never got a trial plan."""
 
 import frappe
 from frappe.utils import add_days, getdate
