@@ -13,6 +13,7 @@ from frappe.utils import add_days, rounded, today
 
 from press.agent import Agent
 from press.press.doctype.server.server import Server
+from press.press.doctype.site.expired_trials import sites_active_a_day_after_trial
 from press.press.doctype.site.site import TRANSITORY_STATES
 from press.press.doctype.subscription.subscription import (
 	created_usage_records,
@@ -429,23 +430,7 @@ class BillingAudit(Audit):
 		)
 
 	def free_sites_after_trial(self):
-		yesterday = add_days(today(), days=-1)
-		free_teams = frappe.get_all("Team", {"free_account": 1}, pluck="name")
-
-		filters = {
-			"trial_end_date": ["is", "set"],
-			"is_standby": 0,
-			"plan": ["like", "%Trial%"],
-			"status": ("in", ["Active", "Broken"]),
-			"team": ("not in", free_teams),
-		}
-
-		sites = frappe.db.get_all("Site", filters=filters, fields=["name", "team"], pluck="name")
-
-		# Flake doesn't allow use of duplicate keys in same dictionary
-		return frappe.get_all(
-			"Site", {"trial_end_date": ["<", yesterday], "name": ("in", sites)}, pluck="name"
-		)
+		return sites_active_a_day_after_trial()
 
 	def teams_with_active_sites_and_unpaid_invoices(self):
 		today = frappe.utils.getdate()
