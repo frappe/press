@@ -13,6 +13,7 @@ from frappe.utils import add_days, getdate
 
 from press.press.doctype.payment_due_extension.payment_due_extension import teams_with_running_extension
 from press.press.doctype.site.site import Site
+from press.press.doctype.team.team import Team
 from press.utils import log_error
 from press.utils.jobs import has_job_timeout_exceeded
 
@@ -64,7 +65,8 @@ def has_no_paid_plan(site):
 
 
 def end_trial(name: str):
-	if is_partner_team(frappe.db.get_value("Site", name, "team")) and moved_to_partner_plan(name):
+	team = Team("Team", frappe.db.get_value("Site", name, "team"))
+	if team.is_billed_as_partner() and moved_to_partner_plan(name):
 		return
 	try:
 		Site("Site", name).suspend(reason="Trial ended")
@@ -72,11 +74,6 @@ def end_trial(name: str):
 	except Exception:
 		frappe.db.rollback()
 		log_error("Trial Site Suspension Error", site=name)
-
-
-def is_partner_team(team: str) -> bool:
-	partner, payment_mode = frappe.db.get_value("Team", team, ["erpnext_partner", "payment_mode"])
-	return bool(partner) or payment_mode == "Paid By Partner"
 
 
 def moved_to_partner_plan(name: str) -> bool:
