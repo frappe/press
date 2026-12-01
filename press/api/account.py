@@ -1252,6 +1252,7 @@ def user_permissions():
 		"allow_site_creation",
 		"allow_bench_creation",
 		"allow_server_creation",
+		"allow_creation_on_servers",
 	]
 	select_fields = [PressRole.name] + [PressRole[field] for field in permission_fields]
 	result = (
@@ -1286,8 +1287,12 @@ def user_permissions():
 		"partner_leads": is_admin or permissions["allow_leads"],
 		"partner_customer": is_admin or permissions["allow_customer"],
 		"partner_contribution": is_admin or permissions["allow_contribution"],
-		"site_creation": is_admin or permissions["allow_site_creation"],
-		"bench_creation": is_admin or permissions["allow_bench_creation"],
+		"site_creation": is_admin
+		or permissions["allow_site_creation"]
+		or permissions["allow_creation_on_servers"],
+		"bench_creation": is_admin
+		or permissions["allow_bench_creation"]
+		or permissions["allow_creation_on_servers"],
 		"server_creation": is_admin or permissions["allow_server_creation"],
 	}
 	frappe.cache.set_value(cache_key, result, expires_in_sec=60 * 5)

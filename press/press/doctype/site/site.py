@@ -1161,6 +1161,7 @@ class Site(Document, TagHelpers):
 		# log activity
 		log_site_activity(self.name, "Create")
 		self._create_default_site_domain()
+		role_guard.creation.grant(self, frappe.session.user, self.team)
 		create_dns_record(self, record_name=self._get_site_name(self.subdomain))
 		self.create_agent_request()
 
