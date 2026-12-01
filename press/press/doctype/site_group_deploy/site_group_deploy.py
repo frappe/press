@@ -5,6 +5,11 @@ from __future__ import annotations
 import frappe
 from frappe.model.document import Document
 
+from press.press.doctype.site_plan.site_plan import (
+	get_cheapest_private_bench_plan,
+	validate_site_plan_is_enabled,
+)
+
 
 class SiteGroupDeploy(Document):
 	# begin: auto-generated types
@@ -44,6 +49,7 @@ class SiteGroupDeploy(Document):
 
 	def before_insert(self):
 		self.check_if_team_can_create_site()
+		validate_site_plan_is_enabled(self.site_plan)
 		self.set_latest_version()
 		self.check_if_rg_or_site_exists()
 
@@ -125,17 +131,7 @@ class SiteGroupDeploy(Document):
 	def create_site(self):
 		site_plan = self.site_plan
 		if not (site_plan and self.auto_provision_bench):
-			cheapest_private_bench_plan = frappe.db.get_value(
-				"Site Plan",
-				{
-					"private_benches": 1,
-					"document_type": "Site",
-					"price_inr": ["!=", 0],
-					"price_usd": ["!=", 0],
-				},
-				order_by="price_inr asc",
-			)
-			site_plan = cheapest_private_bench_plan
+			site_plan = get_cheapest_private_bench_plan(self.cluster)
 
 		apps = [{"app": app.app} for app in self.apps]
 		app_plan_map = {app.app: {"name": app.plan} for app in self.apps if app.plan}
