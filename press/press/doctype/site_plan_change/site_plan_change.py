@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from press.press.doctype.site_plan.site_plan import validate_site_plan_is_enabled
 from press.utils.plan_change import attach_plan_details, snapshot_plans
 from press.utils.webhook import create_webhook_event
 
@@ -76,6 +77,7 @@ class SitePlanChange(Document):
 			self.from_plan = ""
 
 		if self.is_new():
+			validate_site_plan_is_enabled(self.to_plan)
 			snapshot_plans(self, "Site Plan", SITE_PLAN_FIELDS)
 
 	def after_insert(self):

@@ -99,7 +99,7 @@ from press.press.doctype.site_config.site_config import (
 	decode_number_config_value,
 	parse_json_config_value,
 )
-from press.press.doctype.site_plan.site_plan import get_plan_config
+from press.press.doctype.site_plan.site_plan import get_cheapest_private_bench_plan, get_plan_config
 from press.press.report.mariadb_slow_queries.mariadb_slow_queries import (
 	get_doctype_name,
 )
@@ -752,16 +752,7 @@ class Site(Document, TagHelpers):
 			chosen_plan = self.subscription_plan
 			# If site is on public server, don't allow unlimited plans
 			if is_site_on_public_server and plan.dedicated_server_plan:
-				self.subscription_plan = frappe.db.get_value(
-					"Site Plan",
-					{
-						"private_benches": 1,
-						"dedicated_server_plan": 0,
-						"document_type": "Site",
-						"price_inr": ["!=", 0],
-					},
-					order_by="price_inr asc",
-				)
+				self.subscription_plan = get_cheapest_private_bench_plan(self.cluster)
 
 			# If site is on dedicated server, set unlimited plan
 			elif not plan.dedicated_server_plan and not is_site_on_public_server:
