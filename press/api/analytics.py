@@ -603,7 +603,7 @@ class SlowLogGroupByChart(StackedGroupByChart):
 		super().setup_search_filters()
 		self.search = self.search.exclude(
 			"wildcard",
-			mysql__slowlog__query="SELECT /\*!40001 SQL_NO_CACHE \*/*",  # noqa
+			mysql__slowlog__query=r"SELECT /\*!40001 SQL_NO_CACHE \*/*",
 		)
 		if ResourceType(self.resource_type) is ResourceType.SITE:
 			self.database_name = frappe.db.get_value("Site", self.name, "database_name")
