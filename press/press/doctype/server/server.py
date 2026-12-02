@@ -1727,7 +1727,7 @@ class BaseServer(Document, TagHelpers):
 		self._change_plan(plan_doc)
 		self.run_press_job(
 			"Resize Server",
-			{"machine_type": plan_doc.instance_type, "upgrade_disk": upgrade_disk},
+			{"machine_type": plan_doc.instance_type, "upgrade_disk": upgrade_disk, "disk": plan_doc.disk},
 		)
 
 	def _change_plan(self, plan):
