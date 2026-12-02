@@ -141,7 +141,7 @@ class TestClusterCreationWorkflow(FrappeTestCase):
 
 	@mock_aws
 	@patch.object(PressJob, "after_insert", new=finish_press_job_with("Success"))
-	def test_creation_provisions_a_proxy_and_server_pairs_and_publishes_the_new_cluster(self):
+	def test_creation_provisions_a_proxy_and_server_pairs_and_keeps_the_new_cluster_private(self):
 		frappe.get_doc(
 			{"doctype": "Cloud Provider", "name": "AWS EC2", "title": "AWS", "image": "/assets/press/aws.png"}
 		).insert(ignore_if_duplicate=True)
@@ -154,7 +154,8 @@ class TestClusterCreationWorkflow(FrappeTestCase):
 		creation.reload()
 		self.assertEqual(creation.status, "Success", workflow_traceback(creation))
 		self.assertEqual(creation.new_cluster, "Mumbai 2")
-		self.assertEqual(frappe.db.get_value("Cluster", "Mumbai 2", "public"), 1)
+		# The workflow does not mark the new cluster public for now (89e5559ca)
+		self.assertEqual(frappe.db.get_value("Cluster", "Mumbai 2", "public"), 0)
 		self.assertEqual(frappe.db.count("Proxy Server", {"cluster": "Mumbai 2"}), 1)
 		self.assertEqual(frappe.db.count("Database Server", {"cluster": "Mumbai 2"}), 2)
 		app_servers = frappe.get_all(
