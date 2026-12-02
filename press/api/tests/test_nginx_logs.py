@@ -6,7 +6,8 @@ from __future__ import annotations
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from press.api.log_histogram import request_logs, to_histogram
+from press.api.analytics import parse_iso_datetime
+from press.api.log_histogram import histogram_aggregation, request_logs, to_histogram
 from press.api.nginx_logs import get, site_query
 from press.press.doctype.marketplace_app.test_marketplace_app import create_team_with_press_user
 from press.press.doctype.site.test_site import create_test_site
@@ -60,6 +61,13 @@ class TestNginxLogs(FrappeTestCase):
 
 
 class TestNginxLogsHistogram(FrappeTestCase):
+	def test_bounds_are_epoch_millis_because_elasticsearch_parses_strings_with_the_label_format(self):
+		start, end = parse_iso_datetime("2026-11-28T18:30:00Z"), parse_iso_datetime("2026-11-29T18:30:00Z")
+
+		bounds = histogram_aggregation(start, end, "Asia/Kolkata", "status")["date_histogram"]
+
+		self.assertEqual(bounds["extended_bounds"], {"min": 1795890600000, "max": 1795977000000})
+
 	def test_histogram_has_one_stacked_dataset_per_status_class_in_bucket_order(self):
 		def bucket(label: str, ok: int, client_errors: int, server_errors: int) -> dict:
 			counts = [ok, client_errors, server_errors]

@@ -61,7 +61,8 @@ def histogram_aggregation(start: datetime, end: datetime, timezone: str, status_
 			"time_zone": timezone,
 			"format": "yyyy-MM-dd HH:mm:ss",
 			"min_doc_count": 0,
-			"extended_bounds": {"min": start.isoformat(), "max": end.isoformat()},
+			# Epoch millis: Elasticsearch parses string bounds with `format` above, and ISO fails
+			"extended_bounds": {"min": int(start.timestamp() * 1000), "max": int(end.timestamp() * 1000)},
 		},
 		"aggs": {"status": {"range": {"field": status_field, "ranges": STATUS_CLASSES}}},
 	}
