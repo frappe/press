@@ -26,3 +26,19 @@ gives a 404, and the description shows a broken image to each reader. The
 screenshots in [press#7405](https://github.com/frappe/press/pull/7405) broke
 this way. Paste each image into the description box instead. GitHub uploads it
 and keeps it for the life of the pull request.
+
+## Keep the backport possible
+
+Mergify makes the backport pull request against `master` after the merge. It
+does a cherry-pick of each commit in the pull request. A merge commit from
+`develop` in the branch makes the cherry-pick fail, and then Mergify does not
+make the backport.
+
+Do not merge `develop` into a pull request branch, and do not use the "Update
+branch" button of GitHub. If the branch has a merge conflict, or a CI failure
+that a newer `develop` fixes, you can update the branch. In other cases, keep
+the branch as it is.
+
+After the merge, make sure that Mergify opened the backport pull request. If
+Mergify reports a conflict or a failure, make the backport yourself, or tell a
+maintainer.
