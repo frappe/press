@@ -247,7 +247,11 @@ export default {
 					share_details_consent:
 						this.showLeadsConsentCheckbox && this.shareDetailsConsent,
 				},
-				onSuccess() {
+				onSuccess(data) {
+					if (data?.redirect_url) {
+						window.location.href = data.redirect_url;
+						return;
+					}
 					let path = '/dashboard/create-site/app-selector';
 					if (this.saasProduct) {
 						path = `/dashboard/create-site/${this.saasProduct.name}/setup`;
