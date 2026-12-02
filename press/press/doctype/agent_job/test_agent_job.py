@@ -329,6 +329,18 @@ class TestAgentJob(FrappeTestCase):
 
 		self.assertEqual(frappe.db.get_value("Agent Job", job.name, "status"), "Delivery Failure")
 
+	def test_fail_old_jobs_leaves_finished_jobs_that_were_never_delivered_alone(self):
+		# The agent refused these with a 4xx, so they finished without a job_id
+		failed = create_test_agent_job(status="Failure", job_id=0)
+		succeeded = create_test_agent_job(status="Success", job_id=0)
+		self._make_old(failed.name)
+		self._make_old(succeeded.name)
+
+		fail_old_jobs()
+
+		self.assertEqual(frappe.db.get_value("Agent Job", failed.name, "status"), "Failure")
+		self.assertEqual(frappe.db.get_value("Agent Job", succeeded.name, "status"), "Success")
+
 	def test_no_duplicate_undelivered_job(self):
 		site = create_test_site()
 		site.update_site_config({"maintenance_mode": "1"})
