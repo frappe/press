@@ -32,6 +32,14 @@ PAYLOAD_KEYS = {
 	"payment_reference",
 	"designation",
 	"yearly_price",
+	"description",
+	"contact_person",
+	"legal_entities_covered",
+	"billing_partner",
+	"customer_instance",
+	"supported_applications",
+	"end_date",
+	"net_payable",
 }
 
 
@@ -89,6 +97,11 @@ class TestSignatureRequest(EnterpriseContractTestCase):
 			add_days(add_years(start, contract.price_lock_years), -1).isoformat(),
 		)
 		self.assertEqual(json.loads(data["address"])["name"], contract.billing_address)
+		self.assertEqual(data["end_date"], add_days(add_years(start, 1), -1).isoformat())
+		self.assertEqual(data["net_payable"], 2400000)
+		self.assertEqual(data["customer_instance"], "Self-Hosted")
+		self.assertEqual(data["description"], self.plan.title)
+		self.assertEqual(json.loads(data["supported_applications"]), ["All core apps built by Frappe"])
 
 	def test_credits_payment_is_sent_with_credits_as_the_mode(self):
 		contract = create_contract(self.team, self.make_order())
