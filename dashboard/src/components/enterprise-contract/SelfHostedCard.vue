@@ -11,7 +11,7 @@
 			<h2 class="text-base font-medium text-ink-gray-9">
 				Running Frappe on your own servers?
 			</h2>
-			<p class="text-base text-ink-gray-7">
+			<p class="text-p-base text-ink-gray-7">
 				Get Enterprise Application Support from Frappe for the apps you run. No
 				hosting on Frappe Cloud needed.
 			</p>

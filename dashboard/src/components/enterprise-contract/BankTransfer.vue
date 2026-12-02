@@ -7,7 +7,7 @@
 					<div class="text-base font-medium text-ink-gray-9">
 						Transfer {{ money(due.total) }} by NEFT or RTGS
 					</div>
-					<div class="mt-1 text-base text-ink-gray-6">
+					<div class="mt-1 text-p-base text-ink-gray-6">
 						{{ submitted ? transferredTo : breakdown }}
 					</div>
 				</div>
@@ -59,7 +59,7 @@
 					<div class="text-base font-medium text-ink-gray-9">
 						{{ utrStepTitle }}
 					</div>
-					<div class="mt-1 text-base text-ink-gray-6">
+					<div class="mt-1 text-p-base text-ink-gray-6">
 						<span v-if="submitted" class="font-mono"
 							>{{ contract.transfer_reference }}</span
 						>
@@ -102,7 +102,7 @@
 					{{ verifyStep.title }}
 					<Badge v-if="submitted" theme="blue" label="In progress" />
 				</div>
-				<div class="mt-1 text-base text-ink-gray-6">
+				<div class="mt-1 text-p-base text-ink-gray-6">
 					{{ verifyStep.description }}
 				</div>
 			</div>
