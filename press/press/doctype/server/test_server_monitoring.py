@@ -19,8 +19,8 @@ from press.press.doctype.server.server_monitoring import (
 	STUCK_AGENT_JOBS_ALERT_THRESHOLD,
 	STUCK_AGENT_JOBS_WINDOW_HOURS,
 	PublicServerHealthMetrics,
-	SignupFailureRate,
-	_breaches_signup_failure_threshold,
+	FailureRate,
+	_breaches_failure_threshold,
 	_get_excluded_public_server_disk_issues,
 	_get_failed_public_group_builds,
 	_get_incomplete_signup_rate,
@@ -81,7 +81,7 @@ def build_signup_failure_rate(
 	minimum_count: int = 5,
 	ratio_threshold: float = 0.3,
 	label: str = "Product trial signups that errored out",
-) -> SignupFailureRate:
+) -> FailureRate:
 	return {
 		"label": label,
 		"failed": failed,
@@ -93,7 +93,7 @@ def build_signup_failure_rate(
 	}
 
 
-def patch_signup_failure_rates(trial: SignupFailureRate, incomplete: SignupFailureRate):
+def patch_signup_failure_rates(trial: FailureRate, incomplete: FailureRate):
 	return patch.multiple(
 		"press.press.doctype.server.server_monitoring",
 		_get_trial_signup_failure_rate=lambda: trial,
@@ -101,7 +101,7 @@ def patch_signup_failure_rates(trial: SignupFailureRate, incomplete: SignupFailu
 	)
 
 
-class TestSignupFailureRates(FrappeTestCase):
+class TestFailureRates(FrappeTestCase):
 	"""Rates are asserted as deltas against a baseline taken first.
 
 	The monitor counts every signup on the site, so the alternative was deleting rows
@@ -225,13 +225,13 @@ class TestSignupFailureRates(FrappeTestCase):
 
 class TestSignupFailureThreshold(FrappeTestCase):
 	def test_failure_ratio_above_threshold_breaches(self):
-		self.assertTrue(_breaches_signup_failure_threshold(build_signup_failure_rate(failed=4, total=6)))
+		self.assertTrue(_breaches_failure_threshold(build_signup_failure_rate(failed=4, total=6)))
 
 	def test_failure_ratio_at_threshold_does_not_breach(self):
-		self.assertFalse(_breaches_signup_failure_threshold(build_signup_failure_rate(failed=3, total=10)))
+		self.assertFalse(_breaches_failure_threshold(build_signup_failure_rate(failed=3, total=10)))
 
 	def test_signup_count_below_the_floor_does_not_breach(self):
-		self.assertFalse(_breaches_signup_failure_threshold(build_signup_failure_rate(failed=4, total=4)))
+		self.assertFalse(_breaches_failure_threshold(build_signup_failure_rate(failed=4, total=4)))
 
 
 @patch("press.press.doctype.server.server_monitoring.send_raven_message")
