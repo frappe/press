@@ -87,7 +87,7 @@ class FailedPublicGroupBuild(TypedDict):
 	failed_step: str | None
 
 
-class SignupFailureRate(TypedDict):
+class FailureRate(TypedDict):
 	label: str
 	failed: int
 	total: int
@@ -673,12 +673,12 @@ def alert_on_failing_signups() -> None:
 	so a single person walking away at 3am doesn't page anyone.
 	"""
 	rates = [_get_trial_signup_failure_rate(), _get_incomplete_signup_rate()]
-	breached = [rate for rate in rates if _breaches_signup_failure_threshold(rate)]
+	breached = [rate for rate in rates if _breaches_failure_threshold(rate)]
 	if breached:
 		_send_signup_failure_alert(breached)
 
 
-def _get_trial_signup_failure_rate() -> SignupFailureRate:
+def _get_trial_signup_failure_rate() -> FailureRate:
 	"""Product trial signups that settled in the window - errored out against site created.
 
 	Windowed on when the status last changed, not on creation: a request that took three
@@ -711,7 +711,7 @@ def _get_trial_signup_failure_rate() -> SignupFailureRate:
 	}
 
 
-def _get_incomplete_signup_rate() -> SignupFailureRate:
+def _get_incomplete_signup_rate() -> FailureRate:
 	"""Signups that asked for verification but never ended up with a team."""
 	emails = set(_get_signup_emails_past_grace_period())
 	teams = frappe.get_all("Team", filters={"user": ("in", list(emails))}, pluck="user") if emails else []
@@ -744,13 +744,13 @@ def _get_signup_emails_past_grace_period() -> list[str]:
 	)
 
 
-def _breaches_signup_failure_threshold(rate: SignupFailureRate) -> bool:
+def _breaches_failure_threshold(rate: FailureRate) -> bool:
 	if rate["total"] < rate["minimum_count"]:
 		return False
 	return rate["failed"] / rate["total"] > rate["ratio_threshold"]
 
 
-def _send_signup_failure_alert(rates: list[SignupFailureRate]) -> None:
+def _send_signup_failure_alert(rates: list[FailureRate]) -> None:
 	lines = [f"**Signup Failure Alerts** - {len(rates)}", ""]
 	for rate in rates:
 		lines.append(_describe_signup_failure_rate(rate))
@@ -760,7 +760,7 @@ def _send_signup_failure_alert(rates: list[SignupFailureRate]) -> None:
 	send_raven_message("\n".join(lines).strip(), RAVEN_SIGNUP_ALERTS_CHANNEL)
 
 
-def _describe_signup_failure_rate(rate: SignupFailureRate) -> str:
+def _describe_signup_failure_rate(rate: FailureRate) -> str:
 	failure_ratio = rate["failed"] / rate["total"] * 100
 	return (
 		f"[{rate['label']}]({rate['link']}): {rate['failed']} of {rate['total']} "
