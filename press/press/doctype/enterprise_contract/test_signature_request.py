@@ -5,14 +5,34 @@ import json
 from unittest.mock import MagicMock, patch
 
 import frappe
+from frappe.utils import add_days, add_years, getdate
 
 from press.press.doctype.enterprise_contract.enterprise_contract import create_contract
-from press.press.doctype.enterprise_contract.signature_request import request_signature
+from press.press.doctype.enterprise_contract.signature_request import (
+	queue_signature_request,
+	request_signature,
+)
 from press.press.doctype.enterprise_contract.test_enterprise_contract import EnterpriseContractTestCase
 
 QUEUE = "press.press.doctype.enterprise_contract.enterprise_contract.queue_signature_request"
 CONNECTION = "press.press.doctype.enterprise_contract.signature_request.get_frappe_io_connection"
 UTR = "HDFCR52026102912345678"
+# The fields frappe.io's create-enterprise-contract method reads.
+PAYLOAD_KEYS = {
+	"fc_contract_id",
+	"team",
+	"plan",
+	"address",
+	"billing_name",
+	"billing_email",
+	"currency",
+	"start_date",
+	"price_lock_until",
+	"payment_mode",
+	"payment_reference",
+	"designation",
+	"yearly_price",
+}
 
 
 class TestSignatureRequest(EnterpriseContractTestCase):
@@ -55,21 +75,43 @@ class TestSignatureRequest(EnterpriseContractTestCase):
 
 		self.assertEqual(post.call_args.args[0], "https://frappe.test/api/method/create-enterprise-contract")
 		data = post.call_args.kwargs["data"]
+		self.assertEqual(set(data), PAYLOAD_KEYS)
 		self.assertEqual(data["fc_contract_id"], contract.name)
+		self.assertEqual(data["team"], self.team.name)
+		self.assertEqual(data["plan"], self.plan.name)
+		self.assertEqual(data["yearly_price"], 2400000)
 		self.assertEqual(data["payment_reference"], UTR)
 		self.assertEqual(data["payment_mode"], "Bank Transfer")
-		self.assertEqual(data["start_date"], str(contract.start_date))
-		self.assertEqual(data["price_lock_until"], str(contract.price_locked_until))
+		start = getdate()
+		self.assertEqual(data["start_date"], start.isoformat())
+		self.assertEqual(
+			data["price_lock_until"],
+			add_days(add_years(start, contract.price_lock_years), -1).isoformat(),
+		)
 		self.assertEqual(json.loads(data["address"])["name"], contract.billing_address)
 
 	def test_failed_request_is_logged_against_the_contract(self):
 		contract = create_contract(self.team, self.make_order())
 		contract.record_payment(reference=UTR, paid_with="Bank transfer")
 
-		self.sent(contract.name, post_error=ConnectionError("frappe.io is down"))
+		post = self.sent(contract.name, post_error=ConnectionError("frappe.io is down"))
 
+		self.assertTrue(post.called)
 		self.assertTrue(
 			frappe.db.exists(
 				"Error Log", {"reference_doctype": "Enterprise Contract", "reference_name": contract.name}
 			)
+		)
+
+	def test_job_is_queued_after_commit_with_a_path_the_worker_can_load(self):
+		contract = create_contract(self.team, self.make_order())
+
+		with patch("frappe.enqueue") as enqueue:
+			queue_signature_request(contract, UTR)
+
+		path = enqueue.call_args.args[0]
+		self.assertIs(frappe.get_attr(path), request_signature)
+		self.assertEqual(
+			enqueue.call_args.kwargs,
+			{"contract": contract.name, "reference": UTR, "enqueue_after_commit": True},
 		)
