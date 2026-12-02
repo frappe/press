@@ -47,6 +47,7 @@ def get(app: str) -> dict:
 def get_install_app_options(marketplace_app: str) -> dict:
 	"""Get options for installing a marketplace app"""
 
+	from press.press.doctype.site_plan.site_plan import get_cheapest_private_bench_plan
 	from press.utils import get_nearest_cluster
 
 	restricted_site_plan_release_group = frappe.get_all(
@@ -55,14 +56,11 @@ def get_install_app_options(marketplace_app: str) -> dict:
 		ignore_permissions=True,
 	)
 	restricted_site_plans = [x.parent for x in restricted_site_plan_release_group]
-	private_site_plan = frappe.db.get_value(
-		"Site Plan",
-		{"private_benches": 1, "document_type": "Site", "price_inr": ["!=", 0]},
-		order_by="price_inr asc",
-	)
+	private_site_plan = get_cheapest_private_bench_plan()
 	public_site_plan = frappe.db.get_value(
 		"Site Plan",
 		{
+			"enabled": 1,
 			"private_benches": 0,
 			"document_type": "Site",
 			"price_inr": ["!=", 0],

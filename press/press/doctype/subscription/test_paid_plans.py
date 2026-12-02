@@ -57,3 +57,11 @@ class TestPaidPlans(FrappeTestCase):
 		self.assertEqual(usage_record.team, team.name)
 		self.assertEqual(usage_record.amount, plan.get_price_for_interval("Daily", "USD"))
 		self.assertGreater(usage_record.amount, 0)
+
+	def test_disabled_site_plan_is_paid_only_while_marked_legacy(self):
+		plan = create_test_plan("Site", price_usd=5, price_inr=410)
+		plan.db_set({"enabled": 0, "legacy_plan": 1})
+		self.assertIn(plan.name, paid_plans())
+
+		plan.db_set("legacy_plan", 0)
+		self.assertNotIn(plan.name, paid_plans())
