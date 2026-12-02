@@ -5,6 +5,15 @@ from __future__ import annotations
 import frappe
 from frappe.model.document import Document
 
+<<<<<<< HEAD
+=======
+from press.guards import role_guard
+from press.press.doctype.site_plan.site_plan import (
+	get_cheapest_private_bench_plan,
+	validate_site_plan_is_enabled,
+)
+
+>>>>>>> 1ef3c6f (feat(press-role): Let a role create sites and benches on its servers)
 
 class SiteGroupDeploy(Document):
 	# begin: auto-generated types
@@ -158,6 +167,8 @@ class SiteGroupDeploy(Document):
 
 			self.site = site.name
 			self.status = "Creating Site"
+			# A job creates the site, so grant it to the member who asked for it.
+			role_guard.creation.grant(site, self.owner, self.team)
 
 		except frappe.exceptions.ValidationError:
 			self.status = "Site Creation Failed"
