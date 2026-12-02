@@ -379,11 +379,13 @@ def paid_plans():
 
 	for name in doctypes:
 		doctype = frappe.qb.DocType(name)
+		# A plan priced in only one currency is still paid for teams in that currency
+		has_price = (doctype.price_inr > 0) | (doctype.price_usd > 0)
 		if name in ("Server Plan", "Site Plan"):
 			paid_plans += (
 				frappe.qb.from_(doctype)
 				.select(doctype.name)
-				.where(doctype.price_inr > 0)
+				.where(has_price)
 				.where((doctype.enabled == 1) | (doctype.legacy_plan == 1))
 				.run(pluck=True)
 			)
@@ -391,7 +393,7 @@ def paid_plans():
 			paid_plans += (
 				frappe.qb.from_(doctype)
 				.select(doctype.name)
-				.where(doctype.price_inr > 0)
+				.where(has_price)
 				.where(doctype.enabled == 1)
 				.run(pluck=True)
 			)
