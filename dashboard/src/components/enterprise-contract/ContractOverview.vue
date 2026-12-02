@@ -29,7 +29,7 @@
 				>
 					<div class="text-base text-ink-gray-7">{{ card.label }}</div>
 					<div class="mt-2 text-base text-ink-gray-9">{{ card.value }}</div>
-					<div class="mt-1 text-sm text-ink-gray-6">{{ card.hint }}</div>
+					<div class="mt-1 text-p-sm text-ink-gray-6">{{ card.hint }}</div>
 				</div>
 			</div>
 		</div>
@@ -59,10 +59,10 @@
 				:key="row.label"
 				class="flex items-start px-5 py-3 last:pb-5 even:bg-surface-gray-1"
 			>
-				<div class="w-1/3 shrink-0 text-base text-ink-gray-6">
+				<div class="w-1/3 shrink-0 text-p-base text-ink-gray-6">
 					{{ row.label }}
 				</div>
-				<div class="w-2/3 whitespace-pre-line text-base text-ink-gray-9">
+				<div class="w-2/3 whitespace-pre-line text-p-base text-ink-gray-9">
 					<a
 						v-if="row.link"
 						class="inline-flex items-center gap-1 underline"
@@ -150,7 +150,7 @@ const banner = computed(() => {
 		return {
 			type: 'info',
 			title:
-				'Your order is placed. Pay by bank transfer below. Your support starts on the day we confirm the payment. You can pay later: this contract stays under Enterprise Support in the sidebar.',
+				'Your order is placed. Pay by bank transfer below. Your support starts on the day we confirm the payment. You can pay later: this contract stays under Enterprise in the sidebar.',
 		}
 	if (c.status === 'Awaiting Payment')
 		return {

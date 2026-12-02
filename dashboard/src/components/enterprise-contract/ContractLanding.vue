@@ -10,7 +10,7 @@
 						Enterprise support is included with your premium
 						{{ premiumServers.length === 1 ? "server" : "servers" }}
 					</h2>
-					<p class="text-base text-green-800">
+					<p class="text-p-base text-green-800">
 						Sites on these servers are already covered. You do not need a
 						separate support contract for them.
 					</p>
@@ -52,9 +52,7 @@
 					<h2 class="text-2xl font-semibold text-ink-gray-9">
 						{{ plan.title }}
 					</h2>
-					<p
-						class="whitespace-pre-line text-base leading-relaxed text-ink-gray-7"
-					>
+					<p class="whitespace-pre-line text-p-base text-ink-gray-7">
 						{{ plan.description || DEFAULT_DESCRIPTION }}
 					</p>
 				</div>
@@ -67,8 +65,8 @@
 						</span>
 						<span class="text-base text-ink-gray-6">/ year</span>
 					</div>
-					<div class="text-sm text-ink-gray-6">{{ billingNote(plan) }}</div>
-					<div v-if="orderBlocked" class="mt-2 text-base text-ink-gray-7">
+					<div class="text-p-sm text-ink-gray-6">{{ billingNote(plan) }}</div>
+					<div v-if="orderBlocked" class="mt-2 text-p-base text-ink-gray-7">
 						{{ orderBlocked }}
 					</div>
 					<Button
@@ -97,7 +95,7 @@
 					<h3 class="text-base font-medium text-ink-gray-9">
 						{{ group.title }}
 					</h3>
-					<ul class="flex flex-col gap-2 text-base text-ink-gray-8">
+					<ul class="flex flex-col gap-2 text-p-base text-ink-gray-8">
 						<li v-for="(item, i) in group.items" :key="i" class="flex gap-2">
 							<lucide-check class="mt-0.5 size-4 shrink-0 text-green-600" />
 							{{ item }}
@@ -119,9 +117,7 @@
 					<span class="text-base font-medium text-ink-gray-9">
 						{{ step.title }}
 					</span>
-					<span class="text-base leading-relaxed text-ink-gray-7">
-						{{ step.text }}
-					</span>
+					<span class="text-p-base text-ink-gray-7"> {{ step.text }} </span>
 				</li>
 			</ol>
 		</div>
@@ -134,7 +130,7 @@
 				<h3 class="text-base font-medium text-ink-gray-9">
 					Want Frappe to host it instead?
 				</h3>
-				<p class="text-base text-ink-gray-7">
+				<p class="text-p-base text-ink-gray-7">
 					Enterprise Hosting on Frappe Cloud gives you dedicated servers with
 					this support included. No separate contract is needed.
 				</p>
