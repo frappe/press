@@ -2,10 +2,26 @@
 # For license information, please see license.txt
 
 import frappe
-import frappe_mcp
 from frappe.utils.data import sbool
 
-mcp = frappe_mcp.MCP("press-mcp")
+try:
+	import frappe_mcp
+except ImportError:
+	# frappe-mcp pins Werkzeug and pydantic below the pins of Frappe 16
+	frappe_mcp = None
+
+
+class MCPNotInstalled:
+	"""Keep the tools as plain functions, and do not expose the MCP endpoint."""
+
+	def tool(self, *args, **kwargs):
+		return lambda function: function
+
+	def register(self, *args, **kwargs):
+		return lambda function: function
+
+
+mcp = frappe_mcp.MCP("press-mcp") if frappe_mcp else MCPNotInstalled()
 
 
 @mcp.register()
