@@ -492,15 +492,15 @@ class TestServer(FrappeTestCase):
 
 	def test_auto_increase_storage_stops_after_extend_ec2_volume_play_fails(self):
 		server = create_test_server(auto_increase_storage=True, provider="AWS EC2")
-		create_test_ansible_play("Extend EC2 Volume", server=server.name, status="Failure")
+		create_test_ansible_play("Extend EC2 Volume", "extend_ec2_volume.yml", server=server.name, status="Failure")
 
 		self.assertFalse(server.can_auto_increase_storage("/"))
 		self.assertIn("Extend EC2 Volume play failed", server.disk_increase_skip_reason())
 
 	def test_auto_increase_storage_resumes_after_extend_ec2_volume_play_succeeds(self):
 		server = create_test_server(auto_increase_storage=True, provider="AWS EC2")
-		create_test_ansible_play("Extend EC2 Volume", server=server.name, status="Failure")
-		create_test_ansible_play("Extend EC2 Volume", server=server.name, status="Success")
+		create_test_ansible_play("Extend EC2 Volume", "extend_ec2_volume.yml", server=server.name, status="Failure")
+		create_test_ansible_play("Extend EC2 Volume", "extend_ec2_volume.yml", server=server.name, status="Success")
 
 		self.assertTrue(server.can_auto_increase_storage("/"))
 

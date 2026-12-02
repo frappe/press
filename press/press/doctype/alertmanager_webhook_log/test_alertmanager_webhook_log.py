@@ -223,12 +223,12 @@ class TestFailedVolumeExtendColumn(FrappeTestCase):
 		frappe.db.rollback()
 
 	def test_disk_alert_links_the_failed_extend_ec2_volume_play(self):
-		play = create_test_ansible_play("Extend EC2 Volume", server=self.server.name, status="Failure")
+		play = create_test_ansible_play("Extend EC2 Volume", "extend_ec2_volume.yml", server=self.server.name, status="Failure")
 		message = self.log.generate_telegram_message()
 		self.assertIn(
 			f"[resize blocked: Extend EC2 Volume failed]({get_url_to_form(play.doctype, play.name)})", message
 		)
 
 	def test_disk_alert_has_no_third_column_after_extend_ec2_volume_play_succeeds(self):
-		create_test_ansible_play("Extend EC2 Volume", server=self.server.name, status="Success")
+		create_test_ansible_play("Extend EC2 Volume", "extend_ec2_volume.yml", server=self.server.name, status="Success")
 		self.assertNotIn("resize blocked", self.log.generate_telegram_message())
