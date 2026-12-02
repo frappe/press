@@ -77,6 +77,9 @@
 		"offsite_backups_access_key_id",
 		"offsite_backups_secret_access_key",
 		"offsite_backups_count",
+		"oci_offsite_backups_section",
+		"oci_offsite_backups_access_key_id",
+		"oci_offsite_backups_secret_access_key",
 		"backups_section",
 		"backup_interval",
 		"backup_offset",
@@ -546,12 +549,12 @@
 		{
 			"fieldname": "offsite_backups_access_key_id",
 			"fieldtype": "Data",
-			"label": "Access Key ID"
+			"label": "AWS Access Key ID"
 		},
 		{
 			"fieldname": "offsite_backups_secret_access_key",
 			"fieldtype": "Password",
-			"label": "Secret Access Key"
+			"label": "AWS Secret Access Key"
 		},
 		{
 			"depends_on": "eval:doc.backup_rotation_scheme==\"FIFO\"",
@@ -559,6 +562,22 @@
 			"fieldname": "offsite_backups_count",
 			"fieldtype": "Int",
 			"label": "Total Backups Count"
+		},
+		{
+			"description": "Used for Backup Buckets with the OCI provider. Create a Customer Secret Key in OCI.",
+			"fieldname": "oci_offsite_backups_section",
+			"fieldtype": "Section Break",
+			"label": "OCI Offsite Backups"
+		},
+		{
+			"fieldname": "oci_offsite_backups_access_key_id",
+			"fieldtype": "Data",
+			"label": "OCI Access Key ID"
+		},
+		{
+			"fieldname": "oci_offsite_backups_secret_access_key",
+			"fieldtype": "Password",
+			"label": "OCI Secret Access Key"
 		},
 		{
 			"fieldname": "backups_section",
@@ -1975,7 +1994,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-01 16:06:39.339928",
+	"modified": "2026-12-02 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",
