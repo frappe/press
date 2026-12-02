@@ -18,9 +18,10 @@ from press.press.doctype.server.server_monitoring import (
 	PUBLIC_GROUP_BUILD_FAILURE_WINDOW_DAYS,
 	STUCK_AGENT_JOBS_ALERT_THRESHOLD,
 	STUCK_AGENT_JOBS_WINDOW_HOURS,
-	PublicServerHealthMetrics,
 	FailureRate,
+	PublicServerHealthMetrics,
 	_breaches_failure_threshold,
+	_get_deploy_failure_rates,
 	_get_excluded_public_server_disk_issues,
 	_get_failed_public_group_builds,
 	_get_incomplete_signup_rate,
@@ -545,3 +546,19 @@ class TestExcludedPublicServerDiskIssues(FrappeTestCase):
 
 		self.assertEqual(issues[excluded.name], ["Disk utilization: 95.00%"])
 		self.assertNotIn(in_pool.name, issues)  # the pool check already reports it
+
+
+class TestDeployFailureRates(FrappeTestCase):
+	def test_outage_of_one_registry_alerts_while_the_overall_rate_stays_normal(self):
+		# Shape of the registry1-nbg outage: every deploy behind it failed, too few to move the total
+		statuses = {f"ok-{i}": "Success" for i in range(150)}
+		statuses |= {f"nbg-{i}": "Failure" for i in range(13)}
+		by_registry = {
+			"registry.frappe.cloud": {f"ok-{i}" for i in range(150)},
+			"registry1-nbg.frappe.cloud": {f"nbg-{i}" for i in range(13)},
+		}
+
+		rates = _get_deploy_failure_rates(statuses, by_registry)
+
+		breached = [rate["label"] for rate in rates if _breaches_failure_threshold(rate)]
+		self.assertEqual(breached, ["Deploys that pull from registry1-nbg.frappe.cloud"])
