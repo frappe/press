@@ -1,5 +1,5 @@
 <template>
-	<div class="rounded-md border border-outline-gray-3 p-4 text-base">
+	<div class="rounded-md border border-outline-gray-3 p-4 text-p-base">
 		<div
 			v-if="hasBillingAddress"
 			class="flex items-start justify-between gap-4"
@@ -14,8 +14,8 @@
 			<Button label="Edit" @click="showDialog = true" />
 		</div>
 		<div v-else class="flex items-center justify-between gap-4">
-			<div class="flex items-center gap-2 text-ink-gray-8">
-				<LucideCircleAlert class="h-4 w-4 shrink-0 text-ink-amber-3" />
+			<div class="flex items-start gap-2 text-ink-gray-8">
+				<LucideCircleAlert class="mt-0.5 h-4 w-4 shrink-0 text-ink-amber-3" />
 				Add your billing details before you place the order.
 			</div>
 			<Button
