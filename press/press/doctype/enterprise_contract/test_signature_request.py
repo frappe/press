@@ -76,7 +76,14 @@ class TestSignatureRequest(EnterpriseContractTestCase):
 		self.assertIsNone(contract.transfer_reference)
 
 	def test_request_posts_the_contract_details_to_frappe_io(self):
-		contract = create_contract(self.team, self.make_order())
+		self.plan.apps_covered = "ERPNext\nFrappe HR"
+		self.plan.save()
+		order = self.make_order(
+			contact_person="Asha Rao",
+			legal_entities_covered="Acme India Pvt Ltd\nAcme Labs LLP",
+			billing_partner="Partner Co",
+		)
+		contract = create_contract(self.team, order)
 		contract.record_payment(reference=UTR, paid_with="Bank transfer")
 
 		post = self.sent(contract.name)
@@ -101,7 +108,10 @@ class TestSignatureRequest(EnterpriseContractTestCase):
 		self.assertEqual(data["net_payable"], 2400000)
 		self.assertEqual(data["customer_instance"], "Self-Hosted")
 		self.assertEqual(data["description"], self.plan.title)
-		self.assertEqual(json.loads(data["supported_applications"]), ["All core apps built by Frappe"])
+		self.assertEqual(json.loads(data["supported_applications"]), ["ERPNext", "Frappe HR"])
+		self.assertEqual(data["contact_person"], "Asha Rao")
+		self.assertEqual(data["legal_entities_covered"], "Acme India Pvt Ltd\nAcme Labs LLP")
+		self.assertEqual(data["billing_partner"], "Partner Co")
 
 	def test_credits_payment_is_sent_with_credits_as_the_mode(self):
 		contract = create_contract(self.team, self.make_order())
@@ -111,6 +121,7 @@ class TestSignatureRequest(EnterpriseContractTestCase):
 
 		self.assertEqual(data["payment_mode"], "Credits")
 		self.assertEqual(data["payment_reference"], "BT-0001")
+		self.assertEqual(data["net_payable"], 2400000)
 
 	def test_failed_request_is_logged_against_the_contract(self):
 		contract = create_contract(self.team, self.make_order())
