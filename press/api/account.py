@@ -39,6 +39,7 @@ from press.utils import (
 )
 from press.utils import otp as otp_purpose
 from press.utils import user as user_utils
+from press.utils.central import Central
 from press.utils.otp import OneTimePassword
 from press.utils.telemetry import capture
 
@@ -246,7 +247,7 @@ def setup_account(  # noqa: C901
 	site_domain=None,
 	share_details_consent=False,
 ):
-	account_request = get_account_request_from_key(key)
+	account_request: AccountRequest = get_account_request_from_key(key)
 	if not account_request:
 		frappe.throw("Invalid or Expired Key")
 
@@ -270,6 +271,15 @@ def setup_account(  # noqa: C901
 	account_request.agreed_to_partner_consent = share_details_consent
 	account_request.country = country
 	account_request.save()
+
+	is_v2_redirectable_signup = (
+		account_request.product_trial == "erpnext" and country == "India" and not is_invitation
+	)
+	if is_v2_redirectable_signup and (
+		login_url := _get_v2_login_url(account_request, first_name, last_name, phone)
+	):
+		account_request.db_set("request_key", None)
+		return {"redirect_url": login_url}
 
 	team = account_request.team
 	email = account_request.email
@@ -314,6 +324,29 @@ def setup_account(  # noqa: C901
 	account_request.db_set("request_key", None)
 
 	return account_request.name
+
+
+def _get_v2_login_url(account_request: AccountRequest, first_name, last_name, phone) -> str | None:
+	"""Register the signup on v2 and return its login URL, or None when Central is not configured."""
+	central = Central()
+	if not central.is_configured:
+		return None
+
+	# The setup form hides the name fields for an existing user, and Central rejects an empty first name.
+	if not first_name:
+		first_name, last_name = frappe.db.get_value(
+			"User", account_request.email, ["first_name", "last_name"]
+		)
+
+	return central.create_signup(
+		email=account_request.email,
+		first_name=first_name,
+		last_name=last_name,
+		country=account_request.country,
+		product=account_request.product_trial,
+		phone=phone,
+		anonymous_id=account_request.pulse_anonymous_id,
+	)
 
 
 @frappe.whitelist()
@@ -1083,6 +1116,14 @@ def redirect_to(location):
 		301,
 		{"Location": location, "Cache-Control": "no-store, no-cache, must-revalidate"},
 	)
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+@rate_limit(limit=30, seconds=60)
+def login_with_frappe_io():
+	"""Send the browser to the frappe.io login page, or to the home page."""
+	frappe.local.response.type = "redirect"
+	frappe.local.response.location = get_frappe_io_auth_url() or "/"
 
 
 def get_frappe_io_auth_url() -> str | None:

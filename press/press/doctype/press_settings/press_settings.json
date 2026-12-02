@@ -213,6 +213,10 @@
 		"raven_secret_access_key",
 		"raven_incidents_channel",
 		"disable_press_job_failure_alerts",
+		"cloud_v2_section",
+		"cloud_v2_base_url",
+		"column_break_uwrg",
+		"cloud_v2_auth_token",
 		"marketplace_tab",
 		"marketplace_settings_section",
 		"max_allowed_screenshots",
@@ -1967,11 +1971,30 @@
 			"fieldname": "disable_press_job_failure_alerts",
 			"fieldtype": "Check",
 			"label": "Disable Press Job Failure Alerts"
+		},
+		{
+			"fieldname": "cloud_v2_section",
+			"fieldtype": "Section Break",
+			"label": "Cloud v2"
+		},
+		{
+			"fieldname": "cloud_v2_base_url",
+			"fieldtype": "Data",
+			"label": "Base URL"
+		},
+		{
+			"fieldname": "column_break_uwrg",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "cloud_v2_auth_token",
+			"fieldtype": "Password",
+			"label": "Authentication Token"
 		}
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-11-26 12:00:00.000000",
+	"modified": "2026-12-02 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",

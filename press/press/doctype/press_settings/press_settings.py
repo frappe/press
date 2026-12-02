@@ -114,6 +114,8 @@ class PressSettings(Document):
 		chat_website_token: DF.Data | None
 		cleanup_standby_site_pool: DF.Check
 		clone_directory: DF.Data | None
+		cloud_v2_auth_token: DF.Password | None
+		cloud_v2_base_url: DF.Data | None
 		cluster: DF.Link | None
 		code_server: DF.Data | None
 		code_server_password: DF.Data | None

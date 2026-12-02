@@ -220,6 +220,7 @@ export default {
 					'Site Performance Slow Queries',
 					'Site Performance Process List',
 					'Site Performance Request Log',
+					'Site Performance Nginx Logs',
 					'Site Performance Deadlock Report',
 				],
 				nestedChildrenRoutes: [
@@ -271,6 +272,12 @@ export default {
 						path: 'performance/request-log',
 						component: () =>
 							import('../components/site/performance/SiteRequestLogs.vue'),
+					},
+					{
+						name: 'Site Performance Nginx Logs',
+						path: 'performance/nginx-log',
+						component: () =>
+							import('../components/site/performance/SiteNginxLogs.vue'),
 					},
 					{
 						name: 'Site Performance Deadlock Report',
@@ -1035,6 +1042,16 @@ export default {
 						const message = notification?.data?.[0]?.message
 						if (message) {
 							return { title: message, type: 'warning' }
+						}
+						const upgrade = site.doc?.scheduled_version_upgrade
+						if (upgrade) {
+							return {
+								title: `A version upgrade to <b>${upgrade.version}</b> is scheduled for <b>${date(
+									upgrade.scheduled_time,
+									'lll',
+								)}</b>. It shows in this list when it starts.`,
+								type: 'gray',
+							}
 						}
 						const bannerTitle =
 							'Your site is currently on a shared bench. Upgrade to a private bench to configure auto updates and <a href="https://frappecloud.com/shared-hosting#benches" class="underline" target="_blank">more</a>.'

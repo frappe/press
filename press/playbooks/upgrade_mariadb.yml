@@ -6,11 +6,12 @@
   gather_facts: true
   pre_tasks:
     # A new server's first unattended-upgrades run holds the dpkg lock for over 10 minutes
+    # These are oneshot units: a running one is "activating", which is-active reports with rc 3, same as "inactive"
     - name: Wait for Boot-Time APT Runs to Finish
-      ansible.builtin.command: systemctl is-active --quiet apt-daily.service apt-daily-upgrade.service
+      ansible.builtin.command: systemctl is-active apt-daily.service apt-daily-upgrade.service
       register: apt_daily_status
-      until: apt_daily_status.rc != 0
-      failed_when: apt_daily_status.rc == 0
+      until: apt_daily_status.stdout_lines | intersect(['active', 'activating']) | length == 0
+      failed_when: apt_daily_status.stdout_lines | intersect(['active', 'activating']) | length > 0
       changed_when: false
       retries: 60
       delay: 30
