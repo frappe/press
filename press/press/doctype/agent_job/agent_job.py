@@ -733,7 +733,8 @@ def fail_old_jobs():
 		{
 			"job_id": 0,
 			"creation": ("<", add_days(None, -STUCK_JOB_DAYS)),
-			"status": ("!=", "Delivery Failure"),
+			# A 4xx answer finishes a job with job_id 0, so skip finished jobs
+			"status": ("in", ["Undelivered", "Pending", "Running"]),
 		},
 		limit=100,
 		order_by="RAND()",
