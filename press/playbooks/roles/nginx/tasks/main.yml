@@ -126,23 +126,6 @@
       args:
         chdir: '{{ nginx_source_directory }}'
 
-    # Ubuntu's nginx.conf loads every module in modules-enabled. Those modules
-    # are built for Ubuntu's nginx and do not load into ours.
-    - name: Find Ubuntu NGINX Module Configs
-      find:
-        paths: /etc/nginx/modules-enabled
-        patterns: '*.conf'
-        file_type: any
-      register: ubuntu_module_configs
-
-    - name: Disable Ubuntu NGINX Modules
-      file:
-        path: '{{ item.path }}'
-        state: absent
-      loop: '{{ ubuntu_module_configs.files }}'
-      loop_control:
-        label: '{{ item.path }}'
-
     - name: Back Up NGINX Binary and Module
       copy:
         src: '{{ item }}'
@@ -153,8 +136,26 @@
         - /usr/sbin/nginx
         - /usr/lib/nginx/modules/ngx_http_headers_more_filter_module.so
 
+    # Ubuntu's nginx.conf loads every module in modules-enabled. Those modules
+    # are built for Ubuntu's nginx and do not load into ours.
+    - name: Find Ubuntu NGINX Module Configs
+      find:
+        paths: /etc/nginx/modules-enabled
+        patterns: '*.conf'
+        file_type: any
+      register: ubuntu_module_configs
+
     - name: Install NGINX Binary and Module
       block:
+        # Inside the block, so that the rescue puts the links back.
+        - name: Disable Ubuntu NGINX Modules
+          file:
+            path: '{{ item.path }}'
+            state: absent
+          loop: '{{ ubuntu_module_configs.files }}'
+          loop_control:
+            label: '{{ item.path }}'
+
         - name: Install NGINX Binary
           copy:
             src: '{{ nginx_source_directory }}/objs/nginx'
