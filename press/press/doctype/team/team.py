@@ -192,6 +192,7 @@ class Team(Document):
 		"company_logo",
 		"hybrid_servers_enabled",
 		"relaxed_permissions",
+		"github_installations_enabled",
 		"upi_autopay_enabled",
 		"default_razorpay_mandate",
 		"tier",
@@ -819,6 +820,15 @@ class Team(Document):
 		"""Two or more unpaid subscription invoices blocks new sites and servers, matching the New Site and New Server forms."""
 		return (
 			frappe.db.count("Invoice", {"team": self.name, "status": "Unpaid", "type": "Subscription"}) >= 2
+		)
+
+	def owes_subscription_invoices(self) -> bool:
+		"""Any unpaid subscription invoice, the rule the suspension jobs use."""
+		return bool(
+			frappe.db.exists(
+				"Invoice",
+				{"team": self.name, "status": "Unpaid", "type": "Subscription", "docstatus": ("<", 2)},
+			)
 		)
 
 	def create_stripe_customer(self):

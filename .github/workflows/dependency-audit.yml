@@ -45,8 +45,9 @@ jobs:
             # pkg_resources. The dropbox, google-api-python-client,
             # google-api-core and passlib that fc-prod pins import it.
             GHSA-xmj3-9gf7-h52w PYSEC-2026-3447
-            # PyJWT 2.12.1, mcp 1.23.3, opentelemetry-api 1.37.0: semgrep
-            # 1.159.0 pins them. Newer semgrep pins tomli~=2.4 and click~=8.4,
+            # PyJWT 2.12.1, mcp 1.23.3, opentelemetry-api 1.37.0, wcmatch
+            # 8.5.2: semgrep 1.159.0 pins them. wcmatch 11.2 also needs
+            # Python 3.11+. Newer semgrep pins tomli~=2.4 and click~=8.4,
             # and fc-prod pins tomli~=2.0.1 and Click~=8.1.7.
             CVE-2026-59951 CVE-2026-114603 CVE-2026-116684 CVE-2026-116685
             CVE-2026-116686 GHSA-pxh4-856f-4h89 PYSEC-2026-175
@@ -55,6 +56,7 @@ jobs:
             PYSEC-2026-4141 PYSEC-2026-4144 PYSEC-2026-4145 PYSEC-2026-4146
             PYSEC-2026-4147 PYSEC-2026-4148 PYSEC-2026-4149 PYSEC-2026-4152
             PYSEC-2026-4183
+            CVE-2026-115563 CVE-2026-126360 CVE-2026-132276
             # ansible 3.4.0: the fixes need ansible 12.2 (Python 3.11+) and a
             # runner migration. They are in community.general Keycloak,
             # ansible-galaxy and amazon.aws, which press does not use.
@@ -82,7 +84,11 @@ jobs:
             CVE-2026-112899 CVE-2026-112900 CVE-2026-112901 CVE-2026-114501
             GHSA-78g4-xqwv-q3g8 PYSEC-2026-4327 PYSEC-2026-4332
             PYSEC-2026-4363
-            # dnspython 2.8.0: the fix in 2.9.0 needs Python 3.11+.
-            CVE-2026-114605
+            CVE-2026-128066 CVE-2026-128067
+            # dnspython 2.8.0: the fixes in 2.9.0 and 2.9.2 need Python 3.11+.
+            CVE-2026-114605 CVE-2026-128089
+            # soupsieve 2.10 (from beautifulsoup4): the fixes in 3.0.2 and
+            # 4.0.0 need Python 3.11.5+.
+            CVE-2026-126190 CVE-2026-126191 CVE-2026-126193
           )
           pip-audit --desc on "${ignored[@]/#/--ignore-vuln=}" .
