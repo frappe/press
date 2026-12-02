@@ -45,7 +45,9 @@ def request_signature(contract: str, reference: str):
 
 # frappe.io keys the agreement on fc_contract_id. Keys after yearly_price name the order form's fields.
 def signature_payload(doc: EnterpriseContract, reference: str) -> dict:
-	payment = next(p for p in doc.payments if p.payment_reference == reference)
+	payment = next((p for p in doc.payments if p.payment_reference == reference), None)
+	if not payment:
+		raise frappe.ValidationError(f"{doc.name} has no payment {reference}")
 	return {
 		"fc_contract_id": doc.name,
 		"team": doc.team,
