@@ -1,0 +1,68 @@
+# Copyright (c) 2026, Frappe and contributors
+# For license information, please see license.txt
+
+"""Send a newly paid contract to frappe.io, where Frappe prepares and signs the agreement."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import frappe
+
+from press.utils.billing import get_frappe_io_connection
+
+if TYPE_CHECKING:
+	from press.press.doctype.enterprise_contract.enterprise_contract import EnterpriseContract
+
+ENDPOINT = "create-enterprise-contract"
+
+
+def queue_signature_request(contract: EnterpriseContract, reference: str):
+	# After commit, so the job reads the saved payment and never sends a rolled back one.
+	frappe.enqueue(
+		"press.press.doctype.enterprise_contract.signature_request.request_signature",
+		contract=contract.name,
+		reference=reference,
+		enqueue_after_commit=True,
+	)
+
+
+def request_signature(contract: str, reference: str):
+	doc = frappe.get_doc("Enterprise Contract", contract)
+	try:
+		post_contract(signature_payload(doc, reference))
+	except Exception:
+		frappe.log_error(
+			title="Could not send the contract to frappe.io for signing",
+			reference_doctype="Enterprise Contract",
+			reference_name=contract,
+		)
+
+
+# frappe.io keys the agreement on fc_contract_id.
+def signature_payload(doc: EnterpriseContract, reference: str) -> dict:
+	return {
+		"fc_contract_id": doc.name,
+		"team": doc.team,
+		"plan": doc.plan,
+		"address": frappe.get_doc("Address", doc.billing_address).as_json(),
+		"billing_name": doc.billing_name,
+		"billing_email": doc.billing_email,
+		"currency": doc.currency,
+		"start_date": str(doc.start_date),
+		"price_lock_until": str(doc.price_locked_until),
+		"payment_mode": doc.payment_gateway,
+		"payment_reference": reference,
+		"designation": doc.designation,
+		"yearly_price": doc.yearly_price,
+	}
+
+
+def post_contract(payload: dict):
+	client = get_frappe_io_connection()
+	response = client.session.post(
+		f"{client.url}/api/method/{ENDPOINT}",
+		headers=client.headers,
+		data=payload,
+	)
+	response.raise_for_status()
