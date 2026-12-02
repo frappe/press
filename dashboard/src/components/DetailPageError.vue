@@ -1,8 +1,12 @@
 <template>
-	<div v-if="error" class="mx-auto text-center w-fit">
+	<div v-if="error" class="mx-auto text-center w-fit max-w-full px-5">
 		<p class="text-sm font-medium">
 			{{ errorMessage }}
 		</p>
+		<pre
+			v-if="traceback"
+			class="mt-4 max-h-96 max-w-4xl overflow-auto rounded bg-surface-gray-2 p-3 text-left text-xs text-ink-gray-7"
+		>{{ traceback }}</pre>
 	</div>
 </template>
 
@@ -12,7 +16,7 @@ import { computed } from 'vue'
 const props = defineProps<{
 	doctype: string
 	docname: string
-	error?: Error & { exc_type?: string }
+	error?: Error & { exc_type?: string; exc?: string }
 }>()
 
 const isPermissionError = computed(() => {
@@ -21,6 +25,15 @@ const isPermissionError = computed(() => {
 
 const isNotFoundError = computed(() => {
 	return props.error?.exc_type === 'DoesNotExistError'
+})
+
+const isKnownError = computed(() => {
+	return isPermissionError.value || isNotFoundError.value
+})
+
+// The server sends `exc` only to users who may see tracebacks.
+const traceback = computed(() => {
+	return isKnownError.value ? null : props.error?.exc
 })
 
 const errorMessage = computed(() => {
