@@ -113,6 +113,7 @@ class ResizeServerJob(PressJob):
 		if (
 			self.arguments_dict.get("upgrade_disk", False)
 			and self.virtual_machine_doc.machine_type == self.arguments_dict.machine_type
+			and self.virtual_machine_doc.root_disk_size >= self.arguments_dict.get("disk", 0)
 		):
 			return
 
