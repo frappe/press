@@ -18,9 +18,10 @@ from press.press.doctype.server.server_monitoring import (
 	PUBLIC_GROUP_BUILD_FAILURE_WINDOW_DAYS,
 	STUCK_AGENT_JOBS_ALERT_THRESHOLD,
 	STUCK_AGENT_JOBS_WINDOW_HOURS,
+	FailureRate,
 	PublicServerHealthMetrics,
-	SignupFailureRate,
-	_breaches_signup_failure_threshold,
+	_breaches_failure_threshold,
+	_get_deploy_failure_rates,
 	_get_excluded_public_server_disk_issues,
 	_get_failed_public_group_builds,
 	_get_incomplete_signup_rate,
@@ -81,7 +82,7 @@ def build_signup_failure_rate(
 	minimum_count: int = 5,
 	ratio_threshold: float = 0.3,
 	label: str = "Product trial signups that errored out",
-) -> SignupFailureRate:
+) -> FailureRate:
 	return {
 		"label": label,
 		"failed": failed,
@@ -93,7 +94,7 @@ def build_signup_failure_rate(
 	}
 
 
-def patch_signup_failure_rates(trial: SignupFailureRate, incomplete: SignupFailureRate):
+def patch_signup_failure_rates(trial: FailureRate, incomplete: FailureRate):
 	return patch.multiple(
 		"press.press.doctype.server.server_monitoring",
 		_get_trial_signup_failure_rate=lambda: trial,
@@ -101,7 +102,7 @@ def patch_signup_failure_rates(trial: SignupFailureRate, incomplete: SignupFailu
 	)
 
 
-class TestSignupFailureRates(FrappeTestCase):
+class TestFailureRates(FrappeTestCase):
 	"""Rates are asserted as deltas against a baseline taken first.
 
 	The monitor counts every signup on the site, so the alternative was deleting rows
@@ -225,13 +226,13 @@ class TestSignupFailureRates(FrappeTestCase):
 
 class TestSignupFailureThreshold(FrappeTestCase):
 	def test_failure_ratio_above_threshold_breaches(self):
-		self.assertTrue(_breaches_signup_failure_threshold(build_signup_failure_rate(failed=4, total=6)))
+		self.assertTrue(_breaches_failure_threshold(build_signup_failure_rate(failed=4, total=6)))
 
 	def test_failure_ratio_at_threshold_does_not_breach(self):
-		self.assertFalse(_breaches_signup_failure_threshold(build_signup_failure_rate(failed=3, total=10)))
+		self.assertFalse(_breaches_failure_threshold(build_signup_failure_rate(failed=3, total=10)))
 
 	def test_signup_count_below_the_floor_does_not_breach(self):
-		self.assertFalse(_breaches_signup_failure_threshold(build_signup_failure_rate(failed=4, total=4)))
+		self.assertFalse(_breaches_failure_threshold(build_signup_failure_rate(failed=4, total=4)))
 
 
 @patch("press.press.doctype.server.server_monitoring.send_raven_message")
@@ -545,3 +546,19 @@ class TestExcludedPublicServerDiskIssues(FrappeTestCase):
 
 		self.assertEqual(issues[excluded.name], ["Disk utilization: 95.00%"])
 		self.assertNotIn(in_pool.name, issues)  # the pool check already reports it
+
+
+class TestDeployFailureRates(FrappeTestCase):
+	def test_outage_of_one_registry_alerts_while_the_overall_rate_stays_normal(self):
+		# Shape of the registry1-nbg outage: every deploy behind it failed, too few to move the total
+		statuses = {f"ok-{i}": "Success" for i in range(150)}
+		statuses |= {f"nbg-{i}": "Failure" for i in range(13)}
+		by_registry = {
+			"registry.frappe.cloud": {f"ok-{i}" for i in range(150)},
+			"registry1-nbg.frappe.cloud": {f"nbg-{i}" for i in range(13)},
+		}
+
+		rates = _get_deploy_failure_rates(statuses, by_registry)
+
+		breached = [rate["label"] for rate in rates if _breaches_failure_threshold(rate)]
+		self.assertEqual(breached, ["Deploys that pull from registry1-nbg.frappe.cloud"])
