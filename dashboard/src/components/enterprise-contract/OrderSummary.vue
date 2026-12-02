@@ -7,7 +7,7 @@
 		<div v-for="row in rows" :key="row.label" class="flex flex-col space-y-1">
 			<div class="text-base text-ink-gray-7">{{ row.label }}</div>
 			<div class="text-base font-medium">{{ row.value }}</div>
-			<div v-if="row.hint" class="text-base text-ink-gray-7">
+			<div v-if="row.hint" class="text-p-base text-ink-gray-7">
 				{{ row.hint }}
 			</div>
 		</div>

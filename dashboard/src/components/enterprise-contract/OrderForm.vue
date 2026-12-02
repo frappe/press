@@ -37,7 +37,7 @@
 					</span>
 				</div>
 				<div
-					class="mt-2 rounded-md border border-outline-gray-3 p-4 text-base text-ink-gray-9"
+					class="mt-2 rounded-md border border-outline-gray-3 p-4 text-p-base text-ink-gray-9"
 				>
 					<div v-if="plan.description" class="mb-4 whitespace-pre-line">
 						{{ plan.description }}
@@ -46,9 +46,9 @@
 						<div
 							v-for="(item, i) in [...plan.apps, ...plan.coverage, ...plan.limits]"
 							:key="i"
-							class="flex items-center gap-2 text-ink-gray-8"
+							class="flex items-start gap-2 text-ink-gray-8"
 						>
-							<LucideCheck class="h-4 w-4 shrink-0 text-ink-gray-6" />
+							<LucideCheck class="mt-0.5 h-4 w-4 shrink-0 text-ink-gray-6" />
 							{{ item }}
 						</div>
 					</div>

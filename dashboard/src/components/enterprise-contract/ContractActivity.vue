@@ -12,7 +12,7 @@
 				>
 					{{ step.title }}
 				</div>
-				<div v-if="step.description" class="mt-0.5 text-sm text-ink-gray-6">
+				<div v-if="step.description" class="mt-0.5 text-p-sm text-ink-gray-6">
 					{{ step.description }}
 				</div>
 			</div>
