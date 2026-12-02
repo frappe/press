@@ -18,7 +18,7 @@
 		</div>
 		<Button
 			variant="solid"
-			label="See Enterprise Support"
+			label="See Enterprise"
 			:route="{ name: 'Enterprise Application Support' }"
 		/>
 	</div>
