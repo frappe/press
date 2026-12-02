@@ -165,7 +165,7 @@ class ResizeServerJob(PressJob):
 			elif self.server_type == "Server":
 				self.server_doc.auto_scale_workers()
 
-	@task(queue="long", timeout=900)
+	@task(queue="long", timeout=3600)
 	def restore_truncated_configs(self):
 		self.server_doc.restore_truncated_configs()
 
