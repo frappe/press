@@ -41,13 +41,13 @@ class TestSignatureRequest(EnterpriseContractTestCase):
 			pay()
 		return [c.args[1] for c in queue.call_args_list]
 
-	def sent(self, contract: str, post_error: Exception | None = None):
+	def sent(self, contract: str, post_error: Exception | None = None, reference: str = UTR):
 		with patch(CONNECTION) as connection:
 			connection.return_value = MagicMock(url="https://frappe.test", headers={})
 			post = connection.return_value.session.post
 			if post_error:
 				post.side_effect = post_error
-			request_signature(contract, UTR)
+			request_signature(contract, reference)
 		return post
 
 	def test_first_payment_sends_the_contract_for_signing_once(self):
@@ -89,6 +89,15 @@ class TestSignatureRequest(EnterpriseContractTestCase):
 			add_days(add_years(start, contract.price_lock_years), -1).isoformat(),
 		)
 		self.assertEqual(json.loads(data["address"])["name"], contract.billing_address)
+
+	def test_credits_payment_is_sent_with_credits_as_the_mode(self):
+		contract = create_contract(self.team, self.make_order())
+		contract.record_payment(reference="BT-0001", paid_with="Credits", with_gst=False)
+
+		data = self.sent(contract.name, reference="BT-0001").call_args.kwargs["data"]
+
+		self.assertEqual(data["payment_mode"], "Credits")
+		self.assertEqual(data["payment_reference"], "BT-0001")
 
 	def test_failed_request_is_logged_against_the_contract(self):
 		contract = create_contract(self.team, self.make_order())

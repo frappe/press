@@ -53,11 +53,17 @@ def signature_payload(doc: EnterpriseContract, reference: str) -> dict:
 		"currency": doc.currency,
 		"start_date": str(doc.start_date),
 		"price_lock_until": str(doc.price_locked_until),
-		"payment_mode": doc.payment_gateway,
+		"payment_mode": payment_mode(doc, reference),
 		"payment_reference": reference,
 		"designation": doc.designation,
 		"yearly_price": doc.yearly_price,
 	}
+
+
+# frappe.io stores the mode as text, so a credits payment says so instead of naming the gateway.
+def payment_mode(doc: EnterpriseContract, reference: str) -> str:
+	paid_with = next((p.paid_with for p in doc.payments if p.payment_reference == reference), None)
+	return "Credits" if paid_with == "Credits" else doc.payment_gateway
 
 
 def post_contract(payload: dict):
