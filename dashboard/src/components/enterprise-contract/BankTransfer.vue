@@ -33,9 +33,9 @@
 						</template>
 					</dl>
 					<div
-						class="flex items-center gap-2 rounded-md border border-dashed px-3 py-2 text-base text-ink-gray-8"
+						class="flex items-start gap-2 rounded-md border border-dashed px-3 py-2 text-p-base text-ink-gray-8"
 					>
-						<LucideInfo class="size-4 shrink-0 text-ink-gray-6" />
+						<LucideInfo class="mt-0.5 size-4 shrink-0 text-ink-gray-6" />
 						<span>
 							Write
 							<span class="rounded bg-surface-gray-2 px-1.5 font-mono"

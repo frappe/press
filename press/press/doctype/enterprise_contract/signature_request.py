@@ -15,6 +15,8 @@ if TYPE_CHECKING:
 	from press.press.doctype.enterprise_contract.enterprise_contract import EnterpriseContract
 
 ENDPOINT = "create-enterprise-contract"
+# Seconds. A hung frappe.io must not hold a worker until the job times out.
+REQUEST_TIMEOUT = 30
 
 
 def queue_signature_request(contract: EnterpriseContract, reference: str):
@@ -64,5 +66,6 @@ def post_contract(payload: dict):
 		f"{client.url}/api/method/{ENDPOINT}",
 		headers=client.headers,
 		data=payload,
+		timeout=REQUEST_TIMEOUT,
 	)
 	response.raise_for_status()
