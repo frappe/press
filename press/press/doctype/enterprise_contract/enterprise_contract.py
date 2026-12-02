@@ -13,6 +13,7 @@ from frappe.utils import add_days, add_years, cint, formatdate, getdate, now_dat
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.balance_transaction.balance_transaction import unallocated_credit
 from press.press.doctype.enterprise_contract.contract_activity import contract_activity
+from press.press.doctype.enterprise_contract.signature_request import queue_signature_request
 from press.press.doctype.enterprise_warranty_plan.enterprise_warranty_plan import (
 	EnterpriseWarrantyPlan,
 	amount_due,
@@ -262,7 +263,8 @@ class EnterpriseContract(Document):
 				"paid_on": now_datetime(),
 			},
 		)
-		if self.status == "Awaiting Payment":
+		first_payment = self.status == "Awaiting Payment"
+		if first_payment:
 			self.status = "Pending Signature"
 		if reference == self.transfer_reference:
 			# The UTR is on the payment now; a renewal transfer gets a new one.
@@ -270,6 +272,8 @@ class EnterpriseContract(Document):
 			self.transfer_submitted_on = None
 		# Team members only have read access; callers check billing access.
 		self.save(ignore_permissions=True)
+		if first_payment:
+			queue_signature_request(self, reference)
 
 	def submit_transfer_reference(self, reference: str):
 		if self.payment_gateway != "Bank Transfer":
