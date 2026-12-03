@@ -206,7 +206,11 @@ class TestSignedAgreementSync(EnterpriseContractTestCase):
 		self.assertTrue(file.is_private)
 		self.assertEqual(
 			self.list_filters(client),
-			[["fc_contract_id", "in", [contract.name]], ["frappe_signature", "is", "set"]],
+			[
+				["fc_contract_id", "in", [contract.name]],
+				["frappe_signature", "is", "set"],
+				["docstatus", "!=", 2],
+			],
 		)
 
 	def test_agreement_date_falls_back_to_today(self):
@@ -234,6 +238,11 @@ class TestSignedAgreementSync(EnterpriseContractTestCase):
 			if "download_pdf" in c.args[0]
 		]
 		self.assertEqual(printed, ["EOF-0002"])
+		params = next(c for c in client.session.get.call_args_list if "/api/resource/" in c.args[0]).kwargs[
+			"params"
+		]
+		self.assertEqual((params["order_by"], params["limit_page_length"]), ("creation desc", 0))
+		self.assertIn(["docstatus", "!=", 2], json.loads(params["filters"]))
 
 	def test_unsigned_order_leaves_the_contract_waiting(self):
 		contract = self.paid_contract()
@@ -262,7 +271,7 @@ class TestSignedAgreementSync(EnterpriseContractTestCase):
 		with (
 			connection,
 			patch(
-				"press.press.doctype.enterprise_contract.signature_request.frappe.get_all",
+				"press.press.doctype.enterprise_contract.signature_request.pending_contracts",
 				return_value=[contract.name],
 			),
 		):
@@ -295,11 +304,23 @@ class TestSignedAgreementSync(EnterpriseContractTestCase):
 		contract = self.paid_contract()
 		connection, _ = self.frappe_io([self.order(contract)])
 
-		with connection, patch(CONTRACT_SAVE, side_effect=frappe.ValidationError("price lock changed")):
+		files_at_save = []
+
+		def fail_save(*args, **kwargs):
+			files_at_save.extend(self.saved_files(contract))
+			raise frappe.ValidationError("price lock changed")
+
+		with connection, patch(CONTRACT_SAVE, side_effect=fail_save):
 			sync_signed_contracts()
 
+		self.assertTrue(files_at_save)  # The PDF was written before the save failed.
 		self.assertFalse(frappe.db.exists("File", {"attached_to_name": contract.name}))
 		self.assertEqual(self.saved_files(contract), [])
+		self.assertTrue(
+			frappe.db.exists(
+				"Error Log", {"reference_doctype": "Enterprise Contract", "reference_name": contract.name}
+			)
+		)
 
 	def test_sync_button_checks_one_contract_now(self):
 		contract = self.paid_contract()
