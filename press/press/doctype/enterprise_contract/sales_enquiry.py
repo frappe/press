@@ -9,6 +9,7 @@ import json
 
 import frappe
 from frappe.utils import EMAIL_MATCH_PATTERN
+from phonenumbers import NumberParseException, is_valid_number, parse
 
 from press.press.doctype.enterprise_contract.signature_request import post_to_frappe_io
 from press.press.doctype.enterprise_warranty_plan.enterprise_warranty_plan import lines
@@ -18,6 +19,8 @@ FIELD_LIMIT = 140
 MESSAGE_LIMIT = 2000
 COULD_NOT_SEND = "We could not send your request. Please try again in a few minutes."
 INVALID_EMAIL = "Please enter one valid email address"
+INVALID_PHONE = "Please enter a valid phone number with the country code, like +91 98200 12345"
+NO_COUNTRY = "Please add your billing address first, so we know which country you are in"
 
 # The choices on frappe.io's Frappe CRM Deal form, which refuses any other value.
 DESIGNATIONS = (
@@ -65,8 +68,12 @@ def enquiry_payload(team, details) -> dict:
 	for key, label in REQUIRED.items():
 		if not values[key]:
 			frappe.throw(f"Please enter your {label}")
+	# Mandatory on frappe.io's form too, but taken from the team instead of asked.
+	if not team.country:
+		frappe.throw(NO_COUNTRY)
 	return {
 		**values,
+		"phone": valid_phone(values["phone"]),
 		"email": valid_email(field(details, "email", FIELD_LIMIT)),
 		"designation": choice(details, "designation", DESIGNATIONS),
 		"number_of_employees": choice(details, "number_of_employees", EMPLOYEE_COUNTS),
@@ -99,6 +106,17 @@ def valid_email(email: str) -> str:
 	if not (email and EMAIL_MATCH_PATTERN.fullmatch(email)):
 		frappe.throw(INVALID_EMAIL)
 	return email
+
+
+# frappe.io's Phone field refuses a number that phonenumbers cannot read, and needs the country code.
+def valid_phone(phone: str) -> str:
+	try:
+		valid = is_valid_number(parse(phone))
+	except NumberParseException:
+		valid = False
+	if not valid:
+		raise frappe.ValidationError(INVALID_PHONE)
+	return phone
 
 
 # The apps of the plan the customer asked about, so sales sees which products they want.
