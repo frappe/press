@@ -220,7 +220,7 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 				# user has been anonymized. set status as deleted
 				pass
 			elif is_deletion_pending(now):
-				self._anonymize_data(now, then, commit=True)
+				self._anonymize_data(frappe.utils.get_email_address(now) or now, then, commit=True)
 			else:
 				continue
 
