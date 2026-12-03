@@ -47,7 +47,7 @@
 					<div
 						class="text-sm font-medium uppercase tracking-wide text-ink-gray-6"
 					>
-						OEM support from Frappe
+						OEM support from Frappe for self-hosted sites
 					</div>
 					<h2 class="text-2xl font-semibold text-ink-gray-9">
 						{{ plan.title }}
@@ -192,7 +192,7 @@ function groups(plan) {
 			items: [
 				...plan.limits,
 				'All the legal entities you name',
-				'Signed agreement, downloadable here',
+				'Agreement downloadable here',
 				'Same price on renewal during the price lock',
 			],
 		},
