@@ -284,6 +284,14 @@ class TestSite(FrappeTestCase):
 		self.assertEqual(site.db_server_restore_space(app, unified_db, db_required=100, app_required=30), 130)
 		self.assertEqual(site.db_server_restore_space(app, split_db, db_required=100, app_required=30), 100)
 
+	@patch.object(Site, "is_this_version_or_above", return_value=True)
+	def test_restore_space_on_app_counts_file_tars_three_times_for_download_copy_and_extract(self, _):
+		site = frappe.new_doc("Site")
+		required = site.get_restore_space_required_on_app(
+			db_file_size=10, public_file_size=100, private_file_size=1000
+		)
+		self.assertEqual(required, 10 + 3 * 1100)
+
 	def test_recent_failed_migration_servers_lists_only_recent_failure_destinations(self):
 		site = create_test_site("testsubdomain")
 		self.assertEqual(site.recent_failed_migration_servers(), [])

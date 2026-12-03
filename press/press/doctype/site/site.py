@@ -1302,11 +1302,10 @@ class Site(Document, TagHelpers):
 		self, db_file_size: int = 0, public_file_size: int = 0, private_file_size: int = 0
 	) -> int:
 		space_for_download = db_file_size + public_file_size + private_file_size
-		space_for_extracted_files = (
-			(0 if self.is_this_version_or_above(14) else (8 * db_file_size))
-			+ public_file_size
-			+ private_file_size
-		)  # 8 times db size for extraction; estimated
+		# frappe copies each tar into the site folder, then extracts it: 2x the file size
+		space_for_extracted_files = (0 if self.is_this_version_or_above(14) else (8 * db_file_size)) + 2 * (
+			public_file_size + private_file_size
+		)
 		return space_for_download + space_for_extracted_files
 
 	def get_restore_space_required_on_db(self, db_file_size: int = 0) -> int:
