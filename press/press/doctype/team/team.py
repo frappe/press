@@ -781,7 +781,14 @@ class Team(Document):
 			return frappe.utils.getdate()
 
 		client = get_frappe_io_connection()
-		data = client.get_value("Partner", "start_date", {"email": self.partner_email})
+		data = client.get_api(
+			"frappe.client.get_value",
+			{
+				"doctype": "Partner",
+				"fieldname": "start_date",
+				"filters": frappe.as_json({"email": self.partner_email}),
+			},
+		)
 		if not data:
 			return frappe.utils.getdate()
 		return frappe.utils.getdate(data.get("start_date"))
