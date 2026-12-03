@@ -140,8 +140,8 @@
 		<ContactSalesDialog
 			v-if="contactPlan"
 			:plan="contactPlan"
-			@update:model-value="contactPlan = null"
 			:model-value="true"
+			@update:model-value="contactPlan = null"
 		/>
 	</div>
 </template>
