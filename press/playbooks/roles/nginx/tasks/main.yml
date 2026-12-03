@@ -24,7 +24,7 @@
     | awk '$1 ~ /^[ih]i/ {print $2}' | xargs -r apt-mark hold
 
 # VTS is off on all servers, but configs that the agent rendered before the
-# option existed still load it, and nginx 1.31.9 refuses the 1.18 module. The
+# option existed still load it, and the new nginx refuses the 1.18 module. The
 # real files are edited, because /etc/nginx/nginx.conf is a symlink to the first.
 - name: Remove VTS from NGINX Configs
   lineinfile:
@@ -231,7 +231,7 @@
     - /var/log/nginx/vts.db
     - /opt/nginx-modules/nginx-module-vts
 
-# The agent adds `http2 on;` only when it sees nginx 1.31.9, so render its vhost
+# The agent adds `http2 on;` only for nginx 1.31.9 or later, so render its vhost
 # again. On a new server the agent is not installed yet.
 - name: Check Agent
   stat:
