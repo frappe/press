@@ -1571,24 +1571,24 @@ class TestAgentVolume(FrappeTestCase):
 			with self.assertRaisesRegex(Exception, "agent_volume.yml failed .* See Ansible Play play-1"):
 				server._setup_agent_volume()
 
-	def test_increase_agent_volume_passes_size_from_dialog_to_playbook_as_gigabytes(self):
+	def test_reset_agent_volume_passes_size_from_dialog_to_playbook_in_mebibytes(self):
 		server = create_test_server()
 		with (
 			patch("press.press.doctype.server.server.frappe.enqueue_doc", new=foreground_enqueue_doc),
 			patch("press.press.doctype.server.server.Ansible") as Ansible,
 		):
 			Ansible.return_value.run.return_value = Mock(status="Success")
-			server.increase_agent_volume("3")
-		self.assertEqual(Ansible.call_args.kwargs["playbook"], "increase_agent_volume.yml")
-		self.assertEqual(Ansible.call_args.kwargs["variables"], {"agent_volume_increase": 3})
+			server.reset_agent_volume("2.5")
+		self.assertEqual(Ansible.call_args.kwargs["playbook"], "reset_agent_volume.yml")
+		self.assertEqual(Ansible.call_args.kwargs["variables"], {"agent_volume_size": 2560})
 
-	def test_increase_agent_volume_refuses_less_than_1_gb(self):
+	def test_reset_agent_volume_refuses_less_than_1_gb(self):
 		server = create_test_server()
 		with (
 			patch("press.press.doctype.server.server.frappe.enqueue_doc") as enqueue_doc,
 			self.assertRaisesRegex(frappe.ValidationError, "must be 1 GB or more"),
 		):
-			server.increase_agent_volume("0")
+			server.reset_agent_volume("0.5")
 		enqueue_doc.assert_not_called()
 
 
