@@ -30,8 +30,8 @@ const LOGIN_REASON_PREFIX = 'Investigating '
 
 // A scheduled action runs as Administrator, which means nothing to a customer.
 // Site.get_archival_details does the same for the banner.
-function getActorName(owner) {
-	return owner === 'Administrator' ? 'Frappe Cloud' : owner
+function getActorName(row) {
+	return row.owner === 'Administrator' ? 'Frappe Cloud' : row.owner_name
 }
 
 // The banner names who and when; the Activity tab carries the reason and the rest.
@@ -704,6 +704,9 @@ export default {
 						{
 							label: 'Created By',
 							fieldname: 'owner',
+							format(value, row) {
+								return row.owner_name
+							},
 						},
 						{
 							label: 'Scheduled At',
@@ -802,6 +805,9 @@ export default {
 						{
 							label: 'Created By',
 							fieldname: 'owner',
+							format(value, row) {
+								return row.owner_name
+							},
 						},
 						{
 							label: 'Scheduled At',
@@ -1108,7 +1114,7 @@ export default {
 								if (action == 'Create') {
 									action = 'Site created'
 								}
-								return `${action} by ${getActorName(row.owner)}`
+								return `${action} by ${getActorName(row)}`
 							},
 						},
 						{
@@ -1209,6 +1215,9 @@ export default {
 							label: 'Changed By',
 							fieldname: 'owner',
 							class: 'text-ink-gray-6',
+							format(value, row) {
+								return row.owner_name
+							},
 							// An email is the widest thing in the row, and the grid sizes a
 							// column to its content, so it needs a share of its own.
 							width: 1.2,

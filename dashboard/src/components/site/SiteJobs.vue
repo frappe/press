@@ -87,6 +87,9 @@ export default {
 					{
 						label: 'Created By',
 						fieldname: 'owner',
+						format(value, row) {
+							return row.owner_name;
+						},
 					},
 					{
 						label: '',

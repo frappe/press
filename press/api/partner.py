@@ -349,7 +349,12 @@ def get_lead_activities(name: str) -> list[dict]:  # noqa: C901
 
 	activities = []
 	activities.append(
-		{"activity_type": "creation", "creation": doc[0], "owner": doc[1], "data": "created this lead"}
+		{
+			"activity_type": "creation",
+			"creation": doc[0],
+			"owner": get_user_by_name(doc[1]),
+			"data": "created this lead",
+		}
 	)
 
 	res.versions.reverse()

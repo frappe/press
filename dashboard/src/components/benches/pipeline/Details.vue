@@ -595,7 +595,7 @@ const redeploy = (noCache: boolean) => {
 			<div class="flex flex-col gap-2 rounded ">
 				<b> Created by </b>
 				<span class="text-ink-gray-9"
-					>{{ deployview ?  builds[activeBuildId]?.doc?.owner : pipeline?.doc?.owner }}
+					>{{ deployview ?  builds[activeBuildId]?.doc?.owner_name : pipeline?.doc?.owner_name }}
 				</span>
 			</div>
 

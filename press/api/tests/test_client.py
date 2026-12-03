@@ -510,6 +510,7 @@ class TestEditableFields(FrappeTestCase):
 	def test_writable_values_drops_the_fields_a_dashboard_save_carries_along(self):
 		values = {
 			"owner": "someone@example.com",
+			"owner_name": "Someone",
 			"creation": "2026-08-26 21:51:49.591602",
 			"modified": "2026-08-26 21:51:49.591602",
 			"modified_by": "someone@example.com",

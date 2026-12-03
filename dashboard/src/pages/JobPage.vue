@@ -69,7 +69,7 @@
 						<div>
 							<div class="text-sm font-medium text-ink-gray-5">Creator</div>
 							<div class="mt-2 text-sm text-ink-gray-9">
-								{{ job.owner }}
+								{{ job.owner_name }}
 							</div>
 						</div>
 						<div>

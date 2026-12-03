@@ -115,8 +115,8 @@ ALLOWED_DOCTYPES = [
 ]
 
 # What a dashboard save carries along but never means to write: the standard
-# fields, and the access sections `dashboard_access_rules` adds in `get`.
-READ_ONLY_FIELDS = frozenset([*default_fields, *child_table_fields, *SECTIONS])
+# fields, and the owner's name and access sections `get` adds.
+READ_ONLY_FIELDS = frozenset([*default_fields, *child_table_fields, *SECTIONS, "owner_name"])
 
 whitelisted_methods = set()
 
@@ -189,12 +189,25 @@ def get_list(
 	)
 	query = apply_custom_filters(doctype, query, **list_args)
 	if isinstance(query, QueryBuilder):
-		return query.run(as_dict=1, debug=debug)
+		query = query.run(as_dict=1, debug=debug)
 
 	if isinstance(query, list):
+		add_owner_names(query)
 		return query
 
 	return []
+
+
+def add_owner_names(docs: list[dict]) -> None:
+	"""Set `owner_name` to the owner's full name on each doc that has an `owner`, in one query."""
+	owners = {doc["owner"] for doc in docs if doc.get("owner")}
+	if not owners:
+		return
+
+	names = dict(frappe.get_all("User", {"name": ("in", list(owners))}, ["name", "full_name"], as_list=True))
+	for doc in docs:
+		if doc.get("owner"):
+			doc["owner_name"] = names.get(doc["owner"]) or frappe._("Unknown")
 
 
 def get_list_query(
@@ -262,6 +275,7 @@ def get(doctype, name):  # noqa: C901
 	_doc = frappe._dict()
 	for fieldname in fields:
 		_doc[fieldname] = doc.get(fieldname)
+	add_owner_names([_doc])
 
 	if hasattr(doc, "get_doc"):
 		result = doc.get_doc(_doc)
