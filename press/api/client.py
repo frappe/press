@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import inspect
+import itertools
 import json
 import typing
 
@@ -114,9 +115,20 @@ ALLOWED_DOCTYPES = [
 	"Plan Change",
 ]
 
+# User links the dashboard shows besides `owner`; `get` and `get_list` add each
+# one's full name as `<field>_name`.
+USER_LINK_FIELDS = {
+	"Lead Followup": ("followup_by",),
+	"Partner Audit": ("conducted_by",),
+	"Partner Non Conformance": ("auditor", "closed_by"),
+}
+USER_NAME_FIELDS = frozenset(
+	f"{field}_name" for field in ("owner", *itertools.chain.from_iterable(USER_LINK_FIELDS.values()))
+)
+
 # What a dashboard save carries along but never means to write: the standard
-# fields, and the owner's name and access sections `get` adds.
-READ_ONLY_FIELDS = frozenset([*default_fields, *child_table_fields, *SECTIONS, "owner_name"])
+# fields, and the user names and access sections `get` adds.
+READ_ONLY_FIELDS = frozenset([*default_fields, *child_table_fields, *SECTIONS, *USER_NAME_FIELDS])
 
 whitelisted_methods = set()
 
@@ -192,22 +204,25 @@ def get_list(
 		query = query.run(as_dict=1, debug=debug)
 
 	if isinstance(query, list):
-		add_owner_names(query)
+		add_user_names(doctype, query)
 		return query
 
 	return []
 
 
-def add_owner_names(docs: list[dict]) -> None:
-	"""Set `owner_name` to the owner's full name on each doc that has an `owner`, in one query."""
-	owners = {doc["owner"] for doc in docs if doc.get("owner")}
-	if not owners:
+def add_user_names(doctype: str, docs: list[dict]) -> None:
+	"""Set `<field>_name` to the user's full name for `owner` and the doctype's
+	`USER_LINK_FIELDS` on each doc that has them, in one query."""
+	fields = ("owner", *USER_LINK_FIELDS.get(doctype, ()))
+	users = {doc[field] for doc in docs for field in fields if doc.get(field)}
+	if not users:
 		return
 
-	names = dict(frappe.get_all("User", {"name": ("in", list(owners))}, ["name", "full_name"], as_list=True))
+	names = dict(frappe.get_all("User", {"name": ("in", list(users))}, ["name", "full_name"], as_list=True))
 	for doc in docs:
-		if doc.get("owner"):
-			doc["owner_name"] = names.get(doc["owner"]) or frappe._("Unknown")
+		for field in fields:
+			if doc.get(field):
+				doc[f"{field}_name"] = names.get(doc[field]) or frappe._("Unknown")
 
 
 def get_list_query(
@@ -275,7 +290,7 @@ def get(doctype, name):  # noqa: C901
 	_doc = frappe._dict()
 	for fieldname in fields:
 		_doc[fieldname] = doc.get(fieldname)
-	add_owner_names([_doc])
+	add_user_names(doctype, [_doc])
 
 	if hasattr(doc, "get_doc"):
 		result = doc.get_doc(_doc)

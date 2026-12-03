@@ -511,6 +511,7 @@ class TestEditableFields(FrappeTestCase):
 		values = {
 			"owner": "someone@example.com",
 			"owner_name": "Someone",
+			"closed_by_name": "Someone",
 			"creation": "2026-08-26 21:51:49.591602",
 			"modified": "2026-08-26 21:51:49.591602",
 			"modified_by": "someone@example.com",

@@ -32,6 +32,7 @@ const partnerAuditsList = computed(() => {
 			{
 				label: 'Conducted By',
 				fieldname: 'conducted_by',
+				format: (value, row) => row.conducted_by_name,
 			},
 			{
 				label: 'NC Count',

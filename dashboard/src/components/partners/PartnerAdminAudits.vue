@@ -48,9 +48,10 @@ export default {
 						fieldname: 'conducted_by',
 						width: 0.8,
 						class: 'truncate',
-						format: (value) => {
-							if (!value) return '';
-							return value.length > 25 ? `${value.slice(0, 25)}...` : value;
+						format: (value, row) => {
+							const name = row.conducted_by_name;
+							if (!name) return '';
+							return name.length > 25 ? `${name.slice(0, 25)}...` : name;
 						},
 					},
 					{
