@@ -11,7 +11,7 @@ from press.press.doctype.enterprise_contract.test_enterprise_contract import (
 	create_team_with_billing_address,
 )
 
-CONNECTION = "press.press.doctype.enterprise_contract.sales_enquiry.get_frappe_io_connection"
+CONNECTION = "press.press.doctype.enterprise_contract.signature_request.get_frappe_io_connection"
 DETAILS = {
 	"full_name": "Asha Rao",
 	"email": "asha@acme.test",
@@ -24,17 +24,22 @@ DETAILS = {
 class TestSalesEnquiry(FrappeTestCase):
 	def setUp(self):
 		self.team = create_team_with_billing_address("India")
+		self.client = MagicMock(url="https://frappe.test", headers={})
 
 	def tearDown(self):
 		frappe.db.rollback()
 
-	def sent(self, details: dict, post_error: Exception | None = None) -> MagicMock:
-		client = MagicMock(url="https://frappe.test", headers={})
+	def sent(self, details, post_error: Exception | None = None) -> MagicMock:
 		if post_error:
-			client.session.post.side_effect = post_error
-		with patch(CONNECTION, return_value=client):
+			self.client.session.post.side_effect = post_error
+		with patch(CONNECTION, return_value=self.client):
 			send_enquiry(self.team, details)
-		return client.session.post
+		return self.client.session.post
+
+	def assert_refused(self, details, message: str):
+		with self.assertRaisesRegex(frappe.ValidationError, message):
+			self.sent(details)
+		self.client.session.post.assert_not_called()
 
 	def test_sends_the_details_with_the_team(self):
 		post = self.sent(DETAILS)
@@ -43,27 +48,42 @@ class TestSalesEnquiry(FrappeTestCase):
 		self.assertEqual(post.call_args.args[0], "https://frappe.test/api/method/create-enterprise-lead")
 		self.assertEqual(
 			post.call_args.kwargs["data"],
-			{**DETAILS, "team": self.team.name, "country": "India", "currency": "INR"},
+			{
+				**DETAILS,
+				"team": self.team.name,
+				"account_email": "Administrator",
+				"country": "India",
+				"currency": "INR",
+			},
 		)
 		self.assertIn("timeout", post.call_args.kwargs)
 
-	def test_name_and_valid_email_are_required(self):
-		for missing in ({"full_name": " "}, {"email": "not-an-email"}):
-			with self.subTest(missing=missing), self.assertRaises(frappe.ValidationError):
-				self.sent({**DETAILS, **missing})
+	def test_name_is_required(self):
+		self.assert_refused({**DETAILS, "full_name": " "}, "name")
 
-	def test_long_message_is_refused(self):
-		with self.assertRaises(frappe.ValidationError):
-			self.sent({**DETAILS, "message": "x" * 2001})
+	def test_one_valid_email_is_required(self):
+		for email in ("", "not-an-email", "a@acme.test, b@acme.test", "Asha <asha@acme.test>"):
+			with self.subTest(email=email):
+				self.assert_refused({**DETAILS, "email": email}, "email")
+
+	def test_long_fields_are_refused(self):
+		self.assert_refused({**DETAILS, "message": "x" * 2001}, "message")
+		self.assert_refused({**DETAILS, "phone": "9" * 141}, "phone")
+
+	def test_details_must_be_a_form(self):
+		self.assert_refused(["Asha"], "form")
 
 	def test_frappe_io_failure_is_logged_and_shown(self):
-		before = frappe.db.count("Error Log")
-
-		with self.assertRaises(frappe.ValidationError) as raised:
+		with (
+			patch("frappe.log_error") as log_error,
+			self.assertRaisesRegex(frappe.ValidationError, COULD_NOT_SEND),
+		):
 			self.sent(DETAILS, post_error=ConnectionError("frappe.io is down"))
 
-		self.assertIn(COULD_NOT_SEND, str(raised.exception))
-		self.assertEqual(frappe.db.count("Error Log"), before + 1)
+		self.client.session.post.assert_called_once()
+		# Deferred, or the throw's rollback would remove the log in production.
+		self.assertTrue(log_error.call_args.kwargs["defer_insert"])
+		self.assertEqual(log_error.call_args.kwargs["reference_name"], self.team.name)
 
 	def test_dashboard_api_sends_for_the_current_team(self):
 		from press.api.enterprise_contract import contact_sales
