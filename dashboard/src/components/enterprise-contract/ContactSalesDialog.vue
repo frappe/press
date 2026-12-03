@@ -9,7 +9,7 @@
 				<FormControl v-model="details.full_name" label="Name" />
 				<FormControl v-model="details.email" type="email" label="Email" />
 				<FormControl v-model="details.phone" label="Phone (optional)" />
-				<FormControl v-model="details.company" label="Company" />
+				<FormControl v-model="details.company" label="Company (optional)" />
 				<FormControl
 					v-model="details.message"
 					type="textarea"
@@ -47,12 +47,12 @@ import { getTeam } from '../../data/team'
 const show = defineModel({ type: Boolean, default: false })
 
 const team = getTeam()
-const user = team.doc.user_info || {}
+const user = team.doc?.user_info || {}
 const details = reactive({
 	full_name: `${user.first_name || ''} ${user.last_name || ''}`.trim(),
 	email: user.email || '',
 	phone: '',
-	company: team.doc.billing_name || '',
+	company: team.doc?.billing_name || '',
 	message: '',
 })
 

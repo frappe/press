@@ -7,54 +7,60 @@ from __future__ import annotations
 
 import frappe
 
-from press.press.doctype.enterprise_contract.signature_request import REQUEST_TIMEOUT
-from press.utils.billing import get_frappe_io_connection
+from press.press.doctype.enterprise_contract.signature_request import post_to_frappe_io
 
 ENDPOINT = "create-enterprise-lead"
+FIELD_LIMIT = 140
 MESSAGE_LIMIT = 2000
 COULD_NOT_SEND = "We could not send your request. Please try again in a few minutes."
+INVALID_EMAIL = "Please enter one valid email address"
 
 
-def send_enquiry(team, details: dict):
+def send_enquiry(team, details):
 	payload = enquiry_payload(team, details)
 	try:
-		post_enquiry(payload)
+		post_to_frappe_io(ENDPOINT, payload)
 	except Exception:
+		# Deferred, so the log survives the rollback that the throw below causes.
 		frappe.log_error(
 			title="Could not send the Enterprise enquiry to frappe.io",
 			reference_doctype="Team",
 			reference_name=team.name,
+			defer_insert=True,
 		)
 		frappe.throw(COULD_NOT_SEND)
 
 
-def enquiry_payload(team, details: dict) -> dict:
-	full_name = (details.get("full_name") or "").strip()
-	email = (details.get("email") or "").strip()
+def enquiry_payload(team, details) -> dict:
+	if not isinstance(details, dict):
+		frappe.throw("Please fill in the form")
+	full_name = field(details, "full_name", FIELD_LIMIT)
 	if not full_name:
 		frappe.throw("Please enter your name")
-	frappe.utils.validate_email_address(email, throw=True)
-	message = (details.get("message") or "").strip()
-	if len(message) > MESSAGE_LIMIT:
-		frappe.throw(f"Please keep the message under {MESSAGE_LIMIT} characters")
 	return {
 		"full_name": full_name,
-		"email": email,
-		"phone": (details.get("phone") or "").strip(),
-		"company": (details.get("company") or "").strip(),
-		"message": message,
+		"email": valid_email(field(details, "email", FIELD_LIMIT)),
+		"phone": field(details, "phone", FIELD_LIMIT),
+		"company": field(details, "company", FIELD_LIMIT),
+		"message": field(details, "message", MESSAGE_LIMIT),
 		"team": team.name,
+		# The account that sent it, since the customer may type any email above.
+		"account_email": frappe.session.user,
 		"country": team.country,
 		"currency": team.currency,
 	}
 
 
-def post_enquiry(payload: dict):
-	client = get_frappe_io_connection()
-	response = client.session.post(
-		f"{client.url}/api/method/{ENDPOINT}",
-		headers=client.headers,
-		data=payload,
-		timeout=REQUEST_TIMEOUT,
-	)
-	response.raise_for_status()
+def field(details: dict, key: str, limit: int) -> str:
+	value = str(details.get(key) or "").strip()
+	if len(value) > limit:
+		frappe.throw(f"Please keep the {key.replace('_', ' ')} under {limit} characters")
+	return value
+
+
+# Frappe's validator skips empty values and accepts lists and "Name <email>"; frappe.io needs one address.
+def valid_email(email: str) -> str:
+	if not email or "," in email or "<" in email:
+		frappe.throw(INVALID_EMAIL)
+	frappe.utils.validate_email_address(email, throw=True)
+	return email

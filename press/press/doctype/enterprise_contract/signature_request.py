@@ -34,7 +34,7 @@ def queue_signature_request(contract: EnterpriseContract, reference: str):
 def request_signature(contract: str, reference: str):
 	doc = frappe.get_doc("Enterprise Contract", contract)
 	try:
-		post_contract(signature_payload(doc, reference))
+		post_to_frappe_io(ENDPOINT, signature_payload(doc, reference))
 	except Exception:
 		frappe.log_error(
 			title="Could not send the contract to frappe.io for signing",
@@ -78,10 +78,10 @@ def apps_covered(doc: EnterpriseContract) -> list[str]:
 	return covered_view(doc.apps_covered, doc.servers_covered, doc.sites_covered)["apps"]
 
 
-def post_contract(payload: dict):
+def post_to_frappe_io(endpoint: str, payload: dict):
 	client = get_frappe_io_connection()
 	response = client.session.post(
-		f"{client.url}/api/method/{ENDPOINT}",
+		f"{client.url}/api/method/{endpoint}",
 		headers=client.headers,
 		data=payload,
 		timeout=REQUEST_TIMEOUT,
