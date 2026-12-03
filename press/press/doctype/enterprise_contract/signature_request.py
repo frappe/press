@@ -94,7 +94,7 @@ ORDER_DOCTYPE = "Enterprise Order Form"
 
 # Hourly. frappe.io marks an order signed once Frappe Signature is attached.
 def sync_signed_contracts():
-	pending = frappe.get_all("Enterprise Contract", {"status": "Pending Signature"}, pluck="name")
+	pending = pending_contracts()
 	if not pending:
 		return
 	client = get_frappe_io_connection()
@@ -114,6 +114,10 @@ def sync_signed_contracts():
 			frappe.db.commit()
 
 
+def pending_contracts() -> list[str]:
+	return frappe.get_all("Enterprise Contract", {"status": "Pending Signature"}, pluck="name")
+
+
 def sync_signature(contract: str) -> bool:
 	"""Check one contract now. Returns whether it was signed."""
 	client = get_frappe_io_connection()
@@ -123,15 +127,22 @@ def sync_signature(contract: str) -> bool:
 	return bool(orders)
 
 
-# The latest signed order per contract. An amended order form can leave older ones behind.
+# The latest signed order per contract. An amended order form can leave older ones behind,
+# and a cancelled one does not count. Creation, not modified: editing an old order must not win.
 def signed_orders(client, contracts: list[str]) -> list[dict]:
 	response = client.session.get(
 		f"{client.url}/api/resource/{ORDER_DOCTYPE}",
 		headers=client.headers,
 		params={
 			"fields": json.dumps(["name", "fc_contract_id", "agreement_date"]),
-			"filters": json.dumps([["fc_contract_id", "in", contracts], ["frappe_signature", "is", "set"]]),
-			"order_by": "modified desc",
+			"filters": json.dumps(
+				[
+					["fc_contract_id", "in", contracts],
+					["frappe_signature", "is", "set"],
+					["docstatus", "!=", 2],
+				]
+			),
+			"order_by": "creation desc",
 			"limit_page_length": 0,
 		},
 		timeout=REQUEST_TIMEOUT,
@@ -143,8 +154,13 @@ def signed_orders(client, contracts: list[str]) -> list[dict]:
 
 
 def attach_signed_agreement(client, order: dict):
-	# Locked and rechecked: staff may have cancelled it, or the Desk button got here first.
-	contract = frappe.get_doc("Enterprise Contract", order["fc_contract_id"], for_update=True)
+	name = order["fc_contract_id"]
+	if not still_pending(name):
+		return
+	pdf = agreement_pdf(client, order["name"])
+	# Locked only after the download, so a slow frappe.io does not hold the row. Rechecked
+	# under the lock: staff may have cancelled it, or the Desk button got here first.
+	contract = frappe.get_doc("Enterprise Contract", name, for_update=True)
 	if contract.status != "Pending Signature":
 		return
 	file = frappe.get_doc(
@@ -155,7 +171,7 @@ def attach_signed_agreement(client, order: dict):
 			"attached_to_name": contract.name,
 			"attached_to_field": "signed_contract",
 			"is_private": 1,
-			"content": agreement_pdf(client, order["name"]),
+			"content": pdf,
 		}
 	).insert(ignore_permissions=True)
 	contract.signed_contract = file.file_url
@@ -164,9 +180,13 @@ def attach_signed_agreement(client, order: dict):
 		# Pending Signature with both set turns the contract Active.
 		contract.save(ignore_permissions=True)
 	except Exception:
-		# The PDF is already on disk; a rollback alone would leave it there.
+		# A full rollback removes the new PDF, but the job skips rollback in tests; delete it here.
 		file.delete(ignore_permissions=True)
 		raise
+
+
+def still_pending(contract: str) -> bool:
+	return frappe.db.get_value("Enterprise Contract", contract, "status") == "Pending Signature"
 
 
 # The order form printed with its default print format, which carries Frappe's signature.
