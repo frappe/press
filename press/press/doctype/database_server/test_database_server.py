@@ -438,6 +438,29 @@ class TestDatabaseServer(FrappeTestCase):
 
 		purge.assert_called_once_with(database_server=server, to_binlog="mysql-bin.000042")
 
+	@patch.object(Agent, "purge_binlog", return_value=False)
+	@patch.object(DatabaseServer, "get_binlogs_raw_data")
+	def test_binlog_purge_reloads_storage_on_the_app_server_page_even_when_it_fails(
+		self, binlogs: Mock, purge: Mock
+	):
+		from press.press.doctype.server.test_server import create_test_server
+
+		binlogs.return_value = {
+			"binlogs_in_disk": [{"name": "mysql-bin.000041"}, {"name": "mysql-bin.000042"}]
+		}
+		database = create_test_database_server()
+		app_server = create_test_server(database_server=database.name)
+
+		with patch.object(frappe, "publish_realtime") as publish, self.assertRaises(frappe.ValidationError):
+			database.purge_binlogs("mysql-bin.000041")
+
+		publish.assert_called_once_with(
+			"doc_update",
+			{"doctype": "Server", "name": app_server.name, "storage_updated": database.name},
+			doctype="Server",
+			docname=app_server.name,
+		)
+
 
 def create_test_binlog_purge_job(server: DatabaseServer, status: str, hours_ago: float) -> AgentJob:
 	"""Purge agent job inserted straight into the db, so no HTTP request gets queued."""
