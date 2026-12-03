@@ -2,12 +2,19 @@
 # See license.txt
 
 import json
+import re
 from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from press.press.doctype.enterprise_contract.sales_enquiry import COULD_NOT_SEND, INVALID_EMAIL, send_enquiry
+from press.press.doctype.enterprise_contract.sales_enquiry import (
+	COULD_NOT_SEND,
+	INVALID_EMAIL,
+	INVALID_PHONE,
+	NO_COUNTRY,
+	send_enquiry,
+)
 from press.press.doctype.enterprise_contract.test_enterprise_contract import (
 	create_team_with_billing_address,
 )
@@ -20,7 +27,7 @@ DETAILS = {
 	"first_name": "Asha",
 	"last_name": "Rao",
 	"email": "asha@acme.test",
-	"phone": "+91 98200 00000",
+	"phone": "+91 98200 12345",
 	"company": "Acme Industries",
 	"designation": "CTO/CIO",
 	"number_of_employees": "51-200",
@@ -44,7 +51,7 @@ class TestSalesEnquiry(FrappeTestCase):
 		return self.client.session.post
 
 	def assert_refused(self, details, message: str):
-		with self.assertRaisesRegex(frappe.ValidationError, message):
+		with self.assertRaisesRegex(frappe.ValidationError, re.escape(message)):
 			self.sent(details)
 		self.client.session.post.assert_not_called()
 
@@ -110,10 +117,20 @@ class TestSalesEnquiry(FrappeTestCase):
 			with self.subTest(email=email):
 				self.assert_refused({**DETAILS, "email": email}, INVALID_EMAIL)
 
+	def test_phone_needs_a_valid_number_with_country_code(self):
+		for phone in ("9820012345", "+91 12", "call me"):
+			with self.subTest(phone=phone):
+				self.assert_refused({**DETAILS, "phone": phone}, INVALID_PHONE)
+		self.sent({**DETAILS, "phone": "+1 415 555 2671"})
+
+	def test_team_without_a_country_is_asked_for_its_address(self):
+		self.team.country = None
+		self.assert_refused(DETAILS, NO_COUNTRY)
+
 	def test_long_fields_are_refused(self):
 		self.assert_refused({**DETAILS, "message": "x" * 2001}, "message")
 		self.assert_refused({**DETAILS, "phone": "9" * 141}, "phone")
-		self.sent({**DETAILS, "phone": "9" * 140, "message": "x" * 2000})
+		self.sent({**DETAILS, "company": "x" * 140, "message": "x" * 2000})
 
 	def test_details_must_be_a_form(self):
 		self.assert_refused(["Asha"], "form")

@@ -11,7 +11,11 @@
 					<FormControl v-model="details.last_name" label="Last name" />
 				</div>
 				<FormControl v-model="details.email" type="email" label="Email" />
-				<FormControl v-model="details.phone" label="Phone number" />
+				<FormControl
+					v-model="details.phone"
+					label="Phone number"
+					placeholder="+91 98200 12345"
+				/>
 				<FormControl v-model="details.company" label="Organization name" />
 				<div class="grid grid-cols-2 gap-4">
 					<FormControl
