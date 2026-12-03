@@ -15,7 +15,9 @@ from press.press.doctype.balance_transaction.balance_transaction import unalloca
 from press.press.doctype.enterprise_contract.contract_activity import contract_activity
 from press.press.doctype.enterprise_contract.signature_request import (
 	queue_signature_request,
-	sync_signature,
+)
+from press.press.doctype.enterprise_contract.signature_request import (
+	sync_signature as sync_signature_from_frappe_io,
 )
 from press.press.doctype.enterprise_warranty_plan.enterprise_warranty_plan import (
 	EnterpriseWarrantyPlan,
@@ -319,7 +321,7 @@ class EnterpriseContract(Document):
 		self.check_permission("write")
 		if self.status != "Pending Signature":
 			frappe.throw("Only a contract waiting for Frappe's signature can be synced")
-		return sync_signature(self.name)
+		return sync_signature_from_frappe_io(self.name)
 
 	# A renewal paid after the paid year ended starts on the day it is paid; the gap is not covered.
 	def next_period_start(self):
