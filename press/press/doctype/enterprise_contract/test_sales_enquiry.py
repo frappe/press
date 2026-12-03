@@ -51,9 +51,12 @@ class TestSalesEnquiry(FrappeTestCase):
 		return self.client.session.post
 
 	def assert_refused(self, details, message: str):
+		frappe.clear_messages()
 		with self.assertRaisesRegex(frappe.ValidationError, re.escape(message)):
 			self.sent(details)
 		self.client.session.post.assert_not_called()
+		# A bare raise reaches the dashboard as "Internal Server Error"; the message log is what it shows.
+		self.assertIn(message, frappe.as_json(frappe.message_log))
 
 	def test_sends_the_details_with_the_team(self):
 		post = self.sent(DETAILS)
