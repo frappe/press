@@ -3766,14 +3766,14 @@ class Server(BaseServer):
 		self._run_agent_volume_play("agent_volume.yml")
 
 	@frappe.whitelist()
-	def increase_agent_volume(self, size: int = 2):
-		size = int(size)
+	def reset_agent_volume(self, size: float = 5):
+		size = float(size)
 		if size < 1:
-			frappe.throw("The size to add must be 1 GB or more. Enter a whole number of GB, such as 2.")
-		frappe.enqueue_doc(self.doctype, self.name, "_increase_agent_volume", size=size)
+			frappe.throw("The agent volume must be 1 GB or more. Enter a size in GB, such as 2.5.")
+		frappe.enqueue_doc(self.doctype, self.name, "_reset_agent_volume", size_in_mib=int(size * 1024))
 
-	def _increase_agent_volume(self, size: int):
-		self._run_agent_volume_play("increase_agent_volume.yml", {"agent_volume_increase": size})
+	def _reset_agent_volume(self, size_in_mib: int):
+		self._run_agent_volume_play("reset_agent_volume.yml", {"agent_volume_size": size_in_mib})
 
 	def _restore_agent_directory(self):
 		self._run_agent_volume_play("restore_agent_directory.yml")

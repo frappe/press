@@ -118,6 +118,8 @@ def handlers() -> list[UserAddressableHandlerTuple]:
 		("b'Terminated\\n'", update_with_oom_err),
 		# Before the tar/gzip handlers: a full disk also truncates extracted backups
 		("No space left on device", update_with_disk_full_err),
+		# Docker prints the error in lowercase
+		("no space left on device", update_with_disk_full_err),
 		("Row size too large", update_with_row_size_too_large_err),
 		("Data truncated for column", update_with_data_truncated_for_column_err),
 		("BrokenPipeError", update_with_broken_pipe_err),

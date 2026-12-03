@@ -687,6 +687,20 @@ class TestAgentJobNotifications(FrappeTestCase):
 
 		self.assertFalse(details["is_actionable"])
 
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_disk_full_in_lowercase_from_docker_on_dedicated_server_is_actionable(self):
+		job = self.restore_job(public=False)
+		job.traceback = ""
+		job.output = (
+			"docker: failed to register layer: write /home/frappe/frappe-bench/apps/frappe/setup.py:"
+			" no space left on device"
+		)
+
+		details = get_details(job, "", "")
+
+		self.assertTrue(details["is_actionable"])
+		self.assertEqual(details["title"], "Server disk full")
+
 	def restore_job(self, public: bool) -> AgentJob:
 		site = create_test_site()
 		frappe.db.set_value("Server", site.server, "public", public)
