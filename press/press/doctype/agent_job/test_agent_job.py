@@ -631,7 +631,6 @@ class TestAgentJobNotifications(FrappeTestCase):
 		self.assertFalse(details["is_actionable"])
 		self.assertIsNone(details["assistance_url"])
 
-<<<<<<< HEAD
 	FOLDER_IN_BACKUPS_TRACEBACK = (
 		'  File "apps/frappe/frappe/utils/backups.py", line 662, in delete_temp_backups\n'
 		"    os.remove(this_file_path)\n"
@@ -664,7 +663,9 @@ class TestAgentJobNotifications(FrappeTestCase):
 				"server_type": "Server",
 				"server": site.server,
 				"traceback": traceback,
-=======
+			}
+		)
+
 	DISK_FULL_TRACEBACK = (
 		"redis.exceptions.ResponseError: MISCONF Errors writing to the AOF file: No space left on device"
 	)
@@ -697,7 +698,6 @@ class TestAgentJobNotifications(FrappeTestCase):
 				"server_type": "Server",
 				"server": site.server,
 				"traceback": self.DISK_FULL_TRACEBACK,
->>>>>>> ffa2c7b (feat(agent-job): Notify the team when a job fails on a full disk)
 			}
 		)
 
