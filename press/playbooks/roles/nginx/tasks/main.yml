@@ -1,4 +1,6 @@
 ---
+# Ubuntu's packages supply the systemd unit, /etc/nginx and the www-data setup.
+# The binary and the headers-more module are then replaced with our own build.
 - name: Install NGINX
   apt:
     pkg:
@@ -9,57 +11,30 @@
     state: present
   ignore_errors: yes
 
-- name: Setup NGINX Source Repository
-  copy:
-    content: 'deb-src http://nginx.org/packages/mainline/ubuntu/ {{ ansible_distribution_release }} nginx'
-    dest: /etc/apt/sources.list.d/nginx.list
-
-- name: Add NGINX Repository Key
-  apt_key:
-    url: https://nginx.org/keys/nginx_signing.key
-    state: present
-
-- name: Update APT Cache
-  apt:
-    update_cache: yes
-
-- name: Install NGINX Build Dependencies
-  apt:
-    pkg:
-      - nginx
-    state: build-dep
-  ignore_errors: yes
-
-- name: Extract NGINX Version
-  shell: "nginx -v 2>&1 | grep -oP '[\\d.]*'"
-  register: nginx_version
-
-- name: Create NGINX Source Directory
+# Older versions of this role added this repository for build-dep. Its signing
+# key has expired, which fails apt update.
+- name: Remove NGINX Source Repository
   file:
-    dest: /opt/nginx
-    state: directory
+    path: /etc/apt/sources.list.d/nginx.list
+    state: absent
 
-- name: Download NGINX Source Archive
-  unarchive:
-    src: http://nginx.org/download/nginx-{{ nginx_version.stdout }}.tar.gz
-    dest: /opt/nginx
-    remote_src: yes
+- name: Hold Ubuntu NGINX Packages
+  shell: >
+    dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' 'nginx*' 'libnginx-mod-*'
+    | awk '$1 ~ /^[ih]i/ {print $2}' | xargs -r apt-mark hold
 
-- name: Clone NGINX VTS Module Repository
-  git:
-    repo: https://github.com/vozlt/nginx-module-vts
-    dest: /opt/nginx-modules/nginx-module-vts
+# VTS is off on all servers, but configs that the agent rendered before the
+# option existed still load it, and the new nginx refuses the 1.18 module. The
+# real files are edited, because /etc/nginx/nginx.conf is a symlink to the first.
+- name: Remove VTS from NGINX Configs
+  lineinfile:
+    path: '{{ item }}'
+    regexp: 'vhost_traffic_status'
+    state: absent
+  loop:
+    - /home/frappe/agent/nginx/nginx.conf
+    - /home/frappe/agent/nginx.conf
 
-<<<<<<< HEAD
-- name: Extract NGINX Compile Flags
-  shell: "nginx -V 2>&1 | grep -oP '\\--with-[-\\w]* '  | tr '\\n' ' '"
-  register: nginx_compile_flags
-
-- name: Configure NGINX Modules
-  shell: './configure {{ nginx_compile_flags.stdout }} --add-dynamic-module=/opt/nginx-modules/nginx-module-vts'
-  args:
-    chdir: '/opt/nginx/nginx-{{ nginx_version.stdout }}'
-=======
 - name: Check NGINX Version
   command: nginx -V
   register: nginx_installed_version
@@ -81,27 +56,18 @@
           - libpcre3-dev
           - zlib1g-dev
         update_cache: yes
->>>>>>> 1520956 (feat(nginx): Build nginx with OpenSSL 3.5 for post-quantum TLS)
 
-- name: Compile NGINX modules
-  shell: 'make modules'
-  args:
-    chdir: '/opt/nginx/nginx-{{ nginx_version.stdout }}'
+    - name: Create NGINX Build Directory
+      file:
+        path: '{{ nginx_build_directory }}'
+        state: directory
 
-- name: Copy NGINX VTS Module Shared Object File
-  copy:
-    src: '/opt/nginx/nginx-{{ nginx_version.stdout }}/objs/ngx_http_vhost_traffic_status_module.so'
-    dest: /usr/lib/nginx/modules
-    remote_src: yes
+    - name: Download NGINX Source
+      get_url:
+        url: https://nginx.org/download/nginx-{{ nginx_version }}.tar.gz
+        dest: '{{ nginx_build_directory }}/nginx-{{ nginx_version }}.tar.gz'
+        checksum: 'sha256:{{ nginx_sha256 }}'
 
-<<<<<<< HEAD
-- name: Create VTS Database File
-  file:
-    path: /var/log/nginx/vts.db
-    state: touch
-    owner: www-data
-    group: www-data
-=======
     - name: Download headers-more Module Source
       get_url:
         url: https://github.com/openresty/headers-more-nginx-module/archive/refs/tags/v{{ headers_more_version }}.tar.gz
@@ -241,7 +207,6 @@
         - name: Fail Upgrade
           fail:
             msg: 'NGINX {{ nginx_version }} rejected the configuration. The old binary was restored.'
->>>>>>> 1520956 (feat(nginx): Build nginx with OpenSSL 3.5 for post-quantum TLS)
 
 - name: Remove Default Enabled NGINX Virtual Host
   file:
@@ -265,3 +230,28 @@
     name: nginx
     state: restarted
     enabled: yes
+
+# Only after the restart: if a config still loaded VTS, the restart failed first.
+- name: Remove VTS Module Files
+  file:
+    path: '{{ item }}'
+    state: absent
+  loop:
+    - /usr/lib/nginx/modules/ngx_http_vhost_traffic_status_module.so
+    - /var/log/nginx/vts.db
+    - /opt/nginx-modules/nginx-module-vts
+
+# The agent adds `http2 on;` only for nginx 1.31.9 or later, so render its vhost
+# again. On a new server the agent is not installed yet.
+- name: Check Agent
+  stat:
+    path: /home/frappe/agent/env/bin/agent
+  register: agent_binary
+
+- name: Setup Agent NGINX
+  become: yes
+  become_user: frappe
+  command: /home/frappe/agent/env/bin/agent setup nginx
+  args:
+    chdir: /home/frappe/agent
+  when: agent_binary.stat.exists
