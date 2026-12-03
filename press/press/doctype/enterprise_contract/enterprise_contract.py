@@ -13,7 +13,10 @@ from frappe.utils import add_days, add_years, cint, formatdate, getdate, now_dat
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.balance_transaction.balance_transaction import unallocated_credit
 from press.press.doctype.enterprise_contract.contract_activity import contract_activity
-from press.press.doctype.enterprise_contract.signature_request import queue_signature_request
+from press.press.doctype.enterprise_contract.signature_request import (
+	queue_signature_request,
+	sync_signature,
+)
 from press.press.doctype.enterprise_warranty_plan.enterprise_warranty_plan import (
 	EnterpriseWarrantyPlan,
 	amount_due,
@@ -309,6 +312,14 @@ class EnterpriseContract(Document):
 			self.record_payment(reference=utr, paid_with="Bank transfer")
 			return
 		frappe.throw("Enter the UTR from the bank statement to record this transfer")
+
+	@frappe.whitelist()
+	def sync_signature(self) -> bool:
+		# Staff, from Desk: check frappe.io now instead of waiting for the hourly job.
+		self.check_permission("write")
+		if self.status != "Pending Signature":
+			frappe.throw("Only a contract waiting for Frappe's signature can be synced")
+		return sync_signature(self.name)
 
 	# A renewal paid after the paid year ended starts on the day it is paid; the gap is not covered.
 	def next_period_start(self):

@@ -3,6 +3,14 @@
 
 frappe.ui.form.on('Enterprise Contract', {
 	refresh(frm) {
+		if (frm.perm[0]?.write && frm.doc.status === 'Pending Signature') {
+			frm.add_custom_button(__('Sync Signature'), () =>
+				frm.call('sync_signature').then(({ message: signed }) => {
+					if (signed) frm.reload_doc()
+					else frappe.show_alert(__('Not signed on frappe.io yet'))
+				}),
+			)
+		}
 		// Due for a new order, or for a renewal once its window is open. Card renewals are the
 		// customer's to make on the dashboard; staff record bank transfers only.
 		if (

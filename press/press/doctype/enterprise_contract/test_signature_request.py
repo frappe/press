@@ -11,6 +11,7 @@ from press.press.doctype.enterprise_contract.enterprise_contract import create_c
 from press.press.doctype.enterprise_contract.signature_request import (
 	queue_signature_request,
 	request_signature,
+	sync_signed_contracts,
 )
 from press.press.doctype.enterprise_contract.test_enterprise_contract import EnterpriseContractTestCase
 
@@ -148,3 +149,98 @@ class TestSignatureRequest(EnterpriseContractTestCase):
 			enqueue.call_args.kwargs,
 			{"contract": contract.name, "reference": UTR, "enqueue_after_commit": True},
 		)
+
+
+PDF = b"%PDF-1.7 signed agreement"
+
+
+class TestSignedAgreementSync(EnterpriseContractTestCase):
+	def paid_contract(self):
+		contract = create_contract(self.team, self.make_order())
+		contract.record_payment(reference=UTR, paid_with="Bank transfer")
+		return contract
+
+	def frappe_io(self, signed: list[dict], pdf: bytes = PDF):
+		client = MagicMock(url="https://frappe.test", headers={})
+		client.get_list.return_value = signed
+		client.session.get.return_value = MagicMock(content=pdf)
+		return patch(CONNECTION, return_value=client), client
+
+	def order(self, contract, agreement_date="2026-12-01"):
+		return {"name": "EOF-0001", "fc_contract_id": contract.name, "agreement_date": agreement_date}
+
+	def test_signed_order_attaches_the_agreement_and_activates_the_contract(self):
+		contract = self.paid_contract()
+		connection, client = self.frappe_io([self.order(contract)])
+
+		with connection:
+			sync_signed_contracts()
+
+		contract.reload()
+		self.assertEqual(contract.status, "Active")
+		self.assertEqual(str(contract.agreement_date), "2026-12-01")
+		file = frappe.get_doc("File", {"file_url": contract.signed_contract})
+		with open(file.get_full_path(), "rb") as saved:
+			self.assertEqual(saved.read(), PDF)
+		self.assertTrue(file.is_private)
+		filters = client.get_list.call_args.kwargs["filters"]
+		self.assertEqual(
+			filters, [["fc_contract_id", "in", [contract.name]], ["frappe_signature", "is", "set"]]
+		)
+		self.assertEqual(client.session.get.call_args.kwargs["params"]["name"], "EOF-0001")
+
+	def test_unsigned_order_leaves_the_contract_waiting(self):
+		contract = self.paid_contract()
+		connection, _ = self.frappe_io([])
+
+		with connection:
+			sync_signed_contracts()
+
+		contract.reload()
+		self.assertEqual(contract.status, "Pending Signature")
+		self.assertFalse(contract.signed_contract)
+
+	def test_no_call_to_frappe_io_when_nothing_waits_for_a_signature(self):
+		connection, client = self.frappe_io([])
+
+		with connection:
+			sync_signed_contracts()
+
+		client.get_list.assert_not_called()
+
+	def test_a_response_that_is_not_a_pdf_is_logged_and_leaves_no_file(self):
+		contract = self.paid_contract()
+		connection, _ = self.frappe_io([self.order(contract)], pdf=b"<html>Login</html>")
+
+		with connection:
+			sync_signed_contracts()
+
+		contract.reload()
+		self.assertEqual(contract.status, "Pending Signature")
+		self.assertFalse(frappe.db.exists("File", {"attached_to_name": contract.name}))
+		self.assertTrue(
+			frappe.db.exists(
+				"Error Log", {"reference_doctype": "Enterprise Contract", "reference_name": contract.name}
+			)
+		)
+
+	def test_sync_button_checks_one_contract_now(self):
+		contract = self.paid_contract()
+		connection, client = self.frappe_io([])
+
+		with connection:
+			self.assertFalse(contract.sync_signature())
+		self.assertEqual(
+			client.get_list.call_args.kwargs["filters"][0], ["fc_contract_id", "in", [contract.name]]
+		)
+
+		client.get_list.return_value = [self.order(contract)]
+		with connection:
+			self.assertTrue(contract.sync_signature())
+		self.assertEqual(frappe.db.get_value("Enterprise Contract", contract.name, "status"), "Active")
+
+	def test_sync_button_is_only_for_contracts_waiting_for_a_signature(self):
+		contract = create_contract(self.team, self.make_order())
+
+		with self.assertRaisesRegex(frappe.ValidationError, "waiting for Frappe's signature"):
+			contract.sync_signature()
