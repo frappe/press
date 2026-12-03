@@ -236,6 +236,11 @@ class Team(Document):
 		user.is_2fa_enabled = two_fa.enabled
 		user.unsubscribed_from_recovery_code_reminders = two_fa.unsubscribed_from_recovery_code_reminders
 		doc.user_info = user
+		doc.owner_email = frappe.utils.get_email_address(self.user)
+		emails = dict(
+			frappe.get_all("User", {"name": ("in", self.get_user_list())}, ["name", "email"], as_list=True)
+		)
+		doc.team_members = [row.as_dict() | {"email": emails.get(row.user)} for row in self.team_members]
 		doc.balance = self.get_balance()
 		doc.is_desk_user = user.user_type == "System User"
 		doc.is_support_agent = has_role("Press Employee")

@@ -4,7 +4,7 @@
 			<div class="rounded bg-surface-gray-2 px-3 py-2.5">
 				<div class="text-base text-ink-gray-9">
 					Signed in as
-					<span class="font-medium">{{ $session.user }}</span>
+					<span class="font-medium">{{ $team.doc.user_info.email }}</span>
 				</div>
 				<div class="mt-1.5 text-base text-ink-gray-9">
 					Viewing dashboard for the team
@@ -15,7 +15,7 @@
 						:href="$team.doc.is_desk_user ? `/app/team/${$team.name}` : null"
 						target="_blank"
 					>
-						{{ $team.doc.user }}
+						{{ $team.doc.owner_email }}
 					</component>
 				</div>
 			</div>
@@ -40,7 +40,7 @@
 				>
 					<div class="flex items-center space-x-2 px-0.5">
 						<span class="text-base text-ink-gray-8">
-							{{ team.user }}
+							{{ team.owner_email }}
 						</span>
 						<Button
 							v-if="$team.doc.is_desk_user"
@@ -114,7 +114,7 @@ export default {
 			if (!validTeams) return [];
 
 			const sorted = [...validTeams].sort((a, b) => {
-				return a.user.localeCompare(b.user);
+				return a.owner_email.localeCompare(b.owner_email);
 			});
 
 			return [
@@ -129,7 +129,7 @@ export default {
 			const query = this.searchQuery.toLowerCase();
 			return this.sortedTeams.filter(
 				(team) =>
-					team.user.toLowerCase().includes(query) ||
+					team.owner_email.toLowerCase().includes(query) ||
 					team.name.toLowerCase().includes(query),
 			);
 		},

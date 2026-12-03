@@ -115,7 +115,7 @@ export default {
 				name: "Frappe Cloud",
 				image: "/assets/press/images/frappe-cloud-logo.png",
 				prefill: {
-					email: this.$team.doc.user,
+					email: this.$team.doc.owner_email,
 				},
 				handler: this.handlePaymentSuccess,
 				theme: { color: "#171717" },

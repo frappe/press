@@ -38,7 +38,7 @@ export const teamMembers = (ignore: string[] = []) => {
 	return team.doc?.team_members
 		.filter((u: any) => !ignore.some((user) => user === u.user))
 		.map((user: any) => ({
-			label: user.user,
+			label: user.email,
 			value: user.user,
 		}))
 }
