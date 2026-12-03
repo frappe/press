@@ -115,7 +115,7 @@ def valid_phone(phone: str) -> str:
 	except NumberParseException:
 		valid = False
 	if not valid:
-		raise frappe.ValidationError(INVALID_PHONE)
+		frappe.throw(INVALID_PHONE)
 	return phone
 
 
