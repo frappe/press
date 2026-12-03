@@ -321,6 +321,38 @@ class TestTeamChange(FrappeTestCase):
 		server.db_set("status", "Broken")
 		self.assertIn("Cancel transfer request", self._action_labels(server))
 
+	def test_bench_moved_from_desk_drops_the_old_teams_request_from_actions(self):
+		group = create_test_release_group([create_test_app()], user=self.from_team.user)
+		self._request(group)
+		self._move_from_desk(group)
+
+		group = ReleaseGroup("Release Group", group.name)
+		self.assertIn("Transfer Bench", self._action_labels(group))
+		self.assertNotIn("Cancel transfer request", self._action_labels(group))
+
+	def test_new_owner_can_send_a_request_while_the_old_owners_request_is_still_open(self):
+		group = create_test_release_group([create_test_app()], user=self.from_team.user)
+		self._request(group)
+		self._move_from_desk(group)
+
+		group = ReleaseGroup("Release Group", group.name)
+		with user_context(self.to_team.user):
+			group.send_change_team_request(self.from_team.user, "test")
+		self.assertTrue(
+			frappe.db.exists("Team Change", {"document_name": group.name, "from_team": self.to_team.name})
+		)
+
+	def test_request_of_an_earlier_owner_can_still_be_cancelled(self):
+		group = create_test_release_group([create_test_app()], user=self.from_team.user)
+		team_change = self._request(group)
+		self._move_from_desk(group)
+
+		TeamChange("Team Change", team_change.name).cancel()
+		self.assertTrue(frappe.db.get_value("Team Change", team_change.name, "cancelled"))
+
+	def _move_from_desk(self, doc):
+		create_team_change(self.from_team.name, self.to_team.name, [(doc.doctype, doc.name)]).transfer()
+
 	def _cancel(self, doc):
 		with user_context(self.from_team.user):
 			doc.cancel_change_team_request()
