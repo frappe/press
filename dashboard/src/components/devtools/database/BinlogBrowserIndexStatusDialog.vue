@@ -205,10 +205,7 @@ export default {
 				],
 				selectable: true,
 				showTooltip: false,
-				emptyState: {
-					title: 'No binlogs found',
-					description: 'Database server has no binlogs',
-				},
+				emptyStateMessage: 'Database server has no binlogs',
 				actions: () => [
 					{
 						label: 'Refresh',
