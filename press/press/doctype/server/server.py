@@ -1558,7 +1558,7 @@ class BaseServer(Document, TagHelpers):
 			if vm_status == "Terminated":
 				self.status = "Archived"
 				self.save()
-				self.disable_subscription()
+				self.disable_subscriptions()
 				return
 
 		if frappe.db.exists(
@@ -1617,7 +1617,7 @@ class BaseServer(Document, TagHelpers):
 				queue="long",
 				enqueue_after_commit=True,
 			)
-		self.disable_subscription()
+		self.disable_subscriptions()
 		self.remove_from_release_groups()
 
 	def archive_benches(self):
@@ -1657,17 +1657,24 @@ class BaseServer(Document, TagHelpers):
 	def mark_provisioning_failed(self):
 		"""The machine is gone, so stop billing for a server that cannot come up."""
 		frappe.db.set_value(self.doctype, self.name, "status", "Broken")
-		self.disable_subscription()
+		self.disable_subscriptions()
 
-	def disable_subscription(self):
-		subscription = self.subscription
-		if subscription:
-			subscription.disable()
+	def disable_subscriptions(self):
+		from press.press.doctype.subscription.subscription import Subscription
 
-		# disable add-on storage subscription
-		add_on_storage_subscription = self.add_on_storage_subscription
-		if add_on_storage_subscription:
-			add_on_storage_subscription.disable()
+		for name in frappe.get_all(
+			"Subscription",
+			{"document_type": self.doctype, "document_name": self.name, "enabled": 1},
+			pluck="name",
+		):
+			Subscription("Subscription", name).disable()
+
+	def disable_subscriptions_if_archived(self):
+		if self.has_value_changed("status") and self.status == "Archived":
+			self.disable_subscriptions()
+
+	def can_charge_for_subscription(self, subscription=None):
+		return self.status != "Archived"
 
 	def can_change_plan(  # noqa: C901
 		self, ignore_card_setup: bool, new_plan: ServerPlan, upgrade_disk: bool = False
@@ -3489,6 +3496,8 @@ class Server(BaseServer):
 		if self.has_value_changed("enable_malware_scan") and self.enable_malware_scan:
 			self.scan_for_malware()
 
+		self.disable_subscriptions_if_archived()
+
 	def scan_for_malware(self):
 		from press.press.doctype.malware_scan.malware_scan import is_scan_active
 
@@ -3582,6 +3591,8 @@ class Server(BaseServer):
 		cancel_transfer_requests(self)
 
 	def update_subscription(self):
+		if self.status == "Archived":
+			return  # an archived server keeps its subscriptions disabled
 		subscription = self.subscription
 		if subscription:
 			if sub := frappe.db.get_value(
