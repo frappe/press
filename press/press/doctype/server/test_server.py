@@ -612,6 +612,25 @@ class TestServer(FrappeTestCase):
 			process_cleanup_unused_files_job_update(job("Running", True))
 			restore.assert_not_called()
 
+	def test_finished_cleanup_job_tells_the_dashboard_to_reload_server_storage(self):
+		server = create_test_server()
+
+		def job(status):
+			return frappe._dict(status=status, request_data="{}", server_type="Server", server=server.name)
+
+		with patch.object(frappe, "publish_realtime") as publish:
+			process_cleanup_unused_files_job_update(job("Running"))
+			publish.assert_not_called()
+
+			for status in ("Success", "Failure"):
+				process_cleanup_unused_files_job_update(job(status))
+				publish.assert_called_with(
+					"doc_update",
+					{"doctype": "Server", "name": server.name, "storage_updated": server.name},
+					doctype="Server",
+					docname=server.name,
+				)
+
 	def test_failure_to_restore_glass_file_alerts_on_raven(self):
 		server = create_test_server()
 		with (

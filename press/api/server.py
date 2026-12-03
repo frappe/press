@@ -362,25 +362,17 @@ def usage(name):
 	# Changing CPU usage to a vector result averaging over a 120s window
 
 	query_map = {
-		"disk": (
-			f"""sum(node_filesystem_size_bytes{{instance="{name}", job="node", mountpoint=~"{mount_point}"}} - node_filesystem_avail_bytes{{instance="{name}", job="node", mountpoint=~"{mount_point}"}}) by ()/ (1024 * 1024 * 1024)""",
-			lambda x: x,
-		),
-		"memory": (
-			f"""(node_memory_MemTotal_bytes{{instance="{name}",job="node"}} - node_memory_MemFree_bytes{{instance="{name}",job="node"}} - (node_memory_Cached_bytes{{instance="{name}",job="node"}} + node_memory_Buffers_bytes{{instance="{name}",job="node"}})) / (1024 * 1024)""",
-			lambda x: x,
-		),
-		"free_memory": (
-			f"""avg_over_time(node_memory_MemAvailable_bytes{{instance="{name}", job="node"}}[10m])""",
-			lambda x: x,
-		),
+		"disk": f"""sum(node_filesystem_size_bytes{{instance="{name}", job="node", mountpoint=~"{mount_point}"}} - node_filesystem_avail_bytes{{instance="{name}", job="node", mountpoint=~"{mount_point}"}}) by ()/ (1024 * 1024 * 1024)""",
+		"memory": f"""(node_memory_MemTotal_bytes{{instance="{name}",job="node"}} - node_memory_MemFree_bytes{{instance="{name}",job="node"}} - (node_memory_Cached_bytes{{instance="{name}",job="node"}} + node_memory_Buffers_bytes{{instance="{name}",job="node"}})) / (1024 * 1024)""",
+		"free_memory": f"""avg_over_time(node_memory_MemAvailable_bytes{{instance="{name}", job="node"}}[10m])""",
 	}
 
 	result = {}
 	for usage_type, query in query_map.items():
-		response = prometheus_query(query[0], query[1], "Asia/Kolkata", 120, 120)["datasets"]
-		if response:
-			result[usage_type] = response[0]["values"][-1]
+		# Instant reads, so the meters show a cleanup at the next scrape and not a range step later.
+		value = prometheus_instant_value(query)
+		if value is not None:
+			result[usage_type] = flt(value, 2)
 
 	result["vcpu"] = get_cpu_and_memory_usage(name)["vcpu"]
 	return result
