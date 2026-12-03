@@ -5136,7 +5136,7 @@ class Site(Document, TagHelpers):
 			for server in get_public_servers_with_free_capacity(list(servers))
 		]
 		# Stable sort, so the roomiest server still wins within each half
-		destinations.sort(key=lambda destination: destination["needs_deploy"])
+		destinations.sort(key=lambda destination: bool(destination["needs_deploy"]))
 		return destinations
 
 	def other_shared_servers_in_region(self) -> dict[str, str]:
