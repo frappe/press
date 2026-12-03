@@ -201,10 +201,7 @@ export default {
 				],
 				showTooltip: false,
 				selectable: true,
-				emptyState: {
-					title: 'No binlogs found',
-					description: 'Your database server has no binlogs',
-				},
+				emptyStateMessage: 'Your database server has no binlogs',
 				actions: () => [
 					{
 						iconLeft: 'trash-2',
