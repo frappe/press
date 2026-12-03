@@ -80,7 +80,7 @@
 					<Button
 						size="md"
 						label="Talk to our team"
-						link="https://frappe.io/contact-us"
+						@click="showContact = true"
 					/>
 				</div>
 			</div>
@@ -137,11 +137,14 @@
 			</div>
 			<Button label="Compare plans" link="https://frappe.io/enterprise" />
 		</div>
+		<ContactSalesDialog v-if="showContact" v-model="showContact" />
 	</div>
 </template>
 
 <script setup>
 import { Button } from 'frappe-ui'
+import { ref } from 'vue'
+import ContactSalesDialog from './ContactSalesDialog.vue'
 import { money } from './format'
 
 defineProps({
@@ -150,6 +153,7 @@ defineProps({
 	orderBlocked: { type: String, default: null },
 })
 const emit = defineEmits(['order'])
+const showContact = ref(false)
 
 const STEPS = [
 	{

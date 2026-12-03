@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Literal
 
 import frappe
+from frappe.rate_limiter import rate_limit
 
 from press.guards import role_guard
 from press.press.doctype.enterprise_contract.card_payment import (
@@ -26,6 +27,7 @@ from press.press.doctype.enterprise_contract.enterprise_contract import (
 	purchased_credit,
 	team_contracts,
 )
+from press.press.doctype.enterprise_contract.sales_enquiry import send_enquiry
 from press.press.doctype.enterprise_warranty_plan.enterprise_warranty_plan import enabled_plans, gst_split
 from press.utils import get_current_team, is_partner_user, is_user_part_of_team
 from press.utils.billing import get_publishable_key
@@ -68,6 +70,14 @@ def premium_servers(team: str) -> list[dict]:
 		.where(plan.premium == 1)
 		.orderby(server.creation)
 	).run(as_dict=True)
+
+
+# "Talk to our team" on the Enterprise page. Limited, since each request reaches the sales team.
+@frappe.whitelist()
+@role_guard.api("billing")
+@rate_limit(limit=5, seconds=60 * 60)
+def contact_sales(details: dict | str):
+	send_enquiry(get_current_team(get_doc=True), frappe.parse_json(details))
 
 
 @frappe.whitelist()
