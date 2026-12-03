@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import frappe
+from frappe.utils import EMAIL_MATCH_PATTERN
 
 from press.press.doctype.enterprise_contract.signature_request import post_to_frappe_io
 
@@ -54,13 +55,12 @@ def enquiry_payload(team, details) -> dict:
 def field(details: dict, key: str, limit: int) -> str:
 	value = str(details.get(key) or "").strip()
 	if len(value) > limit:
-		frappe.throw(f"Please keep the {key.replace('_', ' ')} under {limit} characters")
+		frappe.throw(f"Please keep the {key.replace('_', ' ')} to at most {limit} characters")
 	return value
 
 
-# Frappe's validator skips empty values and accepts lists and "Name <email>"; frappe.io needs one address.
+# Frappe's validator matches only the start and skips empty values; frappe.io needs exactly one address.
 def valid_email(email: str) -> str:
-	if not email or "," in email or "<" in email:
+	if not (email and EMAIL_MATCH_PATTERN.fullmatch(email)):
 		frappe.throw(INVALID_EMAIL)
-	frappe.utils.validate_email_address(email, throw=True)
 	return email
