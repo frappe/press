@@ -87,3 +87,77 @@ def post_contract(payload: dict):
 		timeout=REQUEST_TIMEOUT,
 	)
 	response.raise_for_status()
+
+
+ORDER_DOCTYPE = "Enterprise Order Form"
+
+
+# Hourly. frappe.io marks an order signed once Frappe Signature is attached.
+def sync_signed_contracts():
+	pending = frappe.get_all("Enterprise Contract", {"status": "Pending Signature"}, pluck="name")
+	if not pending:
+		return
+	client = get_frappe_io_connection()
+	for order in signed_orders(client, pending):
+		savepoint = f"signed_{frappe.generate_hash(length=8)}"
+		frappe.db.savepoint(savepoint)
+		try:
+			attach_signed_agreement(client, order)
+		except Exception:
+			frappe.db.rollback(save_point=savepoint)
+			frappe.log_error(
+				title="Could not attach the signed agreement from frappe.io",
+				reference_doctype="Enterprise Contract",
+				reference_name=order["fc_contract_id"],
+			)
+
+
+def sync_signature(contract: str) -> bool:
+	"""Check one contract now. Returns whether it was signed."""
+	client = get_frappe_io_connection()
+	orders = signed_orders(client, [contract])
+	if orders:
+		attach_signed_agreement(client, orders[0])
+	return bool(orders)
+
+
+def signed_orders(client, contracts: list[str]) -> list[dict]:
+	return client.get_list(
+		ORDER_DOCTYPE,
+		fields=["name", "fc_contract_id", "agreement_date"],
+		filters=[["fc_contract_id", "in", contracts], ["frappe_signature", "is", "set"]],
+		limit_page_length=len(contracts),
+	)
+
+
+def attach_signed_agreement(client, order: dict):
+	contract = frappe.get_doc("Enterprise Contract", order["fc_contract_id"])
+	file = frappe.get_doc(
+		{
+			"doctype": "File",
+			"file_name": f"{contract.name}-signed-agreement.pdf",
+			"attached_to_doctype": contract.doctype,
+			"attached_to_name": contract.name,
+			"attached_to_field": "signed_contract",
+			"is_private": 1,
+			"content": agreement_pdf(client, order["name"]),
+		}
+	).insert(ignore_permissions=True)
+	contract.signed_contract = file.file_url
+	contract.agreement_date = order["agreement_date"] or frappe.utils.today()
+	# Pending Signature with both set turns the contract Active.
+	contract.save(ignore_permissions=True)
+
+
+# The order form printed with its default print format, which carries Frappe's signature.
+def agreement_pdf(client, order: str) -> bytes:
+	response = client.session.get(
+		f"{client.url}/api/method/frappe.utils.print_format.download_pdf",
+		headers=client.headers,
+		params={"doctype": ORDER_DOCTYPE, "name": order},
+		timeout=REQUEST_TIMEOUT,
+	)
+	response.raise_for_status()
+	if not response.content.startswith(b"%PDF"):
+		raise frappe.ValidationError(f"frappe.io did not return a PDF for {order}")
+	return response.content
