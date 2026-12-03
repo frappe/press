@@ -1,6 +1,7 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
+import json
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -10,13 +11,19 @@ from press.press.doctype.enterprise_contract.sales_enquiry import COULD_NOT_SEND
 from press.press.doctype.enterprise_contract.test_enterprise_contract import (
 	create_team_with_billing_address,
 )
+from press.press.doctype.enterprise_warranty_plan.test_enterprise_warranty_plan import (
+	create_test_enterprise_plan,
+)
 
 CONNECTION = "press.press.doctype.enterprise_contract.signature_request.get_frappe_io_connection"
 DETAILS = {
-	"full_name": "Asha Rao",
+	"first_name": "Asha",
+	"last_name": "Rao",
 	"email": "asha@acme.test",
 	"phone": "+91 98200 00000",
 	"company": "Acme Industries",
+	"designation": "CTO/CIO",
+	"number_of_employees": "51-200",
 	"message": "We run ERPNext on two servers and want support.",
 }
 
@@ -50,6 +57,7 @@ class TestSalesEnquiry(FrappeTestCase):
 			post.call_args.kwargs["data"],
 			{
 				**DETAILS,
+				"apps": "[]",
 				"team": self.team.name,
 				"account_email": "Administrator",
 				"country": "India",
@@ -58,8 +66,37 @@ class TestSalesEnquiry(FrappeTestCase):
 		)
 		self.assertIn("timeout", post.call_args.kwargs)
 
-	def test_name_is_required(self):
-		self.assert_refused({**DETAILS, "full_name": " "}, "name")
+	def test_fields_mandatory_on_frappe_io_are_required(self):
+		for key, label in (
+			("first_name", "first name"),
+			("last_name", "last name"),
+			("phone", "phone number"),
+			("company", "organization name"),
+		):
+			with self.subTest(key=key):
+				self.assert_refused({**DETAILS, key: " "}, label)
+
+	def test_choices_must_be_frappe_io_options(self):
+		for key, value in (
+			("designation", ""),
+			("designation", "Chief Wizard"),
+			("number_of_employees", "50"),
+		):
+			with self.subTest(key=key, value=value):
+				self.assert_refused({**DETAILS, key: value}, "Please choose")
+
+	def test_sends_the_apps_of_the_enabled_plan_asked_about(self):
+		plan = create_test_enterprise_plan(apps_covered="ERPNext\n Frappe HR \n")
+		disabled = create_test_enterprise_plan(apps_covered="Helpdesk", enabled=0)
+
+		self.assertEqual(self.sent_apps(plan.name), ["ERPNext", "Frappe HR"])
+		self.assertEqual(self.sent_apps(disabled.name), [])
+		self.assertEqual(self.sent_apps(["not", "a", "name"]), [])
+
+	def sent_apps(self, plan) -> list[str]:
+		self.client.session.post.reset_mock()
+		post = self.sent({**DETAILS, "plan": plan})
+		return json.loads(post.call_args.kwargs["data"]["apps"])
 
 	def test_one_valid_email_is_required(self):
 		for email in (

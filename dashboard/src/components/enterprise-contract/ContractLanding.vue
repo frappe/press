@@ -80,7 +80,7 @@
 					<Button
 						size="md"
 						label="Talk to our team"
-						@click="showContact = true"
+						@click="contactPlan = plan.name"
 					/>
 				</div>
 			</div>
@@ -137,7 +137,12 @@
 			</div>
 			<Button label="Compare plans" link="https://frappe.io/enterprise" />
 		</div>
-		<ContactSalesDialog v-if="showContact" v-model="showContact" />
+		<ContactSalesDialog
+			v-if="contactPlan"
+			:plan="contactPlan"
+			@update:model-value="contactPlan = null"
+			:model-value="true"
+		/>
 	</div>
 </template>
 
@@ -153,7 +158,8 @@ defineProps({
 	orderBlocked: { type: String, default: null },
 })
 const emit = defineEmits(['order'])
-const showContact = ref(false)
+// The plan whose Talk to our team was clicked, so sales sees which apps the customer wants.
+const contactPlan = ref(null)
 
 const STEPS = [
 	{
