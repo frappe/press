@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from press.press.doctype.enterprise_contract.sales_enquiry import COULD_NOT_SEND, send_enquiry
+from press.press.doctype.enterprise_contract.sales_enquiry import COULD_NOT_SEND, INVALID_EMAIL, send_enquiry
 from press.press.doctype.enterprise_contract.test_enterprise_contract import (
 	create_team_with_billing_address,
 )
@@ -62,13 +62,21 @@ class TestSalesEnquiry(FrappeTestCase):
 		self.assert_refused({**DETAILS, "full_name": " "}, "name")
 
 	def test_one_valid_email_is_required(self):
-		for email in ("", "not-an-email", "a@acme.test, b@acme.test", "Asha <asha@acme.test>"):
+		for email in (
+			"",
+			"not-an-address",
+			"a@acme.test, b@acme.test",
+			"a@acme.test;b@acme.test",
+			"Asha <asha@acme.test>",
+			"(c)asha@acme.test",
+		):
 			with self.subTest(email=email):
-				self.assert_refused({**DETAILS, "email": email}, "email")
+				self.assert_refused({**DETAILS, "email": email}, INVALID_EMAIL)
 
 	def test_long_fields_are_refused(self):
 		self.assert_refused({**DETAILS, "message": "x" * 2001}, "message")
 		self.assert_refused({**DETAILS, "phone": "9" * 141}, "phone")
+		self.sent({**DETAILS, "phone": "9" * 140, "message": "x" * 2000})
 
 	def test_details_must_be_a_form(self):
 		self.assert_refused(["Asha"], "form")
