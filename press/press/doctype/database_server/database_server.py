@@ -3236,15 +3236,17 @@ def process_purge_binlogs_by_size_limit_job_update(job: AgentJob):
 
 
 def previous_binlog_purge_job_status(job: AgentJob) -> str | None:
+	# Purges run hourly. Without a lower bound, a server with no earlier purge scans the whole table.
 	return frappe.db.get_value(
 		"Agent Job",
-		{
-			"job_type": job.job_type,
-			"server_type": job.server_type,
-			"server": job.server,
-			"status": ("in", ("Success", "Failure")),
-			"creation": ("<", job.creation),
-		},
+		[
+			["job_type", "=", job.job_type],
+			["server_type", "=", job.server_type],
+			["server", "=", job.server],
+			["status", "in", ("Success", "Failure")],
+			["creation", ">", frappe.utils.add_to_date(job.creation, hours=-3)],
+			["creation", "<", job.creation],
+		],
 		"status",
 		order_by="creation desc",
 	)
