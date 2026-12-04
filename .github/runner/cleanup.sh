@@ -15,6 +15,19 @@ for pid in $(pgrep -u runner); do
 	case "$keep" in *" $pid "*) ;; *) kill -9 "$pid" 2>/dev/null ;; esac
 done
 
+# Services that earlier jobs started with sudo systemctl, for example
+# redis-server. Keep the services of the runner and of systemd.
+systemctl list-units --type=service --state=running --no-legend --plain |
+	awk '{print $1}' |
+	grep -vE '^(actions-runner|docker|dbus|systemd-.+|user@.+|user-runtime-dir@.+)\.service$' |
+	xargs -r sudo systemctl stop
+
+# The loop above also killed the user manager of "runner". Remove the user
+# units of earlier jobs, for example the bench services of pilot, so that the
+# new manager does not start them again.
+rm -rf ~/.config/systemd/user
+sudo systemctl restart "user@$(id -u).service"
+
 docker rm -f $(docker ps -aq) >/dev/null 2>&1 || true
 docker network prune -f >/dev/null
 # Lazy, because the processes killed above can still hold files in the mount.

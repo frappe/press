@@ -1,11 +1,7 @@
 #!/bin/bash
-# Entrypoint, runs as root. Starts this container's own dockerd, registers the
+# actions-runner.service runs this as root, after docker.service. Registers the
 # runner the first time, then runs it as the "runner" user.
 set -euo pipefail
-
-rm -f /var/run/docker.pid
-dind dockerd --group docker >/var/log/dockerd.log 2>&1 &
-timeout 60 bash -c 'until docker info >/dev/null 2>&1; do sleep 1; done'
 
 mkdir -p /cache/runs /cache/pip /cache/yarn
 chown runner:runner /cache /cache/runs /cache/pip /cache/yarn
