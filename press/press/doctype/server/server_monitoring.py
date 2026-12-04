@@ -574,14 +574,23 @@ def _send_public_server_pool_health_alert(server_issues: dict[str, list[str]]) -
 		"",
 	]
 	table_header = [
-		"| Server | Health Issues |",
-		"| --- | --- |",
+		"| Server | Health Issues | Excluded from Signups |",
+		"| --- | --- | --- |",
 	]
 
+	# ponytail: database servers are not Server docs, so they show "No"
+	excluded_servers = set(
+		frappe.get_all(
+			"Server",
+			filters={"name": ("in", affected_servers), "exclude_for_scheduling": True},
+			pluck="name",
+		)
+	)
 	table_rows = []
 	for server in affected_servers:
 		issues = "<br>".join(_escape_markdown_table_cell(issue) for issue in server_issues[server])
-		table_rows.append(f"| {_escape_markdown_table_cell(server)} | {issues} |")
+		excluded = "Yes" if server in excluded_servers else "No"
+		table_rows.append(f"| {_escape_markdown_table_cell(server)} | {issues} | {excluded} |")
 
 	send_raven_message(
 		"\n".join(header_lines + table_header + table_rows).strip(), RAVEN_SERVER_ALERTS_CHANNEL
