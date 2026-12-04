@@ -1,6 +1,6 @@
 # Self-hosted runners for frappe CI
 
-These files set up GitHub Actions runners for the `frappe` organization on a VM that you own. The runners are in the runner group `frappe-ci`. Only the repositories in this group can use the runners: `frappe/press`, `frappe/pilot` and `frappe/atlas`.
+These files set up GitHub Actions runners for the `frappe` organization on a VM that you own. The runners are in the runner group `baremetal`. Only the repositories in this group can use the runners: `frappe/press`, `frappe/pilot` and `frappe/atlas`.
 
 ## How it works
 
@@ -52,7 +52,7 @@ Do these steps as root on the VM, unless the step says "on your computer".
    ```sh
    repos="press pilot atlas"
    ids=$(for r in $repos; do printf -- '-F selected_repository_ids[]=%s ' "$(gh api repos/frappe/$r -q .id)"; done)
-   gh api -X POST orgs/frappe/actions/runner-groups -f name=frappe-ci \
+   gh api -X POST orgs/frappe/actions/runner-groups -f name=baremetal \
      -f visibility=selected -F allows_public_repositories=true $ids
    gh variable set SELF_HOSTED_RUNNERS --org frappe --body true \
      --visibility selected --repos "${repos// /,}"
@@ -147,7 +147,7 @@ Do this one time on a VM whose runners are registered to `frappe/press`. `rollin
 
    ```sh
    repo=$(gh api repos/frappe/<repo> -q .id)
-   group=$(gh api orgs/frappe/actions/runner-groups -q '.runner_groups[] | select(.name=="frappe-ci") | .id')
+   group=$(gh api orgs/frappe/actions/runner-groups -q '.runner_groups[] | select(.name=="baremetal") | .id')
    gh api -X PUT "orgs/frappe/actions/runner-groups/$group/repositories/$repo"
    gh api -X PUT "orgs/frappe/actions/variables/SELF_HOSTED_RUNNERS/repositories/$repo"
    ```
