@@ -262,8 +262,10 @@ rules:
     message: >-
       This query on $DOCTYPE has only an upper bound on creation or modified. If no row matches, MariaDB reads the
       index back to the first row of a table with millions of rows. Add a lower bound, for example
-      ["creation", ">", add_to_date(None, days=-1)]. If an index starts with the other filter columns, the query is
-      safe: add `# nosemgrep: large-table-filter-without-lower-time-bound` and name the index.
+      ["creation", ">", add_to_date(None, days=-1)]. An index on the other filter columns is not enough: with
+      ORDER BY creation LIMIT 1, MariaDB can still walk the creation index. The query is safe only if an index has
+      the equality columns first and the time column last, for example (server, job_type, creation), and EXPLAIN
+      uses it. Then add `# nosemgrep: large-table-filter-without-lower-time-bound` and name the index.
       See https://github.com/frappe/press/pull/8422
     languages: [python]
     severity: ERROR
