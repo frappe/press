@@ -11,10 +11,8 @@ USER root
 
 # GitHub's runners use UTC. Without a time zone, Chromium reports
 # "Etc/Unknown" and dayjs throws when the dashboard formats a date.
-ENV TZ=Etc/UTC
-
-# Docker's helper that lets dockerd run inside a container on cgroup v2.
-COPY --from=docker:29-dind /usr/local/bin/dind /usr/local/bin/dind
+# "container" tells systemd that it runs in a container.
+ENV TZ=Etc/UTC container=docker
 
 # Tools that GitHub's ubuntu-24.04 image has and the workflows use, and the
 # packages of the "Cache apt" steps in main.yaml, which self-hosted jobs skip.
@@ -26,12 +24,23 @@ RUN apt-get update \
         python-is-python3 gh \
         mariadb-client libmariadb-dev \
         redis-server libcups2-dev \
+        systemd systemd-sysv dbus dbus-user-session libpam-systemd \
     && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
         | tar -xJ -C /usr/local --strip-components=1 \
     && npm install -g yarn \
     && npx -y playwright@1.54 install-deps chromium \
-    && groupadd -f systemd-journal \
     && rm -rf /var/lib/apt/lists/*
+
+# systemd runs as PID 1, like on GitHub's runners. Some workflows (pilot, atlas)
+# start services with systemctl, and benches with systemctl --user. Linger
+# starts the user manager of "runner" at boot. Jobs start redis-server
+# themselves, and a container has no terminal for getty.
+COPY docker.service actions-runner.service /etc/systemd/system/
+RUN systemctl enable docker actions-runner \
+    && systemctl disable redis-server \
+    && systemctl mask getty.target \
+    && mkdir -p /var/lib/systemd/linger \
+    && touch /var/lib/systemd/linger/runner
 
 # All runners on the VM share the pip and yarn caches in /cache, like the
 # BuildKit cache mounts in press/docker/Dockerfile. pip is safe to share.
@@ -43,6 +52,7 @@ ENV PIP_CACHE_DIR=/cache/pip
 RUN printf 'cache-folder "/cache/yarn"\n' > /home/runner/.yarnrc \
     && chown runner:runner /home/runner/.yarnrc
 
-COPY runner.sh cleanup.sh /usr/local/bin/
+COPY boot.sh runner.sh cleanup.sh /usr/local/bin/
 
-ENTRYPOINT ["/usr/local/bin/runner.sh"]
+STOPSIGNAL SIGRTMIN+3
+ENTRYPOINT ["/usr/local/bin/boot.sh"]
