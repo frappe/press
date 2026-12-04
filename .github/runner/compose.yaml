@@ -8,7 +8,7 @@ services:
     build: .
     privileged: true # needed to run dockerd inside the container
     restart: unless-stopped
-    init: true # reaps the processes that jobs leave behind
+    tmpfs: [/run, /run/lock] # systemd is PID 1 (boot.sh)
     environment:
       RUNNER_URL: https://github.com/frappe
       RUNNER_GROUP: frappe-ci
