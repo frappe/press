@@ -201,8 +201,16 @@ def archive(name):
 @frappe.whitelist()
 @protected(["Server"])
 def get_reclaimable_size(name):
+	from press.agent import AgentRequestSkippedException
+
 	server: Server = frappe.get_doc("Server", name)
-	return server.agent.get("server/reclaimable-size")
+	try:
+		return server.agent.get("server/reclaimable-size")
+	except (AgentRequestSkippedException, requests.RequestException):
+		frappe.throw(
+			"Could not reach the server to estimate reclaimable space. Make sure the server is"
+			" running and try again in a few minutes. If the problem continues, contact support."
+		)
 
 
 @frappe.whitelist()
