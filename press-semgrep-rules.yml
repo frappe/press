@@ -272,6 +272,9 @@ rules:
         - 'test_*.py'
     patterns:
       - pattern-inside: $FUNC($DOCTYPE, ...)
+      # The 15 largest tables on prod (over 6 GB each) on 2026-12-04. To refresh, run on prod:
+      # SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()
+      # ORDER BY data_length + index_length DESC LIMIT 15;
       - metavariable-regex:
           metavariable: $DOCTYPE
           regex: ^["']?(Agent Job|Agent Job Step|Deploy Candidate|Deploy Candidate Build|Deploy Candidate Build Step|Version|Site Analytics|Site Analytics User|Site Analytics Active|Remote File|GitHub Webhook Log|Error Log|Tag Link|Ansible Task|Press Workflow Task)["']?$
