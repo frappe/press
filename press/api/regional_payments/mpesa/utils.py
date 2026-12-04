@@ -229,29 +229,35 @@ def display_mpesa_payment_partners():
 
 	Team = DocType("Team")
 	MpesaSetup = DocType("Mpesa Setup")
+	User = DocType("User")
 
 	query = (
 		frappe.qb.from_(Team)
 		.join(MpesaSetup)
 		.on(Team.name == MpesaSetup.team)
-		.select(Team.user)
+		.join(User)
+		.on(User.name == Team.user)
+		.select(User.email.as_("label"), Team.user.as_("value"))
 		.where(Team.country == "Kenya")  # (MpesaSetup.sandbox == 1)
 	)
 
-	mpesa_partners = query.run(as_dict=True)
-
-	return [partner["user"] for partner in mpesa_partners]
+	return query.run(as_dict=True)
 
 
 @frappe.whitelist()
 def display_payment_partners():
 	"""Display the list of partners in the system."""
 	Team = DocType("Team")
-	query = frappe.qb.from_(Team).select(Team.user).where(Team.erpnext_partner == 1)
+	User = DocType("User")
+	query = (
+		frappe.qb.from_(Team)
+		.join(User)
+		.on(User.name == Team.user)
+		.select(User.email.as_("label"), Team.user.as_("value"))
+		.where(Team.erpnext_partner == 1)
+	)
 
-	partners = query.run(as_dict=True)
-
-	return [partner["user"] for partner in partners]
+	return query.run(as_dict=True)
 
 
 @frappe.whitelist()

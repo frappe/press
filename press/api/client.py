@@ -121,6 +121,7 @@ USER_LINK_FIELDS = {
 	"Lead Followup": ("followup_by",),
 	"Partner Audit": ("conducted_by",),
 	"Partner Non Conformance": ("auditor", "closed_by"),
+	"Partner Lead": ("lead_owner",),
 }
 USER_NAME_FIELDS = frozenset(
 	f"{field}_name" for field in ("owner", *itertools.chain.from_iterable(USER_LINK_FIELDS.values()))

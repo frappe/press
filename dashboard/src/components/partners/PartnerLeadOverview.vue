@@ -276,7 +276,7 @@ export default {
 				},
 				{
 					label: 'Lead Owner',
-					value: this.lead?.lead_owner,
+					value: this.lead?.lead_owner_name,
 				},
 				{
 					label: 'Plan Type',
