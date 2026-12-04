@@ -27,6 +27,7 @@ from press.press.doctype.server.server_monitoring import (
 	_get_incomplete_signup_rate,
 	_get_servers_with_stuck_agent_jobs,
 	_get_trial_signup_failure_rate,
+	_send_public_server_pool_health_alert,
 	_send_signup_failure_alert,
 	alert_on_failed_public_group_builds,
 	alert_on_failing_signups,
@@ -546,6 +547,25 @@ class TestExcludedPublicServerDiskIssues(FrappeTestCase):
 
 		self.assertEqual(issues[excluded.name], ["Disk utilization: 95.00%"])
 		self.assertNotIn(in_pool.name, issues)  # the pool check already reports it
+
+
+@patch.object(server_monitoring, "send_raven_message")
+class TestPublicServerPoolHealthAlert(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_alert_marks_servers_excluded_from_signups(self, send_raven_message):
+		excluded = create_test_server(public=True)
+		frappe.db.set_value("Server", excluded.name, "exclude_for_scheduling", 1)
+		in_pool = create_test_server(public=True)
+
+		_send_public_server_pool_health_alert(
+			{excluded.name: ["Disk utilization: 95.00%"], in_pool.name: ["RAM utilization: 91.00%"]}
+		)
+
+		message = send_raven_message.call_args[0][0]
+		self.assertIn(f"| {excluded.name} | Disk utilization: 95.00% | Yes |", message)
+		self.assertIn(f"| {in_pool.name} | RAM utilization: 91.00% | No |", message)
 
 
 class TestDeployFailureRates(FrappeTestCase):
