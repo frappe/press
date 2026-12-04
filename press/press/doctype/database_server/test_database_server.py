@@ -408,6 +408,18 @@ class TestDatabaseServer(FrappeTestCase):
 
 		log_error.assert_not_called()
 
+	@patch.object(database_server, "log_error")
+	def test_binlog_purge_logs_again_when_the_previous_failure_is_older_than_three_hours(
+		self, log_error: Mock
+	):
+		server = create_test_database_server()
+		create_test_binlog_purge_job(server, "Failure", hours_ago=48)
+		job = create_test_binlog_purge_job(server, "Failure", hours_ago=1)
+
+		database_server.process_purge_binlogs_by_size_limit_job_update(job)
+
+		log_error.assert_called_once()
+
 	@patch("press.press.doctype.agent_job.agent_job_notifications.frappe.db.commit", new=Mock())
 	def test_failed_binlog_purge_does_not_notify_the_team_of_a_dedicated_server(self):
 		from press.press.doctype.agent_job.agent_job_notifications import send_job_failure_notification
