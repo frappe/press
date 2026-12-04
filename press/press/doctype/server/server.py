@@ -3487,7 +3487,10 @@ class Server(BaseServer):
 
 		if is_scan_active(self.name):
 			return
-		frappe.get_doc({"doctype": "Malware Scan", "server_type": self.doctype, "server": self.name}).insert()
+		# Only staff roles can create Malware Scan, and team members start scans from the dashboard
+		frappe.get_doc({"doctype": "Malware Scan", "server_type": self.doctype, "server": self.name}).insert(
+			ignore_permissions=True
+		)
 
 	@dashboard_whitelist()
 	def toggle_malware_scan(self, enable: bool):
