@@ -1524,6 +1524,9 @@ class Team(Document):
 			return True
 		return False
 
+	def is_billed_as_partner(self) -> bool:
+		return bool(self.erpnext_partner) or self.payment_mode == "Paid By Partner"
+
 	def get_onboarding(self):
 		site_created = frappe.db.count("Site", {"team": self.name}) > 0
 		saas_site_request = self.get_pending_saas_site_request()
