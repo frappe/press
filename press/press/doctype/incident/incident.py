@@ -692,6 +692,8 @@ class Incident(WebsiteGenerator):
 	def _call_humans(self):
 		if self.ignored or not self.phone_call or not self.global_phone_call_enabled:
 			return
+		if self.subtype == "Disk full":  # The customer adds storage, and the disk full mail tells them how
+			return
 		if (
 			ignore_till := frappe.db.get_value("Server", self.server, "ignore_incidents_till")
 		) and ignore_till > frappe.utils.now_datetime():
@@ -764,6 +766,9 @@ class Incident(WebsiteGenerator):
 			return
 
 		if self.status == "Investigating":
+			return
+
+		if self.subtype == "Disk full":  # The disk full mail is enough. No engineer works on it
 			return
 
 		# Notifications are only meaningful for incidents that are linked to a server and a team

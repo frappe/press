@@ -1046,6 +1046,30 @@ class TestIncident(FrappeTestCase):
 		incident.stop_ignoring("Benches are running again but sites are still down")
 		mock_calls_create.assert_called_once()
 
+	@patch(
+		"press.press.doctype.incident.test_incident.MockTwilioCallList.create",
+		wraps=MockTwilioCallList("completed").create,
+	)
+	def test_disk_full_incident_does_not_call_humans(self, mock_calls_create):
+		create_test_alertmanager_webhook_log()
+		incident: Incident = frappe.get_last_doc("Incident")
+		incident.db_set("subtype", "Disk full")
+
+		incident._call_humans()
+		mock_calls_create.assert_not_called()
+
+	@patch.object(Incident, "send_mail")
+	def test_disk_full_incident_does_not_mail_that_engineers_are_on_it(self, mock_send_mail: Mock):
+		frappe.db.set_single_value("Incident Settings", "email_alerts", 1)
+		create_test_alertmanager_webhook_log()
+		incident: Incident = frappe.get_last_doc("Incident")
+		incident.subtype = "Disk full"
+		mock_send_mail.reset_mock()  # the incident was announced when it opened
+
+		incident.status = "Confirmed"
+		incident.save()
+		mock_send_mail.assert_not_called()
+
 	@patch.object(Incident, "send_mail")
 	def test_ignored_incident_still_emails_customers_and_stays_on_website(self, mock_send_mail: Mock):
 		frappe.db.set_single_value("Incident Settings", "email_alerts", 1)
