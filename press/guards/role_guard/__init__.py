@@ -13,6 +13,7 @@ from frappe.query_builder.terms import QueryBuilder, ValueWrapper
 from press.utils import get_current_team, is_admin_user, is_team_owner
 from press.utils import user as utils_user
 
+from . import creation
 from .action import action_key
 from .api import api_key
 from .bench import check as bench_check
@@ -21,6 +22,7 @@ from .document import check as document_check
 from .document import has_user_permission
 from .marketplace import check as marketplace_check
 from .notification import check as notification_check
+from .repository import check as repository_check
 from .server_snapshot import check as server_snapshot_check
 from .site_backup import check as site_backup_check
 from .webhook import check as webhook_check
@@ -78,22 +80,9 @@ def action():
 			team = get_current_team()
 			if is_team_owner(team) or is_admin_user(team):
 				return fn(self, *args, **kwargs)
-			PressRole = frappe.qb.DocType("Press Role")
-			PressRoleUser = frappe.qb.DocType("Press Role User")
-			has_permission = (
-				frappe.qb.from_(PressRole)
-				.inner_join(PressRoleUser)
-				.on(PressRoleUser.parent == PressRole.name)
-				.select(Count(PressRole.name).as_("count"))
-				.where(PressRole.team == team)
-				.where(PressRole[key] == 1)
-				.where(PressRoleUser.user == frappe.session.user)
-				.run(as_dict=True)
-				.pop()
-				.get("count")
-				> 0
-			)
-			if not has_permission:
+			if key in creation.CREATION_KEYS:
+				creation.check(self, key)
+			elif not has_role_permission(team, key):
 				error_message = _("You do not have permission to perform the action.")
 				frappe.throw(error_message, frappe.PermissionError)
 			return fn(self, *args, **kwargs)
@@ -101,6 +90,25 @@ def action():
 		return inner
 
 	return wrapper
+
+
+def has_role_permission(team: str, key: str) -> bool:
+	"""Check whether a role of the current user in `team` has the permission `key`."""
+	PressRole = frappe.qb.DocType("Press Role")
+	PressRoleUser = frappe.qb.DocType("Press Role User")
+	return (
+		frappe.qb.from_(PressRole)
+		.inner_join(PressRoleUser)
+		.on(PressRoleUser.parent == PressRole.name)
+		.select(Count(PressRole.name).as_("count"))
+		.where(PressRole.team == team)
+		.where(PressRole[key] == 1)
+		.where(PressRoleUser.user == frappe.session.user)
+		.run(as_dict=True)
+		.pop()
+		.get("count")
+		> 0
+	)
 
 
 def document(
@@ -223,6 +231,19 @@ def is_plain_member() -> bool:
 def restricts(document_type: str) -> bool:
 	"""Check whether the Press Roles limit the current user to some documents of this type."""
 	return is_restricted() and not has_user_permission(document_type)
+
+
+def permitted_repositories() -> set[str] | None:
+	"""Lowercased owner/name of the GitHub repositories the Press Roles permit, or None when they permit all."""
+	if not is_restricted():
+		return None
+	return repository_check(base_query())
+
+
+def permits_repository(repository: str) -> bool:
+	"""Check whether the Press Roles permit the GitHub repository `owner/name`."""
+	permitted = permitted_repositories()
+	return permitted is None or repository.lower() in permitted
 
 
 def permitted_documents(document_type: str) -> list[str]:

@@ -46,6 +46,14 @@ DISK_USED_RATIO_FOR_NEW_SITES = 0.85
 SERVER_DISK_USED_ALERT_THRESHOLD = 0.9
 # Older failures are history: the group has been rebuilt or left alone on purpose since
 PUBLIC_GROUP_BUILD_FAILURE_WINDOW_DAYS = 7
+DEPLOY_ALERT_WINDOW_HOURS = 1
+SETTLED_DEPLOY_STATUSES = ("Success", "Partial Success", "Failure")
+# App build errors fail deploys all day: a normal hour stays under 15%
+DEPLOY_FAILURE_RATIO_THRESHOLD = 0.25
+DEPLOY_FAILURE_MINIMUM_COUNT = 20
+# Deploys almost never fail after the build (under 1% an hour), a broken registry fails all of them
+REGISTRY_DEPLOY_FAILURE_RATIO_THRESHOLD = 0.5
+REGISTRY_DEPLOY_FAILURE_MINIMUM_COUNT = 5
 
 
 class PublicServerHealthMetrics(TypedDict):
@@ -87,7 +95,7 @@ class FailedPublicGroupBuild(TypedDict):
 	failed_step: str | None
 
 
-class SignupFailureRate(TypedDict):
+class FailureRate(TypedDict):
 	label: str
 	failed: int
 	total: int
@@ -566,14 +574,23 @@ def _send_public_server_pool_health_alert(server_issues: dict[str, list[str]]) -
 		"",
 	]
 	table_header = [
-		"| Server | Health Issues |",
-		"| --- | --- |",
+		"| Server | Health Issues | Excluded from Signups |",
+		"| --- | --- | --- |",
 	]
 
+	# ponytail: database servers are not Server docs, so they show "No"
+	excluded_servers = set(
+		frappe.get_all(
+			"Server",
+			filters={"name": ("in", affected_servers), "exclude_for_scheduling": True},
+			pluck="name",
+		)
+	)
 	table_rows = []
 	for server in affected_servers:
 		issues = "<br>".join(_escape_markdown_table_cell(issue) for issue in server_issues[server])
-		table_rows.append(f"| {_escape_markdown_table_cell(server)} | {issues} |")
+		excluded = "Yes" if server in excluded_servers else "No"
+		table_rows.append(f"| {_escape_markdown_table_cell(server)} | {issues} | {excluded} |")
 
 	send_raven_message(
 		"\n".join(header_lines + table_header + table_rows).strip(), RAVEN_SERVER_ALERTS_CHANNEL
@@ -673,12 +690,12 @@ def alert_on_failing_signups() -> None:
 	so a single person walking away at 3am doesn't page anyone.
 	"""
 	rates = [_get_trial_signup_failure_rate(), _get_incomplete_signup_rate()]
-	breached = [rate for rate in rates if _breaches_signup_failure_threshold(rate)]
+	breached = [rate for rate in rates if _breaches_failure_threshold(rate)]
 	if breached:
 		_send_signup_failure_alert(breached)
 
 
-def _get_trial_signup_failure_rate() -> SignupFailureRate:
+def _get_trial_signup_failure_rate() -> FailureRate:
 	"""Product trial signups that settled in the window - errored out against site created.
 
 	Windowed on when the status last changed, not on creation: a request that took three
@@ -711,7 +728,7 @@ def _get_trial_signup_failure_rate() -> SignupFailureRate:
 	}
 
 
-def _get_incomplete_signup_rate() -> SignupFailureRate:
+def _get_incomplete_signup_rate() -> FailureRate:
 	"""Signups that asked for verification but never ended up with a team."""
 	emails = set(_get_signup_emails_past_grace_period())
 	teams = frappe.get_all("Team", filters={"user": ("in", list(emails))}, pluck="user") if emails else []
@@ -744,13 +761,13 @@ def _get_signup_emails_past_grace_period() -> list[str]:
 	)
 
 
-def _breaches_signup_failure_threshold(rate: SignupFailureRate) -> bool:
+def _breaches_failure_threshold(rate: FailureRate) -> bool:
 	if rate["total"] < rate["minimum_count"]:
 		return False
 	return rate["failed"] / rate["total"] > rate["ratio_threshold"]
 
 
-def _send_signup_failure_alert(rates: list[SignupFailureRate]) -> None:
+def _send_signup_failure_alert(rates: list[FailureRate]) -> None:
 	lines = [f"**Signup Failure Alerts** - {len(rates)}", ""]
 	for rate in rates:
 		lines.append(_describe_signup_failure_rate(rate))
@@ -760,7 +777,7 @@ def _send_signup_failure_alert(rates: list[SignupFailureRate]) -> None:
 	send_raven_message("\n".join(lines).strip(), RAVEN_SIGNUP_ALERTS_CHANNEL)
 
 
-def _describe_signup_failure_rate(rate: SignupFailureRate) -> str:
+def _describe_signup_failure_rate(rate: FailureRate) -> str:
 	failure_ratio = rate["failed"] / rate["total"] * 100
 	return (
 		f"[{rate['label']}]({rate['link']}): {rate['failed']} of {rate['total']} "
@@ -769,8 +786,130 @@ def _describe_signup_failure_rate(rate: SignupFailureRate) -> str:
 	)
 
 
+def alert_on_failing_deploys() -> None:
+	"""Alert when a large share of the deploys that ended in the last hour failed.
+
+	A deploy is a Release Pipeline: what the customer sees on the Deploys tab. It fails
+	at any step, from the pre-release checks to the build to the bench on the server.
+	A registry outage fails only the deploys that pull from that registry. These are too
+	few to move the overall rate, so each registry is also checked on its own.
+	"""
+	statuses = _get_ended_deploy_statuses()
+	rates = _get_deploy_failure_rates(statuses, _get_deploys_by_registry(list(statuses)))
+	breached = [rate for rate in rates if _breaches_failure_threshold(rate)]
+	if breached:
+		_send_deploy_failure_alert(breached)
+
+
+def _get_ended_deploy_statuses() -> dict[str, str]:
+	# Status changes go through db_set, which also sets modified: modified is when the deploy ended
+	window_start = frappe.utils.add_to_date(None, hours=-DEPLOY_ALERT_WINDOW_HOURS)
+	return dict(
+		frappe.get_all(
+			"Release Pipeline",
+			filters={"modified": (">", window_start), "status": ("in", SETTLED_DEPLOY_STATUSES)},
+			fields=["name", "status"],
+			as_list=True,
+		)
+	)
+
+
+def _get_deploys_by_registry(deploys: list[str]) -> dict[str, set[str]]:
+	"""Deploys that got a bench, by the registry the bench pulls its image from.
+
+	A deploy that failed before the build finished has no bench, so it only counts overall.
+	"""
+	if not deploys:
+		return {}
+	PipelineBuild = frappe.qb.DocType("Release Pipeline Build")
+	Bench = frappe.qb.DocType("Bench")
+	Cluster = frappe.qb.DocType("Cluster")
+	rows = (
+		frappe.qb.from_(PipelineBuild)
+		.join(Bench)
+		.on(Bench.build == PipelineBuild.build)
+		.join(Cluster)
+		.on(Cluster.name == Bench.cluster)
+		.select(PipelineBuild.parent, Cluster.repository)
+		.where(PipelineBuild.parent.isin(deploys))
+		.distinct()
+		.run(as_dict=True)
+	)
+	# Same fallback as Agent: a cluster without its own registry uses the default one
+	default_registry = frappe.db.get_single_value("Press Settings", "docker_registry_url")
+	by_registry: dict[str, set[str]] = {}
+	for row in rows:
+		by_registry.setdefault(row.repository or default_registry, set()).add(row.parent)
+	return by_registry
+
+
+def _get_deploy_failure_rates(
+	statuses: dict[str, str], by_registry: dict[str, set[str]]
+) -> list[FailureRate]:
+	link = frappe.utils.get_url("/app/release-pipeline?status=Failure")
+	rates = [
+		_get_deploy_failure_rate(
+			"All deploys",
+			statuses,
+			set(statuses),
+			DEPLOY_FAILURE_RATIO_THRESHOLD,
+			DEPLOY_FAILURE_MINIMUM_COUNT,
+			link,
+		)
+	]
+	# ponytail: a deploy to benches behind two registries counts as failed on both, rare
+	rates.extend(
+		_get_deploy_failure_rate(
+			f"Deploys that pull from {registry}",
+			statuses,
+			deploys,
+			REGISTRY_DEPLOY_FAILURE_RATIO_THRESHOLD,
+			REGISTRY_DEPLOY_FAILURE_MINIMUM_COUNT,
+			link,
+		)
+		for registry, deploys in sorted(by_registry.items())
+	)
+	return rates
+
+
+def _get_deploy_failure_rate(
+	label: str,
+	statuses: dict[str, str],
+	deploys: set[str],
+	ratio_threshold: float,
+	minimum_count: int,
+	link: str,
+) -> FailureRate:
+	# Partial Success means a bench on some server failed: the customer sees a failure there
+	failed = [deploy for deploy in deploys if statuses[deploy] != "Success"]
+	return {
+		"label": label,
+		"failed": len(failed),
+		"total": len(deploys),
+		"ratio_threshold": ratio_threshold,
+		"minimum_count": minimum_count,
+		"breakdown": Counter(statuses[deploy] for deploy in failed),
+		"link": link,
+	}
+
+
+def _send_deploy_failure_alert(rates: list[FailureRate]) -> None:
+	lines = [f"**Deploy Failure Alerts** - {len(rates)}", ""]
+	for rate in rates:
+		failure_ratio = rate["failed"] / rate["total"] * 100
+		lines.append(
+			f"[{rate['label']}]({rate['link']}): {rate['failed']} of {rate['total']} "
+			f"({failure_ratio:.2f}%) in the last {DEPLOY_ALERT_WINDOW_HOURS}h, "
+			f"threshold {rate['ratio_threshold'] * 100:.0f}%"
+		)
+		lines.extend(f"- {status}: {count}" for status, count in sorted(rate["breakdown"].items()))
+		lines.append("")
+
+	send_raven_message("\n".join(lines).strip(), RAVEN_SERVER_ALERTS_CHANNEL)
+
+
 def alert_on_servers_with_stuck_agent_jobs() -> None:
-	"""Alert when active servers hold many agent jobs that never ran.
+	"""Alert when active servers outside archived regions hold many agent jobs that never ran.
 
 	Undelivered jobs pile up on a halted or unreachable server, pending ones on a stuck agent.
 	"""
@@ -823,14 +962,17 @@ def _count_stuck_agent_jobs_by_server() -> list[ServerStuckAgentJobs]:
 
 def _get_halt_flags_of_active_servers(servers: set[tuple[str, str]]) -> dict[tuple[str, str], bool]:
 	halt_flags = {}
+	archived_clusters = frappe.get_all("Cluster", filters={"status": "Archived"}, pluck="name")
 	for server_type in {server_type for server_type, _ in servers}:
 		names = [name for doctype, name in servers if doctype == server_type]
+		meta = frappe.get_meta(server_type)
+		filters = {"name": ("in", names), "status": "Active"}
+		# Servers in an archived region can't be reached, so their jobs pile up for good
+		if archived_clusters and meta.has_field("cluster"):
+			filters["cluster"] = ("not in", archived_clusters)
 		# Registry, log and other server types have no halt flag
-		has_halt_flag = frappe.get_meta(server_type).has_field("halt_agent_jobs")
-		fields = ["name", "halt_agent_jobs"] if has_halt_flag else ["name"]
-		for server in frappe.get_all(
-			server_type, filters={"name": ("in", names), "status": "Active"}, fields=fields
-		):
+		fields = ["name", "halt_agent_jobs"] if meta.has_field("halt_agent_jobs") else ["name"]
+		for server in frappe.get_all(server_type, filters=filters, fields=fields):
 			halt_flags[(server_type, server.name)] = bool(server.get("halt_agent_jobs"))
 	return halt_flags
 

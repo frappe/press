@@ -42,6 +42,7 @@ from press.press.doctype.site.test_site import create_test_bench, create_test_si
 from press.press.doctype.team.test_team import create_test_press_admin_team, create_test_team
 from press.press.doctype.virtual_machine.test_virtual_machine import create_test_virtual_machine
 from press.press.doctype.virtual_machine.virtual_machine import VirtualMachine
+from press.utils.test import foreground_enqueue_doc
 
 if typing.TYPE_CHECKING:
 	from press.press.doctype.server_plan.server_plan import ServerPlan
@@ -610,6 +611,25 @@ class TestServer(FrappeTestCase):
 			process_cleanup_unused_files_job_update(job("Success", False))
 			process_cleanup_unused_files_job_update(job("Running", True))
 			restore.assert_not_called()
+
+	def test_finished_cleanup_job_tells_the_dashboard_to_reload_server_storage(self):
+		server = create_test_server()
+
+		def job(status):
+			return frappe._dict(status=status, request_data="{}", server_type="Server", server=server.name)
+
+		with patch.object(frappe, "publish_realtime") as publish:
+			process_cleanup_unused_files_job_update(job("Running"))
+			publish.assert_not_called()
+
+			for status in ("Success", "Failure"):
+				process_cleanup_unused_files_job_update(job(status))
+				publish.assert_called_with(
+					"doc_update",
+					{"doctype": "Server", "name": server.name, "storage_updated": server.name},
+					doctype="Server",
+					docname=server.name,
+				)
 
 	def test_failure_to_restore_glass_file_alerts_on_raven(self):
 		server = create_test_server()
@@ -1527,6 +1547,111 @@ class TestServerDecommissionNotice(FrappeTestCase):
 		printed = " ".join(str(call.args[0]) for call in mock_print.call_args_list)
 		self.assertIn("not sending this as already sent on", printed)
 		self.assertIn(email_queue.name, printed)
+
+
+class TestAgentVolume(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_setup_agent_volume_starts_press_job(self):
+		server = create_test_server()
+		with patch.object(Server, "run_press_job") as run_press_job:
+			server.setup_agent_volume()
+		run_press_job.assert_called_once_with("Setup Agent Volume")
+
+	def test_setup_agent_volume_refused_on_server_with_data_volume_even_if_unmounted(self):
+		server = create_test_server()
+		server.has_data_volume = 1  # Set directly; the test VM's fetch_from overwrites the helper argument
+		with (
+			patch.object(Server, "run_press_job") as run_press_job,
+			self.assertRaisesRegex(frappe.ValidationError, "This server has a data volume"),
+		):
+			server.setup_agent_volume()
+		run_press_job.assert_not_called()
+
+	def test_setup_agent_volume_runs_agent_volume_playbook(self):
+		server = create_test_server()
+		with patch("press.press.doctype.server.server.Ansible") as Ansible:
+			Ansible.return_value.run.return_value = Mock(status="Success")
+			server._setup_agent_volume()
+		self.assertEqual(Ansible.call_args.kwargs["playbook"], "agent_volume.yml")
+
+	def test_successful_unified_server_setup_marks_both_servers_set_up(self):
+		"""Setup Unified Server shows only while is_server_setup is off, so a server in use must not show it."""
+		server = create_test_server()
+		frappe.db.set_value("Database Server", server.database_server, "memory_allocator", "System")
+		with (
+			patch("press.press.doctype.server.server.Ansible") as Ansible,
+			patch.object(Server, "get_certificate"),
+			patch.object(Server, "get_log_server", return_value=(None, None)),
+			patch.object(Server, "get_nat_gateway_ip", return_value=None),
+			patch("press.press.doctype.database_server.database_server.DatabaseServer._get_config"),
+		):
+			Ansible.return_value.run.return_value = Mock(status="Success")
+			server._setup_unified_server()
+
+		self.assertEqual(Ansible.call_args.kwargs["playbook"], "unified_server.yml")
+		self.assertEqual(
+			frappe.db.get_value("Server", server.name, ["status", "is_server_setup"]), ("Active", 1)
+		)
+		self.assertEqual(frappe.db.get_value("Database Server", server.database_server, "is_server_setup"), 1)
+
+	def test_restore_agent_directory_runs_restore_playbook(self):
+		server = create_test_server()
+		with patch("press.press.doctype.server.server.Ansible") as Ansible:
+			Ansible.return_value.run.return_value = Mock(status="Success")
+			server._restore_agent_directory()
+		self.assertEqual(Ansible.call_args.kwargs["playbook"], "restore_agent_directory.yml")
+
+	def test_setup_agent_volume_raises_with_play_name_when_play_fails(self):
+		server = create_test_server()
+		with patch("press.press.doctype.server.server.Ansible") as Ansible:
+			Ansible.return_value.run.return_value = Mock(status="Failure")
+			Ansible.return_value.run.return_value.name = "play-1"  # Mock(name=) only sets the repr
+			with self.assertRaisesRegex(Exception, "agent_volume.yml failed .* See Ansible Play play-1"):
+				server._setup_agent_volume()
+
+	def test_reset_agent_volume_passes_size_from_dialog_to_playbook_in_mebibytes(self):
+		server = create_test_server()
+		with (
+			patch("press.press.doctype.server.server.frappe.enqueue_doc", new=foreground_enqueue_doc),
+			patch("press.press.doctype.server.server.Ansible") as Ansible,
+		):
+			Ansible.return_value.run.return_value = Mock(status="Success")
+			server.reset_agent_volume("2.5")
+		self.assertEqual(Ansible.call_args.kwargs["playbook"], "reset_agent_volume.yml")
+		self.assertEqual(Ansible.call_args.kwargs["variables"], {"agent_volume_size": 2560})
+
+	def test_reset_agent_volume_refuses_less_than_1_gb(self):
+		server = create_test_server()
+		with (
+			patch("press.press.doctype.server.server.frappe.enqueue_doc") as enqueue_doc,
+			self.assertRaisesRegex(frappe.ValidationError, "must be 1 GB or more"),
+		):
+			server.reset_agent_volume("0.5")
+		enqueue_doc.assert_not_called()
+
+
+class TestAddToPublicGroups(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_add_to_public_groups_skips_groups_on_end_of_life_versions(self):
+		app = create_test_app()
+		eol_group = create_test_release_group([app], public=True, frappe_version="Version 14")
+		stable_group = create_test_release_group([app], public=True, frappe_version="Version 15")
+		frappe.db.set_value("Frappe Version", "Version 14", "status", "End of Life")
+		frappe.db.set_value("Frappe Version", "Version 15", "status", "Stable")
+		server = create_test_server(public=True)
+
+		with patch(
+			"press.press.doctype.release_group.release_group.ReleaseGroup.add_server", autospec=True
+		) as add_server:
+			Server("Server", server.name).add_to_public_groups()
+
+		groups = {call.args[0].name for call in add_server.call_args_list}
+		self.assertIn(stable_group.name, groups)
+		self.assertNotIn(eol_group.name, groups)
 
 
 @patch("press.press.doctype.server.server.frappe.db.commit", new=MagicMock)

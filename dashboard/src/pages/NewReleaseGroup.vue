@@ -66,7 +66,12 @@
 			</div>
 			<div
 				class="flex flex-col"
-				v-if="options?.clusters.length && benchVersion && !server"
+				v-if="
+					options?.clusters.length &&
+					benchVersion &&
+					!targetServer &&
+					!creationServers.length
+				"
 			>
 				<h2 class="text-sm font-medium leading-6 text-ink-gray-9">
 					Select Region
@@ -97,7 +102,31 @@
 					</div>
 				</div>
 			</div>
-			<div v-if="benchVersion && (benchRegion || server)" class="flex flex-col">
+			<div
+				class="flex flex-col"
+				v-if="creationServers.length && benchVersion && !server"
+			>
+				<h2 class="text-sm font-medium leading-6 text-ink-gray-9">
+					Select Dedicated Server
+				</h2>
+				<div class="mt-2 grid grid-cols-2 gap-3">
+					<button
+						v-for="s in creationServers"
+						:key="s.name"
+						@click="selectedServer = s.name"
+						:class="[
+							selectedServer === s.name
+								? 'border-outline-gray-5 ring-1 ring-gray-900 hover:bg-surface-gray-2'
+								: 'border-outline-gray-3 bg-surface-white text-ink-gray-9 ring-gray-200 hover:bg-surface-gray-1',
+							'flex w-full flex-col rounded border p-3 text-left text-sm',
+						]"
+					>
+						<span class="font-medium">{{ s.title || s.name }}</span>
+						<span class="text-ink-gray-6">{{ s.name }}</span>
+					</button>
+				</div>
+			</div>
+			<div v-if="benchVersion && (benchRegion || targetServer)" class="flex flex-col">
 				<h2 class="text-sm font-medium leading-6 text-ink-gray-9">
 					Enter Bench Title
 				</h2>
@@ -106,13 +135,13 @@
 				</div>
 			</div>
 			<Summary
-				v-if="benchVersion && (benchRegion || server) && benchTitle"
+				v-if="benchVersion && (benchRegion || targetServer) && benchTitle"
 				:options="summaryOptions"
 			/>
 
 			<div
 				class="flex flex-col space-y-4"
-				v-if="benchVersion && (benchRegion || server) && benchTitle"
+				v-if="benchVersion && (benchRegion || targetServer) && benchTitle"
 			>
 				<div
 					class="flex items-center rounded border border-outline-gray-1 bg-surface-gray-2 p-4 text-sm text-ink-gray-6"
@@ -145,7 +174,7 @@
 								cluster: benchRegion,
 								saas_app: null,
 								apps: getAppsToInstall(),
-								server: server || null,
+								server: targetServer || null,
 							},
 						})
 					"
@@ -177,6 +206,7 @@ export default {
 			benchTitle: '',
 			benchVersion: '',
 			benchRegion: '',
+			selectedServer: '',
 			agreedToRegionConsent: false,
 		};
 	},
@@ -255,6 +285,12 @@ export default {
 		options() {
 			return this.$resources.options.data;
 		},
+		creationServers() {
+			return this.options?.creation_servers || [];
+		},
+		targetServer() {
+			return this.server || this.selectedServer;
+		},
 		releaseGroupPolicyApps() {
 			return this.$resources.releaseGroupPolicyApps.data?.policies || [];
 		},
@@ -267,12 +303,12 @@ export default {
 				{
 					label: 'Region',
 					value: this.benchRegion,
-					condition: () => !this.server,
+					condition: () => !this.targetServer,
 				},
 				{
 					label: 'Server',
-					value: this.server,
-					condition: () => this.server,
+					value: this.targetServer,
+					condition: () => this.targetServer,
 				},
 				{
 					label: 'Title',

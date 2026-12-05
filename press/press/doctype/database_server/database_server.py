@@ -282,15 +282,19 @@ class DatabaseServer(BaseServer):
 		if self.public:
 			self.auto_add_storage_min = max(self.auto_add_storage_min, PUBLIC_SERVER_AUTO_ADD_STORAGE_MIN)
 
+	def dashboard_page_server(self) -> str | None:
+		"""The app server whose dashboard page shows this database server, or its replica."""
+		return frappe.db.exists(
+			"Server",
+			{
+				"database_server": self.primary or self.name,
+				"status": ["!=", "Archived"],
+			},
+		)
+
 	def publish_linked_server_realtime_update(self):
 		with contextlib.suppress(Exception):
-			app_server = frappe.db.exists(
-				"Server",
-				{
-					"database_server": self.name,
-					"status": ["!=", "Archived"],
-				},
-			)
+			app_server = self.dashboard_page_server()
 			if app_server:
 				frappe.publish_realtime(
 					"doc_update",
@@ -517,7 +521,7 @@ class DatabaseServer(BaseServer):
 
 	def _update_memory_limits(self):
 		self.memory_swap_max = self.memory_swap_max or 0.1
-		if not self.memory_high or not self.memory_max:
+		if not self.memory_max or not (self.memory_high or self.is_unified_server):
 			return
 		ansible = Ansible(
 			playbook="database_memory_limits.yml",
@@ -526,7 +530,7 @@ class DatabaseServer(BaseServer):
 			port=self.ssh_port or 22,
 			variables={
 				"server": self.name,
-				"memory_high": self.memory_high,
+				"memory_high": self.mariadb_memory_high,
 				"memory_max": self.memory_max,
 				"memory_swap_max": self.memory_swap_max,
 			},
@@ -534,6 +538,11 @@ class DatabaseServer(BaseServer):
 		play = ansible.run()
 		if play.status == "Failure":
 			log_error("Database Server Update Memory Limits Error", server=self.name)
+
+	@property
+	def mariadb_memory_high(self) -> float | None:
+		# Unified servers share RAM with the benches, so do not throttle MariaDB
+		return None if self.is_unified_server else self.memory_high
 
 	def update_mariadb_system_variables(self):
 		variables_to_update = self.get_variables_to_update()
@@ -638,7 +647,7 @@ class DatabaseServer(BaseServer):
 		self.run_press_job("Upgrade MariaDB")
 
 	def upgrade_mariadb(self):
-		frappe.enqueue_doc(self.doctype, self.name, "_upgrade_mariadb", timeout=1800)
+		frappe.enqueue_doc(self.doctype, self.name, "_upgrade_mariadb", timeout=3600)
 
 	def _upgrade_mariadb(self, throw_on_failure: bool = False):
 		ansible = Ansible(
@@ -909,6 +918,7 @@ class DatabaseServer(BaseServer):
 					"allocator": self.memory_allocator.lower(),
 					"db_port": self.db_port or 3306,
 					"mariadb_root_password": config.mariadb_root_password,
+					"mariadb_monitor_password": config.mariadb_monitor_password,
 					"certificate_private_key": config.certificate.get_private_key(),
 					"certificate_full_chain": config.certificate.full_chain,
 					"certificate_intermediate_chain": config.certificate.intermediate_chain,
@@ -959,6 +969,7 @@ class DatabaseServer(BaseServer):
 				agent_repository_url=self.get_agent_repository_url(),
 				agent_branch=self.get_agent_repository_branch(),
 				mariadb_root_password=self.get_password("mariadb_root_password"),
+				mariadb_monitor_password=self.get_mariadb_monitor_password(),
 				certificate=certificate,
 				monitoring_password=frappe.get_doc("Cluster", self.cluster).get_password(
 					"monitoring_password"
@@ -967,6 +978,32 @@ class DatabaseServer(BaseServer):
 				kibana_password=kibana_password,
 			)
 		)
+
+	def get_mariadb_monitor_password(self) -> str:
+		return frappe.get_doc("Cluster", self.cluster).get_password("mariadb_monitor_password")
+
+	@frappe.whitelist(methods=["POST"])
+	def update_mariadb_monitor_password(self):
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"_update_mariadb_monitor_password",
+			queue="long",
+			timeout=1200,
+			enqueue_after_commit=True,
+		)
+
+	def _update_mariadb_monitor_password(self):
+		Ansible(
+			playbook="mariadb_monitor_user.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+			variables={
+				"mariadb_root_password": self.get_password("mariadb_root_password"),
+				"mariadb_monitor_password": self.get_mariadb_monitor_password(),
+			},
+		).run()
 
 	def ansible_run(self, command: str) -> dict[str, str]:
 		inventory = f"{self.name},"
@@ -1227,6 +1264,7 @@ class DatabaseServer(BaseServer):
 				variables={
 					"private_ip": self.private_ip,
 					"mariadb_root_password": mariadb_root_password,
+					"mariadb_monitor_password": self.get_mariadb_monitor_password(),
 				},
 			)
 			play = ansible.run()
@@ -2047,7 +2085,7 @@ class DatabaseServer(BaseServer):
 		if not self.ram:
 			return
 
-		self.memory_high = round(max(self.ram_for_mariadb / 1024 - 1, 1), 3)
+		self.memory_high = 0 if self.is_unified_server else round(max(self.ram_for_mariadb / 1024 - 1, 1), 3)
 		self.memory_max = round(max(self.ram_for_mariadb / 1024, 2), 3)
 
 		max_recommended_connections = max(50, self.recommended_max_db_connections)
@@ -2335,6 +2373,7 @@ Latest binlog : {latest_binlog.get("name", "")} - {last_binlog_size_mb} MB {last
 
 			purged = self.agent.purge_binlog(database_server=self, to_binlog=new_binlog_than_requested)
 			# A failed purge can still delete some binlogs
+			self.publish_storage_update()
 			if self.enable_binlog_indexing:
 				self.sync_binlogs_info(index_binlogs=False, upload_binlogs=False)
 		except Exception as e:
@@ -2389,6 +2428,7 @@ Latest binlog : {latest_binlog.get("name", "")} - {last_binlog_size_mb} MB {last
 			log_error("Failed to purge binlogs on server", output=getattr(e, "output", None))
 			is_failed = True
 
+		self.publish_storage_update()
 		if is_failed:
 			frappe.throw("Failed to purge binlogs. Reach out to support.frappe.io if the issue persists.")
 
@@ -3189,15 +3229,17 @@ def process_purge_binlogs_by_size_limit_job_update(job: AgentJob):
 
 
 def previous_binlog_purge_job_status(job: AgentJob) -> str | None:
+	# Purges run hourly. Without a lower bound, a server with no earlier purge scans the whole table.
 	return frappe.db.get_value(
 		"Agent Job",
-		{
-			"job_type": job.job_type,
-			"server_type": job.server_type,
-			"server": job.server,
-			"status": ("in", ("Success", "Failure")),
-			"creation": ("<", job.creation),
-		},
+		[
+			["job_type", "=", job.job_type],
+			["server_type", "=", job.server_type],
+			["server", "=", job.server],
+			["status", "in", ("Success", "Failure")],
+			["creation", ">", frappe.utils.add_to_date(job.creation, hours=-3)],
+			["creation", "<", job.creation],
+		],
 		"status",
 		order_by="creation desc",
 	)

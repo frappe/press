@@ -6,11 +6,13 @@ import os
 from functools import partial
 
 import frappe
+from frappe.core.doctype.scheduled_job_type.scheduled_job_type import ScheduledJobType
 from frappe.core.doctype.user.user import User
 from frappe.handler import is_whitelisted
 from frappe.integrations import oauth2_logins
 from frappe.query_builder import Table
 from frappe.utils import cint
+from frappe.utils.background_jobs import enqueue
 
 from press.access.support_access import has_support_access
 from press.runner import constants
@@ -169,6 +171,33 @@ def get_permission_query_conditions_for_doctype_and_user(doctype, user):
 
 def get_permission_query_conditions_for_doctype(doctype):
 	return partial(get_permission_query_conditions_for_doctype_and_user, doctype)
+
+
+# A backlog of long jobs must not delay these jobs
+PRIORITY_SCHEDULED_JOBS = ("press.press.doctype.agent_job.agent_job.poll_pending_jobs",)
+
+
+class PressScheduledJobType(ScheduledJobType):
+	def enqueue(self, force=False) -> bool:
+		"""ScheduledJobType.enqueue of Frappe 16, with `at_front` for priority jobs. Keep the two in step."""
+		if self.method not in PRIORITY_SCHEDULED_JOBS:
+			return super().enqueue(force)
+		if not (self.is_event_due() or force):
+			return False
+		if self.is_job_in_queue():
+			frappe.logger("scheduler").error(
+				f"Skipped queueing {self.method} because it was found in queue for {frappe.local.site}"
+			)
+			return False
+		enqueue(
+			"frappe.core.doctype.scheduled_job_type.scheduled_job_type.run_scheduled_job",
+			queue=self.get_queue_name(),
+			job_type=self.method,
+			job_id=self.rq_job_id,
+			scheduled_job_type=self.name,
+			at_front=True,
+		)
+		return True
 
 
 class CustomUser(User):

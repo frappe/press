@@ -1,58 +1,89 @@
 <template>
 	<PerformanceReport
-		title="Request Log Report"
+		title="Request Logs"
 		:site="name"
 		:reportOptions="requestLogsOptions"
-	/>
+	>
+		<LogHistogram
+			:histogram="$resources.histogram.data"
+			:loading="$resources.histogram.loading"
+			:start="start"
+			:end="end"
+			:zoomed="zoomed"
+			@zoom="zoom"
+			@reset="setDay(date)"
+		/>
+	</PerformanceReport>
 </template>
 
 <script>
-import dayjs from '../../../utils/dayjs';
-import PerformanceReport from './PerformanceReport.vue';
+import dayjs from '../../../utils/dayjs'
+import LogHistogram from './LogHistogram.vue'
+import PerformanceReport from './PerformanceReport.vue'
 
 export default {
 	name: 'SiteRequestLogs',
 	props: ['name'],
 	components: {
+		LogHistogram,
 		PerformanceReport,
 	},
 	data() {
+		const today = dayjs().format('YYYY-MM-DD')
 		return {
-			date: null,
-			start: 0,
-		};
+			date: today,
+			sort: 'CPU Time (Descending)',
+			start: dayjs(today).startOf('day'),
+			end: dayjs(today).endOf('day'),
+			zoomed: false,
+		}
+	},
+	resources: {
+		logs() {
+			return {
+				url: 'press.api.analytics.request_logs',
+				params: {
+					site: this.name,
+					timezone: dayjs.tz.guess(),
+					sort: this.sort,
+					date: this.date,
+					start_time: this.start.toISOString(),
+					end_time: this.end.toISOString(),
+				},
+				auto: true,
+				initialData: [],
+			}
+		},
+		histogram() {
+			return {
+				url: 'press.api.log_histogram.request_logs',
+				params: {
+					name: this.name,
+					timezone: dayjs.tz.guess(),
+					start: this.start.toISOString(),
+					end: this.end.toISOString(),
+				},
+				auto: true,
+				initialData: { labels: [], datasets: [] },
+			}
+		},
 	},
 	computed: {
 		requestLogsOptions() {
 			return {
-				resource: () => {
-					return {
-						url: 'press.api.analytics.request_logs',
-						makeParams: (params) => {
-							// for filterControls to work
-							if (params) return params;
-
-							return {
-								site: this.name,
-								timezone: dayjs.tz.guess(),
-								sort: 'CPU Time (Descending)',
-								date: this.today,
-								start: this.start,
-							};
-						},
-						auto: true,
-						initialData: [],
-						transform: (data) => {
-							return data.map((log) => {
-								log.time = dayjs(log.timestamp).format('HH:mm:ss z');
-								log.method = log.request.method;
-								log.path = log.request.path;
-								log.status = log.request.status_code;
-								log.cpu_time = log.duration / 1000000;
-								return log;
-							});
-						},
-					};
+				data: () =>
+					(this.$resources.logs.data || []).map((log) => ({
+						...log,
+						time: dayjs(log.timestamp).format('HH:mm:ss z'),
+						method: log.request.method,
+						path: log.request.path,
+						status: log.request.status_code,
+						cpu_time: log.duration / 1000000,
+					})),
+				isLoading: () => this.$resources.logs.loading,
+				updateFilters: (filters) => {
+					if ('sort' in filters) this.sort = filters.sort
+					if ('date' in filters) this.setDay(filters.date)
 				},
 				columns: [
 					{ label: 'Time', fieldname: 'time', width: 1 },
@@ -91,14 +122,24 @@ export default {
 						label: 'Date',
 						fieldname: 'date',
 						class: !this.$isMobile ? 'w-48' : '',
-						default: this.today,
+						default: this.date,
 					},
 				],
-			};
-		},
-		today() {
-			return dayjs().format('YYYY-MM-DD');
+			}
 		},
 	},
-};
+	methods: {
+		setDay(date) {
+			this.date = date
+			this.start = dayjs(date).startOf('day')
+			this.end = dayjs(date).endOf('day')
+			this.zoomed = false
+		},
+		zoom({ start, end }) {
+			this.start = start
+			this.end = end
+			this.zoomed = true
+		},
+	},
+}
 </script>
