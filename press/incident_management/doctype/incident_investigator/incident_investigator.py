@@ -19,6 +19,7 @@ from frappe.model.document import Document
 from frappe.utils.password import get_decrypted_password
 from prometheus_api_client import MetricRangeDataFrame, PrometheusConnect
 
+from press.exceptions import MonitorServerDown
 from press.incident_management.doctype.incident_investigator.utils.incident_pattern_detector import (
 	IncidentPatternDetector,
 )
@@ -405,9 +406,12 @@ class DatabaseInvestigationActions:
 		from press.api.server import prometheus_instant_value
 
 		database_server = self._database_server()
-		booted_at = prometheus_instant_value(
-			f'node_boot_time_seconds{{instance="{database_server.virtual_machine}",job="node"}}'
-		)
+		try:
+			booted_at = prometheus_instant_value(
+				f'node_boot_time_seconds{{instance="{database_server.virtual_machine}",job="node"}}'
+			)
+		except MonitorServerDown:
+			return False  # Keep waiting, so the timeout calls a human at once
 		earliest_boot = get_utc_time(rebooted_at) - REBOOT_CLOCK_MARGIN
 		return bool(booted_at) and booted_at > earliest_boot.timestamp() and database_server.is_mariadb_up()
 

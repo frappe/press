@@ -12,6 +12,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from prometheus_api_client import PrometheusConnect
 
+from press.exceptions import MonitorServerDown
 from press.incident_management.doctype.incident_investigator.incident_investigator import (
 	DatabaseInvestigationActions,
 	IncidentInvestigator,
@@ -553,6 +554,14 @@ class TestIncidentInvestigator(FrappeTestCase):
 		self.assertEqual(wait_step.status, "Failure")
 		self.assertEqual(wait_step.output, "MariaDB did not come back within the wait time")
 		self.assertTrue(investigator.reload().database_did_not_recover)
+
+	def test_wait_for_database_keeps_waiting_while_the_monitor_server_is_down(self):
+		investigator, wait_step, _ = self._investigator_after_reboot(reboot_status="Success")
+
+		with patch("press.api.server.prometheus_instant_value", Mock(side_effect=MonitorServerDown)):
+			DatabaseInvestigationActions(investigator).wait_for_database(wait_step)
+
+		self.assertEqual(wait_step.status, "Running", "The timeout must still call a human at once")
 
 	def test_wait_for_database_fails_at_once_when_the_reboot_failed(self):
 		investigator, wait_step, _ = self._investigator_after_reboot(reboot_status="Failure")
