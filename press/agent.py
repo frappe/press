@@ -42,6 +42,9 @@ if TYPE_CHECKING:
 APPS_LIST_REGEX = re.compile(r"\[.*\]")
 # The agent's default job timeout, which restores got before they sent their own
 MINIMUM_RESTORE_TIMEOUT = 4 * 3600
+# The agent's MAX_TIMEOUT. The agent ignores a longer timeout and uses its 4 hour default.
+# fail_old_jobs fails a job after STUCK_JOB_DAYS (2 days), so the limit stays under it.
+MAXIMUM_AGENT_JOB_TIMEOUT = 47 * 3600
 
 
 class Agent:
@@ -428,6 +431,7 @@ class Agent:
 		skip_backups=False,
 		before_migrate_scripts=None,
 		skip_search_index=True,
+		agent_job_timeout: int | None = None,
 	):
 		data = {
 			"target": target,
@@ -437,6 +441,8 @@ class Agent:
 			"before_migrate_scripts": before_migrate_scripts,
 			"skip_search_index": skip_search_index,
 		}
+		if agent_job_timeout:
+			data["agent_job_timeout"] = agent_job_timeout
 		return self.create_agent_job(
 			f"Update Site {deploy_type}",
 			f"benches/{site.bench}/sites/{site.name}/update/{deploy_type.lower()}",
@@ -1157,6 +1163,9 @@ Response: {reason or getattr(result, "text", "Unknown")}
 
 			if existing_job:
 				return existing_job
+
+		if isinstance(data, dict) and data.get("agent_job_timeout"):
+			data["agent_job_timeout"] = min(int(data["agent_job_timeout"]), MAXIMUM_AGENT_JOB_TIMEOUT)
 
 		job: "AgentJob" = frappe.get_doc(
 			{
@@ -1893,9 +1902,7 @@ Response: {reason or getattr(result, "text", "Unknown")}
 		if offsite_config:
 			data.update({"offsite": offsite_config})
 		else:
-			frappe.throw(
-				"Offsite Backups aren't set up yet. Please configure offsite backup storage in Press Settings before taking an offsite backup."
-			)
+			frappe.throw(f"Set the Backup Bucket of cluster {cluster} before taking an offsite backup")
 
 		return self.create_agent_job(
 			"Backup Database From Snapshot",
@@ -1924,9 +1931,7 @@ Response: {reason or getattr(result, "text", "Unknown")}
 		if offsite_config:
 			data.update({"offsite": offsite_config})
 		else:
-			frappe.throw(
-				"Offsite Backups aren't set up yet. Please configure offsite backup storage in Press Settings before taking an offsite backup."
-			)
+			frappe.throw(f"Set the Backup Bucket of cluster {cluster} before taking an offsite backup")
 
 		return self.create_agent_job(
 			"Backup Files From Snapshot",
@@ -2059,18 +2064,20 @@ Response: {reason or getattr(result, "text", "Unknown")}
 		)
 
 	def _get_offsite_backup_config(self, cluster: str, backups_path: str) -> dict | None:
+		from press.press.doctype.backup_bucket.backup_bucket import get_bucket_credentials
 		from press.press.doctype.site_backup.site_backup import get_backup_bucket
 
-		settings = frappe.get_single("Press Settings")
-		backup_bucket_config = get_backup_bucket(cluster, region=True)
-		bucket_name = backup_bucket_config.get("name")
-
-		if not (settings.aws_s3_bucket or bucket_name):
+		# The callers handle a cluster that has no offsite storage set up yet
+		if not frappe.db.get_value("Cluster", cluster, "backup_bucket"):
 			return None
 
+		backup_bucket_config = get_backup_bucket(cluster, region=True)
+		bucket_name = backup_bucket_config.get("name")
+		access_key, secret_key = get_bucket_credentials(bucket_name)
+
 		auth = {
-			"ACCESS_KEY": settings.offsite_backups_access_key_id,
-			"SECRET_KEY": settings.get_password("offsite_backups_secret_access_key"),
+			"ACCESS_KEY": access_key,
+			"SECRET_KEY": secret_key,
 			"REGION": backup_bucket_config.get("region"),
 			"PROVIDER": backup_bucket_config.get("provider"),
 			"ENDPOINT_URL": backup_bucket_config.get("endpoint_url"),

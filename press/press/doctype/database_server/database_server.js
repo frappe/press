@@ -3,6 +3,7 @@
 
 frappe.ui.form.on('Database Server', {
 	refresh: function (frm) {
+		press.add_console_button(frm)
 		frm.add_web_link(
 			`/dashboard/servers/${frm.doc.name}`,
 			__('Visit Dashboard'),
@@ -224,6 +225,13 @@ frappe.ui.form.on('Database Server', {
 				'reconfigure_mariadb_exporter',
 				true,
 				frm.doc.is_server_setup,
+				__('MariaDB'),
+			],
+			[
+				__('Update MariaDB Monitor Password'),
+				'update_mariadb_monitor_password',
+				true,
+				frm.doc.is_server_setup && frm.doc.is_primary,
 				__('MariaDB'),
 			],
 			[

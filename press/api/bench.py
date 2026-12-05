@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import re
 from collections import OrderedDict
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import frappe
 import requests
 from frappe.core.utils import find, find_all
 from frappe.model.naming import append_number_if_name_exists
-from frappe.utils import flt, sbool
+from frappe.utils import cint, flt, sbool
 
-from press.api.github import branches, get_access_token
+from press.access.actions import ReleaseGroupActions
+from press.access.decorators import ensure_can_perform
+from press.api.github import get_access_token, get_branches
 from press.api.site import protected
+from press.guards import role_guard
 from press.press.doctype.agent_job.agent_job import job_detail
 from press.press.doctype.app.app import get_app_from_policies
 from press.press.doctype.app_patch.app_patch import create_app_patch
@@ -289,7 +292,18 @@ def options():
 			f"Only enabled, public app sources appear here. To use a private app, add it to the bench from the Apps tab instead. {docs.doc_link(docs.CUSTOM_APP)}."
 		)
 
-	return {"versions": versions, "clusters": clusters}
+	return {"versions": versions, "clusters": clusters, "creation_servers": creation_server_options()}
+
+
+def creation_server_options() -> list[dict]:
+	"""Dedicated servers to pick from, for a member who can create benches only there."""
+	if not role_guard.creation.only_on_servers():
+		return []
+	return frappe.get_all(
+		"Server",
+		{"name": ("in", role_guard.creation.creation_servers()), "status": "Active"},
+		["name", "title", "cluster"],
+	)
 
 
 @frappe.whitelist()
@@ -568,10 +582,16 @@ def add_app(name, source, app):
 @frappe.whitelist()
 @protected("Release Group")
 def add_apps(name, apps):
+	ensure_can_manage_apps(name)
 	release_group: "ReleaseGroup" = frappe.get_doc("Release Group", name)
 	for app in apps:
 		app_name, source = app.values()
 		release_group.update_source(frappe._dict(name=source, app=app_name))
+
+
+def ensure_can_manage_apps(group: str) -> None:
+	team = frappe.db.get_value("Release Group", group, "team")
+	ensure_can_perform("Release Group", group, team, ReleaseGroupActions.ManageApps.value)
 
 
 @frappe.whitelist()
@@ -746,7 +766,7 @@ def candidate(name: str) -> dict | None:
 		"status": build.status,
 		"creation": build.creation,
 		"deployed": False,
-		"build_steps": build.build_steps,
+		"build_steps": build.get_redacted_build_steps(),
 		"build_start": build.build_start,
 		"build_end": build.build_end,
 		"build_duration": build.build_duration,
@@ -949,7 +969,8 @@ def branch_list(name: str, app: str) -> list[dict]:
 	if marketplace_app and app_source.public and (not belongs_to_current_team(marketplace_app[0])):
 		return get_branches_for_marketplace_app(app, marketplace_app[0], app_source)
 
-	return branches(repo_owner, repo_name, installation_id)
+	# App Source validate always sets the repository fields
+	return get_branches(cast("str", repo_owner), cast("str", repo_name), installation_id)
 
 
 @frappe.whitelist()
@@ -1136,6 +1157,7 @@ def rename(name, title):
 @frappe.whitelist()
 @protected("Release Group")
 def apply_patch(release_group: str, app: str, patch_config: dict) -> list[str]:
+	ensure_can_manage_apps(release_group)
 	team = get_current_team()
 
 	return create_app_patch(
@@ -1252,7 +1274,8 @@ def search_releases(
 		q.where((AppRelease.public == 1) & (AppRelease.status == "Approved"))
 		.where((AppRelease.app == app) & (AppRelease.source == source))
 		.orderby(AppRelease.timestamp, order=frappe.qb.desc)
-		.limit(limit)
+		# Postponed annotations skip the type check of Frappe, so limit can arrive as a string
+		.limit(cint(limit))
 	)
 
 	return q.run(as_dict=1)

@@ -5,18 +5,20 @@ from unittest.mock import Mock, patch
 
 import frappe
 import pyotp
+from frappe.core.utils import find
 from frappe.tests.ui_test_helpers import create_test_user
 
 from press.api.account import (
 	accept_team_invite,
 	disable_2fa,
 	leave_team,
+	login_with_frappe_io,
 	reactivate_account,
 	set_2fa_recovery_code_reminders,
 	signup,
 	validate_pincode,
 )
-from press.overrides import on_login
+from press.overrides import login_via_frappe, on_login
 from press.press.doctype.account_request.account_request import AccountRequest
 from press.press.doctype.team.team import Team
 from press.press.doctype.team.team_members import get_invitations
@@ -545,6 +547,35 @@ class TestDisable2FA(TestCase):
 		self.assertEqual(frappe.db.get_value("User 2FA", self.team.user, "enabled"), 1)
 
 
+class TestLoginViaFrappe(TestCase):
+	def setUp(self):
+		self.team = create_test_team()
+		create_test_user_2fa(self.team.user)
+		self.login_hook = Mock(side_effect=lambda code, state: on_login(Mock(user=self.team.user)))
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def login_via_frappe(self):
+		"""Frappe's OAuth callback, with the provider round trip replaced by the login hook."""
+		with user_context("Guest"), patch("press.overrides.oauth2_logins.login_via_frappe", self.login_hook):
+			login_via_frappe("code", "state")
+
+	def test_login_via_frappe_logs_in_a_user_with_2fa_without_the_press_2fa_code(self):
+		self.login_via_frappe()
+		self.login_hook.assert_called_once_with("code", "state")
+
+	def test_other_logins_still_need_the_press_2fa_code_after_a_login_via_frappe(self):
+		self.login_via_frappe()
+		with user_context("Guest"):
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"Please re-login to verify your identity.",
+				on_login,
+				Mock(user=self.team.user),
+			)
+
+
 class TestReactivateAccount(TestCase):
 	def setUp(self):
 		self.team = create_test_team()
@@ -597,3 +628,38 @@ class TestReactivateAccount(TestCase):
 				"You don't have a disabled account to reactivate.",
 				reactivate_account,
 			)
+
+
+class TestLoginWithFrappeIo(TestCase):
+	def setUp(self):
+		self.response = frappe.local.response
+		frappe.local.response = frappe._dict({"docs": []})
+
+	def tearDown(self):
+		# Later tests append to response.docs, so give back the original response
+		frappe.local.response = self.response
+		frappe.db.rollback()
+
+	@patch("press.api.account.get_frappe_io_auth_url", return_value="https://frappe.io/oauth")
+	def test_login_with_frappe_io_redirects_to_frappe_io(self, _):
+		login_with_frappe_io()
+
+		self.assertEqual(frappe.local.response.type, "redirect")
+		self.assertEqual(frappe.local.response.location, "https://frappe.io/oauth")
+
+	@patch("press.api.account.get_frappe_io_auth_url", return_value=None)
+	def test_login_with_frappe_io_redirects_home_without_social_login(self, _):
+		login_with_frappe_io()
+
+		self.assertEqual(frappe.local.response.location, "/")
+
+	def test_tear_down_gives_back_the_original_response(self):
+		self.tearDown()
+
+		self.assertIs(frappe.local.response, self.response)
+
+	def test_dashboard_login_route_redirects_to_login_endpoint(self):
+		hooks = frappe.get_module("press.hooks")
+
+		redirect = find(hooks.website_redirects, lambda r: r["source"] == "/dashboard/f-login")
+		self.assertEqual(redirect["target"], "/api/method/press.api.account.login_with_frappe_io")

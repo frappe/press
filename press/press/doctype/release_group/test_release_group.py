@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+import json
 import typing
 from unittest.mock import Mock, patch
 
 import frappe
 from frappe.core.utils import find
+from frappe.database.database import Database
 from frappe.tests.utils import FrappeTestCase
 
 from press.agent import Agent
@@ -35,7 +37,7 @@ if typing.TYPE_CHECKING:
 # tests shouldn't reach the network anyway. 14 matches create_test_release_group's
 # default frappe_version.
 mock_frappe_branch_major_version = patch(
-	"press.press.doctype.release_group.release_group.get_frappe_branch_major_version",
+	"press.press.doctype.release_group.release_group.fetch_frappe_branch_major_version",
 	new=Mock(return_value=14),
 )
 
@@ -96,6 +98,9 @@ def create_test_release_group(
 	return release_group
 
 
+# Builds and archives commit, which would keep release groups that later list tests count.
+# Patch the base class: Frappe 16 connects with mysqlclient, not PyMySQL.
+@patch.object(Database, "commit", Mock())
 @patch.object(AppSource, "create_release", create_test_app_release)
 class TestReleaseGroup(FrappeTestCase):
 	def setUp(self):
@@ -121,6 +126,12 @@ class TestReleaseGroup(FrappeTestCase):
 		doc = frappe._dict()
 		group.get_doc(doc)
 		self.assertEqual(doc.frappe_updated_on, commit_time)
+
+	def test_number_common_site_config_value_keeps_its_decimals(self):
+		group = create_test_release_group([create_test_app()])
+		group.append("common_site_config_table", {"key": "test_ratio", "value": 1.5, "type": "Number"})
+		group.save()
+		self.assertEqual(json.loads(group.common_site_config)["test_ratio"], 1.5)
 
 	def test_get_doc_reports_no_commit_time_when_group_has_no_active_bench(self):
 		group = create_test_release_group([create_test_app()])
@@ -687,6 +698,22 @@ class TestReleaseGroup(FrappeTestCase):
 			patch.object(BaseServer, "free_space", mock_free_space(space_required=5400000000)),
 			patch.object(Agent, "get", mock_image_size(6)),
 		):  # Image size is 6gb:  # mocking 5 gib of storage enough space!
+			test_release_group.check_app_server_storage()
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_storage_check_needs_room_for_the_image_and_the_copied_sites_folder(self):
+		from press.press.doctype.server.test_server import create_test_server
+		from press.press.doctype.site.test_site import create_test_bench
+
+		server = create_test_server(auto_increase_storage=False)
+		test_release_group = create_test_release_group([create_test_app()], servers=[server.name])
+		create_test_bench(group=test_release_group)
+
+		with (
+			self.assertRaisesRegex(frappe.ValidationError, "Not enough space on server"),
+			patch.object(BaseServer, "free_space", mock_free_space(space_required=6 * 1024**3)),
+			patch.object(Agent, "get", mock_image_size(5)),
+		):  # 6 GiB free fits a 5 GiB image, but not 1.25x of it for the sites copy
 			test_release_group.check_app_server_storage()
 
 	@patch.object(AgentJob, "enqueue_http_request", new=Mock())

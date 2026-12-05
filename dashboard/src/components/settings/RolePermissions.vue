@@ -80,7 +80,7 @@
 
 <script setup lang="ts">
 import { Switch } from 'frappe-ui'
-import { inject } from 'vue'
+import { computed, inject } from 'vue'
 
 const team = inject('team')
 
@@ -90,6 +90,7 @@ const props = withDefaults(
 		all_servers?: number
 		all_sites?: number
 		all_release_groups?: number
+		all_repositories?: number
 		allow_bench_creation?: number
 		allow_apps?: number
 		allow_billing?: number
@@ -97,6 +98,7 @@ const props = withDefaults(
 		allow_server_creation?: number
 		allow_site_creation?: number
 		allow_webhook_configuration?: number
+		allow_creation_on_servers?: number
 		allow_dashboard?: number
 		allow_customer?: number
 		allow_leads?: number
@@ -109,6 +111,7 @@ const props = withDefaults(
 		all_servers: 0,
 		all_sites: 0,
 		all_release_groups: 0,
+		all_repositories: 1,
 		allow_bench_creation: 0,
 		allow_apps: 0,
 		allow_billing: 0,
@@ -116,6 +119,7 @@ const props = withDefaults(
 		allow_server_creation: 0,
 		allow_site_creation: 0,
 		allow_webhook_configuration: 0,
+		allow_creation_on_servers: 0,
 		allow_dashboard: 0,
 		allow_customer: 0,
 		allow_leads: 0,
@@ -150,6 +154,10 @@ const permissionsGeneral = [
 		label: 'Create Release Groups',
 	},
 	{
+		key: 'allow_creation_on_servers',
+		label: 'Create On Dedicated Servers',
+	},
+	{
 		key: 'allow_apps',
 		label: 'Marketplace',
 	},
@@ -167,7 +175,8 @@ const permissionsGeneral = [
 	},
 ]
 
-const permissionsResources = [
+// Repositories come from the team's GitHub Installations, which need the team flag
+const permissionsResources = computed(() => [
 	{
 		key: 'all_servers',
 		label: 'All Servers',
@@ -178,9 +187,12 @@ const permissionsResources = [
 	},
 	{
 		key: 'all_release_groups',
-		label: 'All Release Groups',
+		label: 'All Benches',
 	},
-]
+	...(team?.doc?.github_installations_enabled
+		? [{ key: 'all_repositories', label: 'All Repositories' }]
+		: []),
+])
 
 const permissionsPartner = [
 	{

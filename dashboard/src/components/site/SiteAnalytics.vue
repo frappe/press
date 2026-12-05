@@ -122,7 +122,7 @@
 						class="text-sm text-ink-gray-7 hover:text-ink-gray-7 flex items-center gap-1"
 						:to="{ name: 'Site Performance Request Logs' }"
 					>
-						Log Report
+						Request Logs
 						<LucideChevronRight class="size-4" />
 					</router-link>
 				</template>

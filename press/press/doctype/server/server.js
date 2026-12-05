@@ -14,6 +14,7 @@ frappe.ui.form.on('Server', {
 		})
 	},
 	refresh: function (frm) {
+		press.add_console_button(frm)
 		frm.add_web_link(
 			`/dashboard/servers/${frm.doc.name}`,
 			__('Visit Dashboard'),
@@ -166,6 +167,13 @@ frappe.ui.form.on('Server', {
 				__('Setup'),
 			],
 			[
+				__('Setup Agent Volume'),
+				'setup_agent_volume',
+				true,
+				frm.doc.is_server_setup && !frm.doc.has_data_volume,
+				__('Setup'),
+			],
+			[
 				__('Prepare Server'),
 				'prepare_server',
 				true,
@@ -183,7 +191,8 @@ frappe.ui.form.on('Server', {
 				__('Setup Unified Server'),
 				'setup_unified_server',
 				true,
-				frm.doc.is_unified_server,
+				// Only before setup: on a server in use, the play moves the agent without waiting for agent jobs
+				frm.doc.is_unified_server && !frm.doc.is_server_setup,
 				__('Setup'),
 			],
 			[
@@ -533,6 +542,37 @@ frappe.ui.form.on('Server', {
 				},
 				__('Actions'),
 			)
+			if (!frm.doc.has_data_volume) {
+				frm.add_custom_button(
+					__('Reset Agent Volume'),
+					() => {
+						const dialog = new frappe.ui.Dialog({
+							title: __('Reset Agent Volume'),
+							fields: [
+								{
+									fieldtype: 'Float',
+									label: __('Size (GB)'),
+									description: __(
+										'New size of the agent volume. To grow it, the agent keeps running. To shrink it, the agent stops for a few seconds.',
+									),
+									fieldname: 'size',
+									default: 5,
+									reqd: 1,
+								},
+							],
+						})
+
+						dialog.set_primary_action(__('Reset Agent Volume'), (args) => {
+							frm.call('reset_agent_volume', args).then(() => {
+								dialog.hide()
+								frm.refresh()
+							})
+						})
+						dialog.show()
+					},
+					__('Actions'),
+				)
+			}
 
 			frm.add_custom_button(
 				__('Snapshot Both Servers'),

@@ -1,5 +1,3 @@
-from press.api.account import get_frappe_io_auth_url
-
 from . import __version__ as app_version
 
 app_name = "press"
@@ -69,7 +67,7 @@ website_route_rules = [
 ]
 
 website_redirects = [
-	{"source": "/dashboard/f-login", "target": get_frappe_io_auth_url() or "/"},
+	{"source": "/dashboard/f-login", "target": "/api/method/press.api.account.login_with_frappe_io"},
 	{
 		"source": "/suspended-site",
 		"target": "/api/method/press.api.handle_suspended_site_redirection",
@@ -271,16 +269,20 @@ scheduler_events = {
 		"press.overrides.cleanup_ansible_tmp_files",
 		"press.press.doctype.site.site.archive_suspended_sites",
 		"press.press.doctype.site.site.send_warning_mail_regarding_sites_exceeding_disk_usage",
+		"press.press.doctype.site.site_usages.notify_sites_nearing_daily_compute_limit",
 		"press.press.doctype.add_on_storage_log.add_on_storage_log.send_disk_extention_notification",
 		"press.press.doctype.server_snapshot_recovery.server_snapshot_recovery.expire_backups",
 		"press.press.doctype.server_snapshot.server_snapshot.expire_snapshots",
 		"press.saas.doctype.product_trial.product_trial.sync_product_site_users",
+		"press.saas.doctype.product_trial.product_trial.archive_broken_standby_sites",
 		"press.press.doctype.database_server.database_server.sync_binlogs_info",
 		"press.press.doctype.team.team.auto_enable_ssh_access_for_7_days_older_teams",
 		"press.press.doctype.server.server.sync_wazuh_agent_status",
 		"press.press.doctype.server.server.install_missing_wazuh_agents",
 		"press.press.doctype.incident_settings.incident_settings.alert_if_phone_call_alerts_disabled",
 		"press.press.doctype.server.server_monitoring.alert_on_failing_signups",
+		"press.press.doctype.server.server_monitoring.alert_on_failing_deploys",
+		"press.press.doctype.server.server_monitoring.alert_on_failed_public_group_builds",
 		# "press.press.doctype.team.team.auto_trust_teams_with_consecutive_paid_invoices",
 		"press.press.doctype.database_server.database_server.upload_audit_logs_to_s3",
 		"press.press.doctype.site_backup.site_backup.alert_if_backup_success_rate_is_low",
@@ -417,6 +419,11 @@ scheduler_events = {
 			"press.press.doctype.site_backup.site_backup.delete_failed_unavailable_backups_for_archived_sites",
 			"press.press.doctype.site_backup.site_backup.delete_agent_job_records_for_archived_sites",
 			"press.press.doctype.site_backup.site_backup.delete_site_activity_records_for_archived_sites",
+			"press.press.doctype.server.server_monitoring.alert_on_servers_with_stuck_agent_jobs",
+			"press.press.doctype.server.build_server_monitoring.alert_on_stuck_build_servers",
+			"press.press.doctype.agent_job.agent_job_cleanup.delete_old_cleanup_unused_files_jobs",
+			"press.press.doctype.agent_job.agent_job_cleanup.delete_agent_jobs_for_archived_benches",
+			"press.press.doctype.agent_job.agent_job_cleanup.delete_site_updates_for_archived_sites",
 		],
 		"15,45 * * * *": [
 			"press.press.doctype.site.site_usages.update_cpu_usages",
@@ -460,7 +467,10 @@ fixtures = [
 	"Frappe Version",
 	"MariaDB Variable",
 	"Cloud Region",
-	{"dt": "Role", "filters": [["role_name", "like", "Press%"]]},
+	{
+		"dt": "Role",
+		"or_filters": [["role_name", "like", "Press%"], ["role_name", "=", "Partner Excellence"]],
+	},
 	{"dt": "Role Profile", "filters": [["role_profile", "like", "Press%"]]},
 	"Site Config Key Blacklist",
 	"Press Method Permission",
@@ -481,7 +491,10 @@ before_tests = "press.tests.before_test.execute"
 # Overriding Methods
 # ------------------------------
 #
-override_whitelisted_methods = {"upload_file": "press.overrides.upload_file"}
+override_whitelisted_methods = {
+	"upload_file": "press.overrides.upload_file",
+	"frappe.integrations.oauth2_logins.login_via_frappe": "press.overrides.login_via_frappe",
+}
 #
 # each overriding function accepts a `data` argument;
 # generated from the base implementation of the doctype dashboard,
@@ -492,6 +505,7 @@ override_whitelisted_methods = {"upload_file": "press.overrides.upload_file"}
 
 override_doctype_class = {
 	"User": "press.overrides.CustomUser",
+	"Scheduled Job Type": "press.overrides.PressScheduledJobType",
 	"System Console": "press.access.data_console.PressSystemConsole",
 }
 

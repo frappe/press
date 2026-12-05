@@ -841,6 +841,7 @@ class VirtualMachine(Document):
 				"ansible_memtotal_mb": memory,
 				"mariadb_root_password": server.get_password("mariadb_root_password"),
 				"db_port": server.db_port or 3306,
+				"is_unified_server": server.is_unified_server,
 			}
 		if server.doctype == "Server" and server.is_unified_server:
 			database_server: DatabaseServer = frappe.get_doc("Database Server", server.database_server)
@@ -850,6 +851,7 @@ class VirtualMachine(Document):
 				"ansible_memtotal_mb": memory,
 				"mariadb_root_password": database_server.get_password("mariadb_root_password"),
 				"db_port": database_server.db_port or 3306,
+				"is_unified_server": True,
 			}
 
 		return None
@@ -898,6 +900,9 @@ class VirtualMachine(Document):
 			context.update(
 				{
 					"log_requests": True,
+					"mariadb_monitor_password": frappe.get_doc("Cluster", server.cluster).get_password(
+						"mariadb_monitor_password"
+					),
 					"mariadb_config": frappe.render_template(
 						"press/playbooks/roles/mariadb/templates/mariadb.cnf",
 						mariadb_context,
@@ -2364,6 +2369,21 @@ class VirtualMachine(Document):
 				Iops=new_iops,
 				Throughput=new_throughput,
 			)
+		self.sync()
+
+	@frappe.whitelist()
+	def convert_to_gp3a(self, volume_id):
+		if self.cloud_provider != "AWS EC2":
+			return
+		volume = find(self.volumes, lambda v: v.volume_id == volume_id)
+		# TrimOnAttach takes effect only after the volume is reattached (or the instance is stopped and started)
+		self.client().modify_volume(
+			VolumeId=volume.volume_id,
+			VolumeType="gp3a",
+			Iops=max(volume.iops or 0, 3000),
+			Throughput=max(volume.throughput or 0, 125),
+			TrimOnAttach="enabled",
+		)
 		self.sync()
 
 	@frappe.whitelist()

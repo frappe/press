@@ -73,7 +73,7 @@ class Cluster(Document):
 		availability_zone: DF.Data | None
 		aws_access_key_id: DF.Data | None
 		aws_secret_access_key: DF.Password | None
-		backup_bucket: DF.Link | None
+		backup_bucket: DF.Link
 		beta: DF.Check
 		by_default_select_unified_mode: DF.Check
 		cidr_block: DF.Data | None
@@ -99,6 +99,7 @@ class Cluster(Document):
 		hetzner_api_token: DF.Password | None
 		hybrid: DF.Check
 		image: DF.AttachImage | None
+		mariadb_monitor_password: DF.Password | None
 		monitoring_password: DF.Password | None
 		nat_security_group_id: DF.Data | None
 		network_acl_id: DF.Data | None
@@ -174,9 +175,9 @@ class Cluster(Document):
 		return None
 
 	def validate(self):
-		self.validate_backup_bucket()
 		self.validate_flush_table_execution_hour()
 		self.validate_monitoring_password()
+		self.validate_mariadb_monitor_password()
 		self.validate_cidr_block()
 		if self.cloud_provider == "AWS EC2":
 			self.validate_aws_credentials()
@@ -186,11 +187,6 @@ class Cluster(Document):
 			self.validate_hetzner_api_token()
 		elif self.cloud_provider == "Frappe Compute":
 			self.validate_frappe_compute_credentials()
-
-	def validate_backup_bucket(self):
-		"""A new cluster names its bucket, so its backups never fall back to the Press Settings region."""
-		if self.is_new() and not self.backup_bucket and not frappe.flags.in_install:
-			frappe.throw("Set the Backup Bucket for the new cluster", frappe.MandatoryError)
 
 	def validate_frappe_compute_credentials(self):
 		api_secret = self.get_password("frappe_compute_api_secret")
@@ -701,6 +697,35 @@ class Cluster(Document):
 	def validate_monitoring_password(self):
 		if not self.monitoring_password:
 			self.monitoring_password = frappe.generate_hash()
+
+	def validate_mariadb_monitor_password(self):
+		if not self.mariadb_monitor_password:
+			self.mariadb_monitor_password = frappe.generate_hash(length=32)
+
+	@frappe.whitelist(methods=["POST"])
+	def rotate_mariadb_monitor_password(self):
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"_rotate_mariadb_monitor_password",
+			queue="long",
+			timeout=7200,
+			enqueue_after_commit=True,
+		)
+
+	def _rotate_mariadb_monitor_password(self):
+		"""ProxySQL health checks fail between the two steps, so run them back to back."""
+		from press.press.doctype.database_server.database_server import DatabaseServer
+		from press.press.doctype.proxy_server.proxy_server import ProxyServer
+
+		for name in frappe.get_all(
+			"Database Server", {"cluster": self.name, "status": "Active", "is_primary": 1}, pluck="name"
+		):
+			DatabaseServer("Database Server", name)._update_mariadb_monitor_password()
+		for name in frappe.get_all(
+			"Proxy Server", {"cluster": self.name, "status": "Active", "is_proxysql_setup": 1}, pluck="name"
+		):
+			ProxyServer("Proxy Server", name)._setup_proxysql_monitor()
 
 	def provision_on_aws_ec2(self):
 		client = self.get_aws_client()
@@ -2116,6 +2141,7 @@ class Cluster(Document):
 		kms_key_id: str | None = None,
 		is_secondary: bool = False,
 		primary: str | None = None,
+		public: bool = False,
 	) -> tuple[BaseServer | MonitorServer | LogServer, PressJob]:
 		"""Creates a server for the cluster
 
@@ -2221,6 +2247,10 @@ class Cluster(Document):
 
 		if create_subscription:
 			server.plan = plan.name
+
+		# Server.on_update syncs the public flag to the linked Database Server.
+		if public and doctype == "Server":
+			server.public = True
 
 		server.save()
 

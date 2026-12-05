@@ -3,12 +3,13 @@
 
 
 import json
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, PropertyMock, patch
 
 import frappe
 from frappe.core.utils import find
 from frappe.tests.utils import FrappeTestCase
 
+from press.exceptions import SiteBackupInProgress, SiteUpdateInProgress
 from press.press.doctype.agent_job.agent_job import AgentJob, poll_pending_jobs
 from press.press.doctype.agent_job.agent_job_notifications import get_details
 from press.press.doctype.agent_job.test_agent_job import fake_agent_job
@@ -30,8 +31,10 @@ from press.press.doctype.site.site import (
 	Site,
 )
 from press.press.doctype.site.test_site import create_test_bench, create_test_site
+from press.press.doctype.site_backup.test_site_backup import create_test_site_backup
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.site_update.site_update import (
+	MAXIMUM_AGENT_JOB_TIMEOUT,
 	STATEMENT_TIME_BUMP_SIZE_MB,
 	SiteUpdate,
 	is_site_in_deploy_hours,
@@ -568,6 +571,47 @@ class TestSiteUpdate(FrappeTestCase):
 		agent_job = frappe.get_doc("Agent Job", site_update.update_job)
 		self.assertFalse(json.loads(agent_job.request_data)["skip_backups"])
 
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch.object(SiteUpdate, "triggered_by_user", new=PropertyMock(return_value=True))
+	def test_user_migrate_update_with_ongoing_backup_asks_to_cancel_it(self):
+		site = self._migrate_site_with_difference()
+		create_test_site_backup(site.name, offsite=False, status="Pending")
+
+		self.assertRaises(SiteBackupInProgress, site.schedule_update)
+		self.assertFalse(frappe.db.exists("Site Update", {"site": site.name}))
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch.object(SiteUpdate, "triggered_by_user", new=PropertyMock(return_value=True))
+	@patch("press.press.doctype.agent_job.agent_job.Agent.cancel_job")
+	def test_confirmed_migrate_update_cancels_ongoing_backups_and_starts(self, mock_cancel_job):
+		site = self._migrate_site_with_difference()
+		backup = create_test_site_backup(site.name, offsite=False, status="Pending")
+		frappe.db.set_value("Agent Job", backup.job, {"status": "Running", "job_id": 42})
+
+		site_update = frappe.get_doc("Site Update", site.schedule_update(cancel_ongoing_backups=True))
+
+		mock_cancel_job.assert_called_once_with(42)
+		self.assertEqual(frappe.db.get_value("Agent Job", backup.job, "status"), "Cancelled")
+		self.assertEqual(frappe.db.get_value("Site Backup", backup.name, "status"), "Failure")
+		self.assertTrue(site_update.update_job)
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch.object(SiteUpdate, "triggered_by_user", new=PropertyMock(return_value=True))
+	def test_scheduled_update_doesnt_ask_about_ongoing_backups(self):
+		site = self._migrate_site_with_difference()
+		create_test_site_backup(site.name, offsite=False, status="Pending")
+		later = frappe.utils.add_to_date(None, hours=1)
+
+		self.assertTrue(site.schedule_update(scheduled_time=later))
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_backup_is_refused_while_the_site_migrates(self):
+		site = self._migrate_site_with_difference()
+		site.schedule_update()
+		site.reload()
+
+		self.assertRaises(SiteUpdateInProgress, site.backup)
+
 	def _sites_on_bench_with_update(
 		self, standby: int, customer: int, queue_size: int = 10
 	) -> tuple[list[str], list[str]]:
@@ -1030,3 +1074,26 @@ class TestSiteUpdate(FrappeTestCase):
 		update.reload()
 		self.assertEqual(update.status, "Cancelled")
 		self.assertIsNone(update.update_job)
+
+
+class TestVersionUpgradeMigrateTimeout(FrappeTestCase):
+	def site_update(self, destination_group: str) -> SiteUpdate:
+		return frappe.get_doc(doctype="Site Update", group="bench-old", destination_group=destination_group)
+
+	def site_with_database_gb(self, gigabytes: float) -> Mock:
+		return Mock(database_size=gigabytes * 1024)
+
+	def test_version_upgrade_of_a_28_gb_site_gets_the_agent_maximum(self):
+		timeout = self.site_update("bench-new").get_migrate_timeout(self.site_with_database_gb(28))
+
+		self.assertEqual(timeout, MAXIMUM_AGENT_JOB_TIMEOUT)
+
+	def test_version_upgrade_of_a_small_site_keeps_the_agent_default(self):
+		timeout = self.site_update("bench-new").get_migrate_timeout(self.site_with_database_gb(5))
+
+		self.assertIsNone(timeout)
+
+	def test_update_in_the_same_group_keeps_the_agent_default_for_a_large_site(self):
+		timeout = self.site_update("bench-old").get_migrate_timeout(self.site_with_database_gb(500))
+
+		self.assertIsNone(timeout)
