@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Deletes the oldest binlogs when a full disk stops MariaDB. Usage: bash -s -- <number of binlogs>
 set -euo pipefail
+# Exit code 3 means nothing to purge. Press shows the last line of the output to the user.
 
 BINLOG_DIR="${BINLOG_DIR:-/var/lib/mysql}"
 INDEX_FILE="$BINLOG_DIR/mysql-bin.index"
@@ -10,7 +11,7 @@ DELETE_N="${1:-0}"
 trap 'rm -f "$INDEX_FILE.tmp"' EXIT
 
 mapfile -t BINLOGS < <(find "$BINLOG_DIR" -maxdepth 1 -name 'mysql-bin.[0-9]*' -printf '%f\n' | sort -V)
-[ "${#BINLOGS[@]}" -gt 0 ] || { echo "No binlogs found. Nothing to purge." >&2; exit 1; }
+[ "${#BINLOGS[@]}" -gt 0 ] || { echo "No binlogs found. Nothing to purge." >&2; exit 3; }
 
 # Crash recovery reads from the last checkpoint up to the newest binlog, so those binlogs stay
 NEWEST="${BINLOGS[-1]}"
@@ -23,7 +24,7 @@ for index in "${!BINLOGS[@]}"; do
 done
 if [ "$DELETABLE" -lt 1 ]; then
 	echo "Only the binlogs that crash recovery needs are left. Nothing to purge." >&2
-	exit 1
+	exit 3
 fi
 if [ "$DELETE_N" -gt "$DELETABLE" ]; then
 	DELETE_N="$DELETABLE"
