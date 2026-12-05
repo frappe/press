@@ -61,6 +61,7 @@ from press.utils import (
 	unique,
 )
 from press.utils.dns import check_dns_cname_a
+from press.utils.user import get_user_display_id
 
 if TYPE_CHECKING:
 	from press.press.doctype.bench.bench import Bench
@@ -2587,7 +2588,7 @@ def add_server_to_release_group(name, group_name, server=None):
 	except PermissionError as e:
 		if f"does not have access to this document: Release Group - {group_name}" in str(e):
 			frappe.throw(
-				f"Bench is owned by a team you (<strong>{frappe.session.user}</strong>) are not a member of. Please contact the team owner or transfer the bench to your team.",
+				f"Bench is owned by a team you (<strong>{get_user_display_id(frappe.session.user)}</strong>) are not a member of. Please contact the team owner or transfer the bench to your team.",
 			)
 		else:
 			frappe.throw(str(e), type(e))  # nosemgrep

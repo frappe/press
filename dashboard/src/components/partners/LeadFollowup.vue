@@ -36,6 +36,9 @@ const leadfollowups = computed(() => {
 				label: 'Followup By',
 				fieldname: 'followup_by',
 				width: '180px',
+				format(value, row) {
+					return row.followup_by_name
+				},
 			},
 			{
 				label: 'Communication',
@@ -76,7 +79,7 @@ const leadfollowups = computed(() => {
 							title: 'Delete Followup',
 							message:
 								'Are you sure you want to delete this followup from ' +
-								row.followup_by +
+								row.followup_by_name +
 								'?',
 							primaryAction: {
 								label: 'Delete',

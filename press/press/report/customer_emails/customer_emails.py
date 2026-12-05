@@ -111,9 +111,9 @@ def is_recently_active(
 
 
 def get_last_active() -> dict[str, datetime | None]:
-	"""Last dashboard use per user, keyed by email (a User is named by its email)"""
-	users = frappe.get_all("User", fields=["name", "last_active"])
-	return {user.name.lower(): user.last_active for user in users}
+	"""Last dashboard use per user, keyed by email"""
+	users = frappe.get_all("User", fields=["email", "last_active"], filters={"email": ("is", "set")})
+	return {user.email.lower(): user.last_active for user in users}
 
 
 def get_team_last_active(
@@ -159,10 +159,14 @@ def get_contacts() -> list[tuple]:
 	signups = frappe.get_all("Account Request", fields=["name", "email", "country"])
 	teams, deleted_signups = get_teams({signup.name: signup.country for signup in signups})
 
-	contacts = [(team.user, team.name, team.country, team.customer_type) for team in teams.values()]
+	user_emails = dict(frappe.get_all("User", fields=["name", "email"], as_list=True))
+	contacts = [
+		(user_emails.get(team.user, team.user), team.name, team.country, team.customer_type)
+		for team in teams.values()
+	]
 	for parent, email in get_team_emails():
 		if team := teams.get(parent):
-			contacts.append((email, team.name, team.country, team.customer_type))
+			contacts.append((user_emails.get(email, email), team.name, team.country, team.customer_type))
 
 	# A signup is kept even after its team is deleted, so drop it by its email
 	deleted_emails = {signup.email for signup in signups if signup.name in deleted_signups}

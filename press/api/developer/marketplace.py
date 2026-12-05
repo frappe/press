@@ -109,7 +109,7 @@ class DeveloperApiHandler:
 			users = frappe.get_doc("Team", self.app_subscription_doc.team).user
 			frappe.sendmail(
 				subject="Login Verification Email",
-				recipients=[users],
+				recipients=[frappe.utils.get_email_address(users)],
 				template="remote_login",
 				args={"login_url": login_url, "site": self.app_subscription_doc.site},
 				now=True,

@@ -135,7 +135,7 @@ class AppReleaseApprovalRequest(Document):
 	def notify_publisher(self):
 		marketplace_app = frappe.get_doc("Marketplace App", self.marketplace_app)
 		app_release: AppRelease = frappe.get_doc("App Release", self.app_release)
-		publisher_email = frappe.get_doc("Team", marketplace_app.team).user
+		publisher_email = frappe.utils.get_email_address(frappe.get_doc("Team", marketplace_app.team).user)
 
 		frappe.sendmail(
 			[publisher_email],

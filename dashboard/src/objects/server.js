@@ -938,7 +938,7 @@ export default {
 							label: 'Action',
 							fieldname: 'action',
 							format(value, row) {
-								return `${row.action} by ${row.owner}`
+								return `${row.action} by ${row.owner_name}`
 							},
 						},
 						{
@@ -1051,6 +1051,9 @@ export default {
 							label: 'Changed By',
 							fieldname: 'owner',
 							class: 'text-gray-600',
+							format(value, row) {
+								return row.owner_name
+							},
 							// An email is the widest thing in the row, and the grid sizes a
 							// column to its content, so it needs a share of its own.
 							width: 1.2,

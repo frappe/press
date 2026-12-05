@@ -12,6 +12,7 @@ from frappe.utils.user import is_system_user
 
 from press.guards import role_guard
 from press.utils import get_current_team
+from press.utils.user import get_user_by_email
 
 
 def is_lead_team(lead: str) -> bool:
@@ -348,7 +349,12 @@ def get_lead_activities(name: str) -> list[dict]:  # noqa: C901
 
 	activities = []
 	activities.append(
-		{"activity_type": "creation", "creation": doc[0], "owner": doc[1], "data": "created this lead"}
+		{
+			"activity_type": "creation",
+			"creation": doc[0],
+			"owner": get_user_by_name(doc[1]),
+			"data": "created this lead",
+		}
 	)
 
 	res.versions.reverse()
@@ -523,7 +529,7 @@ def get_invoice_items(invoice: str) -> list[dict] | None:
 	for d in data:
 		team = frappe.db.get_value(d.document_type, d.document_name, "team")
 		values = frappe.db.get_value("Team", team, ["user", "billing_name"], as_dict=True)
-		d["user"] = values.user
+		d["user"] = frappe.utils.get_email_address(values.user)
 		d["billing_name"] = values.billing_name
 
 	return data
@@ -676,7 +682,12 @@ def get_partner_customers() -> list[dict] | None:
 		{"enabled": 1, "erpnext_partner": 0, "partner_email": team.partner_email},
 		["name", "user", "payment_mode", "billing_name", "currency"],
 	)
-	return customers  # noqa: RET504
+	emails = dict(
+		frappe.get_all("User", {"name": ("in", [c.user for c in customers])}, ["name", "email"], as_list=True)
+	)
+	for customer in customers:
+		customer.user = emails.get(customer.user)
+	return customers
 
 
 @frappe.whitelist()
@@ -934,7 +945,8 @@ def update_lead_status(lead_name: str, status: str, **kwargs: str) -> None:  # n
 			amount = calculate_total_amount(result[0].name)
 
 		elif team:
-			team_id = frappe.db.exists("Team", {"user": team, "enabled": 1})
+			user = get_user_by_email(team)
+			team_id = user and frappe.db.exists("Team", {"user": user, "enabled": 1})
 			if not team_id:
 				frappe.throw(
 					"We couldn't find an active team with that email on Frappe Cloud. Please check the team's email address and try again."

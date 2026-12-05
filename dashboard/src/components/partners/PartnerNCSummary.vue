@@ -30,7 +30,7 @@
 					<div class="flex flex-col gap-1">
 						<div class="text-base text-ink-gray-6">Conducted By</div>
 						<div class="text-base text-ink-gray-8">
-							{{ ncSummaryDoc?.doc?.auditor }}
+							{{ ncSummaryDoc?.doc?.auditor_name }}
 						</div>
 					</div>
 					<div class="flex flex-col gap-1">
@@ -51,7 +51,7 @@
 					<div class="flex flex-col gap-1">
 						<div class="text-base text-ink-gray-6">Closed By</div>
 						<div class="text-base text-ink-gray-8">
-							{{ ncSummaryDoc?.doc?.closed_by }}
+							{{ ncSummaryDoc?.doc?.closed_by_name }}
 						</div>
 					</div>
 					<div class="flex flex-col gap-1">

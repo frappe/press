@@ -4,6 +4,8 @@ import frappe
 import pyotp
 from frappe import auth
 
+from press.utils.user import get_user_by_email
+
 
 def enabled(user_key: str = "user", raise_error: bool = False):
 	"""
@@ -46,7 +48,8 @@ def verify(user_key: str = "user", code_key: str = "totp_code", raise_error: boo
 
 	def get_user() -> str:
 		if frappe.session.user == "Guest":
-			return (frappe.request.json or frappe.request.form).get(user_key, frappe.session.user)
+			email = (frappe.request.json or frappe.request.form).get(user_key)
+			return (email and get_user_by_email(email)) or "Guest"
 		return frappe.session.user
 
 	def get_code() -> str:

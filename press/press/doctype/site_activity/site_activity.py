@@ -11,6 +11,7 @@ from press.press.doctype.press_notification.press_notification import (
 	notify_backup_access,
 	notify_resource_access,
 )
+from press.utils.user import get_user_display_id
 
 
 class SiteActivity(Document):
@@ -84,7 +85,7 @@ class SiteActivity(Document):
 				)
 
 	def notify_admin_login(self):
-		message = f"{self.owner} logged in to {self.site} as Administrator."
+		message = f"{get_user_display_id(self.owner)} logged in to {self.site} as Administrator."
 		if self.reason:
 			message += f" Reason: {escape_html(self.reason)}"
 		title = f"Administrator login to {self.site}"

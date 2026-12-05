@@ -13,6 +13,7 @@ from frappe.utils.verified_command import get_signed_params
 
 from press.access.utils import is_outside_employee
 from press.utils import get_current_team
+from press.utils.user import get_user_display_id
 
 PENDING_REQUEST_EXPIRY_DAYS = 7
 
@@ -307,7 +308,7 @@ class SupportAccess(Document):
 
 		title = f"Access Request {self.status}"
 		message = f"Your request for support access has been {self.status.lower()}."
-		recipient = self.requested_by
+		recipient = frappe.utils.get_email_address(self.requested_by)
 
 		if self.status == "Forfeited":
 			message = "Support access has been forfieted."
@@ -349,8 +350,8 @@ class SupportAccess(Document):
 
 	def notify_on_request(self):
 		title = "New Access Request"
-		message = f"{self.requested_by} has requested support access for one of your resources."
-		team_email = frappe.get_value("Team", self.target_team, "user")
+		message = f"{get_user_display_id(self.requested_by)} has requested support access for one of your resources."
+		team_email = frappe.utils.get_email_address(frappe.db.get_value("Team", self.target_team, "user"))
 
 		frappe.sendmail(
 			subject=title,

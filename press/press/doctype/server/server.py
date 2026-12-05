@@ -278,7 +278,7 @@ class BaseServer(Document, TagHelpers):
 			{"primary": doc.database_server, "is_replication_setup": 1},
 			"name",
 		)
-		doc.owner_email = frappe.db.get_value("Team", self.team, "user")
+		doc.owner_email = frappe.utils.get_email_address(frappe.db.get_value("Team", self.team, "user"))
 
 		if self.doctype == "Server":
 			doc.secondary_server = self.secondary_server

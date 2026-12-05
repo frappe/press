@@ -18,7 +18,7 @@
 				<FormControl
 					label="Email"
 					type="email"
-					:modelValue="$team.doc.user"
+					:modelValue="$team.doc.user_info.email"
 					name="email"
 					disabled
 				/>
@@ -46,7 +46,7 @@
 				variant="solid"
 				@click="
 					$resources.sendOTP.submit({
-						email: $team.doc.user,
+						email: $team.doc.user_info.email,
 						for_2fa_keys: true,
 					})
 				"

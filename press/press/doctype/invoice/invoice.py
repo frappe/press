@@ -732,7 +732,7 @@ class Invoice(Document):
 
 			payment = client.payment.createRecurring(
 				{
-					"email": frappe.db.get_value("Team", self.team, "user"),
+					"email": frappe.utils.get_email_address(frappe.db.get_value("Team", self.team, "user")),
 					"contact": mandate.contact,
 					"amount": amount,
 					"currency": "INR",
@@ -885,7 +885,7 @@ class Invoice(Document):
 		team = frappe.get_doc("Team", self.team)
 
 		self.customer_name = team.billing_name or frappe.utils.get_fullname(self.team)
-		self.customer_email = team.user
+		self.customer_email = frappe.utils.get_email_address(team.user)
 		billing_emails = get_communication_info("Email", "Billing", "Team", self.team)
 		if billing_emails:
 			self.billing_email = billing_emails[0]

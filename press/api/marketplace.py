@@ -24,6 +24,7 @@ from press.press.doctype.marketplace_app.marketplace_app import (
 )
 from press.utils import docs, get_app_tag, get_current_team, get_last_doc, is_user_part_of_team, unique
 from press.utils.billing import get_frappe_io_connection
+from press.utils.user import get_user_display_id
 
 if TYPE_CHECKING:
 	from press.marketplace.doctype.marketplace_app_plan.marketplace_app_plan import MarketplaceAppPlan
@@ -1008,6 +1009,7 @@ def get_subscriptions_list(marketplace_app: str) -> list:
 	site = frappe.qb.DocType("Site")
 	usage_record = frappe.qb.DocType("Usage Record")
 	team = frappe.qb.DocType("Team")
+	user = frappe.qb.DocType("User")
 
 	conditions = app_plan.price_usd > 0
 	conditions = conditions & (app_sub.document_name == marketplace_app)
@@ -1016,6 +1018,8 @@ def get_subscriptions_list(marketplace_app: str) -> list:
 		frappe.qb.from_(app_sub)
 		.left_join(team)
 		.on(app_sub.team == team.name)
+		.left_join(user)
+		.on(team.user == user.name)
 		.join(app_plan)
 		.on(app_sub.plan == app_plan.name)
 		.join(site)
@@ -1027,7 +1031,7 @@ def get_subscriptions_list(marketplace_app: str) -> list:
 		.select(
 			frappe.query_builder.functions.Count("*").as_("active_days"),
 			app_sub.site,
-			team.user.as_("user_contact"),
+			user.email.as_("user_contact"),
 			app_sub.plan.as_("app_plan"),
 			app_plan.price_usd.as_("price_usd"),
 			app_plan.price_inr.as_("price_inr"),
@@ -1163,7 +1167,7 @@ def login_via_token(token: str, team: str, site: str):
 		doc = frappe.get_doc("Saas Remote Login", token_exists)
 		doc.status = "Used"
 		doc.save(ignore_permissions=True)
-		frappe.local.login_manager.login_as(team)
+		frappe.local.login_manager.login_as(frappe.db.get_value("Team", team, "user"))
 		frappe.local.response["type"] = "redirect"
 		frappe.local.response["location"] = f"/dashboard/sites/{site}/overview"
 	else:
@@ -1315,7 +1319,7 @@ def communication(name: str):
 def add_reply(name: str, message: str):
 	doctype = "Marketplace App"
 	app = frappe.get_doc(doctype, name)
-	recipients = ", ".join(list(app.get_assigned_users()) or [])
+	recipients = ", ".join(frappe.get_all("User", {"name": ("in", app.get_assigned_users())}, pluck="email"))
 	doc = frappe.get_doc(
 		{
 			"doctype": "Communication",
@@ -1324,7 +1328,7 @@ def add_reply(name: str, message: str):
 			"reference_doctype": doctype,
 			"reference_name": name,
 			"subject": f"Marketplace App Review: {name}, New message!",
-			"sender": frappe.session.user,
+			"sender": get_user_display_id(frappe.session.user),
 			"content": message,
 			"is_notification": True,
 			"recipients": recipients,

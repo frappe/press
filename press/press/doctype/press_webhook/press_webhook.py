@@ -164,9 +164,10 @@ class PressWebhook(Document):
 	@dashboard_whitelist()
 	def disable_and_notify(self):
 		self.disable()
-		email = frappe.db.get_value("Team", self.team, "user")
-		if not email:
+		user = frappe.db.get_value("Team", self.team, "user")
+		if not user:
 			return
+		email = frappe.utils.get_email_address(user)
 		if frappe.conf.developer_mode:
 			print(f"Emailing {email}")
 			print(f"{self.name} webhook has been disabled")

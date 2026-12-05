@@ -126,7 +126,7 @@ const team = getTeam();
 const members = ref([]);
 team.getTeamMembers.submit().then((data) => {
 	members.value = data.map((member) => ({
-		label: member.first_name + ' ' + member.last_name,
+		label: member.full_name,
 		value: member.name,
 	}));
 });

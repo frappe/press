@@ -70,6 +70,7 @@ from press.press.doctype.team_change.team_change import request_transfer
 from press.saas.doctype.product_trial.product_trial import create_free_app_subscription
 from press.utils.jobs import has_job_timeout_exceeded
 from press.utils.telemetry import capture
+from press.utils.user import get_user_by_email, get_user_display_id
 from press.utils.webhook import create_webhook_event
 
 try:
@@ -437,7 +438,7 @@ class Site(Document, TagHelpers):
 			pluck="name",
 		)
 		doc.frappe_updated_on = get_frappe_release_timestamp(self.bench)
-		doc.owner_email = frappe.db.get_value("Team", self.team, "user")
+		doc.owner_email = frappe.utils.get_email_address(frappe.db.get_value("Team", self.team, "user"))
 		doc.current_plan = get("Site Plan", self.plan) if self.plan else None
 		doc.can_manage_backup_schedule = (
 			self.offsite_backups_available() or self.plan_allows_backup_schedule()
@@ -523,7 +524,9 @@ class Site(Document, TagHelpers):
 
 		return {
 			# every scheduled archival runs as Administrator, which means nothing to a customer
-			"archived_by": "Frappe Cloud" if activity.owner == "Administrator" else activity.owner,
+			"archived_by": "Frappe Cloud"
+			if activity.owner == "Administrator"
+			else get_user_display_id(activity.owner),
 			"archived_on": activity.creation,
 			"reason": activity.reason,
 		}
@@ -930,7 +933,7 @@ class Site(Document, TagHelpers):
 		if frappe.db.count("Site", {"team": team.name}) <= 1 and team.account_request:
 			account_request: AccountRequest = frappe.get_doc("Account Request", team.account_request)
 			if not (account_request.is_saas_signup() or account_request.invited_by_parent_team):
-				capture(event, "fc_signup", team.user)
+				capture(event, "fc_signup", frappe.utils.get_email_address(team.user))
 
 	def on_update(self):
 		if self.status == "Active" and self.has_value_changed("host_name"):
@@ -2544,7 +2547,7 @@ class Site(Document, TagHelpers):
 		"""Not whitelisted: the caller checks consent and logs the activity."""
 		if self.additional_system_user_created:
 			team_user = frappe.db.get_value("Team", self.team, "user")
-			sid = self.get_login_sid(user=team_user)
+			sid = self.get_login_sid(user=frappe.utils.get_email_address(team_user))
 			if self.standby_for_product and self.is_setup_wizard_complete():
 				redirect_route = (
 					frappe.db.get_value("Product Trial", self.standby_for_product, "redirect_to_after_login")
@@ -2926,7 +2929,11 @@ class Site(Document, TagHelpers):
 		self.team = (
 			frappe.db.get_value(
 				"Team",
-				{"user": frappe.db.get_value("Account Request", self.account_request, "email")},
+				{
+					"user": get_user_by_email(
+						frappe.db.get_value("Account Request", self.account_request, "email")
+					)
+				},
 				"name",
 			)
 			if self.team == "Administrator"
@@ -3186,7 +3193,7 @@ class Site(Document, TagHelpers):
 
 		self.is_monitoring_disabled = True
 		if not reason:
-			reason = f"Monitoring disabled by user ({frappe.session.user})"
+			reason = f"Monitoring disabled by user ({get_user_display_id(frappe.session.user)})"
 		self.reason_for_disabling_monitoring = reason
 		self.save()
 
@@ -3570,7 +3577,7 @@ class Site(Document, TagHelpers):
 			user_first_name = ar.first_name
 			user_last_name = ar.last_name
 		else:
-			user_email = frappe.db.get_value("Team", self.team, "user")
+			user_email = frappe.utils.get_email_address(frappe.db.get_value("Team", self.team, "user"))
 			user = frappe.db.get_value(
 				"User", {"email": user_email}, ["first_name", "last_name"], as_dict=True
 			)
@@ -4410,7 +4417,7 @@ class Site(Document, TagHelpers):
 		else:
 			response["error"] = result["error"]
 		self.add_comment(
-			text=f"{frappe.session.user} attempted to forcefully remove site from {bench}.<br><pre>{json.dumps(response, indent=1)}</pre>"
+			text=f"{get_user_display_id(frappe.session.user)} attempted to forcefully remove site from {bench}.<br><pre>{json.dumps(response, indent=1)}</pre>"
 		)
 		return response
 
@@ -5129,7 +5136,7 @@ class Site(Document, TagHelpers):
 			for server in get_public_servers_with_free_capacity(list(servers))
 		]
 		# Stable sort, so the roomiest server still wins within each half
-		destinations.sort(key=lambda destination: destination["needs_deploy"])
+		destinations.sort(key=lambda destination: bool(destination["needs_deploy"]))
 		return destinations
 
 	def other_shared_servers_in_region(self) -> dict[str, str]:

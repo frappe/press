@@ -75,6 +75,7 @@ export default {
 						label: 'Created By',
 						fieldname: 'owner',
 						align: 'center',
+						format: (value, row) => row.owner_name,
 					},
 					{
 						label: 'Created At',
