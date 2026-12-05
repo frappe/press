@@ -42,6 +42,9 @@ if TYPE_CHECKING:
 APPS_LIST_REGEX = re.compile(r"\[.*\]")
 # The agent's default job timeout, which restores got before they sent their own
 MINIMUM_RESTORE_TIMEOUT = 4 * 3600
+# The agent's MAX_TIMEOUT. The agent ignores a longer timeout and uses its 4 hour default.
+# fail_old_jobs fails a job after STUCK_JOB_DAYS (2 days), so the limit stays under it.
+MAXIMUM_AGENT_JOB_TIMEOUT = 47 * 3600
 
 
 class Agent:
@@ -1160,6 +1163,9 @@ Response: {reason or getattr(result, "text", "Unknown")}
 
 			if existing_job:
 				return existing_job
+
+		if isinstance(data, dict) and data.get("agent_job_timeout"):
+			data["agent_job_timeout"] = min(int(data["agent_job_timeout"]), MAXIMUM_AGENT_JOB_TIMEOUT)
 
 		job: "AgentJob" = frappe.get_doc(
 			{
