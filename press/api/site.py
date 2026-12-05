@@ -2053,7 +2053,44 @@ def available_apps(name):
 		if source.app not in installed_apps:
 			available_sources.append(source)
 
-	return sorted(available_sources, key=lambda x: bench_sources.index(x.name))
+	available_sources.sort(key=lambda x: bench_sources.index(x.name))
+	return available_sources + apps_on_newer_benches(site, bench, installed_apps)
+
+
+def apps_on_newer_benches(site, bench, installed_apps: list[str]) -> list[dict]:
+	"""Apps that the site can install only after an update to a newer bench of its group."""
+	newer_benches = frappe.get_all(
+		"Bench",
+		filters={
+			"group": bench.group,
+			"server": bench.server,
+			"status": "Active",
+			"creation": (">", bench.creation),
+		},
+		pluck="name",
+	)
+	if not newer_benches:
+		return []
+
+	current_apps = {app.app for app in bench.apps} | set(installed_apps)
+	newer_sources = frappe.get_all(
+		"Bench App",
+		filters={"parenttype": "Bench", "parent": ("in", newer_benches), "app": ("not in", current_apps)},
+		pluck="source",
+		distinct=True,
+	)
+	if not newer_sources:
+		return []
+
+	sources = frappe.get_all(
+		"App Source",
+		filters={"name": ("in", newer_sources)},
+		fields=["name", "app", "repository_owner", "branch", "app_title"],
+	)
+	one_source_per_app = {source.app: source for source in sources}
+	for source in one_source_per_app.values():
+		source.needs_update = True
+	return list(one_source_per_app.values())
 
 
 def is_marketplace_app_source(app_source_name):

@@ -15,6 +15,7 @@ from press.press.doctype.agent_job.agent_job import AgentJob, poll_pending_jobs
 from press.press.doctype.agent_job.test_agent_job import fake_agent_job
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.app_release.test_app_release import create_test_app_release
+from press.press.doctype.app_source.test_app_source import create_test_app_source
 from press.press.doctype.bench.test_bench import create_test_bench
 from press.press.doctype.cluster.test_cluster import create_test_cluster
 from press.press.doctype.database_server.test_database_server import (
@@ -489,6 +490,48 @@ class TestAPISite(FrappeTestCase):
 		self.assertEqual(len(out), 1)
 		self.assertEqual(out[0]["name"], group.apps[1].source)
 		self.assertEqual(out[0]["app"], group.apps[1].app)
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch.object(Agent, "get", mock_image_size(0))
+	def test_available_apps_marks_apps_on_a_newer_bench_of_the_group_as_needs_update(self):
+		from press.api.site import available_apps
+
+		app1 = create_test_app()
+		app2 = create_test_app("insights", "Insights")
+		group = create_test_release_group([app1])
+		old_bench = create_test_bench(
+			group=group, creation=frappe.utils.add_days(frappe.utils.now_datetime(), -1)
+		)
+		group.append("apps", {"app": app2.name, "source": create_test_app_source(group.version, app2).name})
+		group.save()
+		create_test_bench(group=group, server=old_bench.server)
+
+		frappe.set_user(self.team.user)
+		site = create_test_site(bench=old_bench.name, apps=[app1.name], subscription_plan=self.plan)
+		out = available_apps(site.name)
+
+		self.assertEqual([row["app"] for row in out], [app2.name])
+		self.assertTrue(out[0]["needs_update"])
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch.object(Agent, "get", mock_image_size(0))
+	def test_available_apps_ignores_apps_on_an_older_bench_of_the_group(self):
+		from press.api.site import available_apps
+
+		app1 = create_test_app()
+		app2 = create_test_app("insights", "Insights")
+		group = create_test_release_group([app1, app2])
+		older_bench = create_test_bench(
+			group=group, creation=frappe.utils.add_days(frappe.utils.now_datetime(), -1)
+		)
+		group.remove(group.apps[1])
+		group.save()
+		bench = create_test_bench(group=group, server=older_bench.server)
+
+		frappe.set_user(self.team.user)
+		site = create_test_site(bench=bench.name, apps=[app1.name], subscription_plan=self.plan)
+
+		self.assertEqual(available_apps(site.name), [])
 
 	def test_get_backup_link_scopes_backup_to_site(self):
 		from press.api.site import get_backup_link
