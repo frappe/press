@@ -599,7 +599,7 @@ class TestIncidentInvestigator(FrappeTestCase):
 		return investigator, investigator.action_steps[1], investigator.action_steps[2]
 
 	@contextmanager
-	def _database_state(self, booted: float, mariadb_up: bool):
+	def _database_state(self, booted: "Callable[[], float]", mariadb_up: bool):
 		with (
 			patch("press.api.server.prometheus_instant_value", Mock(return_value=booted())),
 			patch.object(DatabaseServer, "is_mariadb_up", Mock(return_value=mariadb_up)),
