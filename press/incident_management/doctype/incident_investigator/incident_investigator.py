@@ -415,7 +415,11 @@ class DatabaseInvestigationActions:
 		except MonitorServerDown:
 			return False  # Keep waiting, so the timeout calls a human at once
 		earliest_boot = get_utc_time(rebooted_at) - REBOOT_CLOCK_MARGIN
-		return bool(booted_at) and booted_at > earliest_boot.timestamp() and database_server.is_mariadb_up()
+		return (
+			booted_at is not None
+			and booted_at > earliest_boot.timestamp()
+			and database_server.is_mariadb_up()
+		)
 
 	def _action_step(self, method: typing.Callable) -> "frappe._dict":
 		# The investigator copy held here is from before the steps ran, so read the step fresh
