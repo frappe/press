@@ -635,6 +635,51 @@ class TestIncidentInvestigator(FrappeTestCase):
 		self.assertEqual(investigator.status, "Completed")
 		reboot.assert_not_called()
 
+	@patch.object(PrometheusConnect, "get_current_metric_value", mock_mariadb_up(is_up=False))
+	@patch.object(PrometheusConnect, "custom_query_range", make_custom_query_range_side_effect(is_high=False))
+	@patch.object(PrometheusConnect, "get_metric_range_data", mock_system_load(is_high=False))
+	@patch(
+		"press.incident_management.doctype.incident_investigator.incident_investigator.frappe.enqueue_doc",
+		foreground_enqueue_doc,
+	)
+	@patch("press.runner.frappe.enqueue_doc", foreground_enqueue_doc)
+	def test_database_is_not_rebooted_while_a_press_job_runs_on_it(self):
+		self._insert_press_job(self.database_server.name)
+
+		with patch.object(VirtualMachine, "reboot_with_serial_console") as reboot:
+			create_test_incident(self.server.name)
+
+		investigator: IncidentInvestigator = frappe.get_last_doc("Incident Investigator")
+		self.assertIn("initiate_database_reboot", [step.method_name for step in investigator.action_steps])
+		self.assertEqual({step.status for step in investigator.action_steps}, {"Pending"})
+		reboot.assert_not_called()
+
+	@patch.object(IncidentInvestigator, "before_insert", Mock())
+	@patch.object(IncidentInvestigator, "after_insert", Mock())
+	def test_a_stuck_press_job_does_not_stop_actions(self):
+		job = self._insert_press_job(self.database_server.name)
+		investigator: IncidentInvestigator = frappe.get_doc(
+			{"doctype": "Incident Investigator", "server": self.server.name}
+		).insert()
+		self.assertTrue(investigator.is_press_job_running())
+
+		job.db_set("creation", frappe.utils.add_to_date(hours=-7), update_modified=False)
+		self.assertFalse(investigator.is_press_job_running(), "Stuck jobs stay Running for weeks")
+
+	def _insert_press_job(self, server: str):
+		job = frappe.get_doc(
+			{
+				"doctype": "Press Job",
+				"job_type": "Snapshot Disk",
+				"server_type": "Database Server",
+				"server": server,
+				"status": "Running",
+			}
+		)
+		job.db_insert()  # Skip the hooks, they create and run the steps
+		self.addCleanup(job.delete)
+		return job
+
 	@patch(
 		"press.incident_management.doctype.incident_investigator.incident_investigator.get_prometheus_client",
 		get_mock_prometheus_client,

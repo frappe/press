@@ -40,6 +40,8 @@ INVESTIGATION_WINDOW = 5  # Use 5m timeframe
 DATABASE_RECOVERY_POLL_SECONDS = 30
 DATABASE_RECOVERY_TIMEOUT = datetime.timedelta(minutes=10)  # A reboot that takes longer needs a human
 REBOOT_CLOCK_MARGIN = datetime.timedelta(minutes=2)  # The reboot step saves after the reboot starts
+# ponytail: stuck Press Jobs stay Running for weeks, so only recent ones pause the actions
+RECENT_PRESS_JOB = datetime.timedelta(hours=6)
 RESOURCE_CAUSES = ("has_high_cpu_load", "has_high_memory_usage", "has_high_system_load")
 
 
@@ -807,6 +809,20 @@ class IncidentInvestigator(Document, StepHandler):
 			)
 		)
 
+	def is_press_job_running(self) -> bool:
+		"""Jobs like Snapshot Disk and Resize Server stop MariaDB on purpose. A reboot breaks the job."""
+		database_server = frappe.db.get_value("Server", self.server, "database_server")
+		return bool(
+			frappe.db.exists(
+				"Press Job",
+				{
+					"server": ("in", [self.server, database_server]),
+					"status": ("in", ["Pending", "Running"]),
+					"creation": (">", frappe.utils.now_datetime() - RECENT_PRESS_JOB),
+				},
+			)
+		)
+
 	def add_investigation_steps(self):
 		"""Add Investigation steps for [f/m/n] server"""
 		for step_key, methods in PrometheusInvestigationHelper.INVESTIGATION_CHECKS.items():
@@ -935,6 +951,7 @@ class IncidentInvestigator(Document, StepHandler):
 		stop_incident_actions = (
 			frappe.db.get_value("Server", self.server, "stop_incident_actions")
 			or self.is_disk_resize_running()
+			or self.is_press_job_running()
 		)
 
 		pattern_detector = IncidentPatternDetector(self)
