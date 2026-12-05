@@ -521,6 +521,33 @@ class TestServer(FrappeTestCase):
 			frappe.db.get_value("Database Server", victim_database_server.name, "auto_increase_storage")
 		)
 
+	def test_force_cleanup_breaks_glass_runs_playbook_and_restores_glass(self):
+		server = create_test_server()
+		calls = Mock()
+		with (
+			patch.object(BaseServer, "break_glass", calls.break_glass),
+			patch.object(BaseServer, "_restore_glass_file", calls.restore_glass),
+			patch("press.press.doctype.server.server.Ansible", calls.ansible),
+		):
+			server._force_cleanup_unused_files()
+		self.assertEqual(
+			[name for name, *_ in calls.mock_calls],
+			["break_glass", "ansible", "ansible().run", "restore_glass"],
+		)
+		self.assertEqual(calls.ansible.call_args.kwargs["playbook"], "force_cleanup_unused_files.yml")
+
+	def test_force_cleanup_restores_glass_when_playbook_raises(self):
+		server = create_test_server()
+		with (
+			patch.object(BaseServer, "break_glass"),
+			patch.object(BaseServer, "_restore_glass_file") as restore_glass,
+			patch("press.press.doctype.server.server.Ansible") as Ansible,
+		):
+			Ansible.return_value.run.side_effect = Exception("ssh failed")
+			with self.assertRaisesRegex(Exception, "ssh failed"):
+				server._force_cleanup_unused_files()
+		restore_glass.assert_called_once()
+
 	@patch.object(BaseServer, "is_build_server", new=Mock(return_value=False))
 	def test_forced_cleanup_breaks_glass_when_agent_disk_is_full(self):
 		server = create_test_server()
