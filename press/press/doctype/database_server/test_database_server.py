@@ -123,6 +123,76 @@ class TestDatabaseServer(FrappeTestCase):
 		"press.press.doctype.database_server.database_server.frappe.enqueue_doc",
 		new=foreground_enqueue_doc,
 	)
+	def test_update_mariadb_monitor_password_sets_the_cluster_password_on_the_monitor_user(
+		self, Mock_Ansible: Mock
+	):
+		server = create_test_database_server()
+		server.update_mariadb_monitor_password()
+		Mock_Ansible.assert_called_with(
+			playbook="mariadb_monitor_user.yml",
+			server=server,
+			user=server.ssh_user or "root",
+			port=server.ssh_port or 22,
+			variables={
+				"mariadb_root_password": server.get_password("mariadb_root_password"),
+				"mariadb_monitor_password": frappe.get_doc("Cluster", server.cluster).get_password(
+					"mariadb_monitor_password"
+				),
+			},
+		)
+
+	@patch(
+		"press.press.doctype.database_server.database_server.Ansible",
+	)
+	@patch(
+		"press.press.doctype.database_server.database_server.frappe.enqueue_doc",
+		new=foreground_enqueue_doc,
+	)
+	def test_memory_limits_play_skips_memory_high_on_unified_server(self, Mock_Ansible: MagicMock):
+		server = create_test_database_server()
+		server.is_unified_server = True
+		server.memory_high = 1
+		server.memory_max = 2
+		server.save()
+
+		memory_limits_play = find(
+			Mock_Ansible.call_args_list,
+			lambda call: call.kwargs["playbook"] == "database_memory_limits.yml",
+		)
+		self.assertIsNone(memory_limits_play.kwargs["variables"]["memory_high"])
+		self.assertEqual(memory_limits_play.kwargs["variables"]["memory_max"], 2)
+
+	def test_mariadb_systemd_templates_omit_memory_high_on_unified_server(self):
+		memory_conf = frappe.render_template(
+			"press/playbooks/roles/mariadb_systemd_limits/templates/memory.conf",
+			{"ansible_memtotal_mb": 16384, "is_unified_server": True},
+			is_path=True,
+		)
+		memory_custom_conf = frappe.render_template(
+			"press/playbooks/roles/mariadb_systemd_limits/templates/memory-custom.conf",
+			{"memory_high": "", "memory_max": 7, "memory_swap_max": 0.1},
+			is_path=True,
+		)
+
+		self.assertEqual(memory_conf, "[Service]\nMemoryMax=15G\nMemorySwapMax=100M")
+		self.assertEqual(memory_custom_conf, "[Service]\nMemoryMax=7G\nMemorySwapMax=0.1G")
+
+	def test_mariadb_systemd_template_keeps_memory_high_on_database_server(self):
+		memory_conf = frappe.render_template(
+			"press/playbooks/roles/mariadb_systemd_limits/templates/memory.conf",
+			{"ansible_memtotal_mb": 16384},
+			is_path=True,
+		)
+
+		self.assertEqual(memory_conf, "[Service]\nMemoryHigh=14G\nMemoryMax=15G\nMemorySwapMax=100M")
+
+	@patch(
+		"press.press.doctype.database_server.database_server.Ansible",
+	)
+	@patch(
+		"press.press.doctype.database_server.database_server.frappe.enqueue_doc",
+		new=foreground_enqueue_doc,
+	)
 	def test_reconfigure_mariadb_exporter_play_runs_on_reconfigure_fn_call(self, Mock_Ansible: Mock):
 		server = create_test_database_server()
 		server.reconfigure_mariadb_exporter()
@@ -234,6 +304,20 @@ class TestDatabaseServer(FrappeTestCase):
 			int(15007.248 * 0.65),
 		)
 
+	@patch("press.press.doctype.database_server.database_server.Ansible", new=Mock())
+	@patch(
+		"press.press.doctype.database_server.database_server.frappe.enqueue_doc",
+		new=foreground_enqueue_doc,
+	)
+	def test_adjust_memory_config_sets_memory_high_to_zero_on_unified_server(self):
+		server = create_test_database_server()
+		server.is_unified_server = True
+		server.save()
+		server.adjust_memory_config()
+		server.reload()
+		self.assertEqual(server.memory_high, 0)
+		self.assertEqual(server.memory_max, round(server.ram_for_mariadb / 1024, 3))
+
 	@patch("press.api.server.prometheus_instant_value")
 	def test_is_mariadb_up_reads_the_currently_scraped_mysql_up_value(self, mysql_up: Mock):
 		server = create_test_database_server()
@@ -324,6 +408,18 @@ class TestDatabaseServer(FrappeTestCase):
 
 		log_error.assert_not_called()
 
+	@patch.object(database_server, "log_error")
+	def test_binlog_purge_logs_again_when_the_previous_failure_is_older_than_three_hours(
+		self, log_error: Mock
+	):
+		server = create_test_database_server()
+		create_test_binlog_purge_job(server, "Failure", hours_ago=48)
+		job = create_test_binlog_purge_job(server, "Failure", hours_ago=1)
+
+		database_server.process_purge_binlogs_by_size_limit_job_update(job)
+
+		log_error.assert_called_once()
+
 	@patch("press.press.doctype.agent_job.agent_job_notifications.frappe.db.commit", new=Mock())
 	def test_failed_binlog_purge_does_not_notify_the_team_of_a_dedicated_server(self):
 		from press.press.doctype.agent_job.agent_job_notifications import send_job_failure_notification
@@ -353,6 +449,42 @@ class TestDatabaseServer(FrappeTestCase):
 			server.purge_binlogs("mysql-bin.000041")
 
 		purge.assert_called_once_with(database_server=server, to_binlog="mysql-bin.000042")
+
+	@patch.object(Agent, "purge_binlog", return_value=False)
+	@patch.object(DatabaseServer, "get_binlogs_raw_data")
+	def test_binlog_purge_reloads_storage_on_the_app_server_page_even_when_it_fails(
+		self, binlogs: Mock, purge: Mock
+	):
+		from press.press.doctype.server.test_server import create_test_server
+
+		binlogs.return_value = {
+			"binlogs_in_disk": [{"name": "mysql-bin.000041"}, {"name": "mysql-bin.000042"}]
+		}
+		database = create_test_database_server()
+		app_server = create_test_server(database_server=database.name)
+
+		with patch.object(frappe, "publish_realtime") as publish, self.assertRaises(frappe.ValidationError):
+			database.purge_binlogs("mysql-bin.000041")
+
+		publish.assert_called_once_with(
+			"doc_update",
+			{"doctype": "Server", "name": app_server.name, "storage_updated": database.name},
+			doctype="Server",
+			docname=app_server.name,
+		)
+
+	@patch.object(database_server, "log_error")
+	@patch.object(database_server.subprocess, "check_output")
+	def test_force_purge_shows_the_script_message_when_nothing_to_purge(self, ssh: Mock, log_error: Mock):
+		ssh.side_effect = subprocess.CalledProcessError(
+			3, "ssh", output=b"#### Welcome ####\nNo binlogs found. Nothing to purge.\n"
+		)
+		server = create_test_database_server()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "^No binlogs found. Nothing to purge.$"):
+			server.purge_binlogs_forcefully(10)
+
+		log_error.assert_not_called()
 
 
 def create_test_binlog_purge_job(server: DatabaseServer, status: str, hours_ago: float) -> AgentJob:
@@ -440,7 +572,7 @@ class TestForcePurgeBinlogsScript(FrappeTestCase):
 
 		result = self.run_script(5)
 
-		self.assertEqual(result.returncode, 1)
+		self.assertEqual(result.returncode, 3)
 		self.assertIn("Nothing to purge", result.stderr)
 		self.assertEqual(self.binlogs_on_disk(), ["mysql-bin.000001"])
 		self.assertFalse((self.binlog_dir / "systemctl.log").exists())

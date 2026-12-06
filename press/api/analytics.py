@@ -603,7 +603,7 @@ class SlowLogGroupByChart(StackedGroupByChart):
 		super().setup_search_filters()
 		self.search = self.search.exclude(
 			"wildcard",
-			mysql__slowlog__query="SELECT /\*!40001 SQL_NO_CACHE \*/*",  # noqa
+			mysql__slowlog__query=r"SELECT /\*!40001 SQL_NO_CACHE \*/*",
 		)
 		if ResourceType(self.resource_type) is ResourceType.SITE:
 			self.database_name = frappe.db.get_value("Site", self.name, "database_name")
@@ -1636,10 +1636,29 @@ def get_current_cpu_usage_for_sites_on_server(server: str):
 	return result
 
 
+def request_log_window(date: str, start_time: str | None, end_time: str | None) -> dict:
+	"""The zoomed window when the dashboard sends one, else the whole day."""
+	if start_time and end_time:
+		return {
+			"gte": parse_iso_datetime(start_time).isoformat(),
+			"lte": parse_iso_datetime(end_time).isoformat(),
+		}
+	return {"gt": f"{date}||-1d/d", "lte": f"{date}||/d"}
+
+
 @frappe.whitelist()
 @protected("Site")
 @site.feature("monitor_access")
-def request_logs(site: str, timezone: str, date: str, sort: str | None = None, start: int = 0):
+def request_logs(
+	site: str,
+	timezone: str,
+	date: str,
+	sort: str | None = None,
+	start: int = 0,
+	start_time: str | None = None,
+	end_time: str | None = None,
+):
+	"""`start_time` and `end_time` (ISO) narrow the day to the window zoomed in on the histogram."""
 	result: list[RequestLogData] = []
 	log_server = frappe.db.get_single_value("Press Settings", "log_server")
 	if not log_server:
@@ -1661,13 +1680,15 @@ def request_logs(site: str, timezone: str, date: str, sort: str | None = None, s
 	sort_key = sort if sort is not None else "CPU Time (Descending)"
 	sort_value = sort_options.get(sort_key, sort_options["CPU Time (Descending)"])
 
+	time_window = request_log_window(date, start_time, end_time)
+
 	query = {
 		"query": {
 			"bool": {
 				"filter": [
 					{"match_phrase": {"json.transaction_type": "request"}},
 					{"match_phrase": {"json.site": site}},
-					{"range": {"@timestamp": {"gt": f"{date}||-1d/d", "lte": f"{date}||/d"}}},
+					{"range": {"@timestamp": time_window}},
 				],
 				"must_not": [{"match_phrase": {"json.request.path": "/api/method/ping"}}],
 			}

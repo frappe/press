@@ -1101,7 +1101,8 @@ export default {
 			if (!config || !config.dedicated_servers) return
 			if (config.case === 'dedicated_only_single') {
 				this.useDedicatedServer = true
-				this.selectedDedicatedServer = this.server
+				this.selectedDedicatedServer =
+					this.server || config.dedicated_servers[0]?.name
 			} else if (config.case === 'dedicated_only_multiple') {
 				// Multiple servers, none public - user must choose
 				this.useDedicatedServer = true

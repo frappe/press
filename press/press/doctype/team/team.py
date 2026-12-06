@@ -107,6 +107,7 @@ class Team(Document):
 		free_account: DF.Check
 		free_credits_allocated: DF.Check
 		github_access_token: DF.Data | None
+		github_installations_enabled: DF.Check
 		hybrid_servers_enabled: DF.Check
 		introduction: DF.SmallText | None
 		is_code_server_user: DF.Check
@@ -191,6 +192,7 @@ class Team(Document):
 		"company_logo",
 		"hybrid_servers_enabled",
 		"relaxed_permissions",
+		"github_installations_enabled",
 		"upi_autopay_enabled",
 		"default_razorpay_mandate",
 		"tier",
@@ -779,7 +781,14 @@ class Team(Document):
 			return frappe.utils.getdate()
 
 		client = get_frappe_io_connection()
-		data = client.get_value("Partner", "start_date", {"email": self.partner_email})
+		data = client.get_api(
+			"frappe.client.get_value",
+			{
+				"doctype": "Partner",
+				"fieldname": "start_date",
+				"filters": frappe.as_json({"email": self.partner_email}),
+			},
+		)
 		if not data:
 			return frappe.utils.getdate()
 		return frappe.utils.getdate(data.get("start_date"))
@@ -818,6 +827,15 @@ class Team(Document):
 		"""Two or more unpaid subscription invoices blocks new sites and servers, matching the New Site and New Server forms."""
 		return (
 			frappe.db.count("Invoice", {"team": self.name, "status": "Unpaid", "type": "Subscription"}) >= 2
+		)
+
+	def owes_subscription_invoices(self) -> bool:
+		"""Any unpaid subscription invoice, the rule the suspension jobs use."""
+		return bool(
+			frappe.db.exists(
+				"Invoice",
+				{"team": self.name, "status": "Unpaid", "type": "Subscription", "docstatus": ("<", 2)},
+			)
 		)
 
 	def create_stripe_customer(self):

@@ -6,8 +6,10 @@ from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
 import frappe
+from frappe.frappeclient import FrappeClient
 from frappe.tests.ui_test_helpers import create_test_user
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import getdate
 
 from press.press.doctype.account_request.test_account_request import (
 	create_test_account_request,
@@ -397,3 +399,38 @@ class TestBudgetAlerts(FrappeTestCase):
 
 	def test_budget_alert_goes_to_the_team_owner_without_a_billing_contact(self):
 		self.assertEqual(self.alert(), [self.team.user])
+
+
+def get_frappe_io_client_that_serves_only_api_method(response: dict) -> FrappeClient:
+	"""frappe.io answers `cmd` calls on the site root with HTTP 410, so the fake serves `/api/method/` only."""
+
+	def respond(url, **kwargs):
+		if "/api/method/" not in url:
+			return Mock(json=Mock(side_effect=ValueError("410 Gone")), text="Gone")
+		return Mock(json=Mock(return_value=response))
+
+	client = FrappeClient("https://frappe.io", api_key="key", api_secret="secret")
+	client.session = Mock(get=Mock(side_effect=respond), post=Mock(side_effect=respond))
+	return client
+
+
+class TestTeamFrappeIoCalls(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_partnership_start_date_is_read_from_frappe_io_through_api_method(self):
+		team = create_test_team()
+		team.partner_email = "partner@example.com"
+		client = get_frappe_io_client_that_serves_only_api_method({"message": {"start_date": "2024-05-01"}})
+
+		with (
+			patch.dict(frappe.flags, {"in_test": False}),
+			patch("press.press.doctype.team.team.is_frappe_auth_disabled", return_value=False),
+			patch("press.press.doctype.team.team.get_frappe_io_connection", return_value=client),
+		):
+			start_date = team.get_partnership_start_date()
+
+		self.assertEqual(start_date, getdate("2024-05-01"))
+		self.assertEqual(
+			client.session.get.call_args.args[0], "https://frappe.io/api/method/frappe.client.get_value"
+		)
