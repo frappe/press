@@ -19,6 +19,7 @@ import frappe
 from frappe.utils import add_days, get_first_day, get_last_day, getdate
 
 from press.press.doctype.communication_info.communication_info import get_communication_info
+from press.press.doctype.payment_due_extension.payment_due_extension import teams_with_running_extension
 from press.utils import log_error
 
 SUSPENSION_DAYS = 14
@@ -92,7 +93,7 @@ def get_teams_with_unpaid_invoices():
 			(site.status).isin(["Active", "Inactive"])
 			& (team.enabled == 1)
 			& (team.free_account == 0)
-			& (team.extend_payment_due_suspension == 0)
+			& (team.name.notin(teams_with_running_extension()))
 			& (invoice.status == "Unpaid")
 			& (invoice.docstatus < 2)
 			& (invoice.type == "Subscription")

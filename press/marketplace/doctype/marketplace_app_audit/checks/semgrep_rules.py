@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 
@@ -23,6 +24,29 @@ SEMGREP_TO_AUDIT_SEVERITY = {
 	"INFO": "Info",
 }
 SEVERITY_ORDER = {"Critical": 4, "Major": 3, "Minor": 2, "Info": 1}
+SCAN_JOBS = 1
+SCAN_MAX_MEMORY_MIB = 512
+SCAN_TIMEOUT_SECONDS = 600
+
+
+def _run_scan(cmd: list[str], clone_dir: str) -> subprocess.CompletedProcess:
+	"""Run semgrep in its own process group, so a timeout also kills the semgrep-core children."""
+	with subprocess.Popen(
+		cmd,
+		cwd=clone_dir,
+		stdout=subprocess.PIPE,
+		stderr=subprocess.PIPE,
+		text=True,
+		start_new_session=True,
+	) as process:
+		try:
+			stdout, stderr = process.communicate(timeout=SCAN_TIMEOUT_SECONDS)
+		except subprocess.TimeoutExpired:
+			os.killpg(process.pid, signal.SIGKILL)
+			process.communicate()
+			raise
+
+	return subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
 
 
 def _semgrep_argv_prefix() -> list[str] | None:
@@ -84,6 +108,7 @@ def run_semgrep_rules(clone_dir: str) -> list[CheckResult]:
 	# --json flag: output results in JSON format
 	# .: path to the codebase to scan
 	# scan: local rules; quiet: findings only; json: machine-readable output; cwd: cloned app
+	# jobs and max-memory: semgrep defaults to every core and no memory cap, which saturates the press host.
 	cmd = [
 		*prefix,
 		"scan",
@@ -91,15 +116,13 @@ def run_semgrep_rules(clone_dir: str) -> list[CheckResult]:
 		str(RULES_DIR.resolve()),
 		"--json",
 		"--quiet",
+		"--jobs",
+		str(SCAN_JOBS),
+		"--max-memory",
+		str(SCAN_MAX_MEMORY_MIB),
 		".",
 	]
-	completed = subprocess.run(
-		cmd,
-		cwd=clone_dir,
-		capture_output=True,
-		text=True,
-		check=False,
-	)
+	completed = _run_scan(cmd, clone_dir)
 
 	# Semgrep returns 1 when findings are present.
 	if completed.returncode not in (0, 1):

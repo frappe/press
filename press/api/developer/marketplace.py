@@ -100,7 +100,7 @@ class DeveloperApiHandler:
 		team = self.app_subscription_doc.team
 		with SessionManager(team) as _:
 			site = frappe.get_doc("Site", self.app_subscription_doc.site)
-			site.change_plan(plan)
+			site.set_plan(plan)
 			capture("changed_plan", "fc_subscribe", team)
 
 	def send_login_link(self):

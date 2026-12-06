@@ -224,6 +224,11 @@
 							:show-icon="false"
 						/>
 
+						<p v-if="selectedRegion" class="text-sm text-ink-gray-6">
+							Plan prices can be different in the new region. After the move,
+							you can change the plan of the site.
+						</p>
+
 						<p
 							v-if="!$site.doc.group_public"
 							class="mt-1 text-sm text-ink-gray-6"

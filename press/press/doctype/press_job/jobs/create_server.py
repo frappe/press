@@ -54,6 +54,9 @@ class CreateServerJob(PressJob):
 		# racing the apt plays that step enqueues
 		self.enable_backup_streaming()
 
+		# Before set_additional_config, so the agent stop does not race the plays that step enqueues
+		self.setup_agent_volume()
+
 		self.set_additional_config()
 
 		if self.is_fs_server:
@@ -271,7 +274,7 @@ class CreateServerJob(PressJob):
 	def update_agent(self):
 		self.server_doc._update_agent_ansible(throw_on_failure=True)
 
-	@task(queue="long", timeout=1800)
+	@task(queue="long", timeout=3600)
 	def upgrade_mariadb(self):
 		if self.server_type == "Database Server":
 			play = self.server_doc._upgrade_mariadb()
@@ -282,7 +285,7 @@ class CreateServerJob(PressJob):
 			database_server: DatabaseServer = frappe.get_doc(
 				"Database Server", self.server_doc.database_server
 			)
-			database_server._upgrade_mariadb()
+			database_server._upgrade_mariadb(throw_on_failure=True)
 
 	@task(queue="long", timeout=1200)
 	def prepare_mariadb_replica(self):
@@ -311,6 +314,14 @@ class CreateServerJob(PressJob):
 			return
 
 		self.server_doc.enable_backup_streaming()
+
+	# Agent workers get up to 1500 seconds (stopwaitsecs) to finish their running jobs
+	@task(queue="long", timeout=3600)
+	def setup_agent_volume(self):
+		if self.server_type != "Server" or self.server_doc.has_data_volume:
+			return
+
+		self.server_doc._setup_agent_volume()
 
 	@task
 	def set_additional_config(self):

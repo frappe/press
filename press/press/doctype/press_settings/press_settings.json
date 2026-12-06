@@ -78,6 +78,9 @@
 		"offsite_backups_access_key_id",
 		"offsite_backups_secret_access_key",
 		"offsite_backups_count",
+		"oci_offsite_backups_section",
+		"oci_offsite_backups_access_key_id",
+		"oci_offsite_backups_secret_access_key",
 		"backups_section",
 		"backup_interval",
 		"backup_offset",
@@ -210,6 +213,11 @@
 		"column_break_pqic",
 		"raven_secret_access_key",
 		"raven_incidents_channel",
+		"disable_press_job_failure_alerts",
+		"cloud_v2_section",
+		"cloud_v2_base_url",
+		"column_break_uwrg",
+		"cloud_v2_auth_token",
 		"marketplace_tab",
 		"marketplace_settings_section",
 		"max_allowed_screenshots",
@@ -548,12 +556,12 @@
 		{
 			"fieldname": "offsite_backups_access_key_id",
 			"fieldtype": "Data",
-			"label": "Access Key ID"
+			"label": "AWS Access Key ID"
 		},
 		{
 			"fieldname": "offsite_backups_secret_access_key",
 			"fieldtype": "Password",
-			"label": "Secret Access Key"
+			"label": "AWS Secret Access Key"
 		},
 		{
 			"depends_on": "eval:doc.backup_rotation_scheme==\"FIFO\"",
@@ -561,6 +569,22 @@
 			"fieldname": "offsite_backups_count",
 			"fieldtype": "Int",
 			"label": "Total Backups Count"
+		},
+		{
+			"description": "Used for Backup Buckets with the OCI provider. Create a Customer Secret Key in OCI.",
+			"fieldname": "oci_offsite_backups_section",
+			"fieldtype": "Section Break",
+			"label": "OCI Offsite Backups"
+		},
+		{
+			"fieldname": "oci_offsite_backups_access_key_id",
+			"fieldtype": "Data",
+			"label": "OCI Access Key ID"
+		},
+		{
+			"fieldname": "oci_offsite_backups_secret_access_key",
+			"fieldtype": "Password",
+			"label": "OCI Secret Access Key"
 		},
 		{
 			"fieldname": "backups_section",
@@ -1797,9 +1821,10 @@
 			"label": "General"
 		},
 		{
+			"description": "Public IPs or networks of the Press production host, one per line. Server firewalls always allow them. During a move to a new host, list the old and the new IP.",
 			"fieldname": "production_server_ip",
-			"fieldtype": "Data",
-			"label": "Production Server IP"
+			"fieldtype": "Small Text",
+			"label": "Production Server IPs"
 		},
 		{
 			"default": "30",
@@ -1946,11 +1971,37 @@
 			"fieldname": "raven_incidents_channel",
 			"fieldtype": "Data",
 			"label": "Raven Incidents Channel"
+		},
+		{
+			"default": "0",
+			"description": "Stop posting to the server alerts channel when a Create Server, Archive Server or Resize Server job fails",
+			"fieldname": "disable_press_job_failure_alerts",
+			"fieldtype": "Check",
+			"label": "Disable Press Job Failure Alerts"
+		},
+		{
+			"fieldname": "cloud_v2_section",
+			"fieldtype": "Section Break",
+			"label": "Cloud v2"
+		},
+		{
+			"fieldname": "cloud_v2_base_url",
+			"fieldtype": "Data",
+			"label": "Base URL"
+		},
+		{
+			"fieldname": "column_break_uwrg",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "cloud_v2_auth_token",
+			"fieldtype": "Password",
+			"label": "Authentication Token"
 		}
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-10-30 12:00:00.000000",
+	"modified": "2026-12-01 16:06:39.339928",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",

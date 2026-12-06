@@ -163,7 +163,7 @@ jobs:
 
   install:
     name: Setup Bench
-    # With the repository variable SELF_HOSTED_RUNNERS set to true, jobs use
+    # With the organization variable SELF_HOSTED_RUNNERS set to true, jobs use
     # the self-hosted runners in .github/runner/, except for fork PRs. Both
     # are Ubuntu 24.04, and every job that restores bench-dir uses this same
     # expression.

@@ -208,9 +208,9 @@ def alert(*args, **kwargs):
 
 def get_job_map() -> dict[str, list[str]]:
 	DEFAULT_JOB_MAP = {
-		"proxy": ["node", "nginx", "proxysql", "mariadb_proxy"],
-		"app": ["node", "nginx", "docker", "cadvisor", "gunicorn", "rq"],
-		"nfs": ["node", "nginx", "docker", "cadvisor", "gunicorn", "rq"],
+		"proxy": ["node", "proxysql", "mariadb_proxy"],
+		"app": ["node", "docker", "cadvisor", "gunicorn", "rq"],
+		"nfs": ["node", "docker", "cadvisor", "gunicorn", "rq"],
 		"database": ["node", "mariadb"],
 		"nat": ["node"],
 	}

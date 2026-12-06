@@ -31,6 +31,7 @@ from press.press.doctype.database_server.database_server import DatabaseServer
 from press.press.doctype.server.server import MARIADB_DATA_MNT_POINT
 from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.utils import log_error
+from press.utils.raven import send_raven_message
 
 if TYPE_CHECKING:
 	from frappe.types import DF
@@ -74,6 +75,7 @@ CALL_THRESHOLD_SECONDS_NIGHT = (
 )
 CALL_REPEAT_INTERVAL_DAY = 15 * 60
 CALL_REPEAT_INTERVAL_NIGHT = 20 * 60
+WAIT_TIME_POST_INVESTIGATOR_ACTIONS_SECONDS = 5 * 60
 
 INCIDENT_BANNER_TITLE = "Incident on server: {0}"
 INCIDENT_BANNER_MESSAGE = "There is an ongoing incident affecting sites on {0}."
@@ -650,11 +652,10 @@ class Incident(WebsiteGenerator):
 		return call.fetch().status  # will eventually be no-answer
 
 	def notify_unable_to_reach_twilio(self):
-		TelegramMessage.enqueue(
-			f"""Unable to reach Twilio for Incident in {self.server}
-
-Likely due to insufficient balance or incorrect credentials""",
-			reraise=True,
+		send_raven_message(
+			f"⚠️ **Unable to reach Twilio** for Incident in {self.server}. "
+			"Likely due to insufficient balance or incorrect credentials.",
+			frappe.db.get_single_value("Press Settings", "raven_incidents_channel"),
 		)
 
 	def call_human(self, human: IncidentSettingsUser | IncidentSettingsSelfHostedUser):
@@ -664,9 +665,11 @@ Likely due to insufficient balance or incorrect credentials""",
 				to=human.phone,
 				from_=self.twilio_phone_number,
 			)
-		except TwilioRestException:
-			self.notify_unable_to_reach_twilio()
-			raise
+		except TwilioRestException as e:
+			error = e
+		# Outside the except, so a Raven error log does not carry the Twilio traceback
+		self.notify_unable_to_reach_twilio()
+		raise error
 
 	def _attempt_call_human(self, human) -> bool:
 		"""Returns True if call was picked up (stop calling), False to continue to next human."""
@@ -688,6 +691,8 @@ Likely due to insufficient balance or incorrect credentials""",
 
 	def _call_humans(self):
 		if self.ignored or not self.phone_call or not self.global_phone_call_enabled:
+			return
+		if self.subtype == "Disk full":  # The customer adds storage, and the disk full mail tells them how
 			return
 		if (
 			ignore_till := frappe.db.get_value("Server", self.server, "ignore_incidents_till")
@@ -761,6 +766,9 @@ Likely due to insufficient balance or incorrect credentials""",
 			return
 
 		if self.status == "Investigating":
+			return
+
+		if self.subtype == "Disk full":  # The disk full mail is enough. No engineer works on it
 			return
 
 		# Notifications are only meaningful for incidents that are linked to a server and a team
@@ -936,11 +944,15 @@ Likely due to insufficient balance or incorrect credentials""",
 		if investigator.status != "Completed":
 			return False
 
+		# A database that did not come back after the reboot needs a human now
+		if investigator.database_did_not_recover:
+			return True
+
 		# Investigation is completed and actions are taken wait before calling
 		if (
 			investigator.status == "Completed"
 			and investigator.action_steps
-			and (investigator.modified > frappe.utils.now_datetime() - timedelta(minutes=wait_time))
+			and (investigator.modified > frappe.utils.now_datetime() - timedelta(seconds=wait_time))
 		):
 			return False
 
@@ -983,7 +995,17 @@ def get_confirmation_threshold_duration():
 
 
 def get_wait_time_post_investigator_actions() -> int:
-	return cint(frappe.db.get_single_value("Incident Settings", "wait_time_post_investigator_actions") or 5)
+	"""Seconds to wait after the investigator acts, before a call. Night falls back to day."""
+	day = (
+		cint(frappe.db.get_single_value("Incident Settings", "wait_time_post_investigator_actions"))
+		or WAIT_TIME_POST_INVESTIGATOR_ACTIONS_SECONDS
+	)
+	if frappe.utils.now_datetime().hour in DAY_HOURS:
+		return day
+	return (
+		cint(frappe.db.get_single_value("Incident Settings", "wait_time_post_investigator_actions_night"))
+		or day
+	)
 
 
 def get_call_threshold_duration():

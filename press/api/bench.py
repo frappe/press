@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import OrderedDict
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import frappe
 import requests
@@ -14,8 +14,9 @@ from frappe.utils import cint, flt, sbool
 
 from press.access.actions import ReleaseGroupActions
 from press.access.decorators import ensure_can_perform
-from press.api.github import branches, get_access_token
+from press.api.github import get_access_token, get_branches
 from press.api.site import protected
+from press.guards import role_guard
 from press.press.doctype.agent_job.agent_job import job_detail
 from press.press.doctype.app.app import get_app_from_policies
 from press.press.doctype.app_patch.app_patch import create_app_patch
@@ -291,7 +292,18 @@ def options():
 			f"Only enabled, public app sources appear here. To use a private app, add it to the bench from the Apps tab instead. {docs.doc_link(docs.CUSTOM_APP)}."
 		)
 
-	return {"versions": versions, "clusters": clusters}
+	return {"versions": versions, "clusters": clusters, "creation_servers": creation_server_options()}
+
+
+def creation_server_options() -> list[dict]:
+	"""Dedicated servers to pick from, for a member who can create benches only there."""
+	if not role_guard.creation.only_on_servers():
+		return []
+	return frappe.get_all(
+		"Server",
+		{"name": ("in", role_guard.creation.creation_servers()), "status": "Active"},
+		["name", "title", "cluster"],
+	)
 
 
 @frappe.whitelist()
@@ -754,7 +766,7 @@ def candidate(name: str) -> dict | None:
 		"status": build.status,
 		"creation": build.creation,
 		"deployed": False,
-		"build_steps": build.build_steps,
+		"build_steps": build.get_redacted_build_steps(),
 		"build_start": build.build_start,
 		"build_end": build.build_end,
 		"build_duration": build.build_duration,
@@ -957,7 +969,8 @@ def branch_list(name: str, app: str) -> list[dict]:
 	if marketplace_app and app_source.public and (not belongs_to_current_team(marketplace_app[0])):
 		return get_branches_for_marketplace_app(app, marketplace_app[0], app_source)
 
-	return branches(repo_owner, repo_name, installation_id)
+	# App Source validate always sets the repository fields
+	return get_branches(cast("str", repo_owner), cast("str", repo_name), installation_id)
 
 
 @frappe.whitelist()
