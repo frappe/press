@@ -576,6 +576,49 @@ class TestLoginViaFrappe(TestCase):
 			)
 
 
+class TestFrappeEmployeeLogin(TestCase):
+	def setUp(self):
+		self.employee = create_test_team(email=f"{frappe.generate_hash(length=8)}@frappe.io").user
+		frappe.db.set_single_value("Press Settings", "enforce_frappe_io_login_for_employees", 1)
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def log_in(self, user: str):
+		with user_context("Guest"):
+			on_login(Mock(user=user))
+
+	def test_employee_password_login_is_blocked_when_frappe_io_login_is_required(self):
+		self.assertRaisesRegex(
+			frappe.AuthenticationError,
+			"Frappe employees must log in with frappe.io. Double-click the .+ icon above.",
+			self.log_in,
+			self.employee,
+		)
+
+	def test_employee_can_log_in_with_frappe_io_when_frappe_io_login_is_required(self):
+		login_hook = Mock(side_effect=lambda code, state: self.log_in(self.employee))
+		with user_context("Guest"), patch("press.overrides.oauth2_logins.login_via_frappe", login_hook):
+			login_via_frappe("code", "state")
+		login_hook.assert_called_once_with("code", "state")
+
+	def test_erpnext_com_employee_password_login_is_blocked_when_frappe_io_login_is_required(self):
+		employee = create_test_team(email=f"{frappe.generate_hash(length=8)}@erpnext.com").user
+		self.assertRaisesRegex(
+			frappe.AuthenticationError,
+			"Frappe employees must log in with frappe.io. Double-click the .+ icon above.",
+			self.log_in,
+			employee,
+		)
+
+	def test_non_employee_password_login_is_allowed_when_frappe_io_login_is_required(self):
+		self.log_in(create_test_team().user)
+
+	def test_employee_password_login_is_allowed_when_frappe_io_login_is_not_required(self):
+		frappe.db.set_single_value("Press Settings", "enforce_frappe_io_login_for_employees", 0)
+		self.log_in(self.employee)
+
+
 class TestReactivateAccount(TestCase):
 	def setUp(self):
 		self.team = create_test_team()
