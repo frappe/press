@@ -84,6 +84,22 @@ class TroubleshootConversation(Document):
 		)
 		return [json.loads(message) for message in messages]
 
+	def model_transcript(self) -> list[dict]:
+		"""The transcript for the model: earlier questions keep only their question and final answer.
+
+		Their tool calls and results stay stored, but sending them again costs tokens on every round.
+		Only the OpenAI shape is trimmed: there a tool result is its own message.
+		"""
+		messages = self.transcript()
+		if self.provider != "OpenAI":
+			return messages
+		current = max((i for i, m in enumerate(messages) if m["role"] == "user"), default=0)
+		return [
+			message
+			for index, message in enumerate(messages)
+			if index >= current or not (message["role"] == "tool" or message.get("tool_calls"))
+		]
+
 	def run(self):
 		"""Background job: answer the latest question, running the tools that the model asks for."""
 		# Work in the conversation's team, which may not be the user's default team
@@ -103,7 +119,7 @@ class TroubleshootConversation(Document):
 		tools = tool_definitions(runner.list_tools())
 		for attempt in range(1, MAX_ROUNDS + 1):
 			nudge, offered, choice = round_plan(attempt, tools)
-			messages = [self.system_message(), *self.transcript(), time_note(), *nudge]
+			messages = [self.system_message(), *self.model_transcript(), time_note(), *nudge]
 			response = model.complete(messages, offered, choice)
 			self.add_response(response)
 			for call in tool_calls(response):
