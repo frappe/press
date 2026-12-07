@@ -23,6 +23,10 @@ only what the caller sees in the dashboard.
   form as this team sees it, and `draft_support_ticket` drafts a ticket from
   it. The draft tool is the only one not marked read-only, but it saves
   nothing: the user edits the draft and files it from the chat page.
+- `site_database.py`: `run_read_only_query` runs one read-only SQL query on
+  the conversation's site, through the Agent's read-only mode. It works only
+  when the user allowed database queries in that conversation and the plan
+  has Database Access, and each query goes into SQL Playground Log.
 - `guardrails/redaction.py`: removes secrets from every result.
 - `tools/telemetry/clients.py`: the Prometheus and Elasticsearch clients. The
   support agent and Request Abuse Daily use them. They are not tools.
