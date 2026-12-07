@@ -14,7 +14,7 @@ from press.api.tests.test_troubleshoot import sign_in
 from press.mcp import frappe_mcp
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation import helpdesk
-from press.press.doctype.troubleshoot_conversation.test_ticket_form import TicketFormTestCase
+from press.press.doctype.troubleshoot_conversation.test_ticket_form import SITE_CREATION, TicketFormTestCase
 from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversation import (
 	QUESTION,
 	openai_response,
@@ -64,7 +64,7 @@ class TestSupportTicket(TicketFormTestCase):
 
 	def file(self, draft: str, subject: str = "Site is slow") -> str:
 		return self.conversation.file_support_ticket(
-			draft, subject, "Edited by the user.", {"custom_app": "Frappe Cloud"}
+			draft, subject, "Edited by the user.", {"custom_app": "Frappe Cloud", **SITE_CREATION}
 		)
 
 	def test_chat_view_shows_the_draft_under_the_answer_that_made_it(self):
@@ -91,6 +91,7 @@ class TestSupportTicket(TicketFormTestCase):
 				"subject": "Site is slow since 11am",
 				"description": "Edited by the user.",
 				"custom_app": "Frappe Cloud",
+				**SITE_CREATION,
 			}
 		)
 		self.assertEqual(self.conversation.chat_view()[-1]["ticket"]["filed"], url)

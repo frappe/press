@@ -52,8 +52,16 @@
 					:label="labelOf(field)"
 				/>
 			</template>
+			<p v-if="missing.length" class="text-p-sm text-ink-gray-6">
+				Fill in {{ missing.join(', ') }} to file it.
+			</p>
 			<div>
-				<Button variant="solid" :loading="filing" @click="file">
+				<Button
+					variant="solid"
+					:loading="filing"
+					:disabled="missing.length > 0"
+					@click="file"
+				>
 					<template #prefix><LucideTicket class="size-4" /></template>
 					Create a support ticket
 				</Button>
@@ -67,7 +75,12 @@ import { Button, call, FormControl } from 'frappe-ui'
 import { computed, reactive, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import type { Ticket } from './conversation'
-import { type FormField, loadTicketForm, type TicketForm } from './ticketForm'
+import {
+	type FormField,
+	holds,
+	loadTicketForm,
+	type TicketForm,
+} from './ticketForm'
 
 const props = defineProps<{ conversation: string; ticket: Ticket }>()
 
@@ -94,9 +107,22 @@ loadTicketForm()
 		form.error = error?.messages?.join('\n') || error?.message
 	})
 
-// Each field's choices, given what's chosen in the field it depends on
+// The fields Helpdesk shows for the values chosen so far, with their choices and whether they're required
 const fields = computed(() =>
-	form.fields.map((field) => ({ ...field, choices: choicesOf(field) })),
+	form.fields
+		.filter((field) => holds(field.shown_if, values))
+		.map((field) => ({
+			...field,
+			choices: choicesOf(field),
+			required:
+				field.required ||
+				Boolean(field.required_if && holds(field.required_if, values)),
+		})),
+)
+const missing = computed(() =>
+	fields.value
+		.filter((field) => field.required && !values[field.fieldname])
+		.map((field) => field.label),
 )
 
 function choicesOf(field: FormField) {
