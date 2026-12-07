@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { canUseTroubleshoot } from './components/troubleshoot/availability'
 import session from './data/session'
 import { getTeam } from './data/team'
 import generateRoutes from './objects/generateRoutes'
@@ -680,6 +681,12 @@ router.beforeEach(async (to, from, next) => {
 
 		// if team owner/admin doesn't enforce 2fa don't allow user to visit Enable2FA route
 		if (to.name === Enable2FARoute && !$team.doc.enforce_2fa) {
+			next({ name: defaultRoute })
+			return
+		}
+
+		// Troubleshoot stays hidden until the team's master switch is on
+		if (to.name === 'Troubleshoot' && !canUseTroubleshoot()) {
 			next({ name: defaultRoute })
 			return
 		}
