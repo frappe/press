@@ -8,7 +8,7 @@ import json
 import frappe
 
 from press.api import client
-from press.mcp import dashboard_mcp
+from press.mcp import READ_ONLY, dashboard_mcp
 from press.mcp.guardrails.redaction import redact
 
 # Payment details and credentials stay out of a model's context
@@ -27,13 +27,13 @@ MAX_ROWS = 100
 SKIP_TEAM_FILTER = "skip_team_filter_for_system_user_and_support_agent"
 
 
-@dashboard_mcp.tool()
+@dashboard_mcp.tool(annotations=READ_ONLY)
 def list_doctypes() -> list[str]:
 	"""List the document types that list_documents and get_document can read."""
 	return sorted(set(client.ALLOWED_DOCTYPES) - HIDDEN_DOCTYPES)
 
 
-@dashboard_mcp.tool()
+@dashboard_mcp.tool(annotations=READ_ONLY)
 def list_documents(
 	doctype: str,
 	fields: list[str] | None = None,
@@ -58,7 +58,7 @@ def list_documents(
 	return to_result(rows)
 
 
-@dashboard_mcp.tool()
+@dashboard_mcp.tool(annotations=READ_ONLY)
 def get_document(doctype: str, name: str) -> dict:
 	"""Get one document with the fields the dashboard shows for it.
 
