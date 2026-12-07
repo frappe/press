@@ -15,7 +15,7 @@ from frappe.model.base_document import get_controller
 
 import press.api
 from press.api import client
-from press.mcp import dashboard_mcp
+from press.mcp import READ_ONLY, dashboard_mcp
 from press.mcp.dashboard import to_result
 from press.mcp.whitelist import is_document_method, whitelisted
 
@@ -23,7 +23,9 @@ from press.mcp.whitelist import is_document_method, whitelisted
 def register_whitelisted_tools():
 	import_whitelisted_modules()
 	for fn in whitelisted:
-		dashboard_mcp.tool()(document_method_tool(fn) if is_document_method(fn) else api_tool(fn))
+		dashboard_mcp.tool(annotations=READ_ONLY)(
+			document_method_tool(fn) if is_document_method(fn) else api_tool(fn)
+		)
 
 
 def import_whitelisted_modules():

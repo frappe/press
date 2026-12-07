@@ -21,6 +21,8 @@ class MCPNotInstalled:
 
 
 dashboard_mcp = frappe_mcp.MCP("press") if frappe_mcp else MCPNotInstalled()
+# MCP clients treat a tool without annotations as one that may write
+READ_ONLY = {"readOnlyHint": True}
 
 
 @dashboard_mcp.register()
