@@ -16,13 +16,13 @@ class TroubleshootMessage(Document):
 
 		cache_creation_input_tokens: DF.Int
 		cache_read_input_tokens: DF.Int
-		content: DF.JSON
 		conversation: DF.Link
 		input_tokens: DF.Int
+		message: DF.JSON
 		message_id: DF.Data | None
 		model: DF.Data | None
 		output_tokens: DF.Int
-		role: DF.Literal["user", "assistant", "system"]
+		role: DF.Literal["user", "assistant", "system", "tool"]
 		stop_reason: DF.Data | None
 	# end: auto-generated types
 
