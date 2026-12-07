@@ -2,14 +2,30 @@
 # For license information, please see license.txt
 
 import json
+from datetime import datetime, timezone
 
 import frappe
 from frappe.model.document import Document
 
+from press.mcp import runner
+from press.press.doctype.troubleshoot_conversation.chat_model import (
+	ChatModel,
+	tool_calls,
+	tool_definitions,
+	tool_result,
+)
 from press.press.doctype.troubleshoot_message.troubleshoot_message import TroubleshootMessage
 
 # The keys an OpenAI assistant message may carry when it is sent back
 OPENAI_ASSISTANT_KEYS = ("role", "content", "refusal", "tool_calls")
+MAX_ROUNDS = 10
+SYSTEM_PROMPT = """You are Troubleshoot, the Frappe Cloud assistant. You help a user of the team "{team}" find out why something is wrong with their sites, benches or servers.
+
+- Check facts with the tools before you answer. The tools only read, and they see only what this team sees in the dashboard.
+- You can't change anything. When a fix needs an action, tell the user where to do it in the dashboard.
+- The time now is {now} (UTC). For tools that take a start and an end, pass ISO 8601 times and the time zone "UTC", unless the user names another one.
+- {site}
+- Answer briefly, in Markdown: what you found, then what to do. If the tools can't tell, say so."""
 
 
 class TroubleshootConversation(Document):
@@ -61,6 +77,57 @@ class TroubleshootConversation(Document):
 		)
 		return [json.loads(message) for message in messages]
 
+	def run(self):
+		"""Background job: answer the latest question, running the tools that the model asks for."""
+		# Work in the conversation's team, which may not be the user's default team
+		frappe.local._current_team = frappe.get_doc("Team", self.team)
+		frappe.flags.in_team_context = True
+		try:
+			self.answer()
+		except Exception as error:
+			rollback()
+			self.db_set({"status": "Failed", "error": str(error)})
+			commit()
+			raise
+		self.db_set("status", "Idle")
+
+	def answer(self):
+		model = ChatModel()
+		tools = tool_definitions(runner.list_tools())
+		for _ in range(MAX_ROUNDS):
+			response = model.complete([self.system_message(), *self.transcript()], tools)
+			self.add_response(response)
+			for call in tool_calls(response):
+				content = runner.call_tool(call["function"]["name"], call["function"]["arguments"])
+				self.add_message(tool_result(call, content))
+			# A round is saved whole, so a failure never leaves a tool call without its result
+			commit()
+			if not tool_calls(response):
+				return
+		frappe.throw(f"Troubleshoot stopped after {MAX_ROUNDS} rounds of tool calls without an answer")
+
+	def system_message(self) -> dict:
+		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
+		site = f"The user picked the site {self.site}." if self.site else "The user hasn't picked a site."
+		now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+		return {"role": "system", "content": SYSTEM_PROMPT.format(team=team, now=now, site=site)}
+
+	def chat_view(self) -> list[dict]:
+		"""The questions and answers that the chat page shows, with the tool calls behind each answer."""
+		view, steps = [], []
+		for message in self.transcript():
+			if message["role"] == "user":
+				view.append({"role": "user", "content": message["content"]})
+			elif message["role"] == "assistant" and message.get("tool_calls"):
+				steps += [
+					{"label": call["function"]["name"], "detail": call["function"]["arguments"]}
+					for call in message["tool_calls"]
+				]
+			elif message["role"] == "assistant":
+				view.append({"role": "assistant", "content": message.get("content") or "", "steps": steps})
+				steps = []
+		return view
+
 	def on_trash(self):
 		frappe.db.delete("Troubleshoot Message", {"conversation": self.name})
 
@@ -101,6 +168,17 @@ def openai_response(response: dict) -> tuple[dict, dict]:
 
 
 RESPONSE_PARSERS = {"Anthropic": anthropic_response, "OpenAI": openai_response}
+
+
+def commit():
+	# Tests run in one transaction that they roll back at the end
+	if not frappe.flags.in_test:
+		frappe.db.commit()  # nosemgrep
+
+
+def rollback():
+	if not frappe.flags.in_test:
+		frappe.db.rollback()
 
 
 def on_doctype_update():

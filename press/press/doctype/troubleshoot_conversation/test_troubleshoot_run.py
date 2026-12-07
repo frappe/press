@@ -1,0 +1,104 @@
+# Copyright (c) 2026, Frappe and Contributors
+# See license.txt
+
+import unittest
+from unittest.mock import MagicMock, patch
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+
+from press.api.tests.test_troubleshoot import configure_model, enable_troubleshoot, sign_in
+from press.mcp import frappe_mcp
+from press.press.doctype.team.test_team import create_test_team
+from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversation import (
+	QUESTION,
+	openai_response,
+)
+from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	TroubleshootConversation,
+)
+
+POST = "press.press.doctype.troubleshoot_conversation.chat_model.requests.post"
+
+
+def http(status: int = 200, body: dict | None = None, text: str = "") -> MagicMock:
+	return MagicMock(ok=status < 400, status_code=status, json=MagicMock(return_value=body), text=text)
+
+
+def calls(name: str, arguments: str = "{}") -> MagicMock:
+	call = {"id": f"call-{name}", "type": "function", "function": {"name": name, "arguments": arguments}}
+	message = {"role": "assistant", "content": None, "tool_calls": [call]}
+	return http(body=openai_response(message, "tool_calls"))
+
+
+def answers(text: str) -> MagicMock:
+	return http(body=openai_response({"role": "assistant", "content": text}, "stop"))
+
+
+@unittest.skipUnless(frappe_mcp, "the assistant's tools need frappe-mcp")
+class TestTroubleshootRun(FrappeTestCase):
+	def setUp(self):
+		super().setUp()
+		team = create_test_team()
+		enable_troubleshoot(team.name)
+		configure_model()
+		sign_in(team.user, team.name)
+		self.conversation = TroubleshootConversation(
+			{
+				"doctype": "Troubleshoot Conversation",
+				"team": team.name,
+				"user": team.user,
+				"provider": "OpenAI",
+				"status": "Running",
+			}
+		).insert(ignore_permissions=True)
+		self.conversation.add_message(QUESTION)
+
+	def tearDown(self):
+		frappe.flags.in_team_context = False
+		if hasattr(frappe.local, "request"):
+			del frappe.local.request
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def status(self) -> tuple:
+		return frappe.db.get_value("Troubleshoot Conversation", self.conversation.name, ["status", "error"])
+
+	def test_run_calls_the_tools_the_model_asks_for_then_stores_its_answer(self):
+		with patch(POST, side_effect=[calls("list_doctypes"), answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		transcript = self.conversation.transcript()
+		self.assertEqual(
+			[message["role"] for message in transcript], ["user", "assistant", "tool", "assistant"]
+		)
+		self.assertIn('"Site"', transcript[2]["content"])
+		self.assertEqual(self.status(), ("Idle", None))
+		self.assertEqual(post.call_args.kwargs["json"]["messages"][0]["role"], "system")
+		self.assertEqual(
+			self.conversation.chat_view()[-1],
+			{
+				"role": "assistant",
+				"content": "Your site looks fine.",
+				"steps": [{"label": "list_doctypes", "detail": "{}"}],
+			},
+		)
+
+	def test_a_tool_error_goes_back_to_the_model_as_text(self):
+		hidden = '{"doctype": "Stripe Payment Method", "name": "any"}'
+		with patch(POST, side_effect=[calls("get_document", hidden), answers("I can't read that.")]):
+			self.conversation.run()
+
+		self.assertEqual(
+			self.conversation.transcript()[2]["content"],
+			"Error: Stripe Payment Method is not available to the assistant",
+		)
+
+	def test_run_marks_the_conversation_failed_when_the_model_endpoint_fails(self):
+		with (
+			patch(POST, return_value=http(500, text="upstream down")),
+			self.assertRaisesRegex(frappe.ValidationError, "returned 500"),
+		):
+			self.conversation.run()
+
+		self.assertEqual(self.status(), ("Failed", "The model's endpoint returned 500: upstream down"))
