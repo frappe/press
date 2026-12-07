@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
+import inspect
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -11,12 +13,15 @@ from press.mcp.dashboard import (
 	list_doctypes,
 	list_documents,
 )
+from press.mcp.whitelist import mcp_whitelist
+from press.mcp.whitelisted_tools import call_document_method, document_method_tool
 from press.overrides import before_request
 from press.press.doctype.press_role.test_press_role import (
 	create_permission_role,
 	create_test_site_record,
 	create_user,
 )
+from press.press.doctype.site.site import Site
 from press.press.doctype.team.test_team import create_test_team
 
 
@@ -106,3 +111,35 @@ class TestDashboardTools(FrappeTestCase):
 		frappe.db.set_value("Team", self.team.name, "troubleshoot_enabled", 1)
 		self.sign_in(self.team.user)
 		check_troubleshoot_enabled()
+
+	def test_mcp_whitelist_rejects_a_function_outside_press_api(self):
+		def helper():
+			"""Reads something."""
+
+		with self.assertRaisesRegex(ValueError, "works on press.api functions and doctype methods"):
+			mcp_whitelist()(helper)
+
+	def test_mcp_whitelist_needs_a_docstring_to_describe_the_tool(self):
+		def undocumented():
+			pass
+
+		undocumented.__module__ = "press.api.site"
+		with self.assertRaisesRegex(ValueError, "needs a docstring"):
+			mcp_whitelist()(undocumented)
+
+	def test_document_method_tool_takes_the_document_name_and_the_method_arguments(self):
+		tool = document_method_tool(Site.set_redirect)
+
+		self.assertEqual(tool.__name__, "site_set_redirect")
+		self.assertEqual(list(inspect.signature(tool).parameters), ["name", "domain"])
+		self.assertEqual(tool.__doc__, Site.set_redirect.__doc__)
+
+	def test_document_method_refuses_a_method_the_dashboard_cannot_call(self):
+		self.sign_in(self.team.user)
+		with self.assertRaisesRegex(frappe.PermissionError, "Not permitted"):
+			call_document_method("Site", self.granted, "validate", {})
+
+	def test_document_method_refuses_a_site_of_another_team(self):
+		self.sign_in(self.team.user)
+		with self.assertRaisesRegex(frappe.PermissionError, "Not permitted"):
+			call_document_method("Site", self.elsewhere, "set_redirect", {"domain": self.elsewhere})
