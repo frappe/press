@@ -17,6 +17,7 @@ from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversatio
 )
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	FINAL_ROUND_PROMPT,
+	WRAP_UP_PROMPT,
 	TroubleshootConversation,
 )
 
@@ -119,3 +120,16 @@ class TestTroubleshootRun(FrappeTestCase):
 		self.assertEqual(self.status(), ("Idle", None))
 		self.assertEqual(self.conversation.transcript()[-1]["content"], "Two sites are broken.")
 		self.assertNotIn(FINAL_ROUND_PROMPT, json.dumps(self.conversation.transcript()))
+
+	def test_the_round_before_last_offers_only_the_ticket_tools_so_a_draft_can_still_happen(self):
+		with (
+			patch(MAX_ROUNDS, 3),
+			patch(POST, side_effect=[calls("list_doctypes"), answers("I couldn't find the cause.")]) as post,
+		):
+			self.conversation.run()
+
+		wrap_up = post.call_args.kwargs["json"]
+		offered = sorted(tool["function"]["name"] for tool in wrap_up["tools"])
+		self.assertEqual(offered, ["draft_support_ticket", "get_support_ticket_form"])
+		self.assertEqual(wrap_up["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
+		self.assertEqual(self.status(), ("Idle", None))
