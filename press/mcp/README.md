@@ -14,6 +14,8 @@ only what the caller sees in the dashboard.
   `press.api` function or doctype method to make it a tool.
 - `whitelisted_tools.py`: makes the tools from the functions that have
   `@mcp_whitelist`.
+- `runner.py`: runs the tools in this process for the Troubleshoot reply loop.
+  A tool error goes back to the model as text.
 - `guardrails/redaction.py`: removes secrets from every result.
 - `tools/telemetry/clients.py`: the Prometheus and Elasticsearch clients. The
   support agent and Request Abuse Daily use them. They are not tools.

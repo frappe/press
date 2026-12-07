@@ -1,0 +1,75 @@
+# Copyright (c) 2026, Frappe and contributors
+# For license information, please see license.txt
+
+"""The Troubleshoot chat: ask a question, then poll the conversation until the answer is in."""
+
+import frappe
+
+from press.access import ownership
+from press.mcp import check_troubleshoot_enabled
+from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
+from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	TroubleshootConversation,
+)
+
+# Tool calls against slow endpoints add up; the job must outlive the model's own timeout
+JOB_TIMEOUT_SECONDS = 15 * 60
+
+
+@frappe.whitelist(methods=["POST"])
+def reply(message: str | None = None, conversation: str | None = None, site: str | None = None) -> dict:
+	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed."""
+	start_team_context()
+	ChatModel()  # Refuses now, not in the job, when the model isn't set up
+	doc = own_conversation(conversation) if conversation else start_conversation(message, site)
+	if doc.status == "Running":
+		frappe.throw("Troubleshoot is still answering the last question")
+	if message:
+		doc.add_message({"role": "user", "content": message})
+	elif doc.status != "Failed":
+		frappe.throw("Send a question: there is no failed answer to retry")
+
+	doc.db_set({"status": "Running", "error": None})
+	frappe.enqueue_doc(doc.doctype, doc.name, "run", timeout=JOB_TIMEOUT_SECONDS, enqueue_after_commit=True)
+	return {"conversation": doc.name}
+
+
+@frappe.whitelist()
+def get_conversation(name: str) -> dict:
+	"""The conversation's status, and its questions and answers for the chat page."""
+	start_team_context()
+	doc = own_conversation(name)
+	return {"name": doc.name, "status": doc.status, "error": doc.error, "messages": doc.chat_view()}
+
+
+def start_team_context():
+	check_troubleshoot_enabled()
+	# Staff act as a member of the team picked in the dashboard, as the Troubleshoot banner says
+	frappe.flags.in_team_context = True
+
+
+def start_conversation(message: str | None, site: str | None) -> TroubleshootConversation:
+	question = (message or "").strip()
+	if not question:
+		frappe.throw("Ask a question to start a conversation")
+	if site and not ownership.has_document_access("Site", site):
+		frappe.throw(f"You don't have access to Site {site}", frappe.PermissionError)
+
+	doc = TroubleshootConversation(
+		{
+			"doctype": "Troubleshoot Conversation",
+			"team": frappe.local.team().name,
+			"user": frappe.session.user,
+			"site": site,
+			"provider": frappe.db.get_single_value("Press Settings", "troubleshoot_provider"),
+			"title": question[:140],
+		}
+	)
+	return doc.insert(ignore_permissions=True)
+
+
+def own_conversation(name: str) -> TroubleshootConversation:
+	doc = TroubleshootConversation("Troubleshoot Conversation", name)
+	if doc.user != frappe.session.user or doc.team != frappe.local.team().name:
+		frappe.throw("Not permitted", frappe.PermissionError)
+	return doc
