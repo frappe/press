@@ -7,7 +7,7 @@
 	"field_order": [
 		"conversation",
 		"role",
-		"content",
+		"message",
 		"section_break_response",
 		"model",
 		"message_id",
@@ -34,14 +34,14 @@
 			"in_list_view": 1,
 			"in_standard_filter": 1,
 			"label": "Role",
-			"options": "user\nassistant\nsystem",
+			"options": "user\nassistant\nsystem\ntool",
 			"reqd": 1
 		},
 		{
-			"description": "Messages API content blocks, as sent or received",
-			"fieldname": "content",
+			"description": "The whole message in the provider's own format: Anthropic Messages API or OpenAI Chat Completions",
+			"fieldname": "message",
 			"fieldtype": "JSON",
-			"label": "Content",
+			"label": "Message",
 			"reqd": 1
 		},
 		{
@@ -94,7 +94,7 @@
 	"in_create": 1,
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-12-07 11:19:09.000000",
+	"modified": "2026-12-07 15:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Message",
