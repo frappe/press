@@ -21,6 +21,14 @@
 				{{ resourceLabel(resource) }}
 			</span>
 			<span v-else />
+			<FormControl
+				v-if="resource?.doctype === 'Site'"
+				class="mr-auto"
+				type="checkbox"
+				label="Let Troubleshoot query this site's database"
+				:model-value="allowDatabase"
+				@update:model-value="$emit('update:allowDatabase', Boolean($event))"
+			/>
 			<Button
 				variant="solid"
 				class="!rounded-full"
@@ -35,7 +43,7 @@
 </template>
 
 <script setup lang="ts">
-import { Button } from 'frappe-ui'
+import { Button, FormControl } from 'frappe-ui'
 import { computed, nextTick, ref, watch } from 'vue'
 import { type Resource, resourceLabel } from './conversation'
 import ResourcePicker from './ResourcePicker.vue'
@@ -45,8 +53,12 @@ const props = defineProps<{
 	placeholder?: string
 	// The server reads the resource only with the first question
 	resourceLocked?: boolean
+	allowDatabase?: boolean
 }>()
-const emit = defineEmits<{ send: [text: string] }>()
+const emit = defineEmits<{
+	send: [text: string]
+	'update:allowDatabase': [allow: boolean]
+}>()
 const resource = defineModel<Resource | undefined>('resource')
 
 const text = ref('')

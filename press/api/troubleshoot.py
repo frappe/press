@@ -30,6 +30,7 @@ def reply(
 	conversation: str | None = None,
 	resource_type: str | None = None,
 	resource: str | None = None,
+	allow_database_queries: bool = False,
 ) -> dict:
 	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed."""
 	start_team_context()
@@ -39,7 +40,7 @@ def reply(
 	doc = (
 		own_conversation(conversation)
 		if conversation
-		else start_conversation(message, resource_type, resource)
+		else start_conversation(message, resource_type, resource, allow_database_queries)
 	)
 	if doc.status == "Running":
 		frappe.throw("Troubleshoot is still answering the last question")
@@ -64,6 +65,7 @@ def get_conversation(name: str) -> dict:
 		"error": doc.error,
 		"resource_type": doc.resource_type,
 		"resource": doc.resource,
+		"allow_database_queries": doc.allow_database_queries,
 		"messages": doc.chat_view(),
 	}
 
@@ -82,6 +84,17 @@ def agree_to_consent(version: int) -> dict:
 	start_team_context()
 	consent.agree(version)
 	return get_consent()
+
+
+@frappe.whitelist(methods=["POST"])
+def set_database_queries(conversation: str, allow: bool) -> dict:
+	"""Let Troubleshoot run read-only queries on the conversation's site, or stop it."""
+	start_team_context()
+	doc = own_conversation(conversation)
+	if doc.resource_type != "Site":
+		frappe.throw("Database queries need a site picked for the conversation")
+	doc.db_set("allow_database_queries", int(bool(allow)))
+	return {"allow_database_queries": doc.allow_database_queries}
 
 
 @frappe.whitelist()
@@ -124,7 +137,7 @@ def start_team_context():
 
 
 def start_conversation(
-	message: str | None, resource_type: str | None, resource: str | None
+	message: str | None, resource_type: str | None, resource: str | None, allow_database_queries: bool = False
 ) -> TroubleshootConversation:
 	question = (message or "").strip()
 	if not question:
@@ -139,6 +152,7 @@ def start_conversation(
 			"user": frappe.session.user,
 			"resource_type": resource_type if resource else None,
 			"resource": resource,
+			"allow_database_queries": bool(allow_database_queries and resource and resource_type == "Site"),
 			"provider": frappe.db.get_single_value("Press Settings", "troubleshoot_provider"),
 			"title": question[:140],
 		}
