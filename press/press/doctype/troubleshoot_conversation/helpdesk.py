@@ -13,7 +13,6 @@ from frappe.utils import md_to_html
 DEFAULT_URL = "https://support.frappe.io"
 TEMPLATE = "Default"
 GET_TEMPLATE = "helpdesk.helpdesk.doctype.hd_ticket_template.api.get_one"
-NEW_TICKET = "helpdesk.helpdesk.doctype.hd_ticket.api.new"
 TIMEOUT_SECONDS = 30
 FOOTER = "<p><em>Written with the Troubleshoot assistant in the Frappe Cloud dashboard.</em></p>"
 # Helpdesk's Field Dependency feature writes these into each generated form script
@@ -29,7 +28,7 @@ def is_set_up() -> bool:
 
 
 class Helpdesk:
-	"""Calls Helpdesk as the service account in Press Settings."""
+	"""Calls Helpdesk as the service account in Press Settings, which must be a Helpdesk agent."""
 
 	def __init__(self):
 		if not is_set_up():
@@ -55,8 +54,9 @@ class Helpdesk:
 	def file_ticket(self, ticket: dict) -> str:
 		"""File a ticket raised by the signed-in user, and return its page on the customer portal."""
 		doc = {**ticket, "description": md_to_html(ticket["description"]) + FOOTER}
-		doc["raised_by"] = frappe.session.user
-		name = self.call("POST", f"/api/method/{NEW_TICKET}", json={"doc": doc})["message"]["name"]
+		# Helpdesk's api.new raises every ticket as its caller; an agent may insert one for a customer
+		doc |= {"raised_by": frappe.session.user, "source": "Portal"}
+		name = self.call("POST", "/api/resource/HD Ticket", json=doc)["data"]["name"]
 		return f"{self.url}/helpdesk/my-tickets/{name}"
 
 	def call(self, method: str, path: str, **kwargs) -> dict:
