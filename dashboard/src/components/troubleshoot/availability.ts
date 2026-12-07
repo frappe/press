@@ -1,6 +1,6 @@
 import { getTeam } from '@/data/team'
 
-// Staff only until the assistant's backend ships for every team
+// The team's master switch; Press staff turn it on per team in Desk
 export function canUseTroubleshoot() {
-	return Boolean(getTeam()?.doc?.is_desk_user)
+	return Boolean(getTeam()?.doc?.troubleshoot_enabled)
 }

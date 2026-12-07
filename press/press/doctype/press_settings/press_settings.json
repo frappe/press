@@ -276,7 +276,6 @@
 		"disable_agent_job_deduplication",
 		"disable_binlog_indexer_service",
 		"disable_database_audit_service",
-		"enable_mcp",
 		"column_break_rdlr",
 		"disable_auto_retry",
 		"disallow_disposable_emails",
@@ -1885,12 +1884,6 @@
 			"label": "Auto Upgrade Dependencies"
 		},
 		{
-			"default": "0",
-			"fieldname": "enable_mcp",
-			"fieldtype": "Check",
-			"label": "Enable MCP"
-		},
-		{
 			"fieldname": "pulse_section",
 			"fieldtype": "Section Break",
 			"label": "Pulse"
@@ -2001,7 +1994,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-01 16:06:39.339928",
+	"modified": "2026-12-07 11:50:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",

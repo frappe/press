@@ -149,6 +149,7 @@ class Team(Document):
 		team_members: DF.Table[TeamMember]
 		team_title: DF.Data | None
 		tier: DF.Link | None
+		troubleshoot_enabled: DF.Check
 		upi_autopay_enabled: DF.Check
 		user: DF.Link | None
 		via_erpnext: DF.Check
@@ -193,6 +194,7 @@ class Team(Document):
 		"hybrid_servers_enabled",
 		"relaxed_permissions",
 		"github_installations_enabled",
+		"troubleshoot_enabled",
 		"upi_autopay_enabled",
 		"default_razorpay_mandate",
 		"tier",
