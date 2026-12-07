@@ -181,6 +181,9 @@ class PressSettings(Document):
 		github_pat_token: DF.Data | None
 		github_webhook_secret: DF.Data | None
 		gst_percentage: DF.Float
+		helpdesk_api_key: DF.Data | None
+		helpdesk_api_secret: DF.Password | None
+		helpdesk_url: DF.Data | None
 		hetzner_server_limit: DF.Int
 		hetzner_vcpu_limit: DF.Int
 		hybrid_cluster: DF.Link | None
