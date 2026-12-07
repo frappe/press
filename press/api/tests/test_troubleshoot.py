@@ -8,7 +8,14 @@ from frappe.model.document import clear_document_cache
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils.password import set_encrypted_password
 
-from press.api.troubleshoot import JOB_TIMEOUT_SECONDS, get_conversation, get_resources, reply
+from press.api.troubleshoot import (
+	JOB_TIMEOUT_SECONDS,
+	agree_to_consent,
+	get_consent,
+	get_conversation,
+	get_resources,
+	reply,
+)
 from press.overrides import before_request
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.app_release.test_app_release import create_test_app_release
@@ -18,6 +25,11 @@ from press.press.doctype.release_group.test_release_group import create_test_rel
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.subscription.test_subscription import create_test_subscription
 from press.press.doctype.team.test_team import create_test_team
+from press.press.doctype.troubleshoot_consent.test_troubleshoot_consent import (
+	TEST_NOTICE,
+	configure_consent,
+	give_consent,
+)
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	TroubleshootConversation,
 )
@@ -62,6 +74,8 @@ class TestTroubleshootReply(FrappeTestCase):
 		self.team = create_test_team()
 		enable_troubleshoot(self.team.name)
 		configure_model()
+		configure_consent()
+		give_consent(self.team.user, self.team.name)
 		sign_in(self.team.user, self.team.name)
 
 	def tearDown(self):
@@ -96,6 +110,41 @@ class TestTroubleshootReply(FrappeTestCase):
 		configure_model(troubleshoot_model=None)
 
 		with self.assertRaisesRegex(frappe.ValidationError, "Troubleshoot's model isn't set up"):
+			reply(message=QUESTION)
+
+	def test_reply_is_refused_until_the_user_agrees_to_the_notice(self, enqueue_doc):
+		frappe.db.delete("Troubleshoot Consent", {"user": self.team.user})
+
+		with self.assertRaisesRegex(frappe.PermissionError, "Agree to how Troubleshoot uses your data"):
+			reply(message=QUESTION)
+		enqueue_doc.assert_not_called()
+
+	def test_agreeing_records_the_notice_once(self, enqueue_doc):
+		frappe.db.delete("Troubleshoot Consent", {"user": self.team.user})
+		self.assertFalse(get_consent()["agreed"])
+
+		agree_to_consent(version=1)
+		self.assertTrue(agree_to_consent(version=1)["agreed"])
+
+		rows = frappe.get_all(
+			"Troubleshoot Consent", filters={"user": self.team.user}, fields=["team", "version", "notice"]
+		)
+		self.assertEqual(rows, [{"team": self.team.name, "version": 1, "notice": TEST_NOTICE}])
+
+	def test_agreeing_to_a_notice_that_has_since_changed_is_refused(self, enqueue_doc):
+		with self.assertRaisesRegex(frappe.ValidationError, "The notice changed while you read it"):
+			agree_to_consent(version=0)
+
+	def test_a_changed_notice_asks_the_user_again(self, enqueue_doc):
+		frappe.set_user("Administrator")
+		settings = frappe.get_doc("Troubleshoot Settings")
+		settings.consent_notice = "Troubleshoot now also reads your backups."
+		settings.save()
+		self.assertEqual(settings.consent_version, 2)
+		sign_in(self.team.user, self.team.name)
+
+		self.assertFalse(get_consent()["agreed"])
+		with self.assertRaisesRegex(frappe.PermissionError, "Agree to how Troubleshoot uses your data"):
 			reply(message=QUESTION)
 
 	def test_reply_is_refused_when_a_prompt_is_not_set_up(self, enqueue_doc):
