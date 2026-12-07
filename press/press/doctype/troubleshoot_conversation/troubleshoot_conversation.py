@@ -26,7 +26,6 @@ from press.press.doctype.troubleshoot_support_ticket.troubleshoot_support_ticket
 OPENAI_ASSISTANT_KEYS = ("role", "content", "refusal", "tool_calls")
 MAX_ROUNDS = 10
 DRAFT_TOOL = "draft_support_ticket"
-TICKET_TOOLS = {"get_support_ticket_form", DRAFT_TOOL}
 # The resources a user can pick for a conversation: what the dashboard calls them, and their title field
 RESOURCE_TYPES = {
 	"Site": ("site", None),
@@ -246,14 +245,15 @@ RESPONSE_PARSERS = {"Anthropic": anthropic_response, "OpenAI": openai_response}
 def round_plan(attempt: int, tools: list[dict]) -> tuple[list[dict], list[dict], str]:
 	"""A round's one-off system messages, the tools it offers, and its tool choice.
 
-	The second-to-last round offers only the ticket tools, so a long investigation can still end in a
+	The second-to-last round offers only the draft tool, so a long investigation can still end in a
 	draft; the last offers none, so the model answers with what it found instead of throwing it away.
 	"""
 	if attempt == MAX_ROUNDS:
 		return [{"role": "system", "content": get_prompt("final_round_prompt")}], tools, "none"
 	if attempt == MAX_ROUNDS - 1:
-		ticket_tools = [tool for tool in tools if tool["function"]["name"] in TICKET_TOOLS]
-		return [{"role": "system", "content": get_prompt("wrap_up_prompt")}], ticket_tools, "auto"
+		# One round is too few to read the form and then draft; the draft reports what it didn't accept
+		draft_tool = [tool for tool in tools if tool["function"]["name"] == DRAFT_TOOL]
+		return [{"role": "system", "content": get_prompt("wrap_up_prompt")}], draft_tool, "auto"
 	return [], tools, "auto"
 
 
