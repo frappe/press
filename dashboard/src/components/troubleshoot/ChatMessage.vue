@@ -70,6 +70,11 @@
 					class="prose prose-sm max-w-none text-base leading-6 text-ink-gray-9 prose-p:my-2 prose-p:text-ink-gray-9 prose-ol:my-2 prose-ul:my-2 prose-li:my-0.5 prose-code:font-medium prose-code:before:content-none prose-code:after:content-none [&>*:first-child]:mt-0"
 					v-html="html"
 				/>
+				<TicketDraft
+					v-if="message.status === 'done' && message.ticket && conversation"
+					:conversation="conversation"
+					:ticket="message.ticket"
+				/>
 			</template>
 		</div>
 	</div>
@@ -82,10 +87,13 @@ import { getTeam } from '@/data/team'
 import ChatSteps from './ChatSteps.vue'
 import type { Message } from './conversation'
 import { renderMarkdown } from './markdown'
+import TicketDraft from './TicketDraft.vue'
 
 const props = defineProps<{
 	message: Message
 	layout: 'bubbles' | 'thread'
+	// The conversation's name on the server, which a ticket draft files against
+	conversation?: string
 }>()
 defineEmits<{ retry: [] }>()
 

@@ -8,12 +8,22 @@ export interface Step {
 	detail?: string
 }
 
+// A support ticket the assistant drafted; the user edits and files it
+export interface Ticket {
+	draft: string
+	subject: string
+	description: string
+	fields: Record<string, unknown>
+	filed: string | null
+}
+
 export interface Message {
 	id: number
 	role: Role
 	content: string
 	status: MessageStatus
 	steps?: Step[]
+	ticket?: Ticket | null
 	error?: string
 }
 
@@ -22,6 +32,7 @@ export type MessageInput = Omit<Message, 'id'>
 interface Answer {
 	content: string
 	steps: Step[]
+	ticket: Ticket | null
 }
 
 const POLL_INTERVAL_MS = 1500

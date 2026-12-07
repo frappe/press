@@ -73,6 +73,7 @@
 					<ChatMessage
 						v-for="message in conversation.messages"
 						:key="message.id"
+						:conversation="conversation.name"
 						:message
 						:layout="tweaks.layout"
 						@retry="conversation.retry()"
