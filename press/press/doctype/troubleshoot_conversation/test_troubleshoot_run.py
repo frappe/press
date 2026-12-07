@@ -128,11 +128,27 @@ class TestTroubleshootRun(FrappeTestCase):
 			self.conversation.run()
 
 		last_request = post.call_args.kwargs["json"]
-		self.assertEqual(last_request["tool_choice"], "none")
+		# Tools stay offered, so the request still starts like the cached ones before it
+		self.assertEqual(last_request["tool_choice"], "auto")
 		self.assertEqual(last_request["messages"][-1], {"role": "system", "content": FINAL_ROUND_PROMPT})
 		self.assertEqual(self.status(), ("Idle", None))
 		self.assertEqual(self.conversation.transcript()[-1]["content"], "Two sites are broken.")
 		self.assertNotIn(FINAL_ROUND_PROMPT, json.dumps(self.conversation.transcript()))
+
+	def test_a_last_round_that_still_calls_tools_gets_one_more_call_without_them(self):
+		with (
+			patch(MAX_ROUNDS, 1),
+			patch(POST, side_effect=[calls("list_doctypes"), answers("Two sites are broken.")]) as post,
+		):
+			self.conversation.run()
+
+		self.assertEqual(post.call_args.kwargs["json"]["tool_choice"], "none")
+		self.assertEqual(
+			self.conversation.transcript()[-2]["content"],
+			"Error: list_doctypes can't be used now. Only answering is left.",
+		)
+		self.assertEqual(self.conversation.transcript()[-1]["content"], "Two sites are broken.")
+		self.assertEqual(self.status(), ("Idle", None))
 
 	def test_the_round_before_last_keeps_the_tools_but_runs_only_the_draft(self):
 		with (
