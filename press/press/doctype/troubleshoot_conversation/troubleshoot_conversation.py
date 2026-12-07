@@ -118,12 +118,13 @@ class TroubleshootConversation(Document):
 		model = ChatModel()
 		tools = tool_definitions(runner.list_tools())
 		for attempt in range(1, MAX_ROUNDS + 1):
-			nudge, offered, choice = round_plan(attempt, tools)
+			nudge, allowed, choice = round_plan(attempt)
 			messages = [self.system_message(), *self.model_transcript(), time_note(), *nudge]
-			response = model.complete(messages, offered, choice)
+			# The same tools every round: they come first in the request, so changing them stops caching
+			response = model.complete(messages, tools, choice)
 			self.add_response(response)
 			for call in tool_calls(response):
-				content = runner.call_tool(call["function"]["name"], call["function"]["arguments"])
+				content = run_allowed(call, allowed)
 				self.add_message(tool_result(call, content))
 			# A round is saved whole, so a failure never leaves a tool call without its result
 			commit()
@@ -264,19 +265,26 @@ def time_note() -> dict:
 	return {"role": "system", "content": get_prompt("time_prompt", now=now)}
 
 
-def round_plan(attempt: int, tools: list[dict]) -> tuple[list[dict], list[dict], str]:
-	"""A round's one-off system messages, the tools it offers, and its tool choice.
+def round_plan(attempt: int) -> tuple[list[dict], set[str] | None, str]:
+	"""A round's one-off system messages, the tools it may run (None for all), and its tool choice.
 
-	The second-to-last round offers only the draft tool, so a long investigation can still end in a
+	The second-to-last round may run only the draft tool, so a long investigation can still end in a
 	draft; the last offers none, so the model answers with what it found instead of throwing it away.
 	"""
 	if attempt == MAX_ROUNDS:
-		return [{"role": "system", "content": get_prompt("final_round_prompt")}], tools, "none"
+		return [{"role": "system", "content": get_prompt("final_round_prompt")}], set(), "none"
 	if attempt == MAX_ROUNDS - 1:
 		# One round is too few to read the form and then draft; the draft reports what it didn't accept
-		draft_tool = [tool for tool in tools if tool["function"]["name"] == DRAFT_TOOL]
-		return [{"role": "system", "content": get_prompt("wrap_up_prompt")}], draft_tool, "auto"
-	return [], tools, "auto"
+		return [{"role": "system", "content": get_prompt("wrap_up_prompt")}], {DRAFT_TOOL}, "auto"
+	return [], None, "auto"
+
+
+def run_allowed(call: dict, allowed: set[str] | None) -> str:
+	"""Run a tool call, or refuse it when the round doesn't allow that tool."""
+	name = call["function"]["name"]
+	if allowed is not None and name not in allowed:
+		return f"Error: {name} can't be used now. Only {', '.join(sorted(allowed)) or 'answering'} is left."
+	return runner.call_tool(name, call["function"]["arguments"])
 
 
 def parse_draft(content: str) -> dict | None:

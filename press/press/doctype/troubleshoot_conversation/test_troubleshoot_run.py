@@ -134,15 +134,26 @@ class TestTroubleshootRun(FrappeTestCase):
 		self.assertEqual(self.conversation.transcript()[-1]["content"], "Two sites are broken.")
 		self.assertNotIn(FINAL_ROUND_PROMPT, json.dumps(self.conversation.transcript()))
 
-	def test_the_round_before_last_offers_only_the_draft_tool_so_a_draft_can_still_happen(self):
+	def test_the_round_before_last_keeps_the_tools_but_runs_only_the_draft(self):
 		with (
 			patch(MAX_ROUNDS, 3),
-			patch(POST, side_effect=[calls("list_doctypes"), answers("I couldn't find the cause.")]) as post,
+			patch(
+				POST,
+				side_effect=[
+					calls("list_doctypes"),
+					calls("list_doctypes"),
+					answers("I couldn't find the cause."),
+				],
+			) as post,
 		):
 			self.conversation.run()
 
-		wrap_up = post.call_args.kwargs["json"]
-		offered = sorted(tool["function"]["name"] for tool in wrap_up["tools"])
-		self.assertEqual(offered, ["draft_support_ticket"])
+		first, wrap_up, _ = (call.kwargs["json"] for call in post.call_args_list)
+		# The same tool list every round keeps the start of the request cacheable
+		self.assertEqual(wrap_up["tools"], first["tools"])
 		self.assertEqual(wrap_up["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
+		refused = self.conversation.transcript()[-2]["content"]
+		self.assertEqual(
+			refused, "Error: list_doctypes can't be used now. Only draft_support_ticket is left."
+		)
 		self.assertEqual(self.status(), ("Idle", None))
