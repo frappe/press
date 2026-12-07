@@ -1,4 +1,5 @@
 import { call } from 'frappe-ui'
+import { isConsentError, loadConsent } from './consent'
 
 export type Role = 'user' | 'assistant'
 export type MessageStatus = 'pending' | 'done' | 'error'
@@ -122,6 +123,7 @@ export class Conversation {
 		} catch (error: any) {
 			reply.status = 'error'
 			reply.error = error?.messages?.join('\n') || error?.message
+			if (isConsentError(reply.error)) loadConsent()
 		}
 	}
 

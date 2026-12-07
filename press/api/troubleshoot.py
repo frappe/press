@@ -8,6 +8,7 @@ import frappe
 from press.access import ownership
 from press.api import client
 from press.mcp import check_troubleshoot_enabled
+from press.press.doctype.troubleshoot_consent import troubleshoot_consent as consent
 from press.press.doctype.troubleshoot_conversation import ticket_form
 from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
@@ -33,6 +34,7 @@ def reply(
 	start_team_context()
 	ChatModel()  # Refuses now, not in the job, when the model isn't set up
 	check_prompts()
+	consent.check_consent()
 	doc = (
 		own_conversation(conversation)
 		if conversation
@@ -63,6 +65,22 @@ def get_conversation(name: str) -> dict:
 		"resource": doc.resource,
 		"messages": doc.chat_view(),
 	}
+
+
+@frappe.whitelist()
+def get_consent() -> dict:
+	"""The notice about how Troubleshoot uses data, and whether the user agreed to it in this team."""
+	start_team_context()
+	notice, version = consent.current_notice()
+	return {"notice": notice, "version": version, "agreed": consent.has_agreed(version)}
+
+
+@frappe.whitelist(methods=["POST"])
+def agree_to_consent(version: int) -> dict:
+	"""Agree to the notice the user read, for the current team."""
+	start_team_context()
+	consent.agree(version)
+	return get_consent()
 
 
 @frappe.whitelist()

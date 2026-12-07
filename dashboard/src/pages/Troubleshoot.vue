@@ -32,8 +32,10 @@
 				</span>
 			</div>
 
+			<div v-if="!consent.loaded" class="flex-1" />
+			<ConsentNotice v-else-if="!consent.agreed" />
 			<div
-				v-if="conversation.isEmpty"
+				v-else-if="conversation.isEmpty"
 				class="flex flex-1 items-center justify-center px-4 py-10"
 			>
 				<div class="flex w-full flex-col gap-6" :class="columnWidth">
@@ -52,6 +54,7 @@
 						placeholder="My site has been slow since 11am…"
 						@send="(text) => history.send(text)"
 					/>
+					<DataNotice />
 					<div class="flex flex-wrap justify-center gap-2">
 						<Button
 							v-for="suggestion in suggestions"
@@ -90,10 +93,7 @@
 							:busy="conversation.isReplying"
 							@send="(text) => history.send(text)"
 						/>
-						<p class="text-center text-xs text-ink-gray-5">
-							Troubleshoot can be wrong. Check what it finds before you act on
-							it.
-						</p>
+						<DataNotice />
 					</div>
 				</div>
 			</template>
@@ -110,13 +110,17 @@ import Header from '@/components/Header.vue'
 import ChatComposer from '@/components/troubleshoot/ChatComposer.vue'
 import ChatHistory from '@/components/troubleshoot/ChatHistory.vue'
 import ChatMessage from '@/components/troubleshoot/ChatMessage.vue'
+import ConsentNotice from '@/components/troubleshoot/ConsentNotice.vue'
+import { consent, loadConsent } from '@/components/troubleshoot/consent'
 import type { Conversation } from '@/components/troubleshoot/conversation'
+import DataNotice from '@/components/troubleshoot/DataNotice.vue'
 import { history } from '@/components/troubleshoot/history'
 import TweakPanel from '@/components/troubleshoot/TweakPanel.vue'
 import type { Tweaks } from '@/components/troubleshoot/tweaks'
 import { getTeam } from '@/data/team'
 
 const isDev = import.meta.env.DEV
+loadConsent()
 const suggestions = [
 	'My site has been slow since this morning',
 	'Pages fail with 504 Gateway Timeout',
