@@ -21,9 +21,6 @@ class MCPNotInstalled:
 
 
 dashboard_mcp = frappe_mcp.MCP("press") if frappe_mcp else MCPNotInstalled()
-# The staff tools under press/mcp/tools still register here, but nothing serves them:
-# they skip Press permissions and wait to be reworked onto dashboard access.
-mcp = frappe_mcp.MCP("press-mcp") if frappe_mcp else MCPNotInstalled()
 
 
 @dashboard_mcp.register()
