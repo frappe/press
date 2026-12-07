@@ -2,7 +2,6 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { canUseTroubleshoot } from '@/components/troubleshoot/availability'
-import ShimmerSparkles from '@/components/troubleshoot/ShimmerSparkles.vue'
 import { unreadNotificationsCount } from '@/data/notifications'
 import { session } from '@/data/session'
 import { getTeam } from '@/data/team'
@@ -97,7 +96,7 @@ const list = computed(() => {
 
 		{
 			name: 'Troubleshoot',
-			icon: ShimmerSparkles,
+			icon: LucideSparkles,
 			route: '/troubleshoot',
 			isActive: routeName === 'Troubleshoot',
 			// The team's flag is the only switch: a team still onboarding may need help most
