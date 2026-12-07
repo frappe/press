@@ -42,6 +42,15 @@ SYSTEM_PROMPT = """You are Troubleshoot, the Frappe Cloud assistant. You help a 
 - The time now is {now} (UTC). For tools that take a start and an end, pass ISO 8601 times and the time zone "UTC", unless the user names another one.
 - {site}
 - Answer briefly, in Markdown: what you found, then what to do. If the tools can't tell, say so."""
+# Kept out of SYSTEM_PROMPT's format(), so the rules may hold braces
+TICKET_PROMPT = """When you draft a support ticket:
+- Always set the product (custom_app) and the module (custom_reference_module), and the sub-module (custom_sub_reference_module) whenever its shown_if holds. Helpdesk sends the ticket to a team by them, and staff can't triage a ticket without them.
+- The product is "Frappe Cloud" for a problem with a site, bench, server, billing or the dashboard. Pick an app, such as "ERPNext", only when the problem is in that app's own features.
+- Take every value from the field's options in get_support_ticket_form. For the sub-module, use the options listed under the chosen module in options_by_parent.
+- Name the site, bench or server the problem is on. Pick the sub-module "Creation" only when creating one failed, because then there is nothing to name.
+- Fill every field that is required, or whose required_if holds for your values. Leave the user_only fields empty: the user answers them.
+- If the draft returns fields in "missing", draft again with them filled. If only the user knows the value, ask them in your answer.
+- Write only what the tools returned. Don't make up links, ticket numbers, log lines or error messages."""
 
 
 class TroubleshootConversation(Document):
@@ -127,7 +136,8 @@ class TroubleshootConversation(Document):
 		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
 		site = f"The user picked the site {self.site}." if self.site else "The user hasn't picked a site."
 		now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-		return {"role": "system", "content": SYSTEM_PROMPT.format(team=team, now=now, site=site)}
+		prompt = SYSTEM_PROMPT.format(team=team, now=now, site=site)
+		return {"role": "system", "content": f"{prompt}\n\n{TICKET_PROMPT}"}
 
 	def chat_view(self) -> list[dict]:
 		"""The questions and answers that the chat page shows, with the tool calls and ticket draft behind each."""
