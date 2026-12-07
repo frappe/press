@@ -32,9 +32,10 @@ def handler():
 	frappe.flags.in_team_context = True
 
 	import press.mcp.dashboard
+	import press.mcp.support_ticket
 	import press.mcp.whitelisted_tools
 
-	_ = press.mcp.dashboard, press.mcp.whitelisted_tools
+	_ = press.mcp.dashboard, press.mcp.support_ticket, press.mcp.whitelisted_tools
 
 
 def check_troubleshoot_enabled():
