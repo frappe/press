@@ -19,6 +19,7 @@ class TroubleshootConversation(Document):
 		from frappe.types import DF
 
 		error: DF.Code | None
+		provider: DF.Literal["Anthropic"]
 		site: DF.Link | None
 		status: DF.Literal["Idle", "Running", "Failed"]
 		team: DF.Link
