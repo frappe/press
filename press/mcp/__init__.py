@@ -2,7 +2,6 @@
 # For license information, please see license.txt
 
 import frappe
-from frappe.utils.data import sbool
 
 try:
 	import frappe_mcp
@@ -29,9 +28,14 @@ mcp = frappe_mcp.MCP("press-mcp") if frappe_mcp else MCPNotInstalled()
 
 @dashboard_mcp.register()
 def handler():
-	if not sbool(str(frappe.get_value("Press Settings", None, "enable_mcp"))):
-		frappe.throw("MCP is not enabled", frappe.AuthenticationError)
+	check_troubleshoot_enabled()
 
 	import press.mcp.dashboard
 
 	_ = press.mcp.dashboard
+
+
+def check_troubleshoot_enabled():
+	"""Refuse the assistant and its tools unless the team's master switch is on."""
+	if not frappe.local.team().troubleshoot_enabled:
+		frappe.throw("Troubleshoot is not enabled for this team", frappe.PermissionError)
