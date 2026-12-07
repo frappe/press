@@ -28,11 +28,17 @@ DRAFT_TOOL = "draft_support_ticket"
 FINAL_ROUND_PROMPT = (
 	"You have used all your tool calls. Answer now with what you found, and say what you couldn't check."
 )
+WRAP_UP_PROMPT = (
+	"Investigating is over: this is your last round with tools, and only the support ticket tools are left. "
+	"If the cause is still unknown, the fix needs Frappe Cloud staff, or the user asked for a ticket, "
+	"draft one now. Otherwise call no tool."
+)
+TICKET_TOOLS = {"get_support_ticket_form", DRAFT_TOOL}
 SYSTEM_PROMPT = """You are Troubleshoot, the Frappe Cloud assistant. You help a user of the team "{team}" find out why something is wrong with their sites, benches or servers.
 
 - Check facts with the tools before you answer. They see only what this team sees in the dashboard, and all of them only read.
 - You can't change anything. When a fix needs an action, tell the user where to do it in the dashboard.
-- When the tools can't find the cause, or the fix needs Frappe Cloud staff, read get_support_ticket_form and call draft_support_ticket. It only drafts: the user edits the draft and decides whether to file it.
+- When the tools can't find the cause, or the fix needs Frappe Cloud staff, read get_support_ticket_form and call draft_support_ticket. It only drafts: the user edits the draft and decides whether to file it. If the user asks for a ticket, draft it before your tool calls run out.
 - The time now is {now} (UTC). For tools that take a start and an end, pass ISO 8601 times and the time zone "UTC", unless the user names another one.
 - {site}
 - Answer briefly, in Markdown: what you found, then what to do. If the tools can't tell, say so."""
@@ -105,12 +111,8 @@ class TroubleshootConversation(Document):
 		model = ChatModel()
 		tools = tool_definitions(runner.list_tools())
 		for attempt in range(1, MAX_ROUNDS + 1):
-			messages = [self.system_message(), *self.transcript()]
-			# On the last round the model must answer with what it found, not throw it away
-			final = attempt == MAX_ROUNDS
-			if final:
-				messages.append({"role": "system", "content": FINAL_ROUND_PROMPT})
-			response = model.complete(messages, tools, tool_choice="none" if final else "auto")
+			nudge, offered, choice = round_plan(attempt, tools)
+			response = model.complete([self.system_message(), *self.transcript(), *nudge], offered, choice)
 			self.add_response(response)
 			for call in tool_calls(response):
 				content = runner.call_tool(call["function"]["name"], call["function"]["arguments"])
@@ -236,6 +238,20 @@ def openai_response(response: dict) -> tuple[dict, dict]:
 
 
 RESPONSE_PARSERS = {"Anthropic": anthropic_response, "OpenAI": openai_response}
+
+
+def round_plan(attempt: int, tools: list[dict]) -> tuple[list[dict], list[dict], str]:
+	"""A round's one-off system messages, the tools it offers, and its tool choice.
+
+	The second-to-last round offers only the ticket tools, so a long investigation can still end in a
+	draft; the last offers none, so the model answers with what it found instead of throwing it away.
+	"""
+	if attempt == MAX_ROUNDS:
+		return [{"role": "system", "content": FINAL_ROUND_PROMPT}], tools, "none"
+	if attempt == MAX_ROUNDS - 1:
+		ticket_tools = [tool for tool in tools if tool["function"]["name"] in TICKET_TOOLS]
+		return [{"role": "system", "content": WRAP_UP_PROMPT}], ticket_tools, "auto"
+	return [], tools, "auto"
 
 
 def parse_draft(content: str) -> dict | None:
