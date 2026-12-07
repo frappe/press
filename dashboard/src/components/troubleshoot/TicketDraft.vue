@@ -2,11 +2,14 @@
 	<div class="flex flex-col gap-3 rounded-lg border border-outline-gray-2 p-4">
 		<div class="flex items-center gap-2 text-base font-medium text-ink-gray-8">
 			<LucideLifeBuoy class="size-4" />
-			Support ticket draft
+			{{ filed ? 'Support ticket' : 'Support ticket draft' }}
 		</div>
+		<p class="truncate text-p-base text-ink-gray-8" :title="subject">
+			{{ subject }}
+		</p>
 
 		<div v-if="filed" class="flex items-center justify-between gap-3">
-			<p class="text-p-base text-ink-gray-7">
+			<p class="text-p-sm text-ink-gray-6">
 				Filed with Frappe Cloud support. Replies come by email.
 			</p>
 			<Button :link="filed">
@@ -14,49 +17,64 @@
 				View ticket
 			</Button>
 		</div>
-
-		<template v-else>
+		<div v-else class="flex items-center justify-between gap-3">
 			<p class="text-p-sm text-ink-gray-6">
-				Troubleshoot wrote this from the conversation. Change anything, then
-				file it yourself.
+				Troubleshoot drafted this. Review it, change anything, then file it.
 			</p>
-			<FormControl v-model="subject" label="Subject" :maxlength="140" />
-			<FormControl
-				v-model="description"
-				type="textarea"
-				label="Description"
-				:rows="8"
-			/>
-			<p v-if="form.error" class="text-p-sm text-ink-red-4">
-				{{ form.error }}
-			</p>
-			<template v-for="field in fields" :key="field.fieldname">
-				<FormControl
-					v-if="field.type === 'Check'"
-					type="checkbox"
-					:label="field.label"
-					:modelValue="Boolean(values[field.fieldname])"
-					@update:modelValue="values[field.fieldname] = $event ? 1 : 0"
-				/>
-				<FormControl
-					v-else-if="field.choices"
-					v-model="values[field.fieldname]"
-					type="select"
-					:label="labelOf(field)"
-					:options="[{ label: '', value: '' }, ...field.choices]"
-					:description="field.user_only ? 'Only you can answer this.' : ''"
-				/>
-				<FormControl
-					v-else
-					v-model="values[field.fieldname]"
-					:label="labelOf(field)"
-				/>
+			<Button variant="solid" @click="open = true">
+				<template #prefix><LucideTicket class="size-4" /></template>
+				Review and file
+			</Button>
+		</div>
+
+		<Dialog
+			v-model="open"
+			:options="{ title: 'Create a support ticket', size: '2xl' }"
+		>
+			<template #body-content>
+				<div class="flex flex-col gap-3">
+					<FormControl v-model="subject" label="Subject" :maxlength="140" />
+					<FormControl
+						v-model="description"
+						type="textarea"
+						label="Description"
+						:rows="10"
+					/>
+					<p v-if="form.error" class="text-p-sm text-ink-red-4">
+						{{ form.error }}
+					</p>
+					<div class="grid gap-3 sm:grid-cols-2">
+						<template v-for="field in fields" :key="field.fieldname">
+							<FormControl
+								v-if="field.type === 'Check'"
+								type="checkbox"
+								:label="field.label"
+								:modelValue="Boolean(values[field.fieldname])"
+								@update:modelValue="values[field.fieldname] = $event ? 1 : 0"
+							/>
+							<FormControl
+								v-else-if="field.choices"
+								v-model="values[field.fieldname]"
+								type="select"
+								:label="labelOf(field)"
+								:options="[{ label: '', value: '' }, ...field.choices]"
+								:description="field.user_only ? 'Only you can answer this.' : ''"
+							/>
+							<FormControl
+								v-else
+								v-model="values[field.fieldname]"
+								:label="labelOf(field)"
+							/>
+						</template>
+					</div>
+					<p v-if="missing.length" class="text-p-sm text-ink-gray-6">
+						Fill in {{ missing.join(', ') }} to file it.
+					</p>
+				</div>
 			</template>
-			<p v-if="missing.length" class="text-p-sm text-ink-gray-6">
-				Fill in {{ missing.join(', ') }} to file it.
-			</p>
-			<div>
+			<template #actions>
 				<Button
+					class="w-full"
 					variant="solid"
 					:loading="filing"
 					:disabled="missing.length > 0"
@@ -65,13 +83,13 @@
 					<template #prefix><LucideTicket class="size-4" /></template>
 					Create a support ticket
 				</Button>
-			</div>
-		</template>
+			</template>
+		</Dialog>
 	</div>
 </template>
 
 <script setup lang="ts">
-import { Button, call, FormControl } from 'frappe-ui'
+import { Button, call, Dialog, FormControl } from 'frappe-ui'
 import { computed, reactive, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import type { Ticket } from './conversation'
@@ -89,6 +107,8 @@ const description = ref(props.ticket.description)
 const values = reactive<Record<string, unknown>>({ ...props.ticket.fields })
 const filed = ref(props.ticket.filed)
 const filing = ref(false)
+// Closed edits stay: the draft keeps its values until it's filed or the page reloads
+const open = ref(false)
 const form = reactive<{ fields: FormField[]; error: string }>({
 	fields: [],
 	error: '',
@@ -168,6 +188,7 @@ async function file() {
 			fields: filledIn,
 		})
 		filed.value = ticket
+		open.value = false
 		toast.success('Support ticket filed')
 	} catch (error: any) {
 		toast.error(error?.messages?.join('\n') || error?.message)
