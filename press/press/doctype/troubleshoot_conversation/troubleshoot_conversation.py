@@ -103,7 +103,8 @@ class TroubleshootConversation(Document):
 		tools = tool_definitions(runner.list_tools())
 		for attempt in range(1, MAX_ROUNDS + 1):
 			nudge, offered, choice = round_plan(attempt, tools)
-			response = model.complete([self.system_message(), *self.transcript(), *nudge], offered, choice)
+			messages = [self.system_message(), *self.transcript(), time_note(), *nudge]
+			response = model.complete(messages, offered, choice)
 			self.add_response(response)
 			for call in tool_calls(response):
 				content = runner.call_tool(call["function"]["name"], call["function"]["arguments"])
@@ -116,8 +117,7 @@ class TroubleshootConversation(Document):
 
 	def system_message(self) -> dict:
 		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
-		now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-		prompt = get_prompt("system_prompt", team=team, now=now, resource=self.picked_resource())
+		prompt = get_prompt("system_prompt", team=team, resource=self.picked_resource())
 		sections = [prompt, get_prompt("press_map_prompt"), get_prompt("ticket_prompt")]
 		return {"role": "system", "content": "\n\n".join(sections)}
 
@@ -240,6 +240,12 @@ def openai_response(response: dict) -> tuple[dict, dict]:
 
 
 RESPONSE_PARSERS = {"Anthropic": anthropic_response, "OpenAI": openai_response}
+
+
+def time_note() -> dict:
+	"""The current time, sent after the chat: in the system prompt it would change every round and stop caching."""
+	now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+	return {"role": "system", "content": get_prompt("time_prompt", now=now)}
 
 
 def round_plan(attempt: int, tools: list[dict]) -> tuple[list[dict], list[dict], str]:

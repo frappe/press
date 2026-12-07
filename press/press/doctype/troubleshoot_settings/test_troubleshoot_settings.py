@@ -8,7 +8,8 @@ from press.press.doctype.troubleshoot_settings.troubleshoot_settings import chec
 
 # Stand-ins: the real prompts live only in Troubleshoot Settings
 TEST_PROMPTS = {
-	"system_prompt": "Help the team {team}. The time is {now}. {resource}",
+	"system_prompt": "Help the team {team}. {resource}",
+	"time_prompt": "The time is {now}.",
 	"press_map_prompt": "A site runs on a bench.",
 	"ticket_prompt": "Always set the module.",
 	"wrap_up_prompt": "Draft a ticket now, or call no tool.",
