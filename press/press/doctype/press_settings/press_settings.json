@@ -224,6 +224,11 @@
 		"column_break_troubleshoot",
 		"troubleshoot_model",
 		"troubleshoot_api_key",
+		"helpdesk_section",
+		"helpdesk_url",
+		"column_break_helpdesk",
+		"helpdesk_api_key",
+		"helpdesk_api_secret",
 		"marketplace_tab",
 		"marketplace_settings_section",
 		"max_allowed_screenshots",
@@ -2030,11 +2035,37 @@
 			"fieldname": "troubleshoot_api_key",
 			"fieldtype": "Password",
 			"label": "API Key"
+		},
+		{
+			"fieldname": "helpdesk_section",
+			"fieldtype": "Section Break",
+			"label": "Helpdesk",
+			"description": "Where Troubleshoot files the support tickets that users create from its drafts"
+		},
+		{
+			"default": "https://support.frappe.io",
+			"fieldname": "helpdesk_url",
+			"fieldtype": "Data",
+			"label": "URL"
+		},
+		{
+			"fieldname": "column_break_helpdesk",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "helpdesk_api_key",
+			"fieldtype": "Data",
+			"label": "API Key"
+		},
+		{
+			"fieldname": "helpdesk_api_secret",
+			"fieldtype": "Password",
+			"label": "API Secret"
 		}
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-07 16:00:00.000000",
+	"modified": "2026-12-07 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",
