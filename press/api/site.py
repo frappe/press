@@ -93,8 +93,8 @@ def protected(doctypes):
 			"User", frappe.session.user, "user_type"
 		)
 
-		# System users have access to all endpoints.
-		if user_type == "System User":
+		# System users have access to all endpoints, except in a team's context.
+		if user_type == "System User" and not frappe.flags.in_team_context:
 			return wrapped(*args, **kwargs)
 
 		# Get the name of the document being accessed.
