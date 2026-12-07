@@ -6,6 +6,7 @@
 	"field_order": [
 		"prompts_section",
 		"system_prompt",
+		"press_map_prompt",
 		"ticket_prompt",
 		"rounds_section",
 		"wrap_up_prompt",
@@ -23,6 +24,13 @@
 			"fieldname": "system_prompt",
 			"fieldtype": "Long Text",
 			"label": "System Prompt",
+			"reqd": 1
+		},
+		{
+			"description": "How Frappe Cloud's records fit together, and where to look for each kind of problem",
+			"fieldname": "press_map_prompt",
+			"fieldtype": "Long Text",
+			"label": "Press Map Prompt",
 			"reqd": 1
 		},
 		{
@@ -55,7 +63,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-07 20:00:00.000000",
+	"modified": "2026-12-07 20:30:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Settings",

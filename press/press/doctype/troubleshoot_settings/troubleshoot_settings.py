@@ -4,7 +4,7 @@
 import frappe
 from frappe.model.document import Document
 
-PROMPT_FIELDS = ("system_prompt", "ticket_prompt", "wrap_up_prompt", "final_round_prompt")
+PROMPT_FIELDS = ("system_prompt", "press_map_prompt", "ticket_prompt", "wrap_up_prompt", "final_round_prompt")
 
 
 class TroubleshootSettings(Document):
@@ -17,6 +17,7 @@ class TroubleshootSettings(Document):
 		from frappe.types import DF
 
 		final_round_prompt: DF.LongText
+		press_map_prompt: DF.LongText
 		system_prompt: DF.LongText
 		ticket_prompt: DF.LongText
 		wrap_up_prompt: DF.LongText
