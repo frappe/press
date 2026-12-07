@@ -6,8 +6,11 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
-	TICKET_PROMPT,
 	TroubleshootConversation,
+)
+from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import (
+	TEST_PROMPTS,
+	configure_prompts,
 )
 
 QUESTION = {"role": "user", "content": "My site is slow"}
@@ -151,8 +154,12 @@ class TestTroubleshootConversation(FrappeTestCase):
 
 		self.assertFalse(frappe.db.exists("Troubleshoot Message", {"conversation": conversation.name}))
 
-	def test_system_message_carries_the_ticket_rules(self):
+	def test_system_message_joins_the_system_and_ticket_prompts(self):
+		configure_prompts()
 		content = self.create_conversation("OpenAI").system_message()["content"]
 
-		self.assertIn(f"\n\n{TICKET_PROMPT}", content)
-		self.assertIn("The user hasn't picked a site.", content)
+		team = frappe.db.get_value("Team", self.team.name, "team_title") or self.team.name
+		self.assertTrue(content.startswith(f"Help the team {team}. The time is "))
+		self.assertTrue(
+			content.endswith(f"The user hasn't picked a site.\n\n{TEST_PROMPTS['ticket_prompt']}")
+		)

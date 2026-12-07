@@ -17,12 +17,13 @@ from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	TroubleshootConversation,
 )
+from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import configure_prompts
 
 QUESTION = "My site is slow since 11am"
 
 
 def configure_model(**settings):
-	"""Point Troubleshoot at a fake OpenAI-compatible endpoint."""
+	"""Point Troubleshoot at a fake OpenAI-compatible endpoint, with test prompts."""
 	values = {
 		"troubleshoot_provider": "OpenAI",
 		"troubleshoot_base_url": "https://inference.example.com/openai/v1",
@@ -32,6 +33,7 @@ def configure_model(**settings):
 	frappe.db.set_single_value("Press Settings", values)
 	set_encrypted_password("Press Settings", "Press Settings", "test-key", "troubleshoot_api_key")
 	clear_document_cache("Press Settings", "Press Settings")
+	configure_prompts()
 
 
 def enable_troubleshoot(team: str, plan: str | None = None):
@@ -91,6 +93,13 @@ class TestTroubleshootReply(FrappeTestCase):
 
 		with self.assertRaisesRegex(frappe.ValidationError, "Troubleshoot's model isn't set up"):
 			reply(message=QUESTION)
+
+	def test_reply_is_refused_when_a_prompt_is_not_set_up(self, enqueue_doc):
+		configure_prompts(system_prompt="")
+
+		with self.assertRaisesRegex(frappe.ValidationError, "Troubleshoot's prompts aren't set up"):
+			reply(message=QUESTION)
+		enqueue_doc.assert_not_called()
 
 	def test_reply_is_refused_while_the_last_answer_is_still_running(self, enqueue_doc):
 		name = reply(message=QUESTION)["conversation"]

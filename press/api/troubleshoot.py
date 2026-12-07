@@ -12,6 +12,7 @@ from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	TroubleshootConversation,
 )
+from press.press.doctype.troubleshoot_settings.troubleshoot_settings import check_prompts
 
 # Tool calls against slow endpoints add up; the job must outlive the model's own timeout
 JOB_TIMEOUT_SECONDS = 15 * 60
@@ -22,6 +23,7 @@ def reply(message: str | None = None, conversation: str | None = None, site: str
 	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed."""
 	start_team_context()
 	ChatModel()  # Refuses now, not in the job, when the model isn't set up
+	check_prompts()
 	doc = own_conversation(conversation) if conversation else start_conversation(message, site)
 	if doc.status == "Running":
 		frappe.throw("Troubleshoot is still answering the last question")
