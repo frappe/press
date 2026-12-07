@@ -7,6 +7,7 @@ import frappe
 
 from press.access import ownership
 from press.api import client
+from press.guards import role_guard
 from press.mcp import check_troubleshoot_enabled
 from press.press.doctype.troubleshoot_consent import troubleshoot_consent as consent
 from press.press.doctype.troubleshoot_conversation import ticket_form
@@ -148,7 +149,10 @@ def start_conversation(
 def check_resource(resource_type: str | None, resource: str):
 	if resource_type not in RESOURCE_TYPES:
 		frappe.throw("Pick a site, bench or server")
-	if not ownership.has_document_access(resource_type, resource):
+	# The same rule as the picker: the team owns it and the user's Press Roles allow it
+	if not (
+		ownership.has_document_access(resource_type, resource) and role_guard.permits(resource_type, resource)
+	):
 		frappe.throw(f"You don't have access to {resource_type} {resource}", frappe.PermissionError)
 
 
