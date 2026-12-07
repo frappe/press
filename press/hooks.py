@@ -391,6 +391,7 @@ scheduler_events = {
 			"press.utils.jobs.alert_on_zombie_rq_jobs",
 			"press.saas.doctype.product_trial.product_trial.replenish_standby_sites",
 			"press.workflow_engine.doctype.press_workflow.press_workflow.retry_workflow_callbacks",
+			"press.api.regional_payments.mpesa.confirmation.confirm_authorized_callbacks",
 		],
 		"* * * * *": [
 			"press.press.doctype.virtual_disk_snapshot.virtual_disk_snapshot.sync_physical_backup_snapshots",

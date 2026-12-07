@@ -331,17 +331,32 @@ def get_business_shortcode(mpesa_setup):
 	return mpesa_setup.till_number if mpesa_setup.sandbox else mpesa_setup.business_shortcode
 
 
-def confirmed_by_mpesa(checkout_request_id):
-	"""Ask Mpesa for confirmation of the transaction."""
+PAID, UNPAID, PENDING = "Paid", "Unpaid", "Pending"
+
+
+def stk_push_payment_state(checkout_request_id):
+	"""Ask Mpesa whether the customer paid. Returns the state and Mpesa's answer."""
+	try:
+		response = query_stk_push(checkout_request_id)
+	except Exception:
+		frappe.log_error(f"Mpesa: STK push query failed for {checkout_request_id}")
+		return PENDING, {}
+
+	result_code = response.get("ResultCode")
+	if result_code is None:  # Mpesa is still processing, or answered with an error
+		return PENDING, response
+	return (PAID if str(result_code) == "0" else UNPAID), response
+
+
+def query_stk_push(checkout_request_id):
 	partner = get_details_from_request_log(checkout_request_id).partner
 	mpesa_setup = get_mpesa_setup_for_team(partner)
 	connector = get_mpesa_connector(mpesa_setup)
-	response = connector.stk_push_query(
+	return connector.stk_push_query(
 		business_shortcode=get_business_shortcode(mpesa_setup),
 		passcode=mpesa_setup.get_password("pass_key"),
 		checkout_request_id=checkout_request_id,
 	)
-	return str(response.get("ResultCode")) == "0"
 
 
 def sanitize_mobile_number(number):
