@@ -1,6 +1,7 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
+import json
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -15,10 +16,12 @@ from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversatio
 	openai_response,
 )
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	FINAL_ROUND_PROMPT,
 	TroubleshootConversation,
 )
 
 POST = "press.press.doctype.troubleshoot_conversation.chat_model.requests.post"
+MAX_ROUNDS = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.MAX_ROUNDS"
 
 
 def http(status: int = 200, body: dict | None = None, text: str = "") -> MagicMock:
@@ -102,3 +105,17 @@ class TestTroubleshootRun(FrappeTestCase):
 			self.conversation.run()
 
 		self.assertEqual(self.status(), ("Failed", "The model's endpoint returned 500: upstream down"))
+
+	def test_the_last_round_asks_for_an_answer_with_what_the_tools_found(self):
+		with (
+			patch(MAX_ROUNDS, 2),
+			patch(POST, side_effect=[calls("list_doctypes"), answers("Two sites are broken.")]) as post,
+		):
+			self.conversation.run()
+
+		last_request = post.call_args.kwargs["json"]
+		self.assertEqual(last_request["tool_choice"], "none")
+		self.assertEqual(last_request["messages"][-1], {"role": "system", "content": FINAL_ROUND_PROMPT})
+		self.assertEqual(self.status(), ("Idle", None))
+		self.assertEqual(self.conversation.transcript()[-1]["content"], "Two sites are broken.")
+		self.assertNotIn(FINAL_ROUND_PROMPT, json.dumps(self.conversation.transcript()))

@@ -23,12 +23,12 @@ class ChatModel:
 		if settings.troubleshoot_provider != "OpenAI":
 			frappe.throw("Troubleshoot supports only OpenAI-compatible endpoints for now")
 
-	def complete(self, messages: list[dict], tools: list[dict]) -> dict:
-		"""One Chat Completions call. The model either answers or asks for tool calls."""
+	def complete(self, messages: list[dict], tools: list[dict], tool_choice: str = "auto") -> dict:
+		"""One Chat Completions call. The model answers, or asks for tool calls unless tool_choice is "none"."""
 		response = requests.post(
 			f"{self.base_url}/chat/completions",
 			headers={"Authorization": f"Bearer {self.api_key}"},
-			json={"model": self.model, "messages": messages, "tools": tools},
+			json={"model": self.model, "messages": messages, "tools": tools, "tool_choice": tool_choice},
 			timeout=TIMEOUT_SECONDS,
 		)
 		if not response.ok:
