@@ -6,6 +6,7 @@ import inspect
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from press.api.tests.test_troubleshoot import enable_troubleshoot
 from press.mcp import check_troubleshoot_enabled
 from press.mcp.dashboard import (
 	SKIP_TEAM_FILTER,
@@ -22,6 +23,7 @@ from press.press.doctype.press_role.test_press_role import (
 	create_user,
 )
 from press.press.doctype.site.site import Site
+from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.team.test_team import create_test_team
 
 
@@ -113,10 +115,22 @@ class TestDashboardTools(FrappeTestCase):
 		with self.assertRaisesRegex(frappe.PermissionError, "Troubleshoot is not enabled for this team"):
 			check_troubleshoot_enabled()
 
-	def test_troubleshoot_is_allowed_once_the_team_flag_is_on(self):
-		frappe.db.set_value("Team", self.team.name, "troubleshoot_enabled", 1)
+	def test_troubleshoot_is_allowed_for_a_flagged_team_with_a_paid_site(self):
+		enable_troubleshoot(self.team.name)
 		self.sign_in(self.team.user)
 		check_troubleshoot_enabled()
+
+	def test_troubleshoot_is_refused_for_a_flagged_team_without_a_paid_site_or_server(self):
+		frappe.db.set_value("Team", self.team.name, "troubleshoot_enabled", 1)
+		self.sign_in(self.team.user)
+		with self.assertRaisesRegex(frappe.PermissionError, "for teams with a paid site or server"):
+			check_troubleshoot_enabled()
+
+	def test_a_trial_plan_does_not_count_as_a_paid_site(self):
+		enable_troubleshoot(self.team.name, plan=create_test_plan("Site", is_trial_plan=True).name)
+		self.sign_in(self.team.user)
+		with self.assertRaisesRegex(frappe.PermissionError, "for teams with a paid site or server"):
+			check_troubleshoot_enabled()
 
 	def test_mcp_whitelist_rejects_a_function_outside_press_api(self):
 		def helper():
