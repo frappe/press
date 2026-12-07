@@ -19,6 +19,9 @@ from press.press.doctype.troubleshoot_message.troubleshoot_message import Troubl
 # The keys an OpenAI assistant message may carry when it is sent back
 OPENAI_ASSISTANT_KEYS = ("role", "content", "refusal", "tool_calls")
 MAX_ROUNDS = 10
+FINAL_ROUND_PROMPT = (
+	"You have used all your tool calls. Answer now with what you found, and say what you couldn't check."
+)
 SYSTEM_PROMPT = """You are Troubleshoot, the Frappe Cloud assistant. You help a user of the team "{team}" find out why something is wrong with their sites, benches or servers.
 
 - Check facts with the tools before you answer. The tools only read, and they see only what this team sees in the dashboard.
@@ -94,8 +97,13 @@ class TroubleshootConversation(Document):
 	def answer(self):
 		model = ChatModel()
 		tools = tool_definitions(runner.list_tools())
-		for _ in range(MAX_ROUNDS):
-			response = model.complete([self.system_message(), *self.transcript()], tools)
+		for attempt in range(1, MAX_ROUNDS + 1):
+			messages = [self.system_message(), *self.transcript()]
+			# On the last round the model must answer with what it found, not throw it away
+			final = attempt == MAX_ROUNDS
+			if final:
+				messages.append({"role": "system", "content": FINAL_ROUND_PROMPT})
+			response = model.complete(messages, tools, tool_choice="none" if final else "auto")
 			self.add_response(response)
 			for call in tool_calls(response):
 				content = runner.call_tool(call["function"]["name"], call["function"]["arguments"])
