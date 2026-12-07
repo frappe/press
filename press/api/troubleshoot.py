@@ -6,25 +6,38 @@
 import frappe
 
 from press.access import ownership
+from press.api import client
 from press.mcp import check_troubleshoot_enabled
 from press.press.doctype.troubleshoot_conversation import ticket_form
 from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	RESOURCE_TYPES,
 	TroubleshootConversation,
 )
 from press.press.doctype.troubleshoot_settings.troubleshoot_settings import check_prompts
 
 # Tool calls against slow endpoints add up; the job must outlive the model's own timeout
 JOB_TIMEOUT_SECONDS = 15 * 60
+# The picker searches what it loaded, so a team with more of a kind sees the first ones only
+RESOURCE_LIMIT = 500
 
 
 @frappe.whitelist(methods=["POST"])
-def reply(message: str | None = None, conversation: str | None = None, site: str | None = None) -> dict:
+def reply(
+	message: str | None = None,
+	conversation: str | None = None,
+	resource_type: str | None = None,
+	resource: str | None = None,
+) -> dict:
 	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed."""
 	start_team_context()
 	ChatModel()  # Refuses now, not in the job, when the model isn't set up
 	check_prompts()
-	doc = own_conversation(conversation) if conversation else start_conversation(message, site)
+	doc = (
+		own_conversation(conversation)
+		if conversation
+		else start_conversation(message, resource_type, resource)
+	)
 	if doc.status == "Running":
 		frappe.throw("Troubleshoot is still answering the last question")
 	if message:
@@ -42,7 +55,29 @@ def get_conversation(name: str) -> dict:
 	"""The conversation's status, and its questions and answers for the chat page."""
 	start_team_context()
 	doc = own_conversation(name)
-	return {"name": doc.name, "status": doc.status, "error": doc.error, "messages": doc.chat_view()}
+	return {
+		"name": doc.name,
+		"status": doc.status,
+		"error": doc.error,
+		"resource_type": doc.resource_type,
+		"resource": doc.resource,
+		"messages": doc.chat_view(),
+	}
+
+
+@frappe.whitelist()
+def get_resources() -> list[dict]:
+	"""The team's sites, benches and servers that a conversation can be about, as the dashboard lists them."""
+	start_team_context()
+	groups = []
+	for doctype, (label, title_field) in RESOURCE_TYPES.items():
+		fields = ["name", title_field] if title_field else ["name"]
+		rows = client.get_list(doctype, fields=fields, limit=RESOURCE_LIMIT)
+		items = [
+			{"name": row["name"], "title": (title_field and row[title_field]) or row["name"]} for row in rows
+		]
+		groups.append({"doctype": doctype, "label": label, "items": items})
+	return groups
 
 
 @frappe.whitelist()
@@ -69,24 +104,34 @@ def start_team_context():
 	frappe.flags.in_team_context = True
 
 
-def start_conversation(message: str | None, site: str | None) -> TroubleshootConversation:
+def start_conversation(
+	message: str | None, resource_type: str | None, resource: str | None
+) -> TroubleshootConversation:
 	question = (message or "").strip()
 	if not question:
 		frappe.throw("Ask a question to start a conversation")
-	if site and not ownership.has_document_access("Site", site):
-		frappe.throw(f"You don't have access to Site {site}", frappe.PermissionError)
+	if resource:
+		check_resource(resource_type, resource)
 
 	doc = TroubleshootConversation(
 		{
 			"doctype": "Troubleshoot Conversation",
 			"team": frappe.local.team().name,
 			"user": frappe.session.user,
-			"site": site,
+			"resource_type": resource_type if resource else None,
+			"resource": resource,
 			"provider": frappe.db.get_single_value("Press Settings", "troubleshoot_provider"),
 			"title": question[:140],
 		}
 	)
 	return doc.insert(ignore_permissions=True)
+
+
+def check_resource(resource_type: str | None, resource: str):
+	if resource_type not in RESOURCE_TYPES:
+		frappe.throw("Pick a site, bench or server")
+	if not ownership.has_document_access(resource_type, resource):
+		frappe.throw(f"You don't have access to {resource_type} {resource}", frappe.PermissionError)
 
 
 def own_conversation(name: str) -> TroubleshootConversation:

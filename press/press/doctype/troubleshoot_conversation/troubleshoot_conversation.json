@@ -11,7 +11,8 @@
 		"column_break_main",
 		"team",
 		"user",
-		"site",
+		"resource_type",
+		"resource",
 		"section_break_error",
 		"error"
 	],
@@ -63,10 +64,18 @@
 			"reqd": 1
 		},
 		{
-			"fieldname": "site",
-			"fieldtype": "Link",
-			"label": "Site",
-			"options": "Site"
+			"fieldname": "resource_type",
+			"fieldtype": "Select",
+			"label": "Resource Type",
+			"options": "\nSite\nRelease Group\nServer",
+			"set_only_once": 1
+		},
+		{
+			"fieldname": "resource",
+			"fieldtype": "Dynamic Link",
+			"label": "Resource",
+			"options": "resource_type",
+			"set_only_once": 1
 		},
 		{
 			"collapsible": 1,
@@ -89,7 +98,7 @@
 			"link_fieldname": "conversation"
 		}
 	],
-	"modified": "2026-12-07 15:00:00.000000",
+	"modified": "2026-12-07 21:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Conversation",

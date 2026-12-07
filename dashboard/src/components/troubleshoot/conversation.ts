@@ -29,6 +29,27 @@ export interface Message {
 
 export type MessageInput = Omit<Message, 'id'>
 
+// What a conversation is about, picked before its first question
+export interface Resource {
+	doctype: 'Site' | 'Release Group' | 'Server'
+	name: string
+	title: string
+}
+
+// The dashboard's words for each kind of resource
+export const RESOURCE_KINDS: Record<
+	Resource['doctype'],
+	{ label: string; plural: string }
+> = {
+	Site: { label: 'Site', plural: 'Sites' },
+	'Release Group': { label: 'Bench', plural: 'Benches' },
+	Server: { label: 'Server', plural: 'Servers' },
+}
+
+export function resourceLabel(resource: Resource) {
+	return `${RESOURCE_KINDS[resource.doctype].label} · ${resource.title}`
+}
+
 interface Answer {
 	content: string
 	steps: Step[]
@@ -46,7 +67,7 @@ export class Conversation {
 	// The conversation's name on the server, once the first question is in
 	name: string | undefined = undefined
 	messages: Message[]
-	site: string | undefined = undefined
+	resource: Resource | undefined = undefined
 	updatedAt: Date
 
 	constructor(messages: MessageInput[] = [], updatedAt = new Date()) {
@@ -92,7 +113,8 @@ export class Conversation {
 			const { conversation } = await call('press.api.troubleshoot.reply', {
 				message,
 				conversation: this.name,
-				site: this.site,
+				resource_type: this.resource?.doctype,
+				resource: this.resource?.name,
 			})
 			this.name = conversation
 			const answer = await waitForAnswer(conversation)

@@ -12,14 +12,15 @@
 		/>
 
 		<div class="flex items-center justify-between gap-2">
-			<LinkControl
-				v-model="site"
-				class="w-56"
-				size="sm"
-				variant="subtle"
-				placeholder="Pick a site"
-				:options="{ doctype: 'Site', filters: { status: ['!=', 'Archived'] } }"
-			/>
+			<ResourcePicker v-if="!resourceLocked" v-model="resource" class="w-64" />
+			<span
+				v-else-if="resource"
+				class="truncate px-2 text-sm text-ink-gray-6"
+				:title="resource.name"
+			>
+				{{ resourceLabel(resource) }}
+			</span>
+			<span v-else />
 			<Button
 				variant="solid"
 				class="!rounded-full"
@@ -36,11 +37,17 @@
 <script setup lang="ts">
 import { Button } from 'frappe-ui'
 import { computed, nextTick, ref, watch } from 'vue'
-import LinkControl from '@/components/LinkControl.vue'
+import { type Resource, resourceLabel } from './conversation'
+import ResourcePicker from './ResourcePicker.vue'
 
-const props = defineProps<{ busy?: boolean; placeholder?: string }>()
+const props = defineProps<{
+	busy?: boolean
+	placeholder?: string
+	// The server reads the resource only with the first question
+	resourceLocked?: boolean
+}>()
 const emit = defineEmits<{ send: [text: string] }>()
-const site = defineModel<string | undefined>('site')
+const resource = defineModel<Resource | undefined>('resource')
 
 const text = ref('')
 const textarea = ref<HTMLTextAreaElement>()
