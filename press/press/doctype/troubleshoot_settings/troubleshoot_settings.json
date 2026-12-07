@@ -1,0 +1,76 @@
+{
+	"actions": [],
+	"creation": "2026-12-07 20:00:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"prompts_section",
+		"system_prompt",
+		"ticket_prompt",
+		"rounds_section",
+		"wrap_up_prompt",
+		"final_round_prompt"
+	],
+	"fields": [
+		{
+			"description": "Sent with every round.",
+			"fieldname": "prompts_section",
+			"fieldtype": "Section Break",
+			"label": "Prompts"
+		},
+		{
+			"description": "Placeholders: {team} (the team's title), {now} (the time in UTC), {site} (the site the user picked, as a sentence)",
+			"fieldname": "system_prompt",
+			"fieldtype": "Long Text",
+			"label": "System Prompt",
+			"reqd": 1
+		},
+		{
+			"description": "How to fill a support ticket draft",
+			"fieldname": "ticket_prompt",
+			"fieldtype": "Long Text",
+			"label": "Ticket Prompt",
+			"reqd": 1
+		},
+		{
+			"description": "Sent once, in the last two rounds of tool calls. Never stored in the transcript.",
+			"fieldname": "rounds_section",
+			"fieldtype": "Section Break",
+			"label": "Last Rounds"
+		},
+		{
+			"description": "The second-to-last round, which offers only the support ticket tools",
+			"fieldname": "wrap_up_prompt",
+			"fieldtype": "Long Text",
+			"label": "Wrap-up Prompt",
+			"reqd": 1
+		},
+		{
+			"description": "The last round, which offers no tools",
+			"fieldname": "final_round_prompt",
+			"fieldtype": "Long Text",
+			"label": "Final Round Prompt",
+			"reqd": 1
+		}
+	],
+	"issingle": 1,
+	"links": [],
+	"modified": "2026-12-07 20:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Press",
+	"name": "Troubleshoot Settings",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"create": 1,
+			"delete": 1,
+			"read": 1,
+			"role": "System Manager",
+			"write": 1
+		}
+	],
+	"row_format": "Dynamic",
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": []
+}

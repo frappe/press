@@ -16,10 +16,12 @@ from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversatio
 	openai_response,
 )
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
-	FINAL_ROUND_PROMPT,
-	WRAP_UP_PROMPT,
 	TroubleshootConversation,
 )
+from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import TEST_PROMPTS
+
+FINAL_ROUND_PROMPT = TEST_PROMPTS["final_round_prompt"]
+WRAP_UP_PROMPT = TEST_PROMPTS["wrap_up_prompt"]
 
 POST = "press.press.doctype.troubleshoot_conversation.chat_model.requests.post"
 MAX_ROUNDS = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.MAX_ROUNDS"
