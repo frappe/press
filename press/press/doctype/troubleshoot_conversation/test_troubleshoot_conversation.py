@@ -40,6 +40,9 @@ class TestTroubleshootConversation(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 
+	def test_new_conversation_is_tagged_with_the_provider_that_writes_it(self):
+		self.assertEqual(self.conversation.provider, "Anthropic")
+
 	def test_transcript_replays_thinking_tool_use_and_tool_result_blocks_in_order(self):
 		self.conversation.add_message("user", "My site is slow")
 		self.conversation.add_response(response(THINKING, TOOL_USE))

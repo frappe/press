@@ -7,6 +7,7 @@
 	"field_order": [
 		"title",
 		"status",
+		"provider",
 		"column_break_main",
 		"team",
 		"user",
@@ -30,6 +31,17 @@
 			"label": "Status",
 			"options": "Idle\nRunning\nFailed",
 			"reqd": 1
+		},
+		{
+			"default": "Anthropic",
+			"description": "The API that wrote this chat. Its messages are stored in that API's own format.",
+			"fieldname": "provider",
+			"fieldtype": "Select",
+			"in_standard_filter": 1,
+			"label": "Provider",
+			"options": "Anthropic",
+			"reqd": 1,
+			"set_only_once": 1
 		},
 		{
 			"fieldname": "column_break_main",
@@ -78,7 +90,7 @@
 			"link_fieldname": "conversation"
 		}
 	],
-	"modified": "2026-12-07 11:19:09.000000",
+	"modified": "2026-12-07 12:30:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Conversation",
