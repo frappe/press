@@ -13,6 +13,7 @@ from press.mcp import READ_ONLY, dashboard_mcp
 from press.mcp.guardrails.redaction import redact
 
 MAX_ROWS = 50
+MAX_STATEMENT_TIME_SECONDS = 60
 READ_STATEMENTS = ("SELECT", "SHOW", "EXPLAIN", "DESCRIBE", "DESC", "WITH")
 
 
@@ -45,7 +46,12 @@ def run_read_only_query(site: str, query: str) -> dict:
 			"source": "Troubleshoot",
 		}
 	).insert(ignore_permissions=True)
-	return redact(Agent(doc.server).run_sql_query_in_database(doc, statement, False, max_rows=MAX_ROWS))
+	agent = Agent(doc.server)
+	return redact(
+		agent.run_sql_query_in_database(
+			doc, statement, False, max_rows=MAX_ROWS, max_statement_time=MAX_STATEMENT_TIME_SECONDS
+		)
+	)
 
 
 def check_allowed(site: str):
