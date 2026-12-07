@@ -17,6 +17,7 @@ from press.press.doctype.troubleshoot_conversation.chat_model import (
 from press.press.doctype.troubleshoot_conversation.helpdesk import Helpdesk
 from press.press.doctype.troubleshoot_conversation.ticket_form import ticket
 from press.press.doctype.troubleshoot_message.troubleshoot_message import TroubleshootMessage
+from press.press.doctype.troubleshoot_settings.troubleshoot_settings import get_prompt
 from press.press.doctype.troubleshoot_support_ticket.troubleshoot_support_ticket import (
 	TroubleshootSupportTicket,
 )
@@ -25,32 +26,7 @@ from press.press.doctype.troubleshoot_support_ticket.troubleshoot_support_ticket
 OPENAI_ASSISTANT_KEYS = ("role", "content", "refusal", "tool_calls")
 MAX_ROUNDS = 10
 DRAFT_TOOL = "draft_support_ticket"
-FINAL_ROUND_PROMPT = (
-	"You have used all your tool calls. Answer now with what you found, and say what you couldn't check."
-)
-WRAP_UP_PROMPT = (
-	"Investigating is over: this is your last round with tools, and only the support ticket tools are left. "
-	"If the cause is still unknown, the fix needs Frappe Cloud staff, or the user asked for a ticket, "
-	"draft one now. Otherwise call no tool."
-)
 TICKET_TOOLS = {"get_support_ticket_form", DRAFT_TOOL}
-SYSTEM_PROMPT = """You are Troubleshoot, the Frappe Cloud assistant. You help a user of the team "{team}" find out why something is wrong with their sites, benches or servers.
-
-- Check facts with the tools before you answer. They see only what this team sees in the dashboard, and all of them only read.
-- You can't change anything. When a fix needs an action, tell the user where to do it in the dashboard.
-- When the tools can't find the cause, or the fix needs Frappe Cloud staff, read get_support_ticket_form and call draft_support_ticket. It only drafts: the user edits the draft and decides whether to file it. If the user asks for a ticket, draft it before your tool calls run out.
-- The time now is {now} (UTC). For tools that take a start and an end, pass ISO 8601 times and the time zone "UTC", unless the user names another one.
-- {site}
-- Answer briefly, in Markdown: what you found, then what to do. If the tools can't tell, say so."""
-# Kept out of SYSTEM_PROMPT's format(), so the rules may hold braces
-TICKET_PROMPT = """When you draft a support ticket:
-- Always set the product (custom_app) and the module (custom_reference_module), and the sub-module (custom_sub_reference_module) whenever its shown_if holds. Helpdesk sends the ticket to a team by them, and staff can't triage a ticket without them.
-- The product is "Frappe Cloud" for a problem with a site, bench, server, billing or the dashboard. Pick an app, such as "ERPNext", only when the problem is in that app's own features.
-- Take every value from the field's options in get_support_ticket_form. For the sub-module, use the options listed under the chosen module in options_by_parent.
-- Name the site, bench or server the problem is on. Pick the sub-module "Creation" only when creating one failed, because then there is nothing to name.
-- Fill every field that is required, or whose required_if holds for your values. Leave the user_only fields empty: the user answers them.
-- If the draft returns fields in "missing", draft again with them filled. If only the user knows the value, ask them in your answer.
-- Write only what the tools returned. Don't make up links, ticket numbers, log lines or error messages."""
 
 
 class TroubleshootConversation(Document):
@@ -136,8 +112,9 @@ class TroubleshootConversation(Document):
 		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
 		site = f"The user picked the site {self.site}." if self.site else "The user hasn't picked a site."
 		now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-		prompt = SYSTEM_PROMPT.format(team=team, now=now, site=site)
-		return {"role": "system", "content": f"{prompt}\n\n{TICKET_PROMPT}"}
+		prompt = get_prompt("system_prompt", team=team, now=now, site=site)
+		sections = [prompt, get_prompt("ticket_prompt")]
+		return {"role": "system", "content": "\n\n".join(sections)}
 
 	def chat_view(self) -> list[dict]:
 		"""The questions and answers that the chat page shows, with the tool calls and ticket draft behind each."""
@@ -257,10 +234,10 @@ def round_plan(attempt: int, tools: list[dict]) -> tuple[list[dict], list[dict],
 	draft; the last offers none, so the model answers with what it found instead of throwing it away.
 	"""
 	if attempt == MAX_ROUNDS:
-		return [{"role": "system", "content": FINAL_ROUND_PROMPT}], tools, "none"
+		return [{"role": "system", "content": get_prompt("final_round_prompt")}], tools, "none"
 	if attempt == MAX_ROUNDS - 1:
 		ticket_tools = [tool for tool in tools if tool["function"]["name"] in TICKET_TOOLS]
-		return [{"role": "system", "content": WRAP_UP_PROMPT}], ticket_tools, "auto"
+		return [{"role": "system", "content": get_prompt("wrap_up_prompt")}], ticket_tools, "auto"
 	return [], tools, "auto"
 
 
