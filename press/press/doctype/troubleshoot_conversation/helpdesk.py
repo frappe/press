@@ -64,8 +64,21 @@ class Helpdesk:
 			method, f"{self.url}{path}", headers=self.headers, timeout=TIMEOUT_SECONDS, **kwargs
 		)
 		if not response.ok:
-			frappe.throw(f"Helpdesk returned {response.status_code} for {path.split('?')[0]}")
+			reason = error_message(response)
+			frappe.throw(f"Helpdesk returned {response.status_code} for {path.split('?')[0]}: {reason}")
 		return response.json()
+
+
+def error_message(response: requests.Response) -> str:
+	"""The message Helpdesk gave with an error, so the user and support can see why it refused."""
+	try:
+		body = response.json()
+	except ValueError:
+		return response.text[:200]
+	messages = json.loads(body.get("_server_messages") or "[]")
+	if messages:
+		return json.loads(messages[0]).get("message", "")[:300]
+	return str(body.get("exception") or body.get("exc_type") or "")[:300]
 
 
 def dependencies(scripts: list[str] | None) -> dict[str, tuple[str, dict[str, list[str]]]]:

@@ -148,6 +148,17 @@ class TestHelpdeskFiling(FrappeTestCase):
 		self.assertIn("<strong>Checked</strong>", doc["description"])
 		self.assertEqual(url, "https://support.frappe.io/helpdesk/my-tickets/81234")
 
+	def test_a_refusal_names_helpdesks_reason(self):
+		reason = "User <strong>bot</strong> does not have doctype access via role permission for document HD Ticket"
+		body = {"_server_messages": json.dumps([json.dumps({"message": reason})])}
+		response = MagicMock(ok=False, status_code=403, json=MagicMock(return_value=body))
+		ticket = {"subject": "Slow", "description": "Checked", "custom_app": "Frappe Cloud"}
+		with (
+			patch(f"{helpdesk.__name__}.requests.request", return_value=response),
+			self.assertRaisesRegex(frappe.ValidationError, "returned 403 for /api/resource/HD Ticket: User"),
+		):
+			helpdesk.Helpdesk().file_ticket(ticket)
+
 
 @unittest.skipUnless(frappe_mcp, "the tool registry needs frappe-mcp")
 class TestToolAnnotations(unittest.TestCase):
