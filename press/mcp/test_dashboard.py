@@ -76,10 +76,11 @@ class TestDashboardTools(FrappeTestCase):
 		with self.assertRaisesRegex(frappe.PermissionError, "permission to access this Site"):
 			get_document("Site", self.other)
 
-	def test_get_document_rejects_a_site_of_another_team_through_frappe_permissions(self):
+	def test_get_document_names_the_site_when_it_belongs_to_another_team(self):
 		self.sign_in(self.team.user)
-		# Frappe raises a bare PermissionError here; its text goes to frappe.flags.error_message
-		with self.assertRaises(frappe.PermissionError):
+		with self.assertRaisesRegex(
+			frappe.PermissionError, f"You don't have access to Site {self.elsewhere}"
+		):
 			get_document("Site", self.elsewhere)
 
 	def test_payment_method_is_not_available_to_the_assistant_even_for_its_team(self):

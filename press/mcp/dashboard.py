@@ -67,7 +67,14 @@ def get_document(doctype: str, name: str) -> dict:
 		name: The document's name, such as "example.frappe.cloud".
 	"""
 	check_readable(doctype)
-	return to_result(client.get(doctype, name))
+	try:
+		document = client.get(doctype, name)
+	except frappe.PermissionError as error:
+		# Frappe's own check raises with an empty message, which tells the model nothing
+		if str(error):
+			raise
+		frappe.throw(f"You don't have access to {doctype} {name}", frappe.PermissionError)
+	return to_result(document)
 
 
 def check_readable(doctype: str):
