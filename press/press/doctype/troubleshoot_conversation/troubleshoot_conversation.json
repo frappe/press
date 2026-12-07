@@ -33,13 +33,12 @@
 			"reqd": 1
 		},
 		{
-			"default": "Anthropic",
 			"description": "The API that wrote this chat. Its messages are stored in that API's own format.",
 			"fieldname": "provider",
 			"fieldtype": "Select",
 			"in_standard_filter": 1,
 			"label": "Provider",
-			"options": "Anthropic",
+			"options": "Anthropic\nOpenAI",
 			"reqd": 1,
 			"set_only_once": 1
 		},
@@ -90,7 +89,7 @@
 			"link_fieldname": "conversation"
 		}
 	],
-	"modified": "2026-12-07 12:30:00.000000",
+	"modified": "2026-12-07 15:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Conversation",

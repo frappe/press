@@ -9,17 +9,24 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 	TroubleshootConversation,
 )
 
-TOOL_USE = {
-	"type": "tool_use",
-	"id": "toolu_01",
-	"name": "get_document",
-	"input": {"doctype": "Site", "name": "example.frappe.cloud"},
-}
+QUESTION = {"role": "user", "content": "My site is slow"}
+ARGUMENTS = {"doctype": "Site", "name": "example.frappe.cloud"}
+
+# Anthropic Messages API: tool calls and results are content blocks
+TOOL_USE = {"type": "tool_use", "id": "toolu_01", "name": "get_document", "input": ARGUMENTS}
 TOOL_RESULT = {"type": "tool_result", "tool_use_id": "toolu_01", "content": '{"status": "Active"}'}
 THINKING = {"type": "thinking", "thinking": "", "signature": "c2lnbmF0dXJl"}
 
+# OpenAI Chat Completions: tool calls sit beside the content, and each result is a tool message
+TOOL_CALL = {
+	"id": "call_01",
+	"type": "function",
+	"function": {"name": "get_document", "arguments": '{"doctype": "Site", "name": "example.frappe.cloud"}'},
+}
+TOOL_MESSAGE = {"role": "tool", "tool_call_id": "call_01", "content": '{"status": "Active"}'}
 
-def response(*content: dict, **usage: int) -> dict:
+
+def anthropic_response(*content: dict, **usage: int) -> dict:
 	return {
 		"id": "msg_01",
 		"model": "claude-opus-5-5",
@@ -29,39 +36,73 @@ def response(*content: dict, **usage: int) -> dict:
 	}
 
 
+def openai_response(message: dict, finish_reason: str, usage: dict | None = None) -> dict:
+	return {
+		"id": "chatcmpl-01",
+		"model": "gpt-5",
+		"choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
+		"usage": usage or {},
+	}
+
+
 class TestTroubleshootConversation(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
-		team = create_test_team()
-		self.conversation = TroubleshootConversation(
-			{"doctype": "Troubleshoot Conversation", "team": team.name, "user": team.user}
-		).insert()
+		self.team = create_test_team()
 
 	def tearDown(self):
 		frappe.db.rollback()
 
-	def test_new_conversation_is_tagged_with_the_provider_that_writes_it(self):
-		self.assertEqual(self.conversation.provider, "Anthropic")
+	def create_conversation(self, provider: str) -> TroubleshootConversation:
+		return TroubleshootConversation(
+			{
+				"doctype": "Troubleshoot Conversation",
+				"team": self.team.name,
+				"user": self.team.user,
+				"provider": provider,
+			}
+		).insert()
 
-	def test_transcript_replays_thinking_tool_use_and_tool_result_blocks_in_order(self):
-		self.conversation.add_message("user", "My site is slow")
-		self.conversation.add_response(response(THINKING, TOOL_USE))
-		self.conversation.add_message("user", [TOOL_RESULT])
-		self.conversation.add_response(response({"type": "text", "text": "An update ran at 11am."}))
+	def test_anthropic_transcript_replays_thinking_tool_use_and_tool_result_blocks_in_order(self):
+		conversation = self.create_conversation("Anthropic")
+		conversation.add_message(QUESTION)
+		conversation.add_response(anthropic_response(THINKING, TOOL_USE))
+		conversation.add_message({"role": "user", "content": [TOOL_RESULT]})
+		conversation.add_response(anthropic_response({"type": "text", "text": "An update ran at 11am."}))
 
 		self.assertEqual(
-			self.conversation.transcript(),
+			conversation.transcript(),
 			[
-				{"role": "user", "content": [{"type": "text", "text": "My site is slow"}]},
+				QUESTION,
 				{"role": "assistant", "content": [THINKING, TOOL_USE]},
 				{"role": "user", "content": [TOOL_RESULT]},
 				{"role": "assistant", "content": [{"type": "text", "text": "An update ran at 11am."}]},
 			],
 		)
 
-	def test_response_stores_its_model_stop_reason_and_token_usage(self):
-		message = self.conversation.add_response(
-			response(TOOL_USE, input_tokens=1200, output_tokens=80, cache_read_input_tokens=1000)
+	def test_openai_transcript_replays_tool_calls_and_tool_messages_in_order(self):
+		conversation = self.create_conversation("OpenAI")
+		conversation.add_message(QUESTION)
+		called = {"role": "assistant", "content": None, "refusal": None, "tool_calls": [TOOL_CALL]}
+		conversation.add_response(openai_response(called, "tool_calls"))
+		conversation.add_message(TOOL_MESSAGE)
+		answer = {"role": "assistant", "content": "An update ran at 11am.", "annotations": []}
+		conversation.add_response(openai_response(answer, "stop"))
+
+		self.assertEqual(
+			conversation.transcript(),
+			[
+				QUESTION,
+				{"role": "assistant", "tool_calls": [TOOL_CALL]},
+				TOOL_MESSAGE,
+				{"role": "assistant", "content": "An update ran at 11am."},
+			],
+		)
+
+	def test_anthropic_response_stores_its_model_stop_reason_and_token_usage(self):
+		conversation = self.create_conversation("Anthropic")
+		message = conversation.add_response(
+			anthropic_response(TOOL_USE, input_tokens=1200, output_tokens=80, cache_read_input_tokens=1000)
 		)
 
 		self.assertEqual(
@@ -70,16 +111,41 @@ class TestTroubleshootConversation(FrappeTestCase):
 		)
 		self.assertEqual(message.cache_read_input_tokens, 1000)
 
+	def test_openai_response_stores_prompt_completion_and_cached_tokens(self):
+		conversation = self.create_conversation("OpenAI")
+		usage = {
+			"prompt_tokens": 1200,
+			"completion_tokens": 80,
+			"prompt_tokens_details": {"cached_tokens": 1000},
+		}
+		message = conversation.add_response(
+			openai_response({"role": "assistant", "tool_calls": [TOOL_CALL]}, "tool_calls", usage)
+		)
+
+		self.assertEqual(
+			(message.model, message.stop_reason, message.input_tokens, message.output_tokens),
+			("gpt-5", "tool_calls", 1200, 80),
+		)
+		self.assertEqual((message.role, message.cache_read_input_tokens), ("assistant", 1000))
+
+	def test_provider_cannot_change_once_the_conversation_exists(self):
+		conversation = self.create_conversation("Anthropic")
+		conversation.provider = "OpenAI"
+
+		with self.assertRaisesRegex(frappe.CannotChangeConstantError, "cannot be changed"):
+			conversation.save()
+
 	def test_message_cannot_be_edited_after_it_joins_the_transcript(self):
-		message = self.conversation.add_message("user", "My site is slow")
-		message.content = '[{"type": "text", "text": "edited"}]'
+		message = self.create_conversation("OpenAI").add_message(QUESTION)
+		message.message = '{"role": "user", "content": "edited"}'
 
 		with self.assertRaisesRegex(frappe.ValidationError, "can't be changed once it's in the transcript"):
 			message.save()
 
 	def test_deleting_a_conversation_deletes_its_messages(self):
-		self.conversation.add_message("user", "My site is slow")
+		conversation = self.create_conversation("OpenAI")
+		conversation.add_message(QUESTION)
 
-		self.conversation.delete()
+		conversation.delete()
 
-		self.assertFalse(frappe.db.exists("Troubleshoot Message", {"conversation": self.conversation.name}))
+		self.assertFalse(frappe.db.exists("Troubleshoot Message", {"conversation": conversation.name}))
