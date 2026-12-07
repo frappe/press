@@ -31,8 +31,9 @@ def handler():
 	check_troubleshoot_enabled()
 
 	import press.mcp.dashboard
+	import press.mcp.whitelisted_tools
 
-	_ = press.mcp.dashboard
+	_ = press.mcp.dashboard, press.mcp.whitelisted_tools
 
 
 def check_troubleshoot_enabled():
