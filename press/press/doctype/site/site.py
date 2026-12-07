@@ -3826,6 +3826,20 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@safe_for_readers
+	def get_prunable_logs(self, reload: bool = False):
+		from press.press.doctype.site.log_pruning import get_prunable_logs
+
+		return get_prunable_logs(self, reload=bool(cint(reload)))
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Inactive", "Suspended", "Broken"])
+	def prune_logs(self, doctypes: list[str], older_than_days: int):
+		from press.press.doctype.site.log_pruning import prune_logs
+
+		return prune_logs(self, doctypes, older_than_days)
+
+	@dashboard_whitelist()
+	@safe_for_readers
 	def get_database_performance_report(self):
 		from press.press.report.mariadb_slow_queries.mariadb_slow_queries import get_data as get_slow_queries
 
@@ -4255,6 +4269,13 @@ class Site(Document, TagHelpers):
 				"description": "Restore with database, public and private files from another site",
 				"button_label": "Restore",
 				"doc_method": "restore_site_from_files",
+				"group": "Dangerous Actions",
+			},
+			{
+				"action": "Prune old logs",
+				"description": "Delete old document versions, error logs and other logs to free up database space",
+				"button_label": "Prune",
+				"doc_method": "prune_logs",
 				"group": "Dangerous Actions",
 			},
 			{

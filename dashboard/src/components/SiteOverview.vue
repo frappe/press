@@ -55,6 +55,13 @@
 			<Button
 				class="ml-auto min-w-[7rem]"
 				variant="outline"
+				:route="pruneLogsRoute"
+			>
+				Prune Logs
+			</Button>
+			<Button
+				class="ml-2 min-w-[7rem]"
+				variant="outline"
 				link="https://docs.frappe.io/cloud/faq/site#my-site-is-suspended-what-do-i-do"
 			>
 				More Info
@@ -62,6 +69,39 @@
 		</AlertBanner>
 
 		<AlertBanner
+<<<<<<< HEAD
+=======
+			v-else-if="isNearingDatabaseLimit"
+			class="col-span-1 lg:col-span-2"
+			type="warning"
+			:title="databaseLimitBannerTitle"
+		>
+			<Button
+				class="ml-auto min-w-[7rem]"
+				variant="outline"
+				:route="pruneLogsRoute"
+			>
+				Prune Logs
+			</Button>
+		</AlertBanner>
+
+		<AlertBanner
+			v-if="isNearingDailyComputeLimit"
+			class="col-span-1 lg:col-span-2"
+			type="warning"
+			:title="dailyComputeLimitBannerTitle"
+		>
+			<Button
+				class="ml-auto min-w-[7rem]"
+				variant="outline"
+				link="https://docs.frappe.io/cloud/daily-usage-limit-reached"
+			>
+				More Info
+			</Button>
+		</AlertBanner>
+
+		<AlertBanner
+>>>>>>> 1fb1831 (feat(site): Let users prune old logs from the dashboard)
 			v-if="$site.doc.is_monitoring_disabled && $site.doc.status !== 'Archived'"
 			class="col-span-1 lg:col-span-2"
 			title="Site monitoring is disabled, which means we won’t be able to notify you of any downtime. Please re-enable monitoring at your earliest convenience."
@@ -389,6 +429,13 @@ import CustomAlerts from './CustomAlerts.vue'
 import DismissableBanner from './DismissableBanner.vue'
 import SiteDailyUsage from './SiteDailyUsage.vue'
 
+<<<<<<< HEAD
+=======
+// A site is rate limited once it uses all the compute its plan allows for the day
+const DAILY_COMPUTE_WARNING_THRESHOLD = 80
+const DATABASE_USAGE_WARNING_THRESHOLD = 80
+
+>>>>>>> 1fb1831 (feat(site): Let users prune old logs from the dashboard)
 export default {
 	name: 'SiteOverview',
 	props: ['site'],
@@ -404,6 +451,15 @@ export default {
 			isSetupWizardComplete: true,
 			refreshingDatabaseUsage: false,
 		}
+	},
+	watch: {
+		isNearingDatabaseLimit: {
+			// Ask the server how big the logs are only when the banner shows
+			handler(nearing) {
+				if (nearing) this.$resources?.prunableLogs?.fetch()
+			},
+			immediate: true,
+		},
 	},
 	mounted() {
 		if (this.$site?.doc?.status === 'Active') {
@@ -489,6 +545,19 @@ export default {
 					}
 				},
 				auto: true,
+			}
+		},
+		prunableLogs() {
+			return {
+				url: 'press.api.client.run_doc_method',
+				makeParams() {
+					return {
+						dt: 'Site',
+						dn: this.site,
+						method: 'get_prunable_logs',
+					}
+				},
+				auto: false,
 			}
 		},
 		refreshDatabaseUsage() {
@@ -619,6 +688,58 @@ export default {
 		currentUsageLoading() {
 			return this.$resources?.currentUsage?.loading ?? true
 		},
+<<<<<<< HEAD
+=======
+		dailyComputeUsage() {
+			const limit = this.currentPlan?.cpu_time_per_day
+			if (!limit || this.currentUsageLoading) return 0
+			return Math.round((this.currentUsage.cpu / limit) * 100)
+		},
+		isNearingDailyComputeLimit() {
+			if (this.$site?.doc?.status !== 'Active') return false
+			if (this.$site?.doc?.is_dedicated_server) return false
+			return this.dailyComputeUsage >= DAILY_COMPUTE_WARNING_THRESHOLD
+		},
+		databaseUsagePercent() {
+			const limit = this.currentPlan?.max_database_usage
+			if (!limit || this.currentUsageLoading) return 0
+			return Math.round((this.currentUsage.database / limit) * 100)
+		},
+		isNearingDatabaseLimit() {
+			if (this.$site?.doc?.status !== 'Active') return false
+			if (this.$site?.doc?.is_dedicated_server) return false
+			return this.databaseUsagePercent >= DATABASE_USAGE_WARNING_THRESHOLD
+		},
+		databaseLimitBannerTitle() {
+			const logsSize =
+				this.$resources.prunableLogs?.data?.message?.total_size ?? 0
+			const logs = logsSize
+				? ` Old logs, such as document versions and error logs, take up ${this.$format.bytes(logsSize)} of it.`
+				: ''
+			return `Database usage is at ${this.databaseUsagePercent}% of this plan's limit.${logs} Prune old logs or upgrade the plan to stay within the limit.`
+		},
+		pruneLogsRoute() {
+			return {
+				name: 'Site Detail Actions',
+				params: { name: this.site },
+				query: { action: 'Prune old logs' },
+			}
+		},
+		dailyComputeLimitBannerTitle() {
+			const used =
+				this.dailyComputeUsage >= 100
+					? 'This site has used all the compute time its plan includes for today. Some requests will fail until the count resets.'
+					: `This site has used ${this.dailyComputeUsage}% of the compute time its plan includes for today. At 100%, requests start to fail.`
+			return `${used}${this.dailyComputeResetText}`
+		},
+		dailyComputeResetText() {
+			const hours = Math.ceil(
+				this.currentUsage.hours_until_cpu_usage_resets ?? 0,
+			)
+			if (!hours) return ''
+			return ` The count resets in ${hours} ${plural(hours, 'hour', 'hours')}.`
+		},
+>>>>>>> 1fb1831 (feat(site): Let users prune old logs from the dashboard)
 		$site() {
 			return getCachedDocumentResource('Site', this.site)
 		},
