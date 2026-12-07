@@ -7,7 +7,12 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from press.api.tests.test_troubleshoot import enable_troubleshoot, sign_in
-from press.mcp.site_database import MAX_ROWS, read_only_statement, run_read_only_query
+from press.mcp.site_database import (
+	MAX_ROWS,
+	MAX_STATEMENT_TIME_SECONDS,
+	read_only_statement,
+	run_read_only_query,
+)
 from press.press.doctype.press_role.test_press_role import create_test_site_record
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.team.test_team import create_test_team
@@ -88,7 +93,8 @@ class TestRunReadOnlyQuery(FrappeTestCase):
 		_, query, commit = agent.return_value.run_sql_query_in_database.call_args.args
 		self.assertEqual((query, commit), ("SELECT name FROM tabUser", False))
 		self.assertEqual(
-			agent.return_value.run_sql_query_in_database.call_args.kwargs, {"max_rows": MAX_ROWS}
+			agent.return_value.run_sql_query_in_database.call_args.kwargs,
+			{"max_rows": MAX_ROWS, "max_statement_time": MAX_STATEMENT_TIME_SECONDS},
 		)
 		log = frappe.get_last_doc("SQL Playground Log", filters={"site": self.site})
 		self.assertEqual(
