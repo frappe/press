@@ -240,6 +240,7 @@ class Team(Document):
 		doc.user_info = user
 		doc.balance = self.get_balance()
 		doc.is_desk_user = user.user_type == "System User"
+		doc.can_use_troubleshoot = self.can_use_troubleshoot()
 		doc.is_support_agent = has_role("Press Employee")
 		doc.can_request_access = has_role("Press Employee")
 		doc.valid_teams = get_valid_teams_for_user(frappe.session.user)
@@ -1441,6 +1442,10 @@ class Team(Document):
 		return bool(
 			frappe.db.exists("Invoice", {"team": self.name, "amount_paid": (">", 0), "status": "Paid"})
 		)
+
+	def can_use_troubleshoot(self) -> bool:
+		"""The assistant spends LLM credits, so it's for flagged teams that pay for a site or server."""
+		return bool(self.troubleshoot_enabled) and self.has_paid_subscription()
 
 	def has_paid_subscription(self):
 		paid_plan_filters = {
