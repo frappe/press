@@ -20,7 +20,11 @@ from press.overrides import before_request
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.app_release.test_app_release import create_test_app_release
 from press.press.doctype.app_source.app_source import AppSource
-from press.press.doctype.press_role.test_press_role import create_test_site_record, create_user
+from press.press.doctype.press_role.test_press_role import (
+	create_permission_role,
+	create_test_site_record,
+	create_user,
+)
 from press.press.doctype.release_group.test_release_group import create_test_release_group
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.subscription.test_subscription import create_test_subscription
@@ -166,6 +170,28 @@ class TestTroubleshootReply(FrappeTestCase):
 
 		with self.assertRaisesRegex(frappe.ValidationError, "no failed answer to retry"):
 			reply(conversation=name)
+
+	def test_a_member_sees_and_picks_only_what_their_press_role_allows(self, enqueue_doc):
+		frappe.set_user("Administrator")
+		granted, hidden = (
+			f"{prefix}-{frappe.generate_hash(length=6)}.example.com" for prefix in ("granted", "hidden")
+		)
+		for site in (granted, hidden):
+			create_test_site_record(site, site.split(".")[0], self.team.name)
+		member = create_user(f"{frappe.generate_hash(length=8)}@example.com").name
+		team = frappe.get_doc("Team", self.team.name)
+		team.append("team_members", {"user": member})
+		team.save()
+		role = create_permission_role(self.team.name)
+		role.add_user(member)
+		role.add_resource([{"document_type": "Site", "document_name": granted}])
+		give_consent(member, self.team.name)
+		sign_in(member, self.team.name)
+
+		self.assertEqual({item["name"] for item in get_resources()[0]["items"]}, {granted})
+		reply(message=QUESTION, resource_type="Site", resource=granted)
+		with self.assertRaisesRegex(frappe.PermissionError, f"You don't have access to Site {hidden}"):
+			reply(message=QUESTION, resource_type="Site", resource=hidden)
 
 	def test_reply_refuses_a_site_of_another_team(self, enqueue_doc):
 		elsewhere = f"elsewhere-{frappe.generate_hash(length=6)}.example.com"
