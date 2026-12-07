@@ -10,7 +10,8 @@ from frappe.core.utils import find
 from frappe.utils import flt, fmt_money, get_request_site_address
 
 from press.api.regional_payments.mpesa.utils import (
-	confirmed_by_mpesa,
+	PAID,
+	UNPAID,
 	create_invoice_partner_site,
 	create_payment_partner_transaction,
 	fetch_param_value,
@@ -20,6 +21,7 @@ from press.api.regional_payments.mpesa.utils import (
 	get_mpesa_setup_for_team,
 	get_payment_gateway,
 	sanitize_mobile_number,
+	stk_push_payment_state,
 	update_tax_id_or_phone_no,
 )
 from press.guards import role_guard
@@ -1120,27 +1122,9 @@ def handle_transaction_result(transaction_response, integration_request):
 
 	result_code = transaction_response.get("ResultCode")
 	status = None
-	current_user = frappe.session.user
 
-	if result_code == 0 and not confirmed_by_mpesa(integration_request):
-		status = "Failed"
-		create_mpesa_request_log(
-			transaction_response, "Host", "Mpesa Express", integration_request, None, status
-		)
-		frappe.log_error(f"Mpesa: Callback claimed success but Mpesa did not confirm {integration_request}")
-
-	elif result_code == 0:
-		try:
-			frappe.set_user("Administrator")  # To create BT and Invoice
-			status = "Completed"
-			create_mpesa_request_log(
-				transaction_response, "Host", "Mpesa Express", integration_request, None, status
-			)
-
-			create_mpesa_payment_record(transaction_response)
-		except Exception as e:
-			frappe.set_user(current_user)  # reset to current user
-			frappe.log_error(f"Mpesa: Transaction failed with error {e}")
+	if result_code == 0:
+		status = handle_success_callback(transaction_response, integration_request)
 
 	elif result_code == 1037:  # User unreachable (Phone off or timeout)
 		status = "Failed"
@@ -1163,6 +1147,42 @@ def handle_transaction_result(transaction_response, integration_request):
 		)
 		frappe.log_error(f"Mpesa: Transaction failed with ResultCode {result_code}")
 	return status
+
+
+def handle_success_callback(transaction_response, integration_request):
+	"""The callback is unauthenticated, so credit only what Mpesa itself confirms."""
+	state, query_response = stk_push_payment_state(integration_request)
+	if state == PAID:
+		return credit_confirmed_payment(transaction_response, integration_request)
+
+	# Mpesa may still be processing; confirm_authorized_callbacks asks again later
+	status = "Failed" if state == UNPAID else "Authorized"
+	create_mpesa_request_log(
+		transaction_response,
+		"Host",
+		"Mpesa Express",
+		integration_request,
+		None,
+		status,
+		output=query_response,
+	)
+	if state == UNPAID:
+		frappe.log_error(f"Mpesa: Callback claimed success but Mpesa did not confirm {integration_request}")
+	return status
+
+
+def credit_confirmed_payment(transaction_response, integration_request):
+	current_user = frappe.session.user
+	try:
+		frappe.set_user("Administrator")  # To create BT and Invoice
+		create_mpesa_request_log(
+			transaction_response, "Host", "Mpesa Express", integration_request, None, "Completed"
+		)
+		create_mpesa_payment_record(transaction_response)
+	except Exception as e:
+		frappe.set_user(current_user)  # reset to current user
+		frappe.log_error(f"Mpesa: Transaction failed with error {e}")
+	return "Completed"
 
 
 @frappe.whitelist()
