@@ -43,6 +43,7 @@ class TroubleshootConversation(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		allow_database_queries: DF.Check
 		error: DF.Code | None
 		provider: DF.Literal["Anthropic", "OpenAI"]
 		resource: DF.DynamicLink | None
@@ -105,6 +106,8 @@ class TroubleshootConversation(Document):
 		# Work in the conversation's team, which may not be the user's default team
 		frappe.local._current_team = frappe.get_doc("Team", self.team)
 		frappe.flags.in_team_context = True
+		# Tools that need the user's leave in this chat, like database queries, read it from here
+		frappe.flags.troubleshoot_conversation = self.name
 		try:
 			self.answer()
 		except Exception as error:
