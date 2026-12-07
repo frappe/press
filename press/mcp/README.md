@@ -10,6 +10,9 @@ only what the caller sees in the dashboard.
   context of the team that they picked.
 - `dashboard.py`: the general tools `list_doctypes`, `list_documents` and
   `get_document`. They call `press.api.client`.
+- `doctypes.py`: one line about each document type that the tools can read,
+  which `list_doctypes` returns. Add a line when you add a doctype to
+  `ALLOWED_DOCTYPES`: a test fails without it.
 - `whitelist.py`: the `@mcp_whitelist` decorator. Put it on a read-only
   `press.api` function or doctype method to make it a tool.
 - `whitelisted_tools.py`: makes the tools from the functions that have
