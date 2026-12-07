@@ -69,6 +69,8 @@ export class Conversation {
 	name: string | undefined = undefined
 	messages: Message[]
 	resource: Resource | undefined = undefined
+	// The user let Troubleshoot run read-only queries on the picked site's database
+	allowDatabase = false
 	updatedAt: Date
 
 	constructor(messages: MessageInput[] = [], updatedAt = new Date()) {
@@ -106,6 +108,22 @@ export class Conversation {
 		this.reply(this.name ? undefined : this.lastQuestion())
 	}
 
+	async setAllowDatabase(allow: boolean) {
+		const before = this.allowDatabase
+		this.allowDatabase = allow
+		// Before the first question, it goes to the server with the question
+		if (!this.name) return
+		try {
+			await call('press.api.troubleshoot.set_database_queries', {
+				conversation: this.name,
+				allow,
+			})
+		} catch (error) {
+			this.allowDatabase = before
+			throw error
+		}
+	}
+
 	private async reply(message?: string) {
 		this.messages.push(createMessage({ role: 'assistant', status: 'pending' }))
 		// Read it back from the array so the updates below go through the reactive proxy
@@ -116,6 +134,7 @@ export class Conversation {
 				conversation: this.name,
 				resource_type: this.resource?.doctype,
 				resource: this.resource?.name,
+				allow_database_queries: this.allowDatabase,
 			})
 			this.name = conversation
 			const answer = await waitForAnswer(conversation)

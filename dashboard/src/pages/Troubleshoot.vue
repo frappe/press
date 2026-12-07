@@ -51,6 +51,8 @@
 					<ChatComposer
 						ref="composer"
 						v-model:resource="conversation.resource"
+						:allow-database="conversation.allowDatabase"
+						@update:allow-database="setAllowDatabase"
 						placeholder="My site has been slow since 11am…"
 						@send="(text) => history.send(text)"
 					/>
@@ -89,6 +91,8 @@
 							ref="composer"
 							v-model:resource="conversation.resource"
 							resource-locked
+							:allow-database="conversation.allowDatabase"
+							@update:allow-database="setAllowDatabase"
 							placeholder="Ask a follow-up"
 							:busy="conversation.isReplying"
 							@send="(text) => history.send(text)"
@@ -106,6 +110,7 @@
 <script setup lang="ts">
 import { Breadcrumbs, Button } from 'frappe-ui'
 import { computed, nextTick, ref, watch } from 'vue'
+import { toast } from 'vue-sonner'
 import Header from '@/components/Header.vue'
 import ChatComposer from '@/components/troubleshoot/ChatComposer.vue'
 import ChatHistory from '@/components/troubleshoot/ChatHistory.vue'
@@ -156,6 +161,14 @@ watch(
 function startOver() {
 	history.start()
 	nextTick(() => composer.value?.focus())
+}
+
+async function setAllowDatabase(allow: boolean) {
+	try {
+		await conversation.value.setAllowDatabase(allow)
+	} catch (error: any) {
+		toast.error(error?.messages?.join('\n') || error?.message)
+	}
 }
 
 function open(past: Conversation) {

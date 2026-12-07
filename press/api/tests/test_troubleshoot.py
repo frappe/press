@@ -15,6 +15,7 @@ from press.api.troubleshoot import (
 	get_conversation,
 	get_resources,
 	reply,
+	set_database_queries,
 )
 from press.overrides import before_request
 from press.press.doctype.app.test_app import create_test_app
@@ -192,6 +193,30 @@ class TestTroubleshootReply(FrappeTestCase):
 		reply(message=QUESTION, resource_type="Site", resource=granted)
 		with self.assertRaisesRegex(frappe.PermissionError, f"You don't have access to Site {hidden}"):
 			reply(message=QUESTION, resource_type="Site", resource=hidden)
+
+	def allowed(self, conversation: str) -> int:
+		return frappe.db.get_value("Troubleshoot Conversation", conversation, "allow_database_queries")
+
+	def test_database_queries_are_allowed_only_with_a_picked_site(self, enqueue_doc):
+		site = f"own-{frappe.generate_hash(length=6)}.example.com"
+		create_test_site_record(site, site.split(".")[0], self.team.name)
+
+		with_site = reply(message=QUESTION, resource_type="Site", resource=site, allow_database_queries=True)
+		without_site = reply(message=QUESTION, allow_database_queries=True)
+
+		self.assertEqual(self.allowed(with_site["conversation"]), 1)
+		self.assertEqual(self.allowed(without_site["conversation"]), 0)
+		with self.assertRaisesRegex(frappe.ValidationError, "need a site picked"):
+			set_database_queries(without_site["conversation"], True)
+
+	def test_the_user_can_stop_and_restart_database_queries(self, enqueue_doc):
+		site = f"own-{frappe.generate_hash(length=6)}.example.com"
+		create_test_site_record(site, site.split(".")[0], self.team.name)
+		name = reply(message=QUESTION, resource_type="Site", resource=site)["conversation"]
+
+		self.assertEqual(set_database_queries(name, True), {"allow_database_queries": 1})
+		self.assertEqual(set_database_queries(name, False), {"allow_database_queries": 0})
+		self.assertEqual(get_conversation(name)["allow_database_queries"], 0)
 
 	def test_reply_refuses_a_site_of_another_team(self, enqueue_doc):
 		elsewhere = f"elsewhere-{frappe.generate_hash(length=6)}.example.com"
