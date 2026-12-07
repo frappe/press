@@ -1,0 +1,35 @@
+# MCP
+
+The MCP server gives the Troubleshoot assistant read-only tools. A tool sees
+only what the caller sees in the dashboard.
+
+## Files
+
+- `__init__.py`: the `dashboard_mcp` server and its `handler` endpoint. The
+  handler refuses a team without `troubleshoot_enabled`, and keeps staff in the
+  context of the team that they picked.
+- `dashboard.py`: the general tools `list_doctypes`, `list_documents` and
+  `get_document`. They call `press.api.client`.
+- `whitelist.py`: the `@mcp_whitelist` decorator. Put it on a read-only
+  `press.api` function or doctype method to make it a tool.
+- `whitelisted_tools.py`: makes the tools from the functions that have
+  `@mcp_whitelist`.
+- `guardrails/redaction.py`: removes secrets from every result.
+- `tools/telemetry/clients.py`: the Prometheus and Elasticsearch clients. The
+  support agent and Request Abuse Daily use them. They are not tools.
+
+## Removed staff tools
+
+The first MCP server ([#6539](https://github.com/frappe/press/pull/6539)) had 66
+tools for System Managers: documents, routes, codebase, telemetry and server
+actions. They read the database directly, with no team scope. They were removed
+because the dashboard tools replace them.
+
+The last commit that has them is `5be72fd4aa07ec1a4e8f88b91a4f905fa92ff635` on
+`develop`. To see them again:
+
+```bash
+git checkout 5be72fd4aa07ec1a4e8f88b91a4f905fa92ff635 -- press/mcp/tools press/mcp/utils.py
+```
+
+Before you serve them again, put them behind the dashboard's checks.
