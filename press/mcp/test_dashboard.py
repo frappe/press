@@ -13,7 +13,9 @@ from press.mcp.dashboard import (
 	get_document,
 	list_doctypes,
 	list_documents,
+	readable_doctypes,
 )
+from press.mcp.doctypes import DESCRIPTIONS
 from press.mcp.whitelist import mcp_whitelist
 from press.mcp.whitelisted_tools import call_document_method, document_method_tool
 from press.overrides import before_request
@@ -109,6 +111,10 @@ class TestDashboardTools(FrappeTestCase):
 		self.assertIn("Site", doctypes)
 		for hidden in ("Stripe Payment Method", "Razorpay Mandate", "User SSH Key", "Site Database User"):
 			self.assertNotIn(hidden, doctypes)
+
+	def test_every_readable_doctype_is_described_and_no_other(self):
+		self.assertEqual(set(DESCRIPTIONS), set(readable_doctypes()))
+		self.assertIn("steps", list_doctypes()["Agent Job"])
 
 	def test_troubleshoot_is_refused_while_the_team_flag_is_off(self):
 		self.sign_in(self.team.user)

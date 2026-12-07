@@ -9,6 +9,7 @@ import frappe
 
 from press.api import client
 from press.mcp import READ_ONLY, dashboard_mcp
+from press.mcp.doctypes import DESCRIPTIONS
 from press.mcp.guardrails.redaction import redact
 
 # Payment details and credentials stay out of a model's context
@@ -28,8 +29,12 @@ SKIP_TEAM_FILTER = "skip_team_filter_for_system_user_and_support_agent"
 
 
 @dashboard_mcp.tool(annotations=READ_ONLY)
-def list_doctypes() -> list[str]:
-	"""List the document types that list_documents and get_document can read."""
+def list_doctypes() -> dict[str, str]:
+	"""The document types that list_documents and get_document can read, each with what it holds."""
+	return {doctype: DESCRIPTIONS.get(doctype, "") for doctype in readable_doctypes()}
+
+
+def readable_doctypes() -> list[str]:
 	return sorted(set(client.ALLOWED_DOCTYPES) - HIDDEN_DOCTYPES)
 
 
