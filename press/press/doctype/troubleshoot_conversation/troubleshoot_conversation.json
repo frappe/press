@@ -13,6 +13,7 @@
 		"user",
 		"resource_type",
 		"resource",
+		"allow_database_queries",
 		"section_break_error",
 		"error"
 	],
@@ -78,6 +79,13 @@
 			"set_only_once": 1
 		},
 		{
+			"default": "0",
+			"description": "The user let Troubleshoot run read-only SQL queries on the picked site's database",
+			"fieldname": "allow_database_queries",
+			"fieldtype": "Check",
+			"label": "Allow Database Queries"
+		},
+		{
 			"collapsible": 1,
 			"depends_on": "eval:doc.error",
 			"fieldname": "section_break_error",
@@ -98,7 +106,7 @@
 			"link_fieldname": "conversation"
 		}
 	],
-	"modified": "2026-12-07 21:00:00.000000",
+	"modified": "2026-12-08 01:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Conversation",

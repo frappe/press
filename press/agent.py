@@ -1477,11 +1477,11 @@ Response: {reason or getattr(result, "text", "Unknown")}
 			reference_name=site.name,
 		)
 
-	def run_sql_query_in_database(self, site, query, commit):
-		return self.post(
-			f"benches/{site.bench}/sites/{site.name}/database/query/execute",
-			data={"query": query, "commit": commit, "as_dict": False},
-		)
+	def run_sql_query_in_database(self, site, query, commit, max_rows: int | None = None):
+		data = {"query": query, "commit": commit, "as_dict": False}
+		if max_rows:
+			data["max_rows"] = max_rows
+		return self.post(f"benches/{site.bench}/sites/{site.name}/database/query/execute", data=data)
 
 	def get_summarized_performance_report_of_database(self, site):
 		return self.post(
