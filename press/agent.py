@@ -268,6 +268,18 @@ class Agent:
 			site=site.name,
 		)
 
+	def fetch_prunable_logs(self, site):
+		return self.get(f"benches/{site.bench}/sites/{site.name}/logs/prunable")["data"]
+
+	def prune_logs(self, site, doctypes: list[str], older_than_days: int):
+		return self.create_agent_job(
+			"Prune Logs",
+			f"benches/{site.bench}/sites/{site.name}/logs/prune",
+			data={"doctypes": doctypes, "older_than_days": older_than_days},
+			bench=site.bench,
+			site=site.name,
+		)
+
 	def rename_upstream_site(self, server: str, site, new_name: str, domains: list[str]):
 		_server = frappe.get_doc("Server", server)
 		ip = _server.ip if _server.is_self_hosted else _server.private_ip
