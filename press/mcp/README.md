@@ -16,9 +16,16 @@ only what the caller sees in the dashboard.
   `@mcp_whitelist`.
 - `runner.py`: runs the tools in this process for the Troubleshoot reply loop.
   A tool error goes back to the model as text.
+- `support_ticket.py`: `get_support_ticket_form` reads Helpdesk's new ticket
+  form as this team sees it, and `draft_support_ticket` drafts a ticket from
+  it. The draft tool is the only one not marked read-only, but it saves
+  nothing: the user edits the draft and files it from the chat page.
 - `guardrails/redaction.py`: removes secrets from every result.
 - `tools/telemetry/clients.py`: the Prometheus and Elasticsearch clients. The
   support agent and Request Abuse Daily use them. They are not tools.
+
+The draft tool aside, every tool is marked `readOnlyHint`, because MCP clients
+treat a tool without annotations as one that may write.
 
 ## Removed staff tools
 

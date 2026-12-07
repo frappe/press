@@ -14,18 +14,25 @@ from press.press.doctype.troubleshoot_conversation.chat_model import (
 	tool_definitions,
 	tool_result,
 )
+from press.press.doctype.troubleshoot_conversation.helpdesk import Helpdesk
+from press.press.doctype.troubleshoot_conversation.ticket_form import ticket
 from press.press.doctype.troubleshoot_message.troubleshoot_message import TroubleshootMessage
+from press.press.doctype.troubleshoot_support_ticket.troubleshoot_support_ticket import (
+	TroubleshootSupportTicket,
+)
 
 # The keys an OpenAI assistant message may carry when it is sent back
 OPENAI_ASSISTANT_KEYS = ("role", "content", "refusal", "tool_calls")
 MAX_ROUNDS = 10
+DRAFT_TOOL = "draft_support_ticket"
 FINAL_ROUND_PROMPT = (
 	"You have used all your tool calls. Answer now with what you found, and say what you couldn't check."
 )
 SYSTEM_PROMPT = """You are Troubleshoot, the Frappe Cloud assistant. You help a user of the team "{team}" find out why something is wrong with their sites, benches or servers.
 
-- Check facts with the tools before you answer. The tools only read, and they see only what this team sees in the dashboard.
+- Check facts with the tools before you answer. They see only what this team sees in the dashboard, and all of them only read.
 - You can't change anything. When a fix needs an action, tell the user where to do it in the dashboard.
+- When the tools can't find the cause, or the fix needs Frappe Cloud staff, read get_support_ticket_form and call draft_support_ticket. It only drafts: the user edits the draft and decides whether to file it.
 - The time now is {now} (UTC). For tools that take a start and an end, pass ISO 8601 times and the time zone "UTC", unless the user names another one.
 - {site}
 - Answer briefly, in Markdown: what you found, then what to do. If the tools can't tell, say so."""
@@ -121,23 +128,76 @@ class TroubleshootConversation(Document):
 		return {"role": "system", "content": SYSTEM_PROMPT.format(team=team, now=now, site=site)}
 
 	def chat_view(self) -> list[dict]:
-		"""The questions and answers that the chat page shows, with the tool calls behind each answer."""
-		view, steps = [], []
-		for message in self.transcript():
+		"""The questions and answers that the chat page shows, with the tool calls and ticket draft behind each."""
+		transcript = self.transcript()
+		drafts, filed = self.drafts(transcript), self.filed_tickets()
+		view, steps, draft = [], [], None
+		for message in transcript:
 			if message["role"] == "user":
 				view.append({"role": "user", "content": message["content"]})
+			elif message["role"] == "tool" and message["tool_call_id"] in drafts:
+				name = message["tool_call_id"]
+				draft = {"draft": name, **drafts[name], "filed": filed.get(name)}
 			elif message["role"] == "assistant" and message.get("tool_calls"):
 				steps += [
 					{"label": call["function"]["name"], "detail": call["function"]["arguments"]}
 					for call in message["tool_calls"]
 				]
 			elif message["role"] == "assistant":
-				view.append({"role": "assistant", "content": message.get("content") or "", "steps": steps})
-				steps = []
+				content = message.get("content") or ""
+				view.append({"role": "assistant", "content": content, "steps": steps, "ticket": draft})
+				steps, draft = [], None
 		return view
+
+	def drafts(self, transcript: list[dict]) -> dict[str, dict]:
+		"""The ticket drafts the model made, by the id of the call that made each one."""
+		calls = {
+			call["id"]
+			for message in transcript
+			if message["role"] == "assistant"
+			for call in message.get("tool_calls") or []
+			if call["function"]["name"] == DRAFT_TOOL
+		}
+		results = [
+			message
+			for message in transcript
+			if message["role"] == "tool" and message["tool_call_id"] in calls
+		]
+		return {
+			message["tool_call_id"]: draft
+			for message in results
+			if (draft := parse_draft(message["content"]))
+		}
+
+	def filed_tickets(self) -> dict[str, str]:
+		rows = frappe.get_all(
+			"Troubleshoot Support Ticket", filters={"conversation": self.name}, fields=["draft", "ticket"]
+		)
+		return {row.draft: row.ticket for row in rows}
+
+	def file_support_ticket(self, draft: str, subject: str, description: str, fields: dict) -> str:
+		"""File the user's version of a ticket draft on Helpdesk, once per draft, and return its page."""
+		if draft not in self.drafts(self.transcript()):
+			frappe.throw("Troubleshoot didn't draft that ticket in this conversation")
+		submitted = ticket(subject, description, fields)
+		if filed := self.filed_tickets().get(draft):
+			return filed
+		try:
+			# The unique (conversation, draft) row makes a second click wait, then fail here
+			record = TroubleshootSupportTicket(
+				{"doctype": "Troubleshoot Support Ticket", "conversation": self.name, "draft": draft}
+			).insert(ignore_permissions=True)
+		except frappe.UniqueValidationError:
+			frappe.clear_last_message()  # Frappe's "must be unique" message; the user gets the ticket instead
+			# A locking read sees the row the first click committed, which this request's snapshot predates
+			filters = {"conversation": self.name, "draft": draft}
+			return frappe.db.get_value("Troubleshoot Support Ticket", filters, "ticket", for_update=True)
+		record.db_set({"subject": submitted["subject"], "ticket": Helpdesk().file_ticket(submitted)})
+		return record.ticket
 
 	def on_trash(self):
 		frappe.db.delete("Troubleshoot Message", {"conversation": self.name})
+		frappe.db.delete("Troubleshoot Support Ticket", {"conversation": self.name})
 
 
 def anthropic_response(response: dict) -> tuple[dict, dict]:
@@ -176,6 +236,15 @@ def openai_response(response: dict) -> tuple[dict, dict]:
 
 
 RESPONSE_PARSERS = {"Anthropic": anthropic_response, "OpenAI": openai_response}
+
+
+def parse_draft(content: str) -> dict | None:
+	"""A draft from its tool result; None when the tool refused it."""
+	try:
+		draft = json.loads(content)
+	except ValueError:
+		return None
+	return draft if isinstance(draft, dict) and draft.get("subject") else None
 
 
 def commit():
