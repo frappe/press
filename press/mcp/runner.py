@@ -41,12 +41,19 @@ def registry() -> dict:
 	if frappe_mcp is None:
 		frappe.throw("Troubleshoot needs the frappe-mcp package, which isn't installed")
 
+	import press.mcp.bench_code
 	import press.mcp.dashboard
 	import press.mcp.site_database
 	import press.mcp.support_ticket
 	import press.mcp.whitelisted_tools
 
-	_ = press.mcp.dashboard, press.mcp.site_database, press.mcp.support_ticket, press.mcp.whitelisted_tools
+	_ = (
+		press.mcp.bench_code,
+		press.mcp.dashboard,
+		press.mcp.site_database,
+		press.mcp.support_ticket,
+		press.mcp.whitelisted_tools,
+	)
 	return dashboard_mcp._tool_registry  # type: ignore[union-attr]  # frappe_mcp is installed past the check above
 
 

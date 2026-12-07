@@ -23,6 +23,10 @@ only what the caller sees in the dashboard.
   form as this team sees it, and `draft_support_ticket` drafts a ticket from
   it. The draft tool is the only one not marked read-only, but it saves
   nothing: the user edits the draft and files it from the chat page.
+- `bench_code.py`: `read_bench_code` reads the app code a bench runs, with
+  one of cat, head, tail, ls, wc, stat, grep or find. It checks the team and
+  Press Roles; the Agent's `/benches/<bench>/code/read` checks the tool, its
+  options and its paths, and runs it without a shell in the bench's container.
 - `site_database.py`: `run_read_only_query` runs one read-only SQL query on
   the conversation's site, through the Agent's read-only mode. It works only
   when the user allowed database queries in that conversation and the plan
