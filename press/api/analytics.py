@@ -29,6 +29,7 @@ from pytz import timezone as pytz_timezone
 from press.agent import Agent
 from press.api.site import protected
 from press.guards import site
+from press.mcp.whitelist import mcp_whitelist
 from press.press.doctype.site_plan.site_plan import get_plan_config
 from press.press.report.binary_log_browser.binary_log_browser import (
 	get_data as get_binary_log_data,
@@ -770,9 +771,17 @@ def get_incoming_network_traffic(name: str, timezone: str, duration: str = "24h"
 	)
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Release Group")
 def get_memory_usage(name: str, timezone: str, duration: str = "24h"):
+	"""Bench group: memory usage of each of its bench containers.
+
+	Args:
+		name: The bench group's name, from list_documents on "Release Group".
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		duration: How far back to look: "1h", "6h", "24h", "3d", "7d" or "15d".
+	"""
 	promql_query = 'sum by (name) (avg_over_time(container_memory_usage_bytes{{job="cadvisor", name=~"{benches}"}}[5m]) / 1024 / 1024 / 1024)'
 	return get_metrics(
 		promql_query=promql_query,
@@ -783,9 +792,17 @@ def get_memory_usage(name: str, timezone: str, duration: str = "24h"):
 	)
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Release Group")
 def get_cpu_usage(name: str, timezone: str, duration: str = "24h"):
+	"""Bench group: CPU usage of each of its bench containers.
+
+	Args:
+		name: The bench group's name, from list_documents on "Release Group".
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		duration: How far back to look: "1h", "6h", "24h", "3d", "7d" or "15d".
+	"""
 	promql_query = (
 		'sum by (name) ( rate(container_cpu_usage_seconds_total{{job="cadvisor", name=~"{benches}"}}[5m]))'
 	)
@@ -798,10 +815,19 @@ def get_cpu_usage(name: str, timezone: str, duration: str = "24h"):
 	)
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Site")
 @redis_cache(ttl=15 * 60)
 def get(name: str, timezone: str, start: str, end: str):
+	"""Site: requests, request CPU time, the rate limit counter against the plan's limit, and uptime.
+
+	Args:
+		name: The site's name, such as "example.frappe.cloud".
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+	"""
 	start_dt = parse_iso_datetime(start)
 	end_dt = parse_iso_datetime(end)
 	_, timegrain = auto_timespan_timegrain(start_dt, end_dt)
@@ -909,11 +935,21 @@ def get_request_duration_by_path(
 	)
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Site")
 def get_average_request_duration_by_path(
 	name: str, timezone: str, start: str, end: str, max_no_of_paths: int = MAX_NO_OF_PATHS
 ):
+	"""Site: the request paths with the highest average duration.
+
+	Args:
+		name: The site's name, such as "example.frappe.cloud".
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+		max_no_of_paths: How many paths to return.
+	"""
 	start_dt = parse_iso_datetime(start)
 	end_dt = parse_iso_datetime(end)
 	timespan, timegrain = auto_timespan_timegrain(start_dt, end_dt)
@@ -962,11 +998,21 @@ def get_background_job_count_by_method(
 	}
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Site")
 def get_background_job_duration_by_method(
 	name: str, timezone: str, start: str, end: str, max_no_of_paths: int = MAX_NO_OF_PATHS
 ):
+	"""Site: the background job methods that took the most time, with breakdowns of the slowest.
+
+	Args:
+		name: The site's name, such as "example.frappe.cloud".
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+		max_no_of_paths: How many methods to return.
+	"""
 	start_dt = parse_iso_datetime(start)
 	end_dt = parse_iso_datetime(end)
 	timespan, timegrain = auto_timespan_timegrain(start_dt, end_dt)
@@ -1248,6 +1294,7 @@ def get_background_job_by_(
 	).run()
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Site")
 def get_slow_logs_by_query(
@@ -1259,6 +1306,17 @@ def get_slow_logs_by_query(
 	normalize: bool = False,
 	max_no_of_paths: int = MAX_QUERIES,
 ):
+	"""Site: the slowest database queries, from the MariaDB slow query log.
+
+	Args:
+		name: The site's name, such as "example.frappe.cloud".
+		agg_type: "count" ranks by how often, "duration" by total time, "average_duration" by time per run.
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+		normalize: Group queries that differ only in their values.
+		max_no_of_paths: How many queries to return.
+	"""
 	start_dt = parse_iso_datetime(start)
 	end_dt = parse_iso_datetime(end)
 	timespan, timegrain = auto_timespan_timegrain(start_dt, end_dt)
@@ -1744,10 +1802,16 @@ def binary_logs(
 	return get_binary_log_data(filters)
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Site")
 @site.feature("monitor_access")
 def mariadb_processlist(site: str):
+	"""Site: the queries running in the site's database right now. Needs monitor access on the plan.
+
+	Args:
+		site: The site's name, such as "example.frappe.cloud".
+	"""
 	site_doc: Site = frappe.get_doc("Site", site)  # type: ignore
 	agent = Agent(site_doc.server)
 	rows = agent.fetch_database_processes(site_doc)
