@@ -1,0 +1,34 @@
+<template>
+	<p class="text-center text-xs text-ink-gray-5">
+		Your questions and the data Troubleshoot reads go to an AI model, and it can
+		be wrong: check what it finds before you act on it.
+		<button
+			class="font-medium text-ink-gray-7 hover:text-ink-gray-9"
+			@click="open = true"
+		>
+			How your data is used
+		</button>
+	</p>
+
+	<Dialog
+		v-model="open"
+		:options="{ title: 'How Troubleshoot uses your data' }"
+	>
+		<template #body-content>
+			<div
+				class="prose prose-sm max-w-none text-base leading-6 text-ink-gray-8 prose-p:my-2 prose-ul:my-2 prose-li:my-0.5 [&>*:first-child]:mt-0"
+				v-html="html"
+			/>
+		</template>
+	</Dialog>
+</template>
+
+<script setup lang="ts">
+import { Dialog } from 'frappe-ui'
+import { computed, ref } from 'vue'
+import { consent } from './consent'
+import { renderMarkdown } from './markdown'
+
+const open = ref(false)
+const html = computed(() => renderMarkdown(consent.notice))
+</script>

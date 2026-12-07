@@ -10,7 +10,10 @@
 		"ticket_prompt",
 		"rounds_section",
 		"wrap_up_prompt",
-		"final_round_prompt"
+		"final_round_prompt",
+		"consent_section",
+		"consent_notice",
+		"consent_version"
 	],
 	"fields": [
 		{
@@ -59,11 +62,32 @@
 			"fieldtype": "Long Text",
 			"label": "Final Round Prompt",
 			"reqd": 1
+		},
+		{
+			"description": "Users agree to this notice once per team before Troubleshoot answers them.",
+			"fieldname": "consent_section",
+			"fieldtype": "Section Break",
+			"label": "Consent"
+		},
+		{
+			"description": "In Markdown: what is sent, where it goes, and who sees it",
+			"fieldname": "consent_notice",
+			"fieldtype": "Long Text",
+			"label": "Consent Notice",
+			"reqd": 1
+		},
+		{
+			"default": "0",
+			"description": "Goes up by one whenever the notice changes, so everyone is asked again",
+			"fieldname": "consent_version",
+			"fieldtype": "Int",
+			"label": "Consent Version",
+			"read_only": 1
 		}
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-07 20:30:00.000000",
+	"modified": "2026-12-07 22:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Settings",

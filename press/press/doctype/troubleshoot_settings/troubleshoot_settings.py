@@ -16,12 +16,19 @@ class TroubleshootSettings(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		consent_notice: DF.LongText
+		consent_version: DF.Int
 		final_round_prompt: DF.LongText
 		press_map_prompt: DF.LongText
 		system_prompt: DF.LongText
 		ticket_prompt: DF.LongText
 		wrap_up_prompt: DF.LongText
 	# end: auto-generated types
+
+	def validate(self):
+		# Consent is to a version of the notice; a changed notice asks everyone again
+		if self.has_value_changed("consent_notice"):
+			self.consent_version = (self.consent_version or 0) + 1
 
 
 def check_prompts():
