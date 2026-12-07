@@ -162,7 +162,7 @@ class TestTroubleshootConversation(FrappeTestCase):
 		self.assertTrue(content.startswith(f"Help the team {team}. The time is "))
 		self.assertTrue(
 			content.endswith(
-				"The user hasn't picked a site.\n\n"
+				"The user hasn't picked a site, bench or server.\n\n"
 				f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}"
 			)
 		)

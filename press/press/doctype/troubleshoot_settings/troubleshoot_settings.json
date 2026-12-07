@@ -20,7 +20,7 @@
 			"label": "Prompts"
 		},
 		{
-			"description": "Placeholders: {team} (the team's title), {now} (the time in UTC), {site} (the site the user picked, as a sentence)",
+			"description": "Placeholders: {team} (the team's title), {now} (the time in UTC), {resource} (the site, bench or server the user picked, as a sentence)",
 			"fieldname": "system_prompt",
 			"fieldtype": "Long Text",
 			"label": "System Prompt",

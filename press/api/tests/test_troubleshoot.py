@@ -8,9 +8,13 @@ from frappe.model.document import clear_document_cache
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils.password import set_encrypted_password
 
-from press.api.troubleshoot import JOB_TIMEOUT_SECONDS, get_conversation, reply
+from press.api.troubleshoot import JOB_TIMEOUT_SECONDS, get_conversation, get_resources, reply
 from press.overrides import before_request
+from press.press.doctype.app.test_app import create_test_app
+from press.press.doctype.app_release.test_app_release import create_test_app_release
+from press.press.doctype.app_source.app_source import AppSource
 from press.press.doctype.press_role.test_press_role import create_test_site_record, create_user
+from press.press.doctype.release_group.test_release_group import create_test_release_group
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.subscription.test_subscription import create_test_subscription
 from press.press.doctype.team.test_team import create_test_team
@@ -119,7 +123,33 @@ class TestTroubleshootReply(FrappeTestCase):
 		create_test_site_record(elsewhere, elsewhere.split(".")[0], create_test_team().name)
 
 		with self.assertRaisesRegex(frappe.PermissionError, f"You don't have access to Site {elsewhere}"):
-			reply(message=QUESTION, site=elsewhere)
+			reply(message=QUESTION, resource_type="Site", resource=elsewhere)
+
+	def test_reply_refuses_a_resource_that_cannot_be_picked(self, enqueue_doc):
+		with self.assertRaisesRegex(frappe.ValidationError, "Pick a site, bench or server"):
+			reply(message=QUESTION, resource_type="Team", resource=self.team.name)
+
+	# Creating the group's app source would poll GitHub for its first release
+	@patch.object(AppSource, "create_release", create_test_app_release)
+	def test_a_picked_bench_is_named_by_its_title_in_the_system_prompt(self, enqueue_doc):
+		frappe.set_user("Administrator")
+		group = create_test_release_group([create_test_app()], user=self.team.user)
+		sign_in(self.team.user, self.team.name)
+
+		name = reply(message=QUESTION, resource_type="Release Group", resource=group.name)["conversation"]
+
+		conversation = TroubleshootConversation("Troubleshoot Conversation", name)
+		self.assertEqual(
+			conversation.picked_resource(),
+			f'The user picked the bench "{group.title}" (Release Group {group.name}).',
+		)
+
+	def test_resources_list_the_teams_sites_benches_and_servers(self, enqueue_doc):
+		groups = get_resources()
+
+		self.assertEqual([group["doctype"] for group in groups], ["Site", "Release Group", "Server"])
+		self.assertEqual([group["label"] for group in groups], ["site", "bench", "server"])
+		self.assertTrue(groups[0]["items"])
 
 	def test_a_team_member_cannot_read_another_members_conversation(self, enqueue_doc):
 		name = reply(message=QUESTION)["conversation"]

@@ -42,13 +42,13 @@
 							What's going wrong?
 						</h1>
 						<p class="text-base text-ink-gray-6">
-							Describe the problem. Troubleshoot checks the site's metrics, logs
-							and recent changes.
+							Describe the problem, and pick the site, bench or server it's on.
+							Troubleshoot checks its metrics, logs and recent changes.
 						</p>
 					</div>
 					<ChatComposer
 						ref="composer"
-						v-model:site="conversation.site"
+						v-model:resource="conversation.resource"
 						placeholder="My site has been slow since 11am…"
 						@send="(text) => history.send(text)"
 					/>
@@ -84,7 +84,8 @@
 					<div class="mx-auto flex w-full flex-col gap-2" :class="columnWidth">
 						<ChatComposer
 							ref="composer"
-							v-model:site="conversation.site"
+							v-model:resource="conversation.resource"
+							resource-locked
 							placeholder="Ask a follow-up"
 							:busy="conversation.isReplying"
 							@send="(text) => history.send(text)"

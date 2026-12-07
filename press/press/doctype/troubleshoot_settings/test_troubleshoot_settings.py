@@ -8,7 +8,7 @@ from press.press.doctype.troubleshoot_settings.troubleshoot_settings import chec
 
 # Stand-ins: the real prompts live only in Troubleshoot Settings
 TEST_PROMPTS = {
-	"system_prompt": "Help the team {team}. The time is {now}. {site}",
+	"system_prompt": "Help the team {team}. The time is {now}. {resource}",
 	"press_map_prompt": "A site runs on a bench.",
 	"ticket_prompt": "Always set the module.",
 	"wrap_up_prompt": "Draft a ticket now, or call no tool.",
@@ -43,8 +43,9 @@ class TestTroubleshootSettings(FrappeTestCase):
 		self.assertEqual(get_prompt("final_round_prompt"), "Answer now.")
 
 	def test_only_the_named_placeholders_are_filled(self):
-		configure_prompts(system_prompt='Team {team}, site {site}, JSON like {"a": 1}')
+		configure_prompts(system_prompt='Team {team}, {resource}, JSON like {"a": 1}')
 
 		self.assertEqual(
-			get_prompt("system_prompt", team="Acme", site="none"), 'Team Acme, site none, JSON like {"a": 1}'
+			get_prompt("system_prompt", team="Acme", resource="no site"),
+			'Team Acme, no site, JSON like {"a": 1}',
 		)
