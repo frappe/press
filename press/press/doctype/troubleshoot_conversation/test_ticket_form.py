@@ -31,6 +31,11 @@ function setupForm({{doc, applyFilters}}) {{
 """
 
 
+# Production's rule: a Site ticket names its site, unless it asks for a new one
+SITE_REQUIRED = (
+	"eval:doc.custom_app == 'Frappe Cloud' && doc.custom_reference_module == 'Site' "
+	"&& doc.custom_sub_reference_module != 'Creation' "
+)
 TEMPLATE = {
 	"fields": [
 		{
@@ -45,6 +50,7 @@ TEMPLATE = {
 			"label": "Module",
 			"fieldtype": "Link",
 			"options": "Reference Module",
+			"mandatory_depends_on": "eval:['ERPNext', 'HRMS', 'Frappe Cloud'].includes(doc.custom_app)",
 		},
 		{
 			"fieldname": "custom_sub_reference_module",
@@ -57,6 +63,15 @@ TEMPLATE = {
 			"label": "Site",
 			"fieldtype": "Data",
 			"url_method": "get_site_options",
+			"depends_on": "",
+			"mandatory_depends_on": SITE_REQUIRED,
+		},
+		{
+			"fieldname": "custom_bench_name",
+			"label": "Bench",
+			"fieldtype": "Data",
+			"url_method": "get_bench_options",
+			"depends_on": "eval:doc.custom_app == 'Frappe Cloud' && doc.custom_reference_module == 'Bench'",
 		},
 		{
 			"fieldname": "custom_allow_database_access",
@@ -77,7 +92,9 @@ TEMPLATE = {
 	"_form_script": [
 		generated_script("custom_app", "custom_reference_module", {"Frappe Cloud": ["Site", "Bench"]}),
 		generated_script(
-			"custom_reference_module", "custom_sub_reference_module", {"Site": ["Performance", "Backup"]}
+			"custom_reference_module",
+			"custom_sub_reference_module",
+			{"Site": ["Performance", "Backup", "Creation"]},
 		),
 	],
 }
@@ -90,6 +107,9 @@ ROWS = [
 		if field["fieldname"] not in ("custom_plan", "ticket_type")
 	],
 ]
+
+
+SITE_CREATION = {"custom_reference_module": "Site", "custom_sub_reference_module": "Creation"}
 
 
 def fake_helpdesk() -> MagicMock:
@@ -139,7 +159,7 @@ class TestTicketForm(TicketFormTestCase):
 				"custom_reference_module": ("custom_app", {"Frappe Cloud": ["Site", "Bench"]}),
 				"custom_sub_reference_module": (
 					"custom_reference_module",
-					{"Site": ["Performance", "Backup"]},
+					{"Site": ["Performance", "Backup", "Creation"]},
 				),
 			},
 		)
@@ -155,7 +175,7 @@ class TestTicketForm(TicketFormTestCase):
 		self.assertEqual(self.field("custom_app")["default"], "Frappe Cloud")
 		self.assertEqual(
 			self.field("custom_sub_reference_module")["options_by_parent"],
-			{"Site": ["Performance", "Backup"]},
+			{"Site": ["Performance", "Backup", "Creation"]},
 		)
 		self.assertEqual(self.field("ticket_type")["options"], ["Question", "Bug"])
 		self.assertEqual(
@@ -182,7 +202,8 @@ class TestTicketForm(TicketFormTestCase):
 		)
 
 	def test_ticket_takes_the_users_answer_to_a_user_only_field(self):
-		ticket = ticket_form.ticket("Site is slow", "Details", {"custom_allow_database_access": "Yes"})
+		values = {"custom_allow_database_access": "Yes", **SITE_CREATION}
+		ticket = ticket_form.ticket("Site is slow", "Details", values)
 
 		self.assertEqual(ticket["custom_allow_database_access"], "Yes")
 
@@ -201,3 +222,28 @@ class TestTicketForm(TicketFormTestCase):
 		ticket_form.get_form()
 
 		self.helpdesk.template.assert_called_once()
+
+	def test_a_site_ticket_requires_the_site_unless_it_asks_for_a_new_one(self):
+		values = {"custom_reference_module": "Site", "custom_sub_reference_module": "Performance"}
+		with self.assertRaisesRegex(frappe.ValidationError, "Fill in Site"):
+			ticket_form.ticket("Site is slow", "Details", values)
+
+		ticket = ticket_form.ticket("New site fails", "Details", SITE_CREATION)
+		self.assertNotIn("custom_site_name", ticket)
+
+	def test_a_field_helpdesk_hides_for_the_chosen_module_is_not_sent(self):
+		values = {"custom_bench_name": "bench-1", **SITE_CREATION}
+
+		self.assertNotIn("custom_bench_name", ticket_form.ticket("New site fails", "Details", values))
+		self.assertIn("custom_bench_name", ticket_form.draft("New site fails", "Details", values)["dropped"])
+
+	def test_draft_names_the_required_fields_still_empty(self):
+		draft = ticket_form.draft("Site is slow", "Details", {"custom_reference_module": "Site"})
+
+		self.assertEqual(draft["missing"], [])
+		draft = ticket_form.draft(
+			"Site is slow",
+			"Details",
+			{"custom_reference_module": "Site", "custom_sub_reference_module": "Backup"},
+		)
+		self.assertEqual(draft["missing"], ["Site"])

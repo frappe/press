@@ -6,12 +6,14 @@
 import frappe
 
 from press.api import client
-from press.press.doctype.troubleshoot_conversation import helpdesk
+from press.press.doctype.troubleshoot_conversation import field_conditions, helpdesk
 
 PRODUCT = ("custom_app", "Frappe Cloud")
 SUBJECT_LENGTH = 140
 CACHE_KEY = "troubleshoot_ticket_form"
 CACHE_SECONDS = 10 * 60
+# An unreadable requirement is left to Helpdesk, which still refuses the ticket with its reason
+NEVER = {"all": [], "never": True}
 # Consent that only the user may give; the model never answers it
 USER_ONLY = {"custom_allow_database_access"}
 # Helpdesk's own scripts set these from the chosen site; Troubleshoot doesn't reproduce that yet
@@ -60,6 +62,9 @@ def form_field(desk: helpdesk.Helpdesk, field: dict, rules: dict) -> dict:
 		out["options"] = desk.names(field["options"])
 	if fieldname == PRODUCT[0]:
 		out["default"] = PRODUCT[1]
+	out["shown_if"] = field_conditions.parse_or(field.get("depends_on"), None)
+	# No requirement condition means never required, not always
+	out["required_if"] = field_conditions.parse_or(field.get("mandatory_depends_on"), NEVER) or NEVER
 	return out
 
 
@@ -74,8 +79,15 @@ def with_team_records(field: dict) -> dict:
 def draft(subject: str, description: str, values: dict) -> dict:
 	"""The model's draft: values the form doesn't accept are dropped, and named so it can tell the user."""
 	subject, description = check_text(subject, description)
-	fields, dropped = clean(get_form(), values, by_user=False)
-	return {"subject": subject, "description": description, "fields": fields, "dropped": dropped}
+	form = get_form()
+	fields, dropped = clean(form, values, by_user=False)
+	return {
+		"subject": subject,
+		"description": description,
+		"fields": fields,
+		"dropped": dropped,
+		"missing": missing(form, fields),
+	}
 
 
 def ticket(subject: str, description: str, values: dict) -> dict:
@@ -85,12 +97,20 @@ def ticket(subject: str, description: str, values: dict) -> dict:
 	fields, dropped = clean(form, values, by_user=True)
 	if dropped:
 		frappe.throw(f"These fields have values the form doesn't accept: {', '.join(dropped)}")
-	missing = [
-		field["label"] for field in form["fields"] if field["required"] and not fields.get(field["fieldname"])
-	]
-	if missing:
-		frappe.throw(f"Fill in {', '.join(missing)}")
+	if empty := missing(form, fields):
+		frappe.throw(f"Fill in {', '.join(empty)}")
 	return {"subject": subject, "description": description, **fields}
+
+
+def missing(form: dict, fields: dict) -> list[str]:
+	"""The labels of fields the form requires, given the values chosen, that are still empty."""
+	return [
+		field["label"]
+		for field in form["fields"]
+		if field_conditions.holds(field.get("shown_if"), fields)
+		and (field["required"] or field_conditions.holds(field.get("required_if", NEVER), fields))
+		and not fields.get(field["fieldname"])
+	]
 
 
 def check_text(subject: str, description: str) -> tuple[str, str]:
@@ -107,6 +127,11 @@ def clean(form: dict, values: dict, by_user: bool) -> tuple[dict, list[str]]:
 	for field in form["fields"]:
 		value = values.get(field["fieldname"], field.get("default"))
 		if value in (None, ""):
+			continue
+		# Helpdesk hides this field for the values chosen so far, so its value isn't sent
+		if not field_conditions.holds(field.get("shown_if"), fields):
+			if not by_user:
+				dropped.append(field["fieldname"])
 			continue
 		allowed = allowed_options(field, fields)
 		if (field["user_only"] and not by_user) or (allowed is not None and value not in allowed):
