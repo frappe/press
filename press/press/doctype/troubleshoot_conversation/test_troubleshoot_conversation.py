@@ -154,12 +154,15 @@ class TestTroubleshootConversation(FrappeTestCase):
 
 		self.assertFalse(frappe.db.exists("Troubleshoot Message", {"conversation": conversation.name}))
 
-	def test_system_message_joins_the_system_and_ticket_prompts(self):
+	def test_system_message_joins_the_system_map_and_ticket_prompts(self):
 		configure_prompts()
 		content = self.create_conversation("OpenAI").system_message()["content"]
 
 		team = frappe.db.get_value("Team", self.team.name, "team_title") or self.team.name
 		self.assertTrue(content.startswith(f"Help the team {team}. The time is "))
 		self.assertTrue(
-			content.endswith(f"The user hasn't picked a site.\n\n{TEST_PROMPTS['ticket_prompt']}")
+			content.endswith(
+				"The user hasn't picked a site.\n\n"
+				f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}"
+			)
 		)
