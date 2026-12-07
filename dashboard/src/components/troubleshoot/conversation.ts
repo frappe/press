@@ -19,10 +19,21 @@ export interface Message {
 
 export type MessageInput = Omit<Message, 'id'>
 
+interface Answer {
+	content: string
+	steps: Step[]
+}
+
+const POLL_INTERVAL_MS = 1500
+// The server stops an answer after a few minutes; stop waiting well after that
+const POLL_LIMIT_MS = 10 * 60 * 1000
+
 let lastId = 0
 
 export class Conversation {
 	id = ++lastId
+	// The conversation's name on the server, once the first question is in
+	name: string | undefined = undefined
 	messages: Message[]
 	site: string | undefined = undefined
 	updatedAt: Date
@@ -52,36 +63,56 @@ export class Conversation {
 		if (!text || this.isReplying) return
 		this.messages.push(createMessage({ role: 'user', content: text }))
 		this.updatedAt = new Date()
-		this.reply()
+		this.reply(text)
 	}
 
 	retry() {
 		if (this.messages.at(-1)?.status !== 'error') return
 		this.messages.pop()
-		this.reply()
+		// The server keeps the question once it has a conversation, and retries its answer
+		this.reply(this.name ? undefined : this.lastQuestion())
 	}
 
-	private async reply() {
+	private async reply(message?: string) {
 		this.messages.push(createMessage({ role: 'assistant', status: 'pending' }))
 		// Read it back from the array so the updates below go through the reactive proxy
 		const reply = this.messages.at(-1)!
 		try {
-			const response = await call('press.api.troubleshoot.reply', {
+			const { conversation } = await call('press.api.troubleshoot.reply', {
+				message,
+				conversation: this.name,
 				site: this.site,
-				messages: this.history(),
 			})
-			Object.assign(reply, { ...response, status: 'done' })
+			this.name = conversation
+			const answer = await waitForAnswer(conversation)
+			Object.assign(reply, { ...answer, status: 'done' })
 		} catch (error: any) {
 			reply.status = 'error'
 			reply.error = error?.messages?.join('\n') || error?.message
 		}
 	}
 
-	private history() {
-		return this.messages
-			.filter((message) => message.status === 'done')
-			.map(({ role, content }) => ({ role, content }))
+	private lastQuestion() {
+		return this.messages.filter((message) => message.role === 'user').at(-1)
+			?.content
 	}
+}
+
+async function waitForAnswer(name: string): Promise<Answer> {
+	const deadline = Date.now() + POLL_LIMIT_MS
+	while (Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
+		const conversation = await call('press.api.troubleshoot.get_conversation', {
+			name,
+		})
+		if (conversation.status === 'Failed') {
+			throw new Error(conversation.error || 'Troubleshoot could not answer')
+		}
+		if (conversation.status !== 'Running') {
+			return conversation.messages.at(-1)
+		}
+	}
+	throw new Error('Troubleshoot is taking too long. Try again in a minute.')
 }
 
 function createMessage(message: Partial<Message>): Message {
