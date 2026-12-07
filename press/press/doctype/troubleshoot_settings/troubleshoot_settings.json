@@ -6,6 +6,7 @@
 	"field_order": [
 		"prompts_section",
 		"system_prompt",
+		"time_prompt",
 		"press_map_prompt",
 		"ticket_prompt",
 		"rounds_section",
@@ -23,10 +24,17 @@
 			"label": "Prompts"
 		},
 		{
-			"description": "Placeholders: {team} (the team's title), {now} (the time in UTC), {resource} (the site, bench or server the user picked, as a sentence)",
+			"description": "Placeholders: {team} (the team's title), {resource} (the site, bench or server the user picked, as a sentence). Keep it the same between rounds: the gateway caches what doesn't change.",
 			"fieldname": "system_prompt",
 			"fieldtype": "Long Text",
 			"label": "System Prompt",
+			"reqd": 1
+		},
+		{
+			"description": "Sent after the chat each round, so the prompts before it stay cacheable. Placeholder: {now} (the time in UTC)",
+			"fieldname": "time_prompt",
+			"fieldtype": "Small Text",
+			"label": "Time Prompt",
 			"reqd": 1
 		},
 		{
@@ -87,7 +95,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-07 22:00:00.000000",
+	"modified": "2026-12-07 23:30:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Settings",
