@@ -1,6 +1,6 @@
 import { getTeam } from '@/data/team'
 
-// The team's master switch; Press staff turn it on per team in Desk
+// Team.can_use_troubleshoot: the team's switch is on and it pays for a site or server
 export function canUseTroubleshoot() {
-	return Boolean(getTeam()?.doc?.troubleshoot_enabled)
+	return Boolean(getTeam()?.doc?.can_use_troubleshoot)
 }

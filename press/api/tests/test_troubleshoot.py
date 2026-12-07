@@ -11,6 +11,8 @@ from frappe.utils.password import set_encrypted_password
 from press.api.troubleshoot import JOB_TIMEOUT_SECONDS, get_conversation, reply
 from press.overrides import before_request
 from press.press.doctype.press_role.test_press_role import create_test_site_record, create_user
+from press.press.doctype.site_plan.test_site_plan import create_test_plan
+from press.press.doctype.subscription.test_subscription import create_test_subscription
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	TroubleshootConversation,
@@ -32,8 +34,12 @@ def configure_model(**settings):
 	clear_document_cache("Press Settings", "Press Settings")
 
 
-def enable_troubleshoot(team: str):
+def enable_troubleshoot(team: str, plan: str | None = None):
+	"""Turn Troubleshoot on for a team, and give it the paid site it needs to use it."""
 	frappe.db.set_value("Team", team, "troubleshoot_enabled", 1)
+	site = f"paid-{frappe.generate_hash(length=6)}.example.com"
+	create_test_site_record(site, site.split(".")[0], team)
+	create_test_subscription(site, plan or create_test_plan("Site").name, team)
 
 
 def sign_in(user: str, team: str):
