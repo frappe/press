@@ -452,16 +452,13 @@ export default {
 			refreshingDatabaseUsage: false,
 		}
 	},
-	watch: {
-		isNearingDatabaseLimit: {
-			// Ask the server how big the logs are only when the banner shows
-			handler(nearing) {
-				if (nearing) this.$resources?.prunableLogs?.fetch()
-			},
-			immediate: true,
-		},
-	},
 	mounted() {
+		// Watch from here: a `watch` option reads $resources before it exists and caches it as undefined
+		this.$watch(
+			() => this.isNearingDatabaseLimit,
+			(nearing) => nearing && this.$resources.prunableLogs.fetch(),
+			{ immediate: true },
+		)
 		if (this.$site?.doc?.status === 'Active') {
 			this.$site.isSetupWizardComplete.submit().then((res) => {
 				this.isSetupWizardComplete = res

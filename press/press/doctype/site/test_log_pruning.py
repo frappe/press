@@ -106,25 +106,40 @@ class TestLogPruning(FrappeTestCase):
 		with patch.object(Agent, "fetch_prunable_logs", return_value=STATS):
 			self.assertEqual(get_prunable_logs(self.site)["running_job"], job.name)
 
-	def test_successful_prune_clears_stats_and_refreshes_usage(self):
+	def _process_job(self, status: str, schema_size_parser: int) -> tuple[Mock, Mock]:
+		frappe.db.set_value(
+			"Database Server", self.site.database_server_name, "enable_schema_size_parser", schema_size_parser
+		)
 		frappe.cache.set_value(stats_cache_key(self.site.name), "[]")
-		job = self._create_prune_job("Success")
+		job = self._create_prune_job(status)
 
-		with patch.object(Site, "sync_info") as sync_info:
+		with (
+			patch.object(Site, "sync_info") as sync_info,
+			patch.object(Agent, "refresh_database_schema_size") as refresh_schema_size,
+		):
 			process_prune_logs_job_update(job)
+		return sync_info, refresh_schema_size
+
+	def test_successful_prune_syncs_usage_from_the_site(self):
+		sync_info, refresh_schema_size = self._process_job("Success", schema_size_parser=0)
 
 		self.assertIsNone(frappe.cache.get_value(stats_cache_key(self.site.name)))
 		sync_info.assert_called_once_with(database_only=True)
+		refresh_schema_size.assert_not_called()
+
+	def test_successful_prune_refreshes_schema_sizes_on_the_database_server(self):
+		sync_info, refresh_schema_size = self._process_job("Success", schema_size_parser=1)
+
+		self.assertIsNone(frappe.cache.get_value(stats_cache_key(self.site.name)))
+		refresh_schema_size.assert_called_once()
+		sync_info.assert_not_called()
 
 	def test_failed_prune_clears_stats_without_refreshing_usage(self):
-		frappe.cache.set_value(stats_cache_key(self.site.name), "[]")
-		job = self._create_prune_job("Failure")
-
-		with patch.object(Site, "sync_info") as sync_info:
-			process_prune_logs_job_update(job)
+		sync_info, refresh_schema_size = self._process_job("Failure", schema_size_parser=1)
 
 		self.assertIsNone(frappe.cache.get_value(stats_cache_key(self.site.name)))
 		sync_info.assert_not_called()
+		refresh_schema_size.assert_not_called()
 
 	def test_prune_is_a_dangerous_site_action(self):
 		action = next(a for a in self.site.get_actions() if a["action"] == "Prune old logs")
