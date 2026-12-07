@@ -70,6 +70,9 @@
 					<p v-if="missing.length" class="text-p-sm text-ink-gray-6">
 						Fill in {{ missing.join(', ') }} to file it.
 					</p>
+					<p v-if="fileError" role="alert" class="text-p-sm text-ink-red-4">
+						{{ fileError }}
+					</p>
 				</div>
 			</template>
 			<template #actions>
@@ -107,6 +110,8 @@ const description = ref(props.ticket.description)
 const values = reactive<Record<string, unknown>>({ ...props.ticket.fields })
 const filed = ref(props.ticket.filed)
 const filing = ref(false)
+// Shown in the dialog: a toast fades while the form stays open
+const fileError = ref('')
 // Closed edits stay: the draft keeps its values until it's filed or the page reloads
 const open = ref(false)
 const form = reactive<{ fields: FormField[]; error: string }>({
@@ -174,6 +179,7 @@ function labelOf(field: FormField) {
 
 async function file() {
 	filing.value = true
+	fileError.value = ''
 	try {
 		const filledIn = Object.fromEntries(
 			Object.entries(values).filter(
@@ -191,7 +197,10 @@ async function file() {
 		open.value = false
 		toast.success('Support ticket filed')
 	} catch (error: any) {
-		toast.error(error?.messages?.join('\n') || error?.message)
+		fileError.value =
+			error?.messages?.join('\n') ||
+			error?.message ||
+			'Could not file the ticket'
 	} finally {
 		filing.value = false
 	}
