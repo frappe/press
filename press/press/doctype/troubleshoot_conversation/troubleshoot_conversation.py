@@ -113,7 +113,7 @@ class TroubleshootConversation(Document):
 		site = f"The user picked the site {self.site}." if self.site else "The user hasn't picked a site."
 		now = datetime.now(timezone.utc).isoformat(timespec="seconds")
 		prompt = get_prompt("system_prompt", team=team, now=now, site=site)
-		sections = [prompt, get_prompt("ticket_prompt")]
+		sections = [prompt, get_prompt("press_map_prompt"), get_prompt("ticket_prompt")]
 		return {"role": "system", "content": "\n\n".join(sections)}
 
 	def chat_view(self) -> list[dict]:

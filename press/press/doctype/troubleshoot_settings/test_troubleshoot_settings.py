@@ -9,6 +9,7 @@ from press.press.doctype.troubleshoot_settings.troubleshoot_settings import chec
 # Stand-ins: the real prompts live only in Troubleshoot Settings
 TEST_PROMPTS = {
 	"system_prompt": "Help the team {team}. The time is {now}. {site}",
+	"press_map_prompt": "A site runs on a bench.",
 	"ticket_prompt": "Always set the module.",
 	"wrap_up_prompt": "Draft a ticket now, or call no tool.",
 	"final_round_prompt": "Answer now with what you found.",
@@ -27,12 +28,14 @@ class TestTroubleshootSettings(FrappeTestCase):
 		frappe.clear_document_cache("Troubleshoot Settings", "Troubleshoot Settings")
 
 	def test_an_empty_prompt_is_refused_by_name(self):
-		configure_prompts(ticket_prompt="  ")
+		configure_prompts(press_map_prompt="  ")
 
-		with self.assertRaisesRegex(frappe.ValidationError, "fill in Ticket Prompt in Troubleshoot Settings"):
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "fill in Press Map Prompt in Troubleshoot Settings"
+		):
 			check_prompts()
 		with self.assertRaisesRegex(frappe.ValidationError, "prompts aren't set up"):
-			get_prompt("ticket_prompt")
+			get_prompt("press_map_prompt")
 
 	def test_a_saved_prompt_is_used(self):
 		configure_prompts(final_round_prompt="Answer now.")
