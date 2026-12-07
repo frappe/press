@@ -34,7 +34,15 @@
 				:title="conversation.title"
 				@click="$emit('open', conversation)"
 			>
-				<span class="flex-1 truncate">{{ conversation.title }}</span>
+				<span class="flex min-w-0 flex-1 flex-col">
+					<span class="truncate">{{ conversation.title }}</span>
+					<span
+						v-if="conversation.resource"
+						class="truncate text-xs text-ink-gray-5"
+					>
+						{{ resourceLabel(conversation.resource) }}
+					</span>
+				</span>
 				<span
 					v-if="conversation.isReplying"
 					class="size-1.5 shrink-0 animate-pulse rounded-full bg-surface-gray-5"
@@ -47,7 +55,7 @@
 
 <script setup lang="ts">
 import { Button } from 'frappe-ui'
-import type { Conversation } from './conversation'
+import { type Conversation, resourceLabel } from './conversation'
 import { history } from './history'
 
 defineEmits<{ new: []; open: [conversation: Conversation] }>()
