@@ -70,6 +70,17 @@ class TestTroubleshootRun(FrappeTestCase):
 	def status(self) -> tuple:
 		return frappe.db.get_value("Troubleshoot Conversation", self.conversation.name, ["status", "error"])
 
+	def test_every_round_starts_alike_and_ends_with_the_time(self):
+		with patch(POST, side_effect=[calls("list_doctypes"), answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		first, second = (call.kwargs["json"]["messages"] for call in post.call_args_list)
+		# Only what changes goes last, so the gateway can cache everything before it
+		self.assertEqual(second[: len(first) - 1], first[:-1])
+		for messages in (first, second):
+			self.assertEqual(messages[-1]["role"], "system")
+			self.assertRegex(messages[-1]["content"], r"^The time is \d{4}-\d\d-\d\dT")
+
 	def test_run_calls_the_tools_the_model_asks_for_then_stores_its_answer(self):
 		with patch(POST, side_effect=[calls("list_doctypes"), answers("Your site looks fine.")]) as post:
 			self.conversation.run()

@@ -159,10 +159,8 @@ class TestTroubleshootConversation(FrappeTestCase):
 		content = self.create_conversation("OpenAI").system_message()["content"]
 
 		team = frappe.db.get_value("Team", self.team.name, "team_title") or self.team.name
-		self.assertTrue(content.startswith(f"Help the team {team}. The time is "))
-		self.assertTrue(
-			content.endswith(
-				"The user hasn't picked a site, bench or server.\n\n"
-				f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}"
-			)
+		self.assertEqual(
+			content,
+			f"Help the team {team}. The user hasn't picked a site, bench or server.\n\n"
+			f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}",
 		)
