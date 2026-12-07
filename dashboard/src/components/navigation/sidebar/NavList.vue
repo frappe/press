@@ -100,7 +100,8 @@ const list = computed(() => {
 			icon: ShimmerSparkles,
 			route: '/troubleshoot',
 			isActive: routeName === 'Troubleshoot',
-			condition: onboardingComplete && canUseTroubleshoot(),
+			// The team's flag is the only switch: a team still onboarding may need help most
+			condition: canUseTroubleshoot(),
 			disabled: enforce2FA,
 		},
 
