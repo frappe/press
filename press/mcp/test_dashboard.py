@@ -34,6 +34,7 @@ class TestDashboardTools(FrappeTestCase):
 		self.elsewhere = self.create_site(create_test_team(), "elsewhere")
 
 	def tearDown(self):
+		frappe.flags.in_team_context = False
 		if hasattr(frappe.local, "request"):
 			del frappe.local.request
 		frappe.set_user("Administrator")
@@ -49,6 +50,11 @@ class TestDashboardTools(FrappeTestCase):
 		frappe.set_user(user)
 		frappe.local.request = frappe._dict(method="POST", headers={"X-Press-Team": self.team.name})
 		before_request()
+
+	def sign_in_as_staff_in_team_context(self):
+		"""Staff working in the picked team's context, the way the MCP handler sets it."""
+		self.sign_in("Administrator")
+		frappe.flags.in_team_context = True
 
 	def add_restricted_member(self) -> str:
 		member = create_user(f"{frappe.generate_hash(length=8)}@example.com").name
@@ -141,5 +147,19 @@ class TestDashboardTools(FrappeTestCase):
 
 	def test_document_method_refuses_a_site_of_another_team(self):
 		self.sign_in(self.team.user)
+		with self.assertRaisesRegex(frappe.PermissionError, "Not permitted"):
+			call_document_method("Site", self.elsewhere, "set_redirect", {"domain": self.elsewhere})
+
+	def test_staff_in_team_context_read_a_site_of_the_picked_team(self):
+		self.sign_in_as_staff_in_team_context()
+		self.assertEqual(get_document("Site", self.granted)["name"], self.granted)
+
+	def test_staff_in_team_context_cannot_read_a_site_of_another_team(self):
+		self.sign_in_as_staff_in_team_context()
+		with self.assertRaisesRegex(frappe.PermissionError, "Not permitted"):
+			get_document("Site", self.elsewhere)
+
+	def test_staff_in_team_context_cannot_run_a_method_on_a_site_of_another_team(self):
+		self.sign_in_as_staff_in_team_context()
 		with self.assertRaisesRegex(frappe.PermissionError, "Not permitted"):
 			call_document_method("Site", self.elsewhere, "set_redirect", {"domain": self.elsewhere})

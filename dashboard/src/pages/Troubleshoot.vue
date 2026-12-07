@@ -18,6 +18,17 @@
 			</Header>
 
 			<div
+				v-if="teamContext"
+				class="mx-4 mt-3 flex items-center gap-2 rounded-md bg-surface-blue-2 p-2 text-p-sm text-ink-gray-8"
+			>
+				<LucideInfo class="size-4 shrink-0 text-ink-blue-3" />
+				<span>
+					You're in <span class="font-medium">{{ teamContext }}</span>'s
+					context. Troubleshoot sees and acts on this team's data only.
+				</span>
+			</div>
+
+			<div
 				v-if="conversation.isEmpty"
 				class="flex flex-1 items-center justify-center px-4 py-10"
 			>
@@ -97,6 +108,7 @@ import type { Conversation } from '@/components/troubleshoot/conversation'
 import { history } from '@/components/troubleshoot/history'
 import TweakPanel from '@/components/troubleshoot/TweakPanel.vue'
 import type { Tweaks } from '@/components/troubleshoot/tweaks'
+import { getTeam } from '@/data/team'
 
 const isDev = import.meta.env.DEV
 const suggestions = [
@@ -107,6 +119,11 @@ const suggestions = [
 ]
 
 const conversation = computed(() => history.active)
+// Staff can switch into any team, so name the one Troubleshoot works in
+const teamContext = computed(() => {
+	const team = getTeam()?.doc
+	return team?.is_desk_user ? team.team_title || team.name : ''
+})
 const composer = ref<InstanceType<typeof ChatComposer>>()
 const tweaks = ref<Tweaks>({
 	layout: 'bubbles',

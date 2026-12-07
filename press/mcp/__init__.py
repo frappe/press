@@ -29,6 +29,8 @@ mcp = frappe_mcp.MCP("press-mcp") if frappe_mcp else MCPNotInstalled()
 @dashboard_mcp.register()
 def handler():
 	check_troubleshoot_enabled()
+	# Staff act as a member of the team picked in the dashboard, as its banner says
+	frappe.flags.in_team_context = True
 
 	import press.mcp.dashboard
 	import press.mcp.whitelisted_tools
