@@ -118,19 +118,24 @@ class TroubleshootConversation(Document):
 		model = ChatModel()
 		tools = tool_definitions(runner.list_tools())
 		for attempt in range(1, MAX_ROUNDS + 1):
-			nudge, allowed, choice = round_plan(attempt)
-			messages = [self.system_message(), *self.model_transcript(), time_note(), *nudge]
-			# The same tools every round: they come first in the request, so changing them stops caching
-			response = model.complete(messages, tools, choice)
-			self.add_response(response)
-			for call in tool_calls(response):
-				content = run_allowed(call, allowed)
-				self.add_message(tool_result(call, content))
-			# A round is saved whole, so a failure never leaves a tool call without its result
-			commit()
-			if not tool_calls(response):
+			if not self.answer_round(model, tools, *round_plan(attempt)):
 				return
-		frappe.throw(f"Troubleshoot stopped after {MAX_ROUNDS} rounds of tool calls without an answer")
+		# The model asked for tools even in the last round; "none" drops the tools, and the cache with them
+		nudge, allowed, _ = round_plan(MAX_ROUNDS)
+		if self.answer_round(model, tools, nudge, allowed, "none"):
+			frappe.throw(f"Troubleshoot stopped after {MAX_ROUNDS} rounds of tool calls without an answer")
+
+	def answer_round(self, model, tools: list[dict], nudge: list[dict], allowed, choice: str) -> bool:
+		"""One round: send the chat, store the reply and run its tool calls. Whether it called any."""
+		messages = [self.system_message(), *self.model_transcript(), time_note(), *nudge]
+		# The same tools every round: they come first in the request, so changing them stops caching
+		response = model.complete(messages, tools, choice)
+		self.add_response(response)
+		for call in tool_calls(response):
+			self.add_message(tool_result(call, run_allowed(call, allowed)))
+		# A round is saved whole, so a failure never leaves a tool call without its result
+		commit()
+		return bool(tool_calls(response))
 
 	def system_message(self) -> dict:
 		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
@@ -269,10 +274,10 @@ def round_plan(attempt: int) -> tuple[list[dict], set[str] | None, str]:
 	"""A round's one-off system messages, the tools it may run (None for all), and its tool choice.
 
 	The second-to-last round may run only the draft tool, so a long investigation can still end in a
-	draft; the last offers none, so the model answers with what it found instead of throwing it away.
+	draft; the last runs none, so the model answers with what it found instead of throwing it away.
 	"""
 	if attempt == MAX_ROUNDS:
-		return [{"role": "system", "content": get_prompt("final_round_prompt")}], set(), "none"
+		return [{"role": "system", "content": get_prompt("final_round_prompt")}], set(), "auto"
 	if attempt == MAX_ROUNDS - 1:
 		# One round is too few to read the form and then draft; the draft reports what it didn't accept
 		return [{"role": "system", "content": get_prompt("wrap_up_prompt")}], {DRAFT_TOOL}, "auto"
