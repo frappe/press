@@ -6,6 +6,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	TICKET_PROMPT,
 	TroubleshootConversation,
 )
 
@@ -149,3 +150,9 @@ class TestTroubleshootConversation(FrappeTestCase):
 		conversation.delete()
 
 		self.assertFalse(frappe.db.exists("Troubleshoot Message", {"conversation": conversation.name}))
+
+	def test_system_message_carries_the_ticket_rules(self):
+		content = self.create_conversation("OpenAI").system_message()["content"]
+
+		self.assertIn(f"\n\n{TICKET_PROMPT}", content)
+		self.assertIn("The user hasn't picked a site.", content)
