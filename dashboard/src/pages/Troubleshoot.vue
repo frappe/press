@@ -23,8 +23,12 @@
 			>
 				<LucideInfo class="size-4 shrink-0 text-ink-blue-3" />
 				<span>
-					You're in <span class="font-medium">{{ teamContext }}</span>'s
-					context. Troubleshoot sees and acts on this team's data only.
+					You're in the team
+					<template v-if="teamContext.title">
+						<span class="font-medium">{{ teamContext.title }}</span>,
+					</template>
+					owned by <span class="font-medium">{{ teamContext.owner }}</span>.
+					Troubleshoot sees and acts on this team's data only.
 				</span>
 			</div>
 
@@ -122,7 +126,9 @@ const conversation = computed(() => history.active)
 // Staff can switch into any team, so name the one Troubleshoot works in
 const teamContext = computed(() => {
 	const team = getTeam()?.doc
-	return team?.is_desk_user ? team.team_title || team.name : ''
+	if (!team?.is_desk_user) return null
+	// A team's name is a random ID; its owner's email says whose data this is
+	return { title: team.team_title, owner: team.user || team.name }
 })
 const composer = ref<InstanceType<typeof ChatComposer>>()
 const tweaks = ref<Tweaks>({
