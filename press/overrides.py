@@ -62,6 +62,7 @@ def upload_file():
 
 
 FRAPPE_EMPLOYEE_EMAIL_DOMAINS = ("@frappe.io", "@erpnext.com")
+FRAPPE_IO_LOGIN_ROUTE = "/f-login"
 FRAPPE_IO_LOGIN_REQUIRED = (
 	"Frappe employees must log in with frappe.io. Double-click the "
 	'<img src="/assets/press/images/frappecloud-logo.png" alt="cloud" '
@@ -92,6 +93,14 @@ def must_login_via_frappe(user: str) -> bool:
 	return user.lower().endswith(FRAPPE_EMPLOYEE_EMAIL_DOMAINS) and bool(
 		frappe.db.get_single_value("Press Settings", "enforce_frappe_io_login_for_employees")
 	)
+
+
+def login_after_signup(user: str) -> str | None:
+	"""Log in a new account, or return the frappe.io login route for an employee."""
+	if must_login_via_frappe(user):
+		return FRAPPE_IO_LOGIN_ROUTE
+	frappe.local.login_manager.login_as(user)
+	return None
 
 
 @frappe.whitelist(allow_guest=True)
