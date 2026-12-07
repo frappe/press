@@ -27,6 +27,12 @@ OPENAI_ASSISTANT_KEYS = ("role", "content", "refusal", "tool_calls")
 MAX_ROUNDS = 10
 DRAFT_TOOL = "draft_support_ticket"
 TICKET_TOOLS = {"get_support_ticket_form", DRAFT_TOOL}
+# The resources a user can pick for a conversation: what the dashboard calls them, and their title field
+RESOURCE_TYPES = {
+	"Site": ("site", None),
+	"Release Group": ("bench", "title"),
+	"Server": ("server", "title"),
+}
 
 
 class TroubleshootConversation(Document):
@@ -40,7 +46,8 @@ class TroubleshootConversation(Document):
 
 		error: DF.Code | None
 		provider: DF.Literal["Anthropic", "OpenAI"]
-		site: DF.Link | None
+		resource: DF.DynamicLink | None
+		resource_type: DF.Literal["", "Site", "Release Group", "Server"]
 		status: DF.Literal["Idle", "Running", "Failed"]
 		team: DF.Link
 		title: DF.Data | None
@@ -110,11 +117,20 @@ class TroubleshootConversation(Document):
 
 	def system_message(self) -> dict:
 		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
-		site = f"The user picked the site {self.site}." if self.site else "The user hasn't picked a site."
 		now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-		prompt = get_prompt("system_prompt", team=team, now=now, site=site)
+		prompt = get_prompt("system_prompt", team=team, now=now, resource=self.picked_resource())
 		sections = [prompt, get_prompt("press_map_prompt"), get_prompt("ticket_prompt")]
 		return {"role": "system", "content": "\n\n".join(sections)}
+
+	def picked_resource(self) -> str:
+		"""The resource the user picked, as a sentence for the system prompt."""
+		if not self.resource:
+			return "The user hasn't picked a site, bench or server."
+		label, title_field = RESOURCE_TYPES[self.resource_type]
+		title = frappe.db.get_value(self.resource_type, self.resource, title_field) if title_field else None
+		if title and title != self.resource:
+			return f'The user picked the {label} "{title}" ({self.resource_type} {self.resource}).'
+		return f"The user picked the {label} {self.resource}."
 
 	def chat_view(self) -> list[dict]:
 		"""The questions and answers that the chat page shows, with the tool calls and ticket draft behind each."""
