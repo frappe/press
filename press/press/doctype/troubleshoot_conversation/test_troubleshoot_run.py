@@ -150,7 +150,7 @@ class TestTroubleshootRun(FrappeTestCase):
 		self.assertEqual(self.conversation.transcript()[-1]["content"], "Two sites are broken.")
 		self.assertEqual(self.status(), ("Idle", None))
 
-	def test_the_round_before_last_keeps_the_tools_but_runs_only_the_draft(self):
+	def test_the_round_before_last_offers_and_runs_only_the_draft(self):
 		with (
 			patch(MAX_ROUNDS, 3),
 			patch(
@@ -165,8 +165,9 @@ class TestTroubleshootRun(FrappeTestCase):
 			self.conversation.run()
 
 		first, wrap_up, _ = (call.kwargs["json"] for call in post.call_args_list)
-		# The same tool list every round keeps the start of the request cacheable
-		self.assertEqual(wrap_up["tools"], first["tools"])
+		# Only the draft is offered, so the round can't be spent on another call
+		self.assertEqual([tool["function"]["name"] for tool in wrap_up["tools"]], ["draft_support_ticket"])
+		self.assertGreater(len(first["tools"]), 1)
 		self.assertEqual(wrap_up["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
 		refused = self.conversation.transcript()[-2]["content"]
 		self.assertEqual(

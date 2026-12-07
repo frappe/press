@@ -128,8 +128,7 @@ class TroubleshootConversation(Document):
 	def answer_round(self, model, tools: list[dict], nudge: list[dict], allowed, choice: str) -> bool:
 		"""One round: send the chat, store the reply and run its tool calls. Whether it called any."""
 		messages = [self.system_message(), *self.model_transcript(), time_note(), *nudge]
-		# The same tools every round: they come first in the request, so changing them stops caching
-		response = model.complete(messages, tools, choice)
+		response = model.complete(messages, offered_tools(tools, allowed), choice)
 		self.add_response(response)
 		for call in tool_calls(response):
 			self.add_message(tool_result(call, run_allowed(call, allowed)))
@@ -282,6 +281,16 @@ def round_plan(attempt: int) -> tuple[list[dict], set[str] | None, str]:
 		# One round is too few to read the form and then draft; the draft reports what it didn't accept
 		return [{"role": "system", "content": get_prompt("wrap_up_prompt")}], {DRAFT_TOOL}, "auto"
 	return [], None, "auto"
+
+
+def offered_tools(tools: list[dict], allowed: set[str] | None) -> list[dict]:
+	"""Every tool, which keeps the start of the request cacheable, except in the wrap-up round.
+
+	There only the draft tool is offered, so the round can't go on another call and lose the draft.
+	"""
+	if not allowed:
+		return tools
+	return [tool for tool in tools if tool["function"]["name"] in allowed]
 
 
 def run_allowed(call: dict, allowed: set[str] | None) -> str:
