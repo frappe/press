@@ -133,14 +133,18 @@ class TestHelpdeskFiling(FrappeTestCase):
 		frappe.db.rollback()
 		clear_document_cache("Press Settings", "Press Settings")
 
-	def test_ticket_is_raised_by_the_user_for_frappe_cloud_with_the_description_as_html(self):
-		response = MagicMock(ok=True, json=MagicMock(return_value={"message": {"name": "81234"}}))
+	def test_ticket_is_raised_by_the_user_not_the_service_account_from_the_portal(self):
+		response = MagicMock(ok=True, json=MagicMock(return_value={"data": {"name": "81234"}}))
 		ticket = {"subject": "Slow", "description": "**Checked**", "custom_app": "Frappe Cloud"}
 		with patch(f"{helpdesk.__name__}.requests.request", return_value=response) as request:
 			url = helpdesk.Helpdesk().file_ticket(ticket)
 
-		doc = request.call_args.kwargs["json"]["doc"]
-		self.assertEqual((doc["raised_by"], doc["custom_app"]), (self.team.user, "Frappe Cloud"))
+		method, endpoint = request.call_args.args
+		doc = request.call_args.kwargs["json"]
+		self.assertEqual((method, endpoint), ("POST", "https://support.frappe.io/api/resource/HD Ticket"))
+		self.assertEqual(
+			(doc["raised_by"], doc["source"], doc["custom_app"]), (self.team.user, "Portal", "Frappe Cloud")
+		)
 		self.assertIn("<strong>Checked</strong>", doc["description"])
 		self.assertEqual(url, "https://support.frappe.io/helpdesk/my-tickets/81234")
 
