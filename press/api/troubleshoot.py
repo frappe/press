@@ -7,6 +7,7 @@ import frappe
 
 from press.access import ownership
 from press.mcp import check_troubleshoot_enabled
+from press.press.doctype.troubleshoot_conversation import ticket_form
 from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	TroubleshootConversation,
@@ -40,6 +41,24 @@ def get_conversation(name: str) -> dict:
 	start_team_context()
 	doc = own_conversation(name)
 	return {"name": doc.name, "status": doc.status, "error": doc.error, "messages": doc.chat_view()}
+
+
+@frappe.whitelist()
+def get_ticket_form() -> dict:
+	"""Helpdesk's new ticket form as this team sees it, for the editable preview of a ticket draft."""
+	start_team_context()
+	return ticket_form.get_form()
+
+
+@frappe.whitelist(methods=["POST"])
+def create_ticket(
+	conversation: str, draft: str, subject: str, description: str, fields: dict | str | None = None
+) -> dict:
+	"""File the user's version of one of Troubleshoot's ticket drafts on Helpdesk."""
+	start_team_context()
+	values = frappe.parse_json(fields) if isinstance(fields, str) else fields or {}
+	doc = own_conversation(conversation)
+	return {"ticket": doc.file_support_ticket(draft, subject, description, values)}
 
 
 def start_team_context():
