@@ -168,6 +168,14 @@ class TestTroubleshootReply(FrappeTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "still answering the last question"):
 			reply(message="And the database?", conversation=name)
 
+	def test_reply_locks_the_conversation_so_a_second_send_waits_and_sees_it_running(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		frappe.db.set_value("Troubleshoot Conversation", name, "status", "Idle")
+
+		with patch("press.api.troubleshoot.TroubleshootConversation", wraps=TroubleshootConversation) as load:
+			reply(message="And the database?", conversation=name)
+		load.assert_called_once_with("Troubleshoot Conversation", name, for_update=True)
+
 	def lose_the_run(self, name: str):
 		"""Leave the conversation Running past the job timeout, as a killed worker does."""
 		started = add_to_date(now_datetime(), seconds=-(LOST_RUN_SECONDS + 1))
