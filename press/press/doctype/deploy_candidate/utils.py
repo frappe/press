@@ -222,6 +222,11 @@ def get_build_servers_in_cleanup() -> list[str]:
 	)
 
 
+def is_build_server_in_cleanup(platform: str) -> bool:
+	servers = get_build_servers_in_cleanup()
+	return bool(servers) and bool(frappe.db.exists("Server", {"name": ("in", servers), "platform": platform}))
+
+
 def get_active_build_count_by_build_server():
 	build_servers = frappe.get_all(
 		"Deploy Candidate Build",
