@@ -23,6 +23,7 @@ from frappe.website.utils import build_response
 
 from press.guards import mfa
 from press.guards.role_guard import roles_enabled, skip_roles
+from press.overrides import login_after_signup
 from press.press.doctype.account_request.account_request import filter_ad_click_url_args
 from press.press.doctype.team.team import (
 	Team,
@@ -319,10 +320,10 @@ def setup_account(  # noqa: C901
 		capture("created_account", "fc_product_trial", account_request.name)
 	else:
 		capture("completed_signup", "fc_signup", account_request.email)
-	frappe.local.login_manager.login_as(email)
-
+	login_route = login_after_signup(email)
 	account_request.db_set("request_key", None)
-
+	if login_route:
+		return {"redirect_url": login_route}
 	return account_request.name
 
 

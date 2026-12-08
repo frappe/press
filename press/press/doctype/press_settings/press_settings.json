@@ -58,6 +58,7 @@
 		"column_break_38",
 		"frappeio_authentication_section",
 		"disable_frappe_auth",
+		"enforce_frappe_io_login_for_employees",
 		"frappe_url",
 		"frappeio_api_key",
 		"column_break_39",
@@ -1565,6 +1566,13 @@
 			"label": "Disable Frappe Auth"
 		},
 		{
+			"default": "0",
+			"description": "Users with an @frappe.io or @erpnext.com email can log in only with frappe.io.",
+			"fieldname": "enforce_frappe_io_login_for_employees",
+			"fieldtype": "Check",
+			"label": "Require frappe.io Login for Frappe Employees"
+		},
+		{
 			"fieldname": "section_break_nloq",
 			"fieldtype": "Section Break"
 		},
@@ -1994,7 +2002,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-02 12:00:00.000000",
+	"modified": "2026-12-07 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",
