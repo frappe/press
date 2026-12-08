@@ -108,7 +108,8 @@ def hook():  # noqa: C901
 	if user_type == "System User":
 		return
 
-	if is_ai_assistant() and not path.startswith(AI_ASSISTANT_PATHS):
+	# The path names the method Frappe runs. `cmd` comes from the client, so it cannot widen this
+	if is_ai_assistant() and not frappe.request.path.startswith(AI_ASSISTANT_PATHS):
 		log(path, user_type)
 		frappe.throw("The AI assistant can call press.api.ai_assistant only", frappe.AuthenticationError)
 
