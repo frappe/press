@@ -44,7 +44,7 @@ def call_tool(tool: str, arguments: dict | None = None):
 
 	from frappe_mcp.server.tools import run_tool
 
-	return run_tool(found, arguments or {})
+	return run_tool(found, frappe.parse_json(arguments) or {})
 
 
 def tools() -> dict:
