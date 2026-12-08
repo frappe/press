@@ -18,8 +18,6 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 )
 from press.press.doctype.troubleshoot_settings.troubleshoot_settings import check_prompts
 
-# Tool calls against slow endpoints add up; the job must outlive the model's own timeout
-JOB_TIMEOUT_SECONDS = 15 * 60
 # The picker searches what it loaded, so a team with more of a kind sees the first ones only
 RESOURCE_LIMIT = 500
 
@@ -42,15 +40,15 @@ def reply(
 		if conversation
 		else start_conversation(message, resource_type, resource, allow_database_queries)
 	)
-	if doc.status == "Running":
+	status, _ = doc.current_status()
+	if status == "Running":
 		frappe.throw("Troubleshoot is still answering the last question")
 	if message:
 		doc.add_message({"role": "user", "content": message})
-	elif doc.status != "Failed":
+	elif status != "Failed":
 		frappe.throw("Send a question: there is no failed answer to retry")
 
-	doc.db_set({"status": "Running", "error": None})
-	frappe.enqueue_doc(doc.doctype, doc.name, "run", timeout=JOB_TIMEOUT_SECONDS, enqueue_after_commit=True)
+	doc.start_run()
 	return {"conversation": doc.name}
 
 
@@ -59,10 +57,11 @@ def get_conversation(name: str) -> dict:
 	"""The conversation's status, and its questions and answers for the chat page."""
 	start_team_context()
 	doc = own_conversation(name)
+	status, error = doc.current_status()
 	return {
 		"name": doc.name,
-		"status": doc.status,
-		"error": doc.error,
+		"status": status,
+		"error": error,
 		"resource_type": doc.resource_type,
 		"resource": doc.resource,
 		"allow_database_queries": doc.allow_database_queries,

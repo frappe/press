@@ -58,8 +58,8 @@ interface Answer {
 }
 
 const POLL_INTERVAL_MS = 1500
-// The server stops an answer after a few minutes; stop waiting well after that
-const POLL_LIMIT_MS = 10 * 60 * 1000
+// The server reports a run as failed 20 minutes after it started; wait past that
+const POLL_LIMIT_MS = 25 * 60 * 1000
 
 let lastId = 0
 
