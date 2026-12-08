@@ -11,10 +11,19 @@ from frappe.query_builder import Criterion, JoinType
 from frappe.query_builder.functions import Count
 from frappe.utils.verified_command import get_signed_params
 
+from press.access.support_access import is_ai_assistant
 from press.access.utils import is_outside_employee
 from press.utils import get_current_team
 
 PENDING_REQUEST_EXPIRY_DAYS = 7
+# What a request can ask for beyond reading the resources
+PERMISSION_FIELDS = (
+	"login_as_administrator",
+	"site_domains",
+	"site_release_group",
+	"bench_ssh",
+	"server_ssh",
+)
 
 
 class SupportAccess(Document):
@@ -29,6 +38,7 @@ class SupportAccess(Document):
 		from press.press.doctype.support_access_resource.support_access_resource import SupportAccessResource
 
 		access_allowed_till: DF.Datetime | None
+		ai_assistant: DF.Check
 		allowed_for: DF.Literal["3", "6", "12", "24", "72", "168"]
 		bench_ssh: DF.Check
 		login_as_administrator: DF.Check
@@ -45,6 +55,7 @@ class SupportAccess(Document):
 
 	dashboard_fields = (
 		"access_allowed_till",
+		"ai_assistant",
 		"allowed_for",
 		"login_as_administrator",
 		"reason",
@@ -105,6 +116,7 @@ class SupportAccess(Document):
 	def before_validate(self):
 		self.requested_by = self.requested_by or frappe.session.user
 		self.requested_team = self.requested_team or get_current_team()
+		self.set_ai_assistant()
 		self.set_expiry()
 		self.resolve_sites()
 		self.add_release_group()
@@ -155,6 +167,10 @@ class SupportAccess(Document):
 			},
 		)
 
+	def set_ai_assistant(self):
+		if self.is_new():
+			self.ai_assistant = is_ai_assistant(self.requested_by)
+
 	def set_expiry(self):
 		doc_before = self.get_doc_before_save()
 		hours = frappe.utils.cint(self.allowed_for)
@@ -177,6 +193,16 @@ class SupportAccess(Document):
 		self.validate_status_change()
 		self.validate_expiry()
 		self.validate_target_team()
+		self.validate_ai_assistant()
+
+	def validate_ai_assistant(self):
+		"""The assistant asks only to read sites. `press.api.ai_assistant` says what that lets it do."""
+		if not self.ai_assistant:
+			return
+		if any(self.get(field) for field in PERMISSION_FIELDS):
+			frappe.throw(_("The AI assistant cannot ask for extra permissions"))
+		if any(resource.document_type != "Site" for resource in self.resources):
+			frappe.throw(_("The AI assistant can ask for access to sites only"))
 
 	@property
 	def target_statuses(self) -> list[str]:
@@ -349,7 +375,8 @@ class SupportAccess(Document):
 
 	def notify_on_request(self):
 		title = "New Access Request"
-		message = f"{self.requested_by} has requested support access for one of your resources."
+		requester = "Frappe's AI support assistant" if self.ai_assistant else self.requested_by
+		message = f"{requester} has requested support access for one of your resources."
 		team_email = frappe.get_value("Team", self.target_team, "user")
 
 		frappe.sendmail(
@@ -361,6 +388,7 @@ class SupportAccess(Document):
 				"reason": self.reason,
 				"resources": self.resources,
 				"answer_url": self.create_answer_url(),
+				"ai_assistant": self.ai_assistant,
 			},
 		)
 

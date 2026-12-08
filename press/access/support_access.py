@@ -26,6 +26,8 @@ ACTION_DF_MAP = {
 }
 
 
+AI_ASSISTANT_ROLE = "Press AI Assistant"
+
 # Rules that an open incident does not open. They still need the consent of the team.
 CONSENT_ONLY_RULES = {SiteActions.LoginAsAdmin.value}
 
@@ -104,7 +106,8 @@ def has_support_access(doctype: str, docname: str) -> bool:
 
 def has_grant(doctype: str, docname: str, rule: str | None) -> bool:
 	"""Whether an accepted Support Access lets an employee or support agent use `rule`."""
-	if not (press_utils._system_user() or press_utils.has_role("Press Employee")):
+	# The AI assistant gets only what `press.api.ai_assistant` gives it
+	if is_ai_assistant() or not (press_utils._system_user() or press_utils.has_role("Press Employee")):
 		return False
 
 	covering = resources_covering(doctype, docname)
@@ -123,6 +126,8 @@ def is_granted(doctype: str, docname: str, action: str | None) -> bool:
 	filters: dict[str, object] = {
 		"status": "Accepted",
 		"access_allowed_till": (">", frappe.utils.now_datetime()),
+		# A team that consents to the AI assistant does not consent to every employee
+		"ai_assistant": 0,
 	}
 
 	if field := get_extra_field(doctype, action):
@@ -142,3 +147,20 @@ def is_granted(doctype: str, docname: str, action: str | None) -> bool:
 			return True
 
 	return False
+
+
+def is_ai_assistant(user: str | None = None) -> bool:
+	return AI_ASSISTANT_ROLE in frappe.get_roles(user)
+
+
+def has_ai_assistant_grant(site: str) -> bool:
+	"""Whether the site's team accepted a request that this AI assistant user made for the site."""
+	filters = [
+		["status", "=", "Accepted"],
+		["access_allowed_till", ">", frappe.utils.now_datetime()],
+		["ai_assistant", "=", 1],
+		["requested_by", "=", frappe.session.user],
+		["Support Access Resource", "document_type", "=", "Site"],
+		["Support Access Resource", "document_name", "=", site],
+	]
+	return bool(frappe.get_all("Support Access", filters=filters, limit=1))

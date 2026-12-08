@@ -5,6 +5,12 @@
 <td class="text-base leading-6 text-gray-900">
     <div class="p-8 bg-white from-markdown">
         <p class="font-medium">Frappe has requested access to your resources.</p>
+        {% if ai_assistant %}
+        <p>
+            The request is from Frappe's AI support assistant. With it, the assistant can run
+            read-only SQL queries on your site's database and read the code of its bench.
+        </p>
+        {% endif %}
         <p><span class='font-medium'>Reason:</span> {{ reason }}</p>
         <div class='mb-4 space-y-2'>
             <div class='font-semibold'>Resources:</div>
