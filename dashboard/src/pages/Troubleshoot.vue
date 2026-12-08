@@ -54,8 +54,10 @@
 						:allow-database="conversation.allowDatabase"
 						@update:allow-database="setAllowDatabase"
 						placeholder="My site has been slow since 11am…"
+						:busy="limitReached"
 						@send="(text) => history.send(text)"
 					/>
+					<UsageMeter />
 					<DataNotice />
 					<div class="flex flex-wrap justify-center gap-2">
 						<Button
@@ -94,9 +96,10 @@
 							:allow-database="conversation.allowDatabase"
 							@update:allow-database="setAllowDatabase"
 							placeholder="Ask a follow-up"
-							:busy="conversation.isReplying"
+							:busy="conversation.isReplying || limitReached"
 							@send="(text) => history.send(text)"
 						/>
+						<UsageMeter />
 						<DataNotice />
 					</div>
 				</div>
@@ -122,10 +125,13 @@ import DataNotice from '@/components/troubleshoot/DataNotice.vue'
 import { history } from '@/components/troubleshoot/history'
 import TweakPanel from '@/components/troubleshoot/TweakPanel.vue'
 import type { Tweaks } from '@/components/troubleshoot/tweaks'
+import UsageMeter from '@/components/troubleshoot/UsageMeter.vue'
+import { limitReached, loadUsage } from '@/components/troubleshoot/usage'
 import { getTeam } from '@/data/team'
 
 const isDev = import.meta.env.DEV
 loadConsent()
+loadUsage()
 const suggestions = [
 	'My site has been slow since this morning',
 	'Pages fail with 504 Gateway Timeout',

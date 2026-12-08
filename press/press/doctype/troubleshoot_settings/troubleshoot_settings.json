@@ -14,7 +14,13 @@
 		"final_round_prompt",
 		"consent_section",
 		"consent_notice",
-		"consent_version"
+		"consent_version",
+		"usage_section",
+		"monthly_limit_percent",
+		"column_break_prices",
+		"input_token_price",
+		"cached_input_token_price",
+		"output_token_price"
 	],
 	"fields": [
 		{
@@ -91,11 +97,52 @@
 			"fieldtype": "Int",
 			"label": "Consent Version",
 			"read_only": 1
+		},
+		{
+			"description": "Each team may spend a share of its paid plans' monthly price on the model. A question is refused once the team has used all of it, until the next month.",
+			"fieldname": "usage_section",
+			"fieldtype": "Section Break",
+			"label": "Usage Limit"
+		},
+		{
+			"description": "Share of the monthly price in USD of the team's paid site and server plans",
+			"fieldname": "monthly_limit_percent",
+			"fieldtype": "Percent",
+			"label": "Monthly Limit",
+			"reqd": 1
+		},
+		{
+			"fieldname": "column_break_prices",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "USD per million input tokens that the provider didn't cache",
+			"fieldname": "input_token_price",
+			"fieldtype": "Float",
+			"label": "Input Token Price",
+			"precision": "4",
+			"reqd": 1
+		},
+		{
+			"description": "USD per million input tokens read from the provider's cache",
+			"fieldname": "cached_input_token_price",
+			"fieldtype": "Float",
+			"label": "Cached Input Token Price",
+			"precision": "4",
+			"reqd": 1
+		},
+		{
+			"description": "USD per million output tokens",
+			"fieldname": "output_token_price",
+			"fieldtype": "Float",
+			"label": "Output Token Price",
+			"precision": "4",
+			"reqd": 1
 		}
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-07 23:30:00.000000",
+	"modified": "2026-12-08 19:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Settings",

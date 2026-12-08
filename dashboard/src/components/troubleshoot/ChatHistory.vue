@@ -50,6 +50,8 @@
 				/>
 			</button>
 		</div>
+
+		<UsageBar />
 	</aside>
 </template>
 
@@ -57,6 +59,7 @@
 import { Button } from 'frappe-ui'
 import { type Conversation, resourceLabel } from './conversation'
 import { history } from './history'
+import UsageBar from './UsageBar.vue'
 
 defineEmits<{ new: []; open: [conversation: Conversation] }>()
 </script>

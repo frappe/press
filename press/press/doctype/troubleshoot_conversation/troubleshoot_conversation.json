@@ -62,7 +62,8 @@
 			"in_standard_filter": 1,
 			"label": "Team",
 			"options": "Team",
-			"reqd": 1
+			"reqd": 1,
+			"search_index": 1
 		},
 		{
 			"fieldname": "user",
@@ -114,7 +115,7 @@
 			"link_fieldname": "conversation"
 		}
 	],
-	"modified": "2026-12-08 18:00:00.000000",
+	"modified": "2026-12-08 19:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Conversation",
