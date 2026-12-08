@@ -3,8 +3,12 @@
 
 """What the AI support assistant can do on a site whose team accepted a request that lets it in."""
 
+import re
+
 import frappe
 from frappe import _
+from frappe.model.base_document import get_controller
+from frappe.utils import cint
 
 from press.access.sql_guard import check_read_only_statement
 from press.access.support_access import (
@@ -36,7 +40,7 @@ def list_tools() -> list[dict]:
 
 
 @frappe.whitelist(methods=["POST"])
-def call_tool(tool: str, arguments: dict | None = None):
+def call_tool(tool: str, arguments: dict | str | None = None):
 	"""Run one tool from list_tools. Its own checks let it read only what an accepted request covers."""
 	check_assistant()
 	if not (found := tools().get(tool)):
@@ -78,36 +82,62 @@ def list_documents(
 	"""
 	dashboard.check_readable(doctype)
 	client.check_permissions(doctype)
-	valid_filters = client.validate_filters(doctype, filters)
+	# Plain dashboard fields only: frappe.get_all puts names and sort orders into the SQL as written
+	allowed = set(getattr(get_controller(doctype), "dashboard_fields", ()))
+	# A dynamic link, such as Agent Job's server, needs its type field to name the server's doctype
+	link_types = {
+		field.options
+		for field in frappe.get_meta(doctype).fields
+		if field.fieldtype == "Dynamic Link" and field.fieldname in allowed
+	}
+	valid_filters = frappe._dict(
+		{key: value for key, value in filters.items() if key in allowed | link_types}
+	)
 	team = granted_team(doctype, valid_filters)
 	if frappe.get_meta(doctype).has_field("team"):
 		valid_filters.team = team
-	fields = [
-		field for field in client.validate_fields(doctype, fields) or ["name"] if isinstance(field, str)
-	]
 	rows = frappe.get_all(
 		doctype,
-		fields=fields,
+		fields=[field for field in fields or ["name"] if isinstance(field, str) and field in allowed],
 		filters=valid_filters,
-		order_by=order_by,
-		limit=min(limit, dashboard.MAX_ROWS),
+		order_by=check_order_by(order_by, allowed),
+		limit=max(1, min(cint(limit), dashboard.MAX_ROWS)),
 	)
 	return dashboard.to_result(rows)
+
+
+def check_order_by(order_by: str | None, allowed: set[str]) -> str | None:
+	"""A dashboard field with an optional direction, such as "creation desc"."""
+	if not order_by:
+		return None
+	match = re.fullmatch(r"(\w+)(?: (asc|desc))?", order_by.strip(), re.IGNORECASE)
+	if not (match and match.group(1) in allowed):
+		frappe.throw(_("Sort by one dashboard field, such as {0}").format('"creation desc"'))
+	return order_by.strip()
+
+
+def linked_doctype(field, filters: dict) -> str | None:
+	"""The doctype a link field points to. A dynamic link, such as Agent Job's server, names it in another filter."""
+	if not field:
+		return None
+	if field.fieldtype == "Link":
+		return field.options
+	if field.fieldtype == "Dynamic Link":
+		return filters.get(field.options)
+	return None
 
 
 def granted_team(doctype: str, filters: dict) -> str:
 	"""The team of the site, bench group or server that the filters name, if a grant lets the assistant read it."""
 	meta = frappe.get_meta(doctype)
 	for fieldname, value in filters.items():
-		field = meta.get_field(fieldname)
+		link_doctype = linked_doctype(meta.get_field(fieldname), filters)
 		if (
-			field
-			and field.fieldtype == "Link"
-			and field.options in AI_ASSISTANT_DOCTYPES
+			link_doctype in AI_ASSISTANT_DOCTYPES
 			and isinstance(value, str)
-			and has_support_access(field.options, value)
+			and has_support_access(link_doctype, value)
 		):
-			return frappe.db.get_value(field.options, value, "team")
+			return frappe.db.get_value(link_doctype, value, "team")
 	frappe.throw(
 		_("Filter on a site, bench group or server that you were let in to, such as {0}").format(
 			'{"site": "example.frappe.cloud"}'
