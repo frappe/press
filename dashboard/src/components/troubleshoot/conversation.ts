@@ -1,5 +1,6 @@
 import { call } from 'frappe-ui'
 import { isConsentError, loadConsent } from './consent'
+import { loadUsage } from './usage'
 
 export type Role = 'user' | 'assistant'
 export type MessageStatus = 'pending' | 'done' | 'error'
@@ -143,6 +144,9 @@ export class Conversation {
 			reply.status = 'error'
 			reply.error = error?.messages?.join('\n') || error?.message
 			if (isConsentError(reply.error)) loadConsent()
+		} finally {
+			// Each answer spends some of the team's monthly limit
+			loadUsage()
 		}
 	}
 

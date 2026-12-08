@@ -10,13 +10,13 @@ from press.api import client
 from press.guards import role_guard
 from press.mcp import check_troubleshoot_enabled
 from press.press.doctype.troubleshoot_consent import troubleshoot_consent as consent
-from press.press.doctype.troubleshoot_conversation import ticket_form
+from press.press.doctype.troubleshoot_conversation import ticket_form, usage_limit
 from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	RESOURCE_TYPES,
 	TroubleshootConversation,
 )
-from press.press.doctype.troubleshoot_settings.troubleshoot_settings import check_prompts
+from press.press.doctype.troubleshoot_settings.troubleshoot_settings import check_settings
 
 # The picker searches what it loaded, so a team with more of a kind sees the first ones only
 RESOURCE_LIMIT = 500
@@ -33,8 +33,9 @@ def reply(
 	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed."""
 	start_team_context()
 	ChatModel()  # Refuses now, not in the job, when the model isn't set up
-	check_prompts()
+	check_settings()
 	consent.check_consent()
+	usage_limit.check_limit(frappe.local.team().name)
 	doc = (
 		# Locked, so a second request waits for this one and then sees it Running
 		own_conversation(conversation, for_update=True)
@@ -84,6 +85,14 @@ def agree_to_consent(version: int) -> dict:
 	start_team_context()
 	consent.agree(version)
 	return get_consent()
+
+
+@frappe.whitelist()
+def get_usage() -> dict:
+	"""How much of this month's Troubleshoot limit the team has used, and when it starts again."""
+	start_team_context()
+	team = frappe.local.team().name
+	return {"percent_used": usage_limit.percent_used(team), "resets_on": usage_limit.resets_on()}
 
 
 @frappe.whitelist(methods=["POST"])

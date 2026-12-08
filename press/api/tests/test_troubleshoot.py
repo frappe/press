@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.model.document import clear_document_cache
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils import add_days, add_to_date, get_last_day, getdate, now_datetime
 from frappe.utils.password import set_encrypted_password
 
 from press.api.troubleshoot import (
@@ -14,6 +14,7 @@ from press.api.troubleshoot import (
 	get_consent,
 	get_conversation,
 	get_resources,
+	get_usage,
 	reply,
 	set_database_queries,
 )
@@ -35,13 +36,14 @@ from press.press.doctype.troubleshoot_consent.test_troubleshoot_consent import (
 	configure_consent,
 	give_consent,
 )
+from press.press.doctype.troubleshoot_conversation.test_usage_limit import add_reply
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	JOB_TIMEOUT_SECONDS,
 	LOST_RUN_ERROR,
 	LOST_RUN_SECONDS,
 	TroubleshootConversation,
 )
-from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import configure_prompts
+from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import configure_settings
 
 QUESTION = "My site is slow since 11am"
 
@@ -57,7 +59,7 @@ def configure_model(**settings):
 	frappe.db.set_single_value("Press Settings", values)
 	set_encrypted_password("Press Settings", "Press Settings", "test-key", "troubleshoot_api_key")
 	clear_document_cache("Press Settings", "Press Settings")
-	configure_prompts()
+	configure_settings()
 
 
 def enable_troubleshoot(team: str, plan: str | None = None):
@@ -156,11 +158,31 @@ class TestTroubleshootReply(FrappeTestCase):
 			reply(message=QUESTION)
 
 	def test_reply_is_refused_when_a_prompt_is_not_set_up(self, enqueue_doc):
-		configure_prompts(system_prompt="")
+		configure_settings(system_prompt="")
 
-		with self.assertRaisesRegex(frappe.ValidationError, "Troubleshoot's prompts aren't set up"):
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "Troubleshoot isn't set up: fill in System Prompt"
+		):
 			reply(message=QUESTION)
 		enqueue_doc.assert_not_called()
+
+	def test_reply_is_refused_once_the_team_has_used_its_monthly_limit(self, enqueue_doc):
+		# The team's $10 site plan at the test settings' 10% gives a $1 limit
+		add_reply(self.team.name, 1.0)
+
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "Your team has used all of this month's Troubleshoot limit"
+		):
+			reply(message=QUESTION)
+		enqueue_doc.assert_not_called()
+
+	def test_usage_is_the_percentage_of_the_limit_used_until_next_month(self, enqueue_doc):
+		add_reply(self.team.name, 0.25)
+
+		self.assertEqual(
+			get_usage(),
+			{"percent_used": 25.0, "resets_on": add_days(get_last_day(getdate()), 1)},
+		)
 
 	def test_reply_is_refused_while_the_last_answer_is_still_running(self, enqueue_doc):
 		name = reply(message=QUESTION)["conversation"]

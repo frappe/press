@@ -10,7 +10,7 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import (
 	TEST_PROMPTS,
-	configure_prompts,
+	configure_settings,
 )
 
 QUESTION = {"role": "user", "content": "My site is slow"}
@@ -104,6 +104,7 @@ class TestTroubleshootConversation(FrappeTestCase):
 		)
 
 	def test_anthropic_response_stores_its_model_stop_reason_and_token_usage(self):
+		configure_settings()
 		conversation = self.create_conversation("Anthropic")
 		message = conversation.add_response(
 			anthropic_response(TOOL_USE, input_tokens=1200, output_tokens=80, cache_read_input_tokens=1000)
@@ -114,8 +115,11 @@ class TestTroubleshootConversation(FrappeTestCase):
 			("claude-opus-5-5", "tool_use", 1200, 80),
 		)
 		self.assertEqual(message.cache_read_input_tokens, 1000)
+		# Anthropic counts cached tokens apart: 1200 at $2, 1000 at $0.50 and 80 at $8 per million
+		self.assertAlmostEqual(message.cost, 0.00354)
 
 	def test_openai_response_stores_prompt_completion_and_cached_tokens(self):
+		configure_settings()
 		conversation = self.create_conversation("OpenAI")
 		usage = {
 			"prompt_tokens": 1200,
@@ -131,6 +135,8 @@ class TestTroubleshootConversation(FrappeTestCase):
 			("gpt-5", "tool_calls", 1200, 80),
 		)
 		self.assertEqual((message.role, message.cache_read_input_tokens), ("assistant", 1000))
+		# OpenAI's 1200 prompt tokens include the 1000 cached, so only 200 are at the full price
+		self.assertAlmostEqual(message.cost, 0.00154)
 
 	def test_the_model_gets_only_the_answers_of_earlier_questions(self):
 		conversation = self.create_conversation("OpenAI")
@@ -179,7 +185,7 @@ class TestTroubleshootConversation(FrappeTestCase):
 		self.assertFalse(frappe.db.exists("Troubleshoot Message", {"conversation": conversation.name}))
 
 	def test_system_message_joins_the_system_map_and_ticket_prompts(self):
-		configure_prompts()
+		configure_settings()
 		content = self.create_conversation("OpenAI").system_message()["content"]
 
 		team = frappe.db.get_value("Team", self.team.name, "team_title") or self.team.name
