@@ -79,6 +79,18 @@ class TestAIAssistant(IntegrationTestCase):
 				}
 			).insert()
 
+	def test_a_request_from_administrator_is_not_marked(self, *_):
+		access = frappe.get_doc(
+			{
+				"doctype": "Support Access",
+				"requested_by": "Administrator",
+				"requested_team": self.assistant.name,
+				"reason": "Ticket 1234",
+				"resources": [{"document_type": "Site", "document_name": self.site.name}],
+			}
+		).insert(ignore_permissions=True)
+		self.assertFalse(access.ai_assistant)
+
 	def test_the_assistant_cannot_ask_for_extra_permissions(self, *_):
 		with self.assertRaises(frappe.ValidationError):
 			self.request_access(self.assistant, login_as_administrator=1)
