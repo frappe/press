@@ -110,7 +110,8 @@ function getJobTabColumns(doctype: JobDocTypes) {
 		},
 		{
 			label: 'Created By',
-			fieldname: 'owner'
+			fieldname: 'owner',
+			format: (value, row) => row.owner_name
 		},
 		{
 			label: '',

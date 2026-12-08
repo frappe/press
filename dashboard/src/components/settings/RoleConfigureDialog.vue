@@ -65,7 +65,7 @@
 									<UserWithAvatarCell
 										:avatarImage="user.user_image"
 										:fullName="user.full_name"
-										:email="user.user"
+										:email="user.email"
 										:key="user.user"
 									/>
 									<Button variant="ghost" @click="() => removeUser(user.user)">
@@ -205,7 +205,7 @@ export default {
 				!this.roleUsers.map(({ user }) => user).includes(u);
 			return this.$team.doc.team_members
 				?.filter(({ user }) => isNotGroupMember(user))
-				.map(({ user }) => ({ label: user, value: user }));
+				.map(({ user, email }) => ({ label: email, value: user }));
 		},
 		adminAccess: {
 			get() {

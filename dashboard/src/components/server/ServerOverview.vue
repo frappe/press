@@ -831,7 +831,7 @@ export default {
 				},
 				{
 					label: 'Created by',
-					value: this.$appServer.doc.owner,
+					value: this.$appServer.doc.owner_name,
 				},
 				{
 					label: 'Created on',

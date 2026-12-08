@@ -41,7 +41,7 @@ class PartnerApprovalRequest(Document):
 		data = query.run(as_dict=True)
 		for d in data:
 			user = frappe.db.get_value("Team", d.requested_by, "user")
-			d.update({"customer_email": user})
+			d.update({"customer_email": frappe.utils.get_email_address(user)})
 		return list(data)
 
 	def before_insert(self):
@@ -83,7 +83,7 @@ class PartnerApprovalRequest(Document):
 		)
 		if not partner_manager:
 			frappe.throw("Failed to create approval request. Please contact support.")
-		customer = frappe.db.get_value("Team", self.requested_by, "user")
+		customer = frappe.utils.get_email_address(frappe.db.get_value("Team", self.requested_by, "user"))
 
 		link = get_url(f"/api/method/press.api.partner.approve_partner_request?key={self.key}")
 

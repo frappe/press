@@ -114,8 +114,8 @@ def get_communication_info(  # noqa: C901
 	# If nothing found, pick team user email
 	if not infos:
 		if resource_type == "Team":
-			if channel == "Email":
-				infos.append({"type": "General", "value": frappe.get_value("Team", resource_name, "user")})
+			if channel == "Email" and (user := frappe.db.get_value("Team", resource_name, "user")):
+				infos.append({"type": "General", "value": frappe.utils.get_email_address(user)})
 		elif resource_type in ("Site", "Server", "Database Server"):
 			team = frappe.get_value(resource_type, resource_name, "team")
 			if team:

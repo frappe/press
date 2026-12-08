@@ -13,6 +13,7 @@ from oauthlib.oauth2 import AccessDeniedError
 from press.press.doctype.account_request.account_request import filter_ad_click_url_args
 from press.utils import log_error
 from press.utils.telemetry import capture
+from press.utils.user import get_user_by_email
 
 
 @frappe.whitelist(allow_guest=True)
@@ -74,8 +75,12 @@ def callback(code: str | None = None, state: str | None = None):  # noqa: C901
 	)
 
 	email = id_info.get("email")
+	user = get_user_by_email(email)
 
-	team_name, team_enabled = frappe.db.get_value("Team", {"user": email}, ["name", "enabled"]) or [0, 0]
+	team_name, team_enabled = (user and frappe.db.get_value("Team", {"user": user}, ["name", "enabled"])) or [
+		0,
+		0,
+	]
 
 	if team_name and not team_enabled and product_trial:
 		frappe.throw(_("Account {0} has been deactivated").format(email))
@@ -83,7 +88,7 @@ def callback(code: str | None = None, state: str | None = None):  # noqa: C901
 
 	# if team exitst and  oauth is not using in saas login/signup flow
 	if team_name and not product_trial:
-		has_2fa = frappe.db.get_value("User 2FA", {"user": email, "enabled": 1})
+		has_2fa = frappe.db.get_value("User 2FA", {"user": user, "enabled": 1})
 		if has_2fa:
 			# redirect to 2fa page
 			frappe.respond_as_web_page(
@@ -97,7 +102,7 @@ def callback(code: str | None = None, state: str | None = None):  # noqa: C901
 			return None
 
 		# login to existing account
-		frappe.local.login_manager.login_as(email)
+		frappe.local.login_manager.login_as(user)
 		frappe.local.response.type = "redirect"
 		if not team_enabled:
 			# route lookup fails for a disabled team, the dashboard asks them to reactivate
@@ -127,7 +132,7 @@ def callback(code: str | None = None, state: str | None = None):  # noqa: C901
 		capture("otp_verified", "fc_product_trial", account_request.name)
 
 	if team_name and product_trial:
-		frappe.local.login_manager.login_as(email)
+		frappe.local.login_manager.login_as(user)
 		frappe.local.response.type = "redirect"
 		frappe.local.response.location = f"/dashboard/create-site/{product_trial.name}/setup"
 	else:

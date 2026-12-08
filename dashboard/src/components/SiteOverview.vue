@@ -599,7 +599,7 @@ export default {
 				},
 				{
 					label: 'Created by',
-					value: this.$site.doc?.signup_by || this.$site.doc?.owner,
+					value: this.$site.doc?.signup_by || this.$site.doc?.owner_name,
 				},
 				{
 					label: 'Created on',

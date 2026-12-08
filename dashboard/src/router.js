@@ -652,7 +652,7 @@ router.beforeEach(async (to, from, next) => {
 		// identify user in posthog
 		if (window.posthog?.__loaded) {
 			try {
-				window.posthog.identify($team.doc.user, {
+				window.posthog.identify($team.doc.owner_email, {
 					app: 'frappe_cloud',
 				})
 			} catch (e) {

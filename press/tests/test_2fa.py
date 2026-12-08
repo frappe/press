@@ -84,7 +84,7 @@ class Test2FA(FrappeTestCase):
 		code = pyotp.totp.TOTP(secret).now()
 		recovery_codes = enable_2fa(code)
 		recovery_code = recovery_codes.pop()
-		result = recover_2fa(self.team.user, recovery_code)
+		result = recover_2fa(frappe.utils.get_email_address(self.team.user), recovery_code)
 		tfa_doc = frappe.get_doc("User 2FA", self.team.user)
 		self.assertIs(result, None)
 		self.assertEqual(tfa_doc.enabled, 0)
@@ -92,7 +92,7 @@ class Test2FA(FrappeTestCase):
 	def test_recover_2fa_wrong_code(self):
 		get_2fa_qr_code_url()
 		with self.assertRaises(frappe.ValidationError):
-			recover_2fa(self.team.user, "wrong_code")
+			recover_2fa(frappe.utils.get_email_address(self.team.user), "wrong_code")
 
 	def test_reset_recovery_codes(self):
 		url = get_2fa_qr_code_url()
@@ -119,7 +119,7 @@ class Test2FA(FrappeTestCase):
 		code = pyotp.totp.TOTP(secret).now()
 		enable_2fa(code)
 		with patch("press.api.account.send_otp_mail") as send_otp_mail:
-			send_otp(self.team.user, for_2fa_keys=True)
+			send_otp(frappe.utils.get_email_address(self.team.user), for_2fa_keys=True)
 		# The code is no longer kept on Account Request; read what was mailed.
 		verification_code = send_otp_mail.call_args.args[1]
 		recovery_codes = get_2fa_recovery_codes(verification_code)

@@ -169,7 +169,7 @@ function applyDoc(nextDoc: PartnerOnboardingDoc | null, team?: TeamResource) {
 			'',
 		registered_country: nextDoc?.registered_country || teamDoc.country || '',
 		registered_state: nextDoc?.registered_state || '',
-		company_email: nextDoc?.company_email || teamDoc.user || '',
+		company_email: nextDoc?.company_email || teamDoc.owner_email || '',
 		contact: nextDoc?.contact || teamDoc.phone_number || '',
 		address: nextDoc?.address || '',
 		headquarter_city: nextDoc?.headquarter_city || '',

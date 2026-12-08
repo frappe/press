@@ -91,19 +91,20 @@ class TestLoginOtp(FrappeTestCase):
 		frappe.local.request_ip = "127.0.0.1"
 		frappe.local.login_manager = Mock(login_as=frappe.set_user)
 		self.team = create_test_press_admin_team()
+		self.email = frappe.utils.get_email_address(self.team.user)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		for purpose in (otp_purpose.LOGIN, otp_purpose.TWO_FACTOR_RECOVERY):
-			OneTimePassword(purpose, self.team.user).clear()
+			OneTimePassword(purpose, self.email).clear()
 		frappe.db.rollback()
 
 	def test_login_works_without_an_account_request(self, send_otp_mail):
 		"""The reported failure: user and team exist, the signup record does not."""
-		frappe.db.delete("Account Request", {"email": self.team.user})
+		frappe.db.delete("Account Request", {"email": self.email})
 
-		send_otp(self.team.user)
-		verify_otp_and_login(self.team.user, code_that_was_mailed(send_otp_mail))
+		send_otp(self.email)
+		verify_otp_and_login(self.email, code_that_was_mailed(send_otp_mail))
 
 		self.assertEqual(frappe.session.user, self.team.user)
 
@@ -112,9 +113,9 @@ class TestLoginOtp(FrappeTestCase):
 		same canonical form. The code is requested under one non-canonical spelling
 		and verified under a different one: it only matches if send_otp and
 		verify_otp_and_login strip and lowercase to the same key."""
-		send_otp(f"  {self.team.user.upper()}  ")
+		send_otp(f"  {self.email.upper()}  ")
 
-		verify_otp_and_login(self.team.user.title(), code_that_was_mailed(send_otp_mail))
+		verify_otp_and_login(self.email.title(), code_that_was_mailed(send_otp_mail))
 
 		self.assertEqual(frappe.session.user, self.team.user)
 
@@ -152,42 +153,42 @@ class TestLoginOtp(FrappeTestCase):
 	@patch("press.api.account.frappe.sendmail")
 	def test_send_login_link_delivers_mail_outside_the_request(self, sendmail, enqueue, send_otp_mail):
 		"""Delivering in the request makes a known address measurably slower to answer."""
-		send_login_link(self.team.user)
+		send_login_link(self.email)
 
 		sendmail.assert_not_called()
 		self.assertEqual(enqueue.call_args.args[0], "press.api.account.send_mail_now")
-		self.assertEqual(enqueue.call_args.kwargs["recipients"], self.team.user)
+		self.assertEqual(enqueue.call_args.kwargs["recipients"], self.email)
 
 	def test_a_second_code_within_thirty_seconds_is_refused(self, send_otp_mail):
-		send_otp(self.team.user)
+		send_otp(self.email)
 
 		with self.assertRaisesRegex(Exception, "Please wait for 30 seconds"):
-			send_otp(self.team.user)
+			send_otp(self.email)
 
 	def test_a_recovery_code_does_not_log_anyone_in(self, send_otp_mail):
 		"""Both used to be the same column, so either code worked for either flow."""
-		send_otp(self.team.user, for_2fa_keys=True)
+		send_otp(self.email, for_2fa_keys=True)
 
 		with self.assertRaisesRegex(Exception, "Invalid OTP"):
-			verify_otp_and_login(self.team.user, code_that_was_mailed(send_otp_mail))
+			verify_otp_and_login(self.email, code_that_was_mailed(send_otp_mail))
 
 	def test_a_signup_code_does_not_log_anyone_in(self, send_otp_mail):
 		request = frappe.get_doc(
-			{"doctype": "Account Request", "email": self.team.user, "team": self.team.name}
+			{"doctype": "Account Request", "email": self.email, "team": self.team.name}
 		).insert(ignore_permissions=True)
 
 		with self.assertRaisesRegex(Exception, "Invalid OTP"):
-			verify_otp_and_login(self.team.user, request.signup_otp.generate())
+			verify_otp_and_login(self.email, request.signup_otp.generate())
 
 		request.signup_otp.clear()
 
 	def test_a_login_code_is_spent_once(self, send_otp_mail):
-		send_otp(self.team.user)
+		send_otp(self.email)
 		issued = code_that_was_mailed(send_otp_mail)
 
-		verify_otp_and_login(self.team.user, issued)
+		verify_otp_and_login(self.email, issued)
 		with self.assertRaisesRegex(Exception, "Invalid OTP"):
-			verify_otp_and_login(self.team.user, issued)
+			verify_otp_and_login(self.email, issued)
 
 
 class TestSignupOtp(FrappeTestCase):

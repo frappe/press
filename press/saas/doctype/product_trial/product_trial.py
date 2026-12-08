@@ -792,7 +792,7 @@ def send_suspend_mail(site_name: str, product_name: str) -> None:
 		product.suspension_email_subject.format(product_title=product.title)
 		or f"Your {product.title} site is expired"
 	)
-	recipient = frappe.get_value("Team", site.team, "user")
+	recipient = frappe.utils.get_email_address(frappe.db.get_value("Team", site.team, "user"))
 	args = {}
 	inline_images = []
 	# TODO: enable it when we use the full logo

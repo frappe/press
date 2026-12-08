@@ -15,6 +15,7 @@ from press.utils import disposable_emails, get_country_info, is_valid_email_addr
 from press.utils import otp as otp_purpose
 from press.utils.otp import OneTimePassword
 from press.utils.telemetry import capture
+from press.utils.user import get_user_by_email
 
 
 class AccountRequest(Document):
@@ -150,8 +151,9 @@ class AccountRequest(Document):
 
 	def after_insert(self):
 		# Telemetry: Only capture if it's not a saas signup or invited by parent team. Also don't capture if user already have a team
+		user = get_user_by_email(self.email)
 		if not (
-			frappe.db.exists("Team", {"user": self.email})
+			(user and frappe.db.exists("Team", {"user": user}))
 			or self.is_saas_signup()
 			or self.invited_by_parent_team
 		):
@@ -415,8 +417,10 @@ def has_permission(doc, ptype, user):
 	if doc.is_new():
 		return True
 	team = doc.team
-	if validate_email_address(team, throw=False) and (
-		team_name := frappe.db.get_value("Team", {"user": team}, "name")
+	if (
+		validate_email_address(team, throw=False)
+		and (team_owner := get_user_by_email(team))
+		and (team_name := frappe.db.get_value("Team", {"user": team_owner}, "name"))
 	):
 		team = team_name
 	return frappe.has_permission(doctype="Team", doc=team, ptype=ptype, user=user)

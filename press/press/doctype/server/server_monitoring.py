@@ -731,10 +731,21 @@ def _get_trial_signup_failure_rate() -> FailureRate:
 def _get_incomplete_signup_rate() -> FailureRate:
 	"""Signups that asked for verification but never ended up with a team."""
 	emails = set(_get_signup_emails_past_grace_period())
-	teams = frappe.get_all("Team", filters={"user": ("in", list(emails))}, pluck="user") if emails else []
+	Team = frappe.qb.DocType("Team")
+	User = frappe.qb.DocType("User")
+	team_emails = (
+		frappe.qb.from_(Team)
+		.join(User)
+		.on(User.name == Team.user)
+		.where(User.email.isin(list(emails)))
+		.select(User.email)
+		.run(pluck=True)
+		if emails
+		else []
+	)
 	return {
 		"label": "Signups that never became a team",
-		"failed": len(emails - set(teams)),
+		"failed": len(emails - set(team_emails)),
 		"total": len(emails),
 		"ratio_threshold": INCOMPLETE_SIGNUP_RATIO_THRESHOLD,
 		"minimum_count": INCOMPLETE_SIGNUP_MINIMUM_COUNT,

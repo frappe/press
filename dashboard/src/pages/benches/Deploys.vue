@@ -196,11 +196,11 @@ function handleDeploy() {
 							{{ finishedDuration(item.build_duration, item.status) }}
 						</div>
 						<div class="table-cell hover:rounded-r" role="cell">
-							{{ item.owner }}
+							{{ item.owner_name }}
 						</div>
 					</template>
 
-					<div role="cell" class="table-cell" v-else>{{ item.owner }}</div>
+					<div role="cell" class="table-cell" v-else>{{ item.owner_name }}</div>
 				</router-link>
 			</div>
 		</div>

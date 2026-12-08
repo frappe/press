@@ -125,7 +125,7 @@ function processOrder(data) {
 		order_id: data.order_id,
 		name: 'Frappe Cloud',
 		image: 'https://frappe.io/files/cloud.png',
-		prefill: { email: team.doc?.user },
+		prefill: { email: team.doc?.owner_email },
 		handler: handlePaymentSuccess,
 		theme: { color: '#171717' },
 		...(paypalEnabled

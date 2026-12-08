@@ -354,7 +354,9 @@ class MarketplaceAppAudit(Document):
 		marketplace_app_team, marketplace_app_title = frappe.db.get_value(
 			"Marketplace App", self.marketplace_app, ["team", "title"]
 		)
-		publisher_email = frappe.db.get_value("Team", marketplace_app_team, "user")
+		publisher_email = frappe.utils.get_email_address(
+			frappe.db.get_value("Team", marketplace_app_team, "user")
+		)
 
 		cc = []
 		if frappe.db.get_single_value("Marketplace Settings", "send_report_to_reviewer"):

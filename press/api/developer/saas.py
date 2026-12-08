@@ -156,8 +156,8 @@ def send_verification_code(domain: str, route: str = ""):
 		expires_in_sec=60 * 10,
 	)
 
-	email = team_info.get("user")
-	send_email_with_verification_code(email, otp)
+	email = frappe.utils.get_email_address(team_info.get("user"))
+	send_email_with_verification_code(team_info.get("user"), otp)
 
 	return {
 		"email": mask_email(email, 50),
@@ -235,7 +235,8 @@ def check_if_user_can_login(team_info, site_info):
 		frappe.throw("Only SaaS sites are allowed to login to Frappe Cloud via current method.")
 
 
-def send_email_with_verification_code(email, otp):
+def send_email_with_verification_code(user, otp):
+	email = frappe.utils.get_email_address(user)
 	if frappe.conf.developer_mode:
 		print("\nVerification Code for login to Frappe Cloud:")
 		print(f"\nOTP for {email}:")
@@ -247,7 +248,7 @@ def send_email_with_verification_code(email, otp):
 			subject="Verification Code for Frappe Cloud Login",
 			template="verification_code_for_login",
 			args={
-				"full_name": frappe.get_value("User", email, "full_name"),
+				"full_name": frappe.db.get_value("User", user, "full_name"),
 				"otp": otp,
 				"image_path": "https://github.com/frappe/gameplan/assets/9355208/447035d0-0686-41d2-910a-a3d21928ab94",
 			},

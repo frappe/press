@@ -25,7 +25,7 @@
 				</div>
 				<div class="flex flex-col text-sm flex-1">
 					<span class="font-medium mb-1">{{ user.full_name }}</span>
-					<span class="text-ink-gray-5 mb-2">{{ user.user }}</span>
+					<span class="text-ink-gray-5 mb-2">{{ user.email }}</span>
 					<span class="text-ink-gray-5 text-xs"
 						>Added {{ dayjsLocal(user.creation).format('LL') }}</span
 					>

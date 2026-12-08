@@ -124,7 +124,7 @@
 							<FeatherIcon name="alert-triangle" class="mr-2 h-4 w-4" />
 							<div class="flex flex-col gap-2">
 								<p>
-									{{ email || session.user }} is not a user of the site
+									{{ email || sessionUserEmail }} is not a user of the site
 									<span class="font-semibold">{{ pickedSite }}</span>
 								</p>
 							</div>
@@ -225,6 +225,7 @@ import { DashboardError } from '../utils/error';
 
 const team = inject('team');
 const session = inject('session');
+const sessionUserEmail = session.user ? window.user.email : null;
 
 const route = useRoute();
 const pickedSite = computed(() => route.query.site);
@@ -265,7 +266,7 @@ const sites = createResource({
 	doctype: 'Site',
 	auto: session.user,
 	params: {
-		user: email.value || session.user,
+		user: email.value || sessionUserEmail,
 	},
 	onSuccess: (data) => {
 		if (pickedSite.value) {
@@ -296,13 +297,13 @@ function loginToSite(siteName) {
 	// avoid toast if user is coming from their site to login
 	if (pickedSite.value)
 		login.submit({
-			email: email.value || session.user,
+			email: email.value || sessionUserEmail,
 			site: siteName,
 		});
 	else
 		toast.promise(
 			login.submit({
-				email: email.value || session.user,
+				email: email.value || sessionUserEmail,
 				site: siteName,
 			}),
 			{
@@ -397,7 +398,7 @@ function planTitle(site) {
 const subtitle = computed(() => {
 	if (pickedSite.value && sites.fetched && sites.data.length !== 0) return '';
 	else if (sites.fetched && sites.data.length !== 0)
-		return `Pick a site to log in to as ${email.value || session.user}`;
+		return `Pick a site to log in to as ${email.value || sessionUserEmail}`;
 	else if (
 		!sites.fetched &&
 		!(sites.loading || isCookieValid.loading || session.loading)

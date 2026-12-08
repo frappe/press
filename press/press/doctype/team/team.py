@@ -37,7 +37,7 @@ from press.utils.billing import (
 )
 from press.utils.jobs import has_job_timeout_exceeded
 from press.utils.telemetry import capture, capture_pulse
-from press.utils.user import is_desk_user
+from press.utils.user import get_user_by_email, is_desk_user
 
 from .team_members import get_invitations, get_roles
 
@@ -236,6 +236,11 @@ class Team(Document):
 		user.is_2fa_enabled = two_fa.enabled
 		user.unsubscribed_from_recovery_code_reminders = two_fa.unsubscribed_from_recovery_code_reminders
 		doc.user_info = user
+		doc.owner_email = frappe.utils.get_email_address(self.user)
+		emails = dict(
+			frappe.get_all("User", {"name": ("in", self.get_user_list())}, ["name", "email"], as_list=True)
+		)
+		doc.team_members = [row.as_dict() | {"email": emails.get(row.user)} for row in self.team_members]
 		doc.balance = self.get_balance()
 		doc.is_desk_user = user.user_type == "System User"
 		doc.is_support_agent = has_role("Press Employee")
@@ -358,7 +363,7 @@ class Team(Document):
 
 	def set_partner_email(self):
 		if self.erpnext_partner and not self.partner_email:
-			self.partner_email = self.user
+			self.partner_email = frappe.utils.get_email_address(self.user)
 
 	def validate_disable(self):
 		if self.has_value_changed("enabled") and self.enabled == 0 and has_unsettled_invoices(self.name):
@@ -447,10 +452,15 @@ class Team(Document):
 		"""Create new team along with user (user created first)."""
 		full_phone = phone or None
 
+		if not user_exists:
+			user = cls.create_user(first_name, last_name, account_request.email, password)
+		else:
+			user = frappe.get_doc("User", get_user_by_email(str(account_request.email)))
+
 		team: "Team" = frappe.get_doc(
 			{
 				"doctype": "Team",
-				"user": account_request.email,
+				"user": user.name,
 				"country": country,
 				"phone_number": full_phone,
 				"enabled": 1,
@@ -459,11 +469,6 @@ class Team(Document):
 				"account_request": account_request.name,
 			}
 		)
-
-		if not user_exists:
-			user = team.create_user(first_name, last_name, account_request.email, password)
-		else:
-			user = frappe.get_doc("User", account_request.email)
 
 		if frappe.db.exists("Team", {"user": user.name}):
 			frappe.throw("You have already an account with same email. Please login using the same email.")
@@ -518,8 +523,9 @@ class Team(Document):
 		skip_validations=False,
 		role=None,
 	):
-		user = frappe.db.get_value("User", email, ["name"], as_dict=True)
-		if not user:
+		if name := get_user_by_email(email):
+			user = frappe._dict(name=name)
+		else:
 			user = self.create_user(first_name, last_name, email, password)
 
 		self.append("team_members", {"user": user.name, "role": role})
@@ -643,7 +649,11 @@ class Team(Document):
 				ar: "AccountRequest" = frappe.get_doc("Account Request", self.account_request)
 				# Only capture if it's not a saas signup or invited by parent team
 				if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-					capture("added_card_or_prepaid_credits", "fc_signup", self.user)
+					capture(
+						"added_card_or_prepaid_credits",
+						"fc_signup",
+						frappe.utils.get_email_address(self.user),
+					)
 
 	def on_update(self):
 		if not self.enabled:
@@ -752,7 +762,7 @@ class Team(Document):
 		frappe.only_for(["Partner Manager", "System Manager"], message=True)
 		self.erpnext_partner = 1
 		if not self.partner_email:
-			self.partner_email = self.user
+			self.partner_email = frappe.utils.get_email_address(self.user)
 		self.frappe_partnership_date = self.get_partnership_start_date()
 		self.servers_enabled = 1
 		self.partner_status = "Active"
@@ -841,7 +851,9 @@ class Team(Document):
 	def create_stripe_customer(self):
 		if not self.stripe_customer_id:
 			stripe = get_stripe()
-			customer = stripe.Customer.create(email=self.user, name=get_fullname(self.user))
+			customer = stripe.Customer.create(
+				email=frappe.utils.get_email_address(self.user), name=get_fullname(self.user)
+			)
 			self.stripe_customer_id = customer.id
 			self.save()
 
@@ -851,7 +863,7 @@ class Team(Document):
 			customer = client.customer.create(
 				{
 					"name": self.billing_name or get_fullname(self.user),
-					"email": self.user,
+					"email": frappe.utils.get_email_address(self.user),
 					"fail_existing": "0",  # Don't fail if customer already exists
 					"notes": {"team": self.name},
 				}
@@ -890,7 +902,7 @@ class Team(Document):
 			if self.account_request:
 				ar: "AccountRequest" = frappe.get_doc("Account Request", self.account_request)
 				if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-					capture("added_billing_address", "fc_signup", self.user)
+					capture("added_billing_address", "fc_signup", frappe.utils.get_email_address(self.user))
 			address_doc = frappe.new_doc("Address")
 			address_doc.address_title = billing_details.billing_name or self.billing_name
 			address_doc.append(
@@ -1259,7 +1271,10 @@ class Team(Document):
 
 		frappe.utils.validate_email_address(email, True)
 
-		if frappe.db.exists("Team Member", {"user": email, "parent": self.name, "parenttype": "Team"}):
+		user = get_user_by_email(email)
+		if user and frappe.db.exists(
+			"Team Member", {"user": user, "parent": self.name, "parenttype": "Team"}
+		):
 			frappe.throw(_("Team member already exists"))
 
 		if frappe.db.exists(
@@ -1281,7 +1296,7 @@ class Team(Document):
 				"doctype": "Account Request",
 				"team": self.name,
 				"email": email,
-				"invited_by": self.user,
+				"invited_by": frappe.utils.get_email_address(self.user),
 				"send_email": True,
 			}
 		)
@@ -1721,7 +1736,9 @@ class Team(Document):
 		if isinstance(invoice, str):
 			invoice = frappe.get_doc("Invoice", invoice)
 
-		email = get_communication_info("Email", "Billing", "Team", self.name) or [self.user]
+		email = get_communication_info("Email", "Billing", "Team", self.name) or [
+			frappe.utils.get_email_address(self.user)
+		]
 		subject = "UPI Autopay Payment Failed for Frappe Cloud Subscription"
 
 		frappe.sendmail(
@@ -1739,7 +1756,9 @@ class Team(Document):
 		)
 
 	def send_email_for_mandate_amount_capped(self, requested_amount, confirmed_amount):
-		email = get_communication_info("Email", "Billing", "Team", self.name) or [self.user]
+		email = get_communication_info("Email", "Billing", "Team", self.name) or [
+			frappe.utils.get_email_address(self.user)
+		]
 		subject = "Your UPI Autopay limit was adjusted by your bank"
 		frappe.sendmail(
 			recipients=email,
@@ -1757,7 +1776,9 @@ class Team(Document):
 		if isinstance(invoice, str):
 			invoice = frappe.get_doc("Invoice", invoice)
 
-		email = get_communication_info("Email", "Billing", "Team", self.name) or [self.user]
+		email = get_communication_info("Email", "Billing", "Team", self.name) or [
+			frappe.utils.get_email_address(self.user)
+		]
 		subject = "Card on Frappe Cloud could not be charged"
 
 		frappe.sendmail(
@@ -1831,7 +1852,7 @@ def get_team_members(team):
 				User.last_name,
 				User.full_name,
 				User.user_image,
-				User.name.as_("email"),
+				User.email,
 				GroupConcat(HasRole.role).as_("roles"),
 			)
 			.where(User.name.isin(member_emails))
@@ -1953,7 +1974,9 @@ def handle_payment_intent_succeeded(payment_intent):  # noqa: C901
 		if team.account_request:
 			ar: "AccountRequest" = frappe.get_doc("Account Request", team.account_request)
 			if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-				capture("added_card_or_prepaid_credits", "fc_signup", team.user)
+				capture(
+					"added_card_or_prepaid_credits", "fc_signup", frappe.utils.get_email_address(team.user)
+				)
 
 	# latest stripe API sets charge id in latest_charge
 	charge = payment_intent.get("latest_charge")
@@ -2173,7 +2196,7 @@ def send_budget_alert_email(team_info, invoice):
 		invoice (dict): Invoice that exceeded the budget alert threshold
 	"""
 	try:
-		team_user = team_info["user"]
+		team_user = frappe.utils.get_email_address(team_info["user"])
 		currency = "₹" if team_info["currency"] == "INR" else "$"
 
 		invoice_amount = f"{currency}{invoice['total']}"

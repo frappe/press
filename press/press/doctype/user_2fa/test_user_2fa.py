@@ -63,6 +63,7 @@ class Test2FARecoveryCodeReminders(FrappeTestCase):
 	def setUp(self):
 		self.team = create_test_team()
 		self.user = self.team.user
+		self.email = frappe.utils.get_email_address(self.user)
 		self.add_team_member(self.team, self.user)
 		create_test_user_2fa(
 			self.user,
@@ -122,10 +123,10 @@ class Test2FARecoveryCodeReminders(FrappeTestCase):
 
 	def test_no_mail_is_sent_to_a_disabled_user(self):
 		frappe.db.set_value("User", self.user, "enabled", 0)
-		self.assertNotIn([self.user], self.recipients_of_reminder_mails())
+		self.assertNotIn([self.email], self.recipients_of_reminder_mails())
 
 	def test_mail_is_sent_to_an_enabled_user(self):
-		self.assertIn([self.user], self.recipients_of_reminder_mails())
+		self.assertIn([self.email], self.recipients_of_reminder_mails())
 
 	def recipients_of_reminder_mails(self) -> list[list[str]]:
 		with patch.object(frappe, "sendmail") as sendmail:
@@ -157,11 +158,11 @@ class Test2FARecoveryCodeReminders(FrappeTestCase):
 
 	def test_no_mail_is_sent_to_an_unsubscribed_user(self):
 		self.unsubscribe()
-		self.assertNotIn([self.user], self.recipients_of_reminder_mails())
+		self.assertNotIn([self.email], self.recipients_of_reminder_mails())
 
 	def unsubscribe(self):
 		with patch.object(frappe.db, "commit"):
-			unsubscribe_from_recovery_code_reminders(self.user)
+			unsubscribe_from_recovery_code_reminders(self.email)
 
 	def test_unsubscribing_marks_the_user_as_unsubscribed(self):
 		self.unsubscribe()

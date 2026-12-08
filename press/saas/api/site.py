@@ -19,7 +19,9 @@ def info():
 	site_user = frappe.request.headers.get("x-site-user")
 
 	team_members = frappe.get_doc("Team", site.team).get_user_list()
-	if site_user and site_user in team_members:
+	if site_user and frappe.db.exists(
+		"User", {"email": site_user.strip().lower(), "name": ("in", team_members)}
+	):
 		is_fc_user = True
 	plan = (
 		site.plan

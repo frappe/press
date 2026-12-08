@@ -285,14 +285,19 @@ class PressRole(Document):
 	def get_flat_users(self, users):
 		usernames = [user.user for user in users]
 		images = {}
+		emails = {}
 		if usernames:
-			rows = frappe.get_all("User", filters={"name": ("in", usernames)}, fields=["name", "user_image"])
+			rows = frappe.get_all(
+				"User", filters={"name": ("in", usernames)}, fields=["name", "user_image", "email"]
+			)
 			images = {row.name: row.user_image for row in rows}
+			emails = {row.name: row.email for row in rows}
 
 		flat_users = []
 		for user in users:
 			row = user.as_dict()
 			row["user_image"] = images.get(row["user"])
+			row["email"] = emails.get(row["user"])
 			flat_users.append(row)
 		return flat_users
 
