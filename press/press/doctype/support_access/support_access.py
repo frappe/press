@@ -268,6 +268,9 @@ class SupportAccess(Document):
 			)
 
 	def validate_target_team(self):
+		# An answered request keeps the team that answered it, so a moved resource needs a new request
+		if not self.is_new() and frappe.db.get_value("Support Access", self.name, "status") != "Pending":
+			return
 		teams = set()
 		for resource in self.resources:
 			team = frappe.get_value(resource.document_type, resource.document_name, "team")
