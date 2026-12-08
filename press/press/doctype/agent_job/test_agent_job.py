@@ -631,6 +631,140 @@ class TestAgentJobNotifications(FrappeTestCase):
 		self.assertFalse(details["is_actionable"])
 		self.assertIsNone(details["assistance_url"])
 
+<<<<<<< HEAD
+=======
+	DISK_FULL_TRACEBACK = (
+		"redis.exceptions.ResponseError: MISCONF Errors writing to the AOF file: No space left on device"
+	)
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_disk_full_on_dedicated_server_links_the_disk_chart(self):
+		job = self.restore_job(public=False)
+
+		details = get_details(job, "", "")
+
+		self.assertTrue(details["is_actionable"])
+		self.assertEqual(details["title"], "Server disk full")
+		self.assertIn(f"/dashboard/servers/{job.server}/analytics", details["message"])
+		self.assertEqual(details["assistance_url"], DOC_URLS[JobErr.DISK_FULL])
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_disk_full_on_public_server_is_not_actionable(self):
+		details = get_details(self.restore_job(public=True), "", "")
+
+		self.assertFalse(details["is_actionable"])
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_disk_full_in_lowercase_from_docker_on_dedicated_server_is_actionable(self):
+		job = self.new_bench_job(
+			"docker: failed to register layer: write /home/frappe/frappe-bench/apps/frappe/setup.py:"
+			" no space left on device"
+		)
+		frappe.db.set_value("Server", job.server, "public", False)
+
+		details = get_details(job, "", "")
+
+		self.assertTrue(details["is_actionable"])
+		self.assertEqual(details["title"], "Server disk full")
+
+	DOCKER_DISK_FULL_OUTPUT = (
+		"docker: failed to register layer: write /home/frappe/frappe-bench/apps/frappe/setup.py:"
+		" no space left on device"
+	)
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_deploy_on_full_shared_server_suggests_another_shared_server(self):
+		job = self.new_bench_job(self.DOCKER_DISK_FULL_OUTPUT)
+		frappe.db.set_value("Server", job.server, "provider", "Hetzner")
+
+		details = get_details(job, "", "")
+
+		self.assertTrue(details["is_actionable"])
+		self.assertEqual(details["title"], "Deploy failed because the shared server is out of disk space")
+		self.assertIn("Move Site To Another Shared Server", details["message"])
+		group = frappe.db.get_value("Bench", job.bench, "group")
+		self.assertIn(f"/dashboard/groups/{group}/sites", details["message"])
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_deploy_on_full_aws_shared_server_is_not_actionable(self):
+		job = self.new_bench_job(self.DOCKER_DISK_FULL_OUTPUT)
+		frappe.db.set_value("Server", job.server, "provider", "AWS EC2")
+
+		self.assertFalse(get_details(job, "", "")["is_actionable"])
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch("press.press.doctype.agent_job.agent_job_notifications.frappe.db.commit", new=Mock())
+	def test_deploy_on_full_shared_server_notifies_the_bench_team(self):
+		job = self.new_bench_job(self.DOCKER_DISK_FULL_OUTPUT)
+		frappe.db.set_value("Server", job.server, "provider", "Hetzner")
+
+		send_job_failure_notification(job)
+
+		notification = frappe.get_last_doc(
+			"Press Notification", {"document_type": "Agent Job", "document_name": job.name}
+		)
+		self.assertEqual(notification.team, frappe.db.get_value("Bench", job.bench, "team"))
+		self.assertTrue(notification.is_actionable)
+
+	NODE_MODULES_OUTPUT = "cp: cannot stat 'sites/./assets/dummy_app/node_modules': No such file or directory"
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_committed_node_modules_symlink_tells_the_team_to_fix_the_app(self):
+		details = get_details(self.new_bench_job(self.NODE_MODULES_OUTPUT), "", "")
+
+		self.assertTrue(details["is_actionable"])
+		self.assertEqual(details["title"], "New Bench failed because of the dummy_app app")
+		self.assertIn("git rm --cached dummy_app/public/node_modules", details["message"])
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_node_modules_error_outside_new_bench_is_not_actionable(self):
+		job = self.new_bench_job(self.NODE_MODULES_OUTPUT)
+		job.job_type = "Rebuild Bench Assets"
+
+		self.assertFalse(get_details(job, "", "")["is_actionable"])
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch("press.press.doctype.agent_job.agent_job_notifications.frappe.db.commit", new=Mock())
+	def test_new_bench_on_public_server_notifies_the_bench_team_of_a_broken_app(self):
+		job = self.new_bench_job(self.NODE_MODULES_OUTPUT)
+
+		send_job_failure_notification(job)
+
+		notification = frappe.get_last_doc(
+			"Press Notification", {"document_type": "Agent Job", "document_name": job.name}
+		)
+		self.assertEqual(notification.team, frappe.db.get_value("Bench", job.bench, "team"))
+		self.assertTrue(notification.is_actionable)
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch("press.press.doctype.agent_job.agent_job_notifications.frappe.db.commit", new=Mock())
+	def test_new_bench_on_public_server_does_not_notify_of_an_unknown_error(self):
+		job = self.new_bench_job("docker: Error response from daemon: pull access denied")
+
+		send_job_failure_notification(job)
+
+		self.assertFalse(
+			frappe.db.exists("Press Notification", {"document_type": "Agent Job", "document_name": job.name})
+		)
+
+	def new_bench_job(self, output: str) -> AgentJob:
+		bench = create_test_bench()
+		frappe.db.set_value("Server", bench.server, "public", True)
+		return frappe.get_doc(
+			{
+				"doctype": "Agent Job",
+				"job_type": "New Bench",
+				"request_path": "benches",
+				"request_data": "{}",
+				"bench": bench.name,
+				"server_type": "Server",
+				"server": bench.server,
+				"status": "Failure",
+				"output": output,
+			}
+		).insert(ignore_permissions=True)
+
+>>>>>>> 93ce45d (feat(agent-job): Suggest a move to another shared server when a deploy fills the disk)
 	FOLDER_IN_BACKUPS_TRACEBACK = (
 		'  File "apps/frappe/frappe/utils/backups.py", line 662, in delete_temp_backups\n'
 		"    os.remove(this_file_path)\n"
