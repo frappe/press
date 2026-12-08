@@ -18,10 +18,12 @@ class ChatModel:
 		self.api_key = settings.get_password("troubleshoot_api_key", raise_exception=False)
 		if not (self.base_url and self.model and self.api_key):
 			frappe.throw(
-				"Troubleshoot's model isn't set up: fill in the Troubleshoot section of Press Settings"
+				"Troubleshoot's model isn't set up. Fill in the Troubleshoot section of Press Settings."
 			)
 		if settings.troubleshoot_provider != "OpenAI":
-			frappe.throw("Troubleshoot supports only OpenAI-compatible endpoints for now")
+			frappe.throw(
+				"Troubleshoot supports only OpenAI-compatible endpoints for now. Set the provider to OpenAI in Press Settings."
+			)
 
 	def complete(self, messages: list[dict], tools: list[dict], tool_choice: str = "auto") -> dict:
 		"""One Chat Completions call. The model answers, or asks for tool calls unless tool_choice is "none"."""

@@ -25,7 +25,9 @@ class TroubleshootConsent(Document):
 	def validate(self):
 		# A record of what someone agreed to stays as it was
 		if not self.is_new():
-			frappe.throw("A consent can't be changed once it's given")
+			frappe.throw(
+				"A consent can't be changed once it's given. Agree to the current notice to record a new one."
+			)
 
 
 def current_notice() -> tuple[str, int]:
@@ -33,7 +35,9 @@ def current_notice() -> tuple[str, int]:
 	settings = frappe.get_cached_doc("Troubleshoot Settings")
 	notice = (settings.consent_notice or "").strip()
 	if not notice:
-		frappe.throw("Troubleshoot's consent notice isn't set up: fill it in in Troubleshoot Settings")
+		frappe.throw(
+			"Troubleshoot's consent notice isn't set up. Fill in Consent Notice in Troubleshoot Settings."
+		)
 	return notice, settings.consent_version
 
 
