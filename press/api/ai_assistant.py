@@ -7,8 +7,15 @@ import frappe
 from frappe import _
 
 from press.access.sql_guard import check_read_only_statement
-from press.access.support_access import has_ai_assistant_grant, is_ai_assistant
+from press.access.support_access import (
+	AI_ASSISTANT_DOCTYPES,
+	has_ai_assistant_grant,
+	has_support_access,
+	is_ai_assistant,
+)
 from press.agent import Agent
+from press.api import client
+from press.mcp import dashboard, runner
 from press.utils import _system_user
 
 MAX_ROWS = 10_000
@@ -16,6 +23,98 @@ MAX_ROWS = 10_000
 MAX_STATEMENT_TIME = 25
 # Tables that hold live credentials: session ids and OAuth tokens and secrets
 SECRET_TABLES = {"tabsessions", "taboauth bearer token", "taboauth authorization code", "taboauth client"}
+
+
+@frappe.whitelist()
+def list_tools() -> list[dict]:
+	"""The Frappe Cloud tools that call_tool runs, each with its description and the JSON schema of its arguments."""
+	check_assistant()
+	return [
+		{"name": name, "description": tool["description"], "input_schema": tool["input_schema"]}
+		for name, tool in tools().items()
+	]
+
+
+@frappe.whitelist(methods=["POST"])
+def call_tool(tool: str, arguments: dict | None = None):
+	"""Run one tool from list_tools. Its own checks let it read only what an accepted request covers."""
+	check_assistant()
+	if not (found := tools().get(tool)):
+		frappe.throw(_("There is no tool named {0}").format(tool))
+
+	from frappe_mcp.server.tools import run_tool
+
+	return run_tool(found, arguments or {})
+
+
+def tools() -> dict:
+	"""The Troubleshoot tools that read what the dashboard shows, with list_documents scoped to a grant."""
+	# The registry refuses first when frappe-mcp is not installed
+	found = {name: tool for name, tool in runner.registry().items() if is_dashboard_read(tool)}
+
+	from frappe_mcp.server import tools as mcp_tools
+
+	found["list_documents"] = mcp_tools.get_tool(list_documents, mcp_tools.ToolOptions())
+	return found
+
+
+def is_dashboard_read(tool: dict) -> bool:
+	"""A dashboard read. The Troubleshoot SQL, code and ticket tools are left out: the assistant has its own."""
+	module = tool["fn"].__module__
+	return module in ("press.mcp.dashboard", "press.mcp.whitelisted_tools") or module.startswith("press.api.")
+
+
+def list_documents(
+	doctype: str, filters: dict, fields: list[str] | None = None, order_by: str | None = None, limit: int = 20
+) -> list[dict]:
+	"""List documents of one type that belong to a site, bench group or server you were let in to.
+
+	Args:
+		doctype: A document type from list_doctypes, such as "Agent Job".
+		filters: Field filters that name that site, bench group or server, such as {"site": "example.frappe.cloud", "status": "Failure"}.
+		fields: Fields to return, such as ["name", "status"]. Defaults to the name only.
+		order_by: Sort order, such as "creation desc".
+		limit: Number of rows to return, at most 100.
+	"""
+	dashboard.check_readable(doctype)
+	client.check_permissions(doctype)
+	valid_filters = client.validate_filters(doctype, filters)
+	team = granted_team(doctype, valid_filters)
+	if frappe.get_meta(doctype).has_field("team"):
+		valid_filters.team = team
+	fields = [
+		field for field in client.validate_fields(doctype, fields) or ["name"] if isinstance(field, str)
+	]
+	rows = frappe.get_all(
+		doctype,
+		fields=fields,
+		filters=valid_filters,
+		order_by=order_by,
+		limit=min(limit, dashboard.MAX_ROWS),
+	)
+	return dashboard.to_result(rows)
+
+
+def granted_team(doctype: str, filters: dict) -> str:
+	"""The team of the site, bench group or server that the filters name, if a grant lets the assistant read it."""
+	meta = frappe.get_meta(doctype)
+	for fieldname, value in filters.items():
+		field = meta.get_field(fieldname)
+		if (
+			field
+			and field.fieldtype == "Link"
+			and field.options in AI_ASSISTANT_DOCTYPES
+			and isinstance(value, str)
+			and has_support_access(field.options, value)
+		):
+			return frappe.db.get_value(field.options, value, "team")
+	frappe.throw(
+		_("Filter on a site, bench group or server that you were let in to, such as {0}").format(
+			'{"site": "example.frappe.cloud"}'
+		),
+		frappe.PermissionError,
+	)
+	return None
 
 
 @frappe.whitelist(methods=["POST"])
@@ -58,9 +157,13 @@ def check_query(query: str):
 			)
 
 
-def check_access(site: str):
+def check_assistant():
 	if _system_user() or not is_ai_assistant():
 		frappe.throw(_("Only the AI assistant's user can call this"), frappe.PermissionError)
+
+
+def check_access(site: str):
+	check_assistant()
 	if not has_ai_assistant_grant("Site", site):
 		frappe.throw(
 			_("The team of {0} has not accepted a request that lets the AI assistant in").format(site),
