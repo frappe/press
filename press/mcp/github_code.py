@@ -68,7 +68,9 @@ def search_github_code(repository: str, query: str) -> dict:
 		query: The text to find, such as "def get_permission_query_conditions".
 	"""
 	if not github_token():
-		frappe.throw("Code search needs a GitHub Access Token in Press Settings; read files instead")
+		frappe.throw(
+			"Code search needs a GitHub Access Token in Press Settings. Use read_github_code to read files instead."
+		)
 	check_public(repository)
 	phrase = check_query(query)
 	found = github_get(
@@ -108,7 +110,9 @@ def release_source(app_release: str) -> tuple[str, str]:
 
 def check_public(repository: str):
 	if not REPOSITORY.match(repository or ""):
-		frappe.throw("Pass the repository as owner/name, such as frappe/erpnext")
+		frappe.throw(
+			"Pass the repository as owner/name, such as frappe/erpnext. A URL or a name alone isn't accepted."
+		)
 	if not is_public(repository):
 		frappe.throw(f"{repository} isn't public, so its code can't be read", frappe.PermissionError)
 

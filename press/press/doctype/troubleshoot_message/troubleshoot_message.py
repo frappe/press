@@ -30,7 +30,7 @@ class TroubleshootMessage(Document):
 	def validate(self):
 		# Replayed thinking blocks are only valid in an unedited transcript
 		if not self.is_new():
-			frappe.throw("A message can't be changed once it's in the transcript")
+			frappe.throw("A message can't be changed once it's in the transcript. Add a new message instead.")
 
 
 def on_doctype_update():

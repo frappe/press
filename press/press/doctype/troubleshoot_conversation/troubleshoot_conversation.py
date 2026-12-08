@@ -136,11 +136,15 @@ class TroubleshootConversation(Document):
 		try:
 			self.answer()
 		except Exception as error:
-			rollback()
-			self.db_set({"status": "Failed", "error": str(error)})
-			commit()
+			self.mark_failed(error)
 			raise
 		self.db_set("status", "Idle")
+
+	def mark_failed(self, error: Exception):
+		"""Keep the failure for the chat page; the job's own rollback would undo it."""
+		rollback()
+		self.db_set({"status": "Failed", "error": str(error)})
+		commit()
 
 	def answer(self):
 		model = ChatModel()
@@ -231,7 +235,9 @@ class TroubleshootConversation(Document):
 	def file_support_ticket(self, draft: str, subject: str, description: str, fields: dict) -> str:
 		"""File the user's version of a ticket draft on Helpdesk, once per draft, and return its page."""
 		if draft not in self.drafts(self.transcript()):
-			frappe.throw("Troubleshoot didn't draft that ticket in this conversation")
+			frappe.throw(
+				"Troubleshoot didn't draft that ticket in this conversation. File it from the conversation where it was drafted."
+			)
 		submitted = ticket(subject, description, fields)
 		if filed := self.filed_tickets().get(draft):
 			return filed

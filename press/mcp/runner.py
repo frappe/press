@@ -39,7 +39,9 @@ def call_tool(name: str, arguments: str) -> str:
 
 def registry() -> dict:
 	if frappe_mcp is None:
-		frappe.throw("Troubleshoot needs the frappe-mcp package, which isn't installed")
+		frappe.throw(
+			"Troubleshoot needs the frappe-mcp package, which isn't installed. Install it in the bench's environment."
+		)
 
 	import press.mcp.bench_code
 	import press.mcp.dashboard

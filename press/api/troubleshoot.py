@@ -44,7 +44,9 @@ def reply(
 	)
 	status, _ = doc.current_status()
 	if status == "Running":
-		frappe.throw("Troubleshoot is still answering the last question")
+		frappe.throw(
+			"Troubleshoot is still answering the last question. Wait for its answer, then send yours."
+		)
 	if message:
 		doc.add_message({"role": "user", "content": message})
 	elif status != "Failed":
@@ -101,7 +103,9 @@ def set_database_queries(conversation: str, allow: bool) -> dict:
 	start_team_context()
 	doc = own_conversation(conversation)
 	if doc.resource_type != "Site":
-		frappe.throw("Database queries need a site picked for the conversation")
+		frappe.throw(
+			"Database queries need a site picked for the conversation. Start a new conversation with a site picked."
+		)
 	doc.db_set("allow_database_queries", int(bool(allow)))
 	return {"allow_database_queries": doc.allow_database_queries}
 
@@ -150,7 +154,7 @@ def start_conversation(
 ) -> TroubleshootConversation:
 	question = (message or "").strip()
 	if not question:
-		frappe.throw("Ask a question to start a conversation")
+		frappe.throw("Ask a question to start a conversation. Type it in the box and send it.")
 	if resource:
 		check_resource(resource_type, resource)
 
@@ -171,7 +175,9 @@ def start_conversation(
 
 def check_resource(resource_type: str | None, resource: str):
 	if resource_type not in RESOURCE_TYPES:
-		frappe.throw("Pick a site, bench or server")
+		frappe.throw(
+			"Pick a site, bench or server from the list. The one sent isn't a kind that Troubleshoot reads."
+		)
 	# The same rule as the picker: the team owns it and the user's Press Roles allow it
 	if not (
 		ownership.has_document_access(resource_type, resource) and role_guard.permits(resource_type, resource)

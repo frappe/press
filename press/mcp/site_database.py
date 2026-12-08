@@ -80,7 +80,7 @@ def read_only_statement(query: str) -> str:
 	"""The query, if it is one statement that only reads. The Agent checks again and runs it read-only."""
 	statements = [statement for statement in sqlparse.parse(query or "") if str(statement).strip(" \n\t;")]
 	if len(statements) != 1:
-		frappe.throw("Send exactly one SQL statement")
+		frappe.throw("Send exactly one SQL statement. Run each statement as its own query.")
 	statement = statements[0]
 	text = str(statement)
 	first = statement.token_first(skip_cm=True, skip_ws=True)
