@@ -687,6 +687,7 @@ class TestAgentJobNotifications(FrappeTestCase):
 		self.assertIn("Move Site To Another Shared Server", details["message"])
 		group = frappe.db.get_value("Bench", job.bench, "group")
 		self.assertIn(f"/dashboard/groups/{group}/sites", details["message"])
+		self.assertEqual(details["assistance_url"], DOC_URLS[JobErr.SHARED_SERVER_DISK_FULL])
 
 	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
 	def test_deploy_on_full_aws_shared_server_is_not_actionable(self):
