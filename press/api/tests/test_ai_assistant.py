@@ -193,6 +193,7 @@ class TestAIAssistant(IntegrationTestCase):
 
 	def test_the_old_team_cannot_accept_after_the_site_moves(self, *_):
 		access = self.request(ai_assistant=1).insert(ignore_permissions=True)
+		access = frappe.get_doc("Support Access", access.name)
 		old_team = self.site.team
 		frappe.db.set_value("Site", self.site.name, "team", create_test_press_admin_team().name)
 		frappe.set_user(frappe.db.get_value("Team", old_team, "user"))
