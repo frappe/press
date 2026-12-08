@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import hmac
+from collections import Counter
 
 import frappe
 import frappe.utils
@@ -430,8 +431,8 @@ class SupportAccess(Document):
 		)
 
 
-def resource_keys(access: SupportAccess) -> list[tuple[str, str]]:
-	return sorted((resource.document_type, resource.document_name) for resource in access.resources)
+def resource_keys(access: SupportAccess) -> Counter:
+	return Counter((resource.document_type, resource.document_name) for resource in access.resources)
 
 
 def expire_pending_requests():

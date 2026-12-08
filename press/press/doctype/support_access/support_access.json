@@ -42,7 +42,8 @@
 			"in_standard_filter": 1,
 			"label": "Requested By",
 			"options": "User",
-			"read_only": 1
+			"read_only": 1,
+			"set_only_once": 1
 		},
 		{
 			"default": "0",
@@ -50,7 +51,8 @@
 			"fieldname": "ai_assistant",
 			"fieldtype": "Check",
 			"label": "AI Assistant (read-only SQL and bench code)",
-			"read_only": 1
+			"read_only": 1,
+			"set_only_once": 1
 		},
 		{
 			"default": "168",
