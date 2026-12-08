@@ -150,8 +150,9 @@ class TestAIAssistant(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			run_sql_query(self.site.name, "SELECT 1")
 
-	def test_an_answered_request_cannot_take_more_resources(self, *_):
-		access = self.grant()
+	def test_a_pending_request_cannot_take_more_resources(self, *_):
+		# The team must answer the sites it was shown
+		access = self.request(ai_assistant=1).insert(ignore_permissions=True)
 		other_site = create_test_site(team=self.site.team)
 		access.append("resources", {"document_type": "Site", "document_name": other_site.name})
 		with self.assertRaises(frappe.ValidationError):
