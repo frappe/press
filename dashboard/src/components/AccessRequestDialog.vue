@@ -77,6 +77,7 @@ const permissionsState = reactive({
 	site_release_group: false,
 	bench_ssh: false,
 	server_ssh: false,
+	ai_assistant: true,
 })
 
 const permissionsMeta = computed(() => ({
@@ -101,18 +102,23 @@ const permissionsMeta = computed(() => ({
 		label: 'Server SSH',
 		enabled: props.doctype === 'Server',
 	},
+	ai_assistant: {
+		label: 'AI Assistant (read-only SQL and bench code)',
+		enabled: props.doctype === 'Site',
+	},
 }))
 
 const request = createResource({
 	url: 'press.api.client.insert',
 	makeParams: () => {
-		const permission = Object.keys(permissionsMeta.value).reduce(
-			(acc, permission) => {
-				// @ts-ignore
-				acc[permission] = permissionsState[permission]
-				return acc
-			},
-			{} as Record<string, boolean>,
+		const keys = Object.keys(permissionsState) as Array<
+			keyof typeof permissionsState
+		>
+		const permission = Object.fromEntries(
+			keys.map((key) => [
+				key,
+				permissionsMeta.value[key].enabled && permissionsState[key],
+			]),
 		)
 
 		return {

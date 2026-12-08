@@ -23,6 +23,12 @@
 				<strong>{{ access.requested_by | e }}</strong> from Frappe support has requested access
 				to your resources. Accept only if you asked Frappe for help with them.
 			</p>
+			{%- if access.ai_assistant %}
+			<p class="text-muted">
+				Frappe's AI support assistant will also be able to run read-only SQL queries on your
+				site's database and read the code of its bench.
+			</p>
+			{%- endif %}
 
 			<dl>
 				{%- if reason %}
