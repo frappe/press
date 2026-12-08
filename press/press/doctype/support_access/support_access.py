@@ -12,6 +12,7 @@ from frappe.query_builder import Criterion, JoinType
 from frappe.query_builder.functions import Count
 from frappe.utils.verified_command import get_signed_params
 
+from press.access.support_access import AI_ASSISTANT_DOCTYPES
 from press.access.utils import is_outside_employee
 from press.utils import get_current_team
 
@@ -186,9 +187,11 @@ class SupportAccess(Document):
 		self.validate_ai_assistant()
 
 	def validate_ai_assistant(self):
-		"""The assistant reads sites only, so a request that lets it in must name one."""
-		if self.ai_assistant and not any(resource.document_type == "Site" for resource in self.resources):
-			frappe.throw(_("Only a request for a site can let the AI assistant in"))
+		"""The assistant reads sites, bench groups and servers, so a request that lets it in must name one."""
+		if self.ai_assistant and not any(
+			resource.document_type in AI_ASSISTANT_DOCTYPES for resource in self.resources
+		):
+			frappe.throw(_("Only a request for a site, bench group or server can let the AI assistant in"))
 
 	@property
 	def target_statuses(self) -> list[str]:

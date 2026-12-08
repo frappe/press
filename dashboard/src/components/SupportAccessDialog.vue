@@ -127,7 +127,7 @@ const validityOptions = [
 const permissions = computed(() =>
 	[
 		{
-			label: 'AI Assistant: read-only SQL and bench code',
+			label: 'AI Assistant: read-only',
 			requested: request.doc?.ai_assistant,
 			color: 'orange',
 		},

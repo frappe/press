@@ -103,8 +103,10 @@ const permissionsMeta = computed(() => ({
 		enabled: props.doctype === 'Server',
 	},
 	ai_assistant: {
-		label: 'AI Assistant (read-only SQL and bench code)',
-		enabled: props.doctype === 'Site',
+		label: 'AI Assistant (read-only)',
+		enabled: ['Site', 'Release Group', 'Server', 'Database Server'].includes(
+			props.doctype,
+		),
 	},
 }))
 

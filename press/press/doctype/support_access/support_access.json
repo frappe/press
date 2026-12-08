@@ -46,10 +46,10 @@
 		},
 		{
 			"default": "0",
-			"description": "Frappe's AI support assistant may also run read-only SQL queries on the sites and read the code of their benches.",
+			"description": "Frappe's AI support assistant may also read the resources: their metrics, logs and records, and for a site, its database through read-only SQL queries and the code of its bench.",
 			"fieldname": "ai_assistant",
 			"fieldtype": "Check",
-			"label": "AI Assistant (read-only SQL and bench code)",
+			"label": "AI Assistant (read-only)",
 			"set_only_once": 1
 		},
 		{
@@ -155,7 +155,7 @@
 	],
 	"grid_page_length": 50,
 	"links": [],
-	"modified": "2026-12-08 12:00:00.000000",
+	"modified": "2026-12-08 18:00:00.000000",
 	"modified_by": "hello@ssiyad.com",
 	"module": "Press",
 	"name": "Support Access",
