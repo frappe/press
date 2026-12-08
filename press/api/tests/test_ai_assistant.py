@@ -1,0 +1,124 @@
+# Copyright (c) 2026, Frappe and Contributors
+# See license.txt
+
+from unittest.mock import Mock, patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from press.access.support_access import AI_ASSISTANT_ROLE, has_support_access
+from press.agent import Agent
+from press.api.ai_assistant import MAX_ROWS, read_bench_code, run_sql_query
+from press.press.doctype.site.test_site import create_test_site
+from press.press.doctype.team.test_team import create_test_press_admin_team
+
+
+def create_test_ai_assistant():
+	team = create_test_press_admin_team()
+	frappe.get_doc("User", team.user).add_roles(AI_ASSISTANT_ROLE)
+	return team
+
+
+@patch("frappe.sendmail", new=Mock())
+@patch.object(Agent, "run_sql_query_in_database", return_value={"success": True, "data": []})
+@patch.object(Agent, "read_bench_code", return_value={"output": "", "returncode": 0, "truncated": False})
+class TestAIAssistant(IntegrationTestCase):
+	def setUp(self):
+		super().setUp()
+		self.site = create_test_site(team=create_test_press_admin_team().name)
+		self.assistant = create_test_ai_assistant()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	def request_access(self, requester, **fields):
+		return frappe.get_doc(
+			{
+				"doctype": "Support Access",
+				"requested_by": requester.user,
+				"requested_team": requester.name,
+				"reason": "Ticket 1234",
+				"resources": [{"document_type": "Site", "document_name": self.site.name}],
+				**fields,
+			}
+		).insert(ignore_permissions=True)
+
+	def grant(self, requester):
+		access = self.request_access(requester)
+		allowed_till = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=1)
+		frappe.db.set_value(
+			"Support Access", access.name, {"status": "Accepted", "access_allowed_till": allowed_till}
+		)
+		return access
+
+	def test_a_request_from_the_assistant_is_marked(self, *_):
+		self.assertTrue(self.request_access(self.assistant).ai_assistant)
+
+	def test_the_assistant_cannot_ask_for_extra_permissions(self, *_):
+		with self.assertRaises(frappe.ValidationError):
+			self.request_access(self.assistant, login_as_administrator=1)
+
+	def test_the_assistant_can_ask_for_sites_only(self, *_):
+		with self.assertRaises(frappe.ValidationError):
+			self.request_access(
+				self.assistant,
+				resources=[{"document_type": "Release Group", "document_name": self.site.group}],
+			)
+
+	def test_the_assistant_runs_a_read_only_query_with_limits(self, _, run_sql):
+		self.grant(self.assistant)
+		frappe.set_user(self.assistant.user)
+		run_sql_query(self.site.name, "SELECT name FROM tabUser")
+		self.assertEqual(run_sql.call_args.args[1:], ("SELECT name FROM tabUser", False))
+		self.assertEqual(run_sql.call_args.kwargs["max_rows"], MAX_ROWS)
+
+	def test_a_query_that_writes_is_refused_before_the_agent(self, _, run_sql):
+		self.grant(self.assistant)
+		frappe.set_user(self.assistant.user)
+		for query in ("DELETE FROM tabUser", "SELECT * FROM __Auth", "SELECT 1; SELECT 2"):
+			with self.subTest(query=query), self.assertRaises(frappe.PermissionError):
+				run_sql_query(self.site.name, query)
+		run_sql.assert_not_called()
+
+	def test_the_assistant_reads_the_code_of_the_site_bench(self, read_code, _):
+		self.grant(self.assistant)
+		frappe.set_user(self.assistant.user)
+		read_bench_code(self.site.name, "grep", ["-rn", "-e", "def validate", "frappe"])
+		self.assertEqual(read_code.call_args.args[0], self.site.bench)
+
+	def test_the_assistant_without_a_grant_is_refused(self, read_code, run_sql):
+		frappe.set_user(self.assistant.user)
+		with self.assertRaises(frappe.PermissionError):
+			run_sql_query(self.site.name, "SELECT 1")
+		with self.assertRaises(frappe.PermissionError):
+			read_bench_code(self.site.name, "ls", ["frappe"])
+		run_sql.assert_not_called()
+		read_code.assert_not_called()
+
+	def test_a_grant_to_another_assistant_user_does_not_count(self, _, run_sql):
+		self.grant(create_test_ai_assistant())
+		frappe.set_user(self.assistant.user)
+		with self.assertRaises(frappe.PermissionError):
+			run_sql_query(self.site.name, "SELECT 1")
+
+	def test_the_assistant_grant_does_not_open_the_site_to_employees(self, *_):
+		self.grant(self.assistant)
+		employee = create_test_press_admin_team()
+		frappe.get_doc("User", employee.user).add_roles("Press Employee")
+		frappe.set_user(employee.user)
+		self.assertFalse(has_support_access("Site", self.site.name))
+
+	def test_the_assistant_gets_no_other_access_from_a_grant(self, *_):
+		self.grant(self.assistant)
+		# Even with the employee role, which would make the grant count everywhere
+		frappe.get_doc("User", self.assistant.user).add_roles("Press Employee")
+		frappe.set_user(self.assistant.user)
+		self.assertFalse(has_support_access("Site", self.site.name))
+
+	def test_a_user_without_the_role_cannot_use_the_methods(self, _, run_sql):
+		employee = create_test_press_admin_team()
+		frappe.get_doc("User", employee.user).add_roles("Press Employee")
+		self.grant(employee)
+		frappe.set_user(employee.user)
+		with self.assertRaises(frappe.PermissionError):
+			run_sql_query(self.site.name, "SELECT 1")
