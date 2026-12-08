@@ -66,6 +66,18 @@ class TestAIAssistant(IntegrationTestCase):
 		self.assertTrue(access.ai_assistant)
 		self.assertEqual(access.status, "Pending")
 
+	def test_a_new_request_cannot_start_accepted(self, *_):
+		frappe.set_user(self.assistant.user)
+		with self.assertRaises(frappe.ValidationError):
+			frappe.get_doc(
+				{
+					"doctype": "Support Access",
+					"requested_team": self.assistant.name,
+					"status": "Accepted",
+					"resources": [{"document_type": "Site", "document_name": self.site.name}],
+				}
+			).insert()
+
 	def test_the_assistant_cannot_ask_for_extra_permissions(self, *_):
 		with self.assertRaises(frappe.ValidationError):
 			self.request_access(self.assistant, login_as_administrator=1)
@@ -99,10 +111,21 @@ class TestAIAssistant(IntegrationTestCase):
 		run_sql.assert_not_called()
 
 	def test_the_assistant_reads_the_code_of_the_site_bench(self, read_code, _):
+		frappe.db.set_value("Release Group", self.site.group, "team", self.site.team)
 		self.grant(self.assistant)
 		frappe.set_user(self.assistant.user)
 		read_bench_code(self.site.name, "grep", ["-rn", "-e", "def validate", "frappe"])
 		self.assertEqual(read_code.call_args.args[0], self.site.bench)
+
+	def test_the_assistant_cannot_read_a_bench_of_another_team(self, read_code, _):
+		frappe.db.set_value(
+			"Release Group", self.site.group, {"team": create_test_press_admin_team().name, "public": 0}
+		)
+		self.grant(self.assistant)
+		frappe.set_user(self.assistant.user)
+		with self.assertRaises(frappe.PermissionError):
+			read_bench_code(self.site.name, "ls", ["frappe"])
+		read_code.assert_not_called()
 
 	def test_the_assistant_without_a_grant_is_refused(self, read_code, run_sql):
 		frappe.set_user(self.assistant.user)
