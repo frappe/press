@@ -111,15 +111,14 @@ const permissionsMeta = computed(() => ({
 const request = createResource({
 	url: 'press.api.client.insert',
 	makeParams: () => {
-		const permission = Object.keys(permissionsMeta.value).reduce(
-			(acc, permission) => {
-				// @ts-ignore
-				acc[permission] =
-					permissionsMeta.value[permission].enabled &&
-					permissionsState[permission]
-				return acc
-			},
-			{} as Record<string, boolean>,
+		const keys = Object.keys(permissionsState) as Array<
+			keyof typeof permissionsState
+		>
+		const permission = Object.fromEntries(
+			keys.map((key) => [
+				key,
+				permissionsMeta.value[key].enabled && permissionsState[key],
+			]),
 		)
 
 		return {
