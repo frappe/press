@@ -1489,11 +1489,19 @@ Response: {reason or getattr(result, "text", "Unknown")}
 			reference_name=site.name,
 		)
 
-	def run_sql_query_in_database(self, site, query, commit):
-		return self.post(
-			f"benches/{site.bench}/sites/{site.name}/database/query/execute",
-			data={"query": query, "commit": commit, "as_dict": False},
-		)
+	def run_sql_query_in_database(
+		self, site, query, commit, max_rows: int | None = None, max_statement_time: float | None = None
+	):
+		data = {"query": query, "commit": commit, "as_dict": False}
+		if max_rows:
+			data["max_rows"] = max_rows
+		if max_statement_time:
+			data["max_statement_time"] = max_statement_time
+		return self.post(f"benches/{site.bench}/sites/{site.name}/database/query/execute", data=data)
+
+	def read_bench_code(self, bench: str, tool: str, args: list[str]) -> dict:
+		# Not raised: a refused command comes back as {"error": ...}, which the caller shows
+		return self.post(f"benches/{bench}/code/read", data={"tool": tool, "args": args}, raises=False)
 
 	def get_summarized_performance_report_of_database(self, site):
 		return self.post(
