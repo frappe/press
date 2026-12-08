@@ -42,22 +42,29 @@ class TestAIAssistant(IntegrationTestCase):
 		frappe.set_user("Administrator")
 
 	def grant(self, ai_assistant=1):
-		"""An employee's request for the site, accepted by its team."""
-		access = frappe.get_doc(
+		"""The employee asks for the site, and its team accepts."""
+		frappe.set_user(self.employee.user)
+		access = self.request(ai_assistant=ai_assistant).insert()
+		frappe.set_user(frappe.db.get_value("Team", self.site.team, "user"))
+		with patch(
+			"press.press.doctype.support_access.support_access.get_current_team", return_value=self.site.team
+		):
+			access.status = "Accepted"
+			access.save()
+		frappe.set_user("Administrator")
+		return access
+
+	def request(self, **fields):
+		return frappe.get_doc(
 			{
 				"doctype": "Support Access",
 				"requested_by": self.employee.user,
 				"requested_team": self.employee.name,
 				"reason": "Ticket 1234",
-				"ai_assistant": ai_assistant,
 				"resources": [{"document_type": "Site", "document_name": self.site.name}],
+				**fields,
 			}
-		).insert(ignore_permissions=True)
-		allowed_till = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=1)
-		frappe.db.set_value(
-			"Support Access", access.name, {"status": "Accepted", "access_allowed_till": allowed_till}
 		)
-		return frappe.get_doc("Support Access", access.name)
 
 	def act_as_assistant(self):
 		frappe.set_user(self.assistant.user)
@@ -65,14 +72,12 @@ class TestAIAssistant(IntegrationTestCase):
 	def test_a_new_request_cannot_start_accepted(self, *_):
 		frappe.set_user(self.employee.user)
 		with self.assertRaises(frappe.ValidationError):
-			frappe.get_doc(
-				{
-					"doctype": "Support Access",
-					"requested_team": self.employee.name,
-					"status": "Accepted",
-					"resources": [{"document_type": "Site", "document_name": self.site.name}],
-				}
-			).insert()
+			self.request(ai_assistant=1, status="Accepted").insert()
+
+	def test_the_assistant_cannot_request_access(self, *_):
+		self.act_as_assistant()
+		with self.assertRaises(frappe.PermissionError):
+			self.request(requested_by=self.assistant.user, requested_team=self.assistant.name).insert()
 
 	def test_the_assistant_runs_a_read_only_query_with_limits(self, _, run_sql):
 		self.grant()
@@ -177,13 +182,6 @@ class TestAIAssistant(IntegrationTestCase):
 			run_sql_query(self.site.name, "SELECT 1")
 
 	def test_a_request_without_a_site_cannot_let_the_assistant_in(self, *_):
+		group = [{"document_type": "Release Group", "document_name": self.site.group}]
 		with self.assertRaises(frappe.ValidationError):
-			frappe.get_doc(
-				{
-					"doctype": "Support Access",
-					"requested_by": self.employee.user,
-					"requested_team": self.employee.name,
-					"ai_assistant": 1,
-					"resources": [{"document_type": "Release Group", "document_name": self.site.group}],
-				}
-			).insert(ignore_permissions=True)
+			self.request(ai_assistant=1, resources=group).insert(ignore_permissions=True)
