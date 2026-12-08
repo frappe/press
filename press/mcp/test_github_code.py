@@ -65,6 +65,8 @@ class TestGithubCode(FrappeTestCase):
 		self.bench = create_bench_record(self.team.name, create_group_record(self.team.name))
 		sign_in(self.team.user, self.team.name)
 		frappe.flags.in_team_context = True
+		for repository in ("acme/myapp", "acme/secret"):
+			frappe.cache.delete_value(f"press:github_repository_public:{repository}")
 
 	def tearDown(self):
 		frappe.flags.in_team_context = False
@@ -86,6 +88,19 @@ class TestGithubCode(FrappeTestCase):
 		):
 			read_github_code("acme/secret", "hooks.py")
 		self.assertEqual([call.args[0] for call in get.call_args_list], [f"{API}/repos/acme/secret"])
+
+	def test_a_repositorys_visibility_is_asked_once_and_then_cached(self):
+		replies = {
+			"/repos/acme/myapp": PUBLIC,
+			"/repos/acme/myapp/contents/hooks.py": file_reply("hooks.py", HOOKS),
+		}
+
+		with patch(GET, side_effect=fake_github(replies)) as get:
+			read_github_code("acme/myapp", "hooks.py")
+			read_github_code("acme/myapp", "hooks.py")
+
+		visibility_calls = [call for call in get.call_args_list if call.args[0] == f"{API}/repos/acme/myapp"]
+		self.assertEqual(len(visibility_calls), 1)
 
 	def test_a_file_comes_back_with_the_asked_lines_numbered(self):
 		replies = {
