@@ -259,15 +259,18 @@ class SupportAccess(Document):
 		self.target_team = self.resources_team()
 
 	def resources_team(self) -> str:
-		teams = {
-			frappe.get_value(resource.document_type, resource.document_name, "team")
-			for resource in self.resources
-		}
+		teams = self.resource_teams()
 		if len(teams) != 1:
 			frappe.throw(
 				"All resources in a support access request must belong to the same team. Please create separate requests for each team's resources."
 			)
 		return teams.pop()
+
+	def resource_teams(self) -> set[str]:
+		return {
+			frappe.get_value(resource.document_type, resource.document_name, "team")
+			for resource in self.resources
+		}
 
 	def keep_scope(self, before: "SupportAccess"):
 		"""A sent request keeps its team and resources, so the team answers what it was shown."""
@@ -275,7 +278,7 @@ class SupportAccess(Document):
 			frappe.throw(_("The resources of a sent request cannot change. Make a new request."))
 		self.target_team = before.target_team
 		accepted = before.status == "Pending" and self.status == "Accepted"
-		if accepted and self.resources_team() != self.target_team:
+		if accepted and self.resource_teams() != {self.target_team}:
 			frappe.throw(_("A resource of this request moved to another team. Make a new request."))
 
 	def validate_validity_change(self):
@@ -317,7 +320,7 @@ class SupportAccess(Document):
 			)
 		if status not in ("Accepted", "Rejected"):
 			frappe.throw(_("Choose Accept or Reject to answer this access request."))
-		if self.resources_team() != self.target_team:
+		if self.resource_teams() != {self.target_team}:
 			frappe.throw(
 				_("The resources in this request now belong to another team, so this link no longer works.")
 			)
