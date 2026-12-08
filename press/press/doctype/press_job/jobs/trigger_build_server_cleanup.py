@@ -1,16 +1,30 @@
+from __future__ import annotations
+
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
 import frappe
 
-from press.press.doctype.deploy_candidate.utils import get_active_build_count_by_build_server
+from press.press.doctype.deploy_candidate.utils import (
+	get_active_build_count_by_build_server,
+	is_build_server_in_cleanup,
+)
 from press.press.doctype.press_job.press_job import PressJob
 from press.workflow_engine.doctype.press_workflow.decorators import flow, task
+
+if TYPE_CHECKING:
+	from press.press.doctype.server.server import Server
 
 # The disk is at 90% when this job starts. Do not wait longer than this for builds to finish.
 MAX_WAIT_FOR_BUILDS = timedelta(minutes=30)
 
 
 class TriggerBuildServerCleanupJob(PressJob):
+	@classmethod
+	def should_react_to_alert(cls, server: Server, labels: dict) -> bool:
+		# Prune one build server per platform at a time, so the others take its builds. The alert re-fires hourly.
+		return not is_build_server_in_cleanup(server.platform)
+
 	@flow
 	def execute(self):
 		if self.server_type != "Server" or not self.server_doc.use_for_build:
