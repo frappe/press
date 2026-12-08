@@ -317,9 +317,7 @@ class SupportAccess(Document):
 			)
 		if status not in ("Accepted", "Rejected"):
 			frappe.throw(_("Choose Accept or Reject to answer this access request."))
-		mailed_team = self.target_team
-		self.validate_target_team()
-		if self.target_team != mailed_team:
+		if self.resources_team() != self.target_team:
 			frappe.throw(
 				_("The resources in this request now belong to another team, so this link no longer works.")
 			)
