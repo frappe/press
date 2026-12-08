@@ -245,7 +245,9 @@ class TestAIAssistant(IntegrationTestCase):
 			with self.assertRaises(frappe.AuthenticationError):
 				hook()
 			# A `cmd` in the body does not change the method that the path runs
-			cmd = {"cmd": "press.api.ai_assistant.call_tool"}
+			# Frappe runs a `cmd` in the body before the method in the path
+			self.sign_in_as_assistant("press.api.ai_assistant.list_tools")
+			cmd = {"cmd": "press.api.site.archive"}
 			with patch.dict(frappe.form_dict, cmd), self.assertRaises(frappe.AuthenticationError):
 				hook()
 
@@ -281,3 +283,22 @@ class TestAIAssistant(IntegrationTestCase):
 		self.assertFalse(names & {"run_read_only_query", "draft_support_ticket"})
 		with self.assertRaises(frappe.ValidationError):
 			call_tool("run_read_only_query", {"query": "SELECT 1"})
+
+	def test_the_assistant_lists_only_plain_dashboard_fields(self, *_):
+		job = create_test_agent_job(server=self.site.server)
+		frappe.db.set_value("Agent Job", job.name, "site", self.site.name)
+		self.grant()
+		self.sign_in_as_assistant()
+		filters = {"site": self.site.name}
+		rows = list_documents("Agent Job", filters, fields=["name", "site.name as x, request_data"])
+		self.assertEqual({key for row in rows for key in row}, {"name"})
+		with self.assertRaises(frappe.ValidationError):
+			list_documents("Agent Job", filters, order_by="if(1, creation, name)")
+
+	def test_a_server_grant_lists_the_server_jobs(self, *_):
+		frappe.db.set_value("Server", self.site.server, "team", self.site.team)
+		job = create_test_agent_job(server=self.site.server)
+		self.grant(resources=[{"document_type": "Server", "document_name": self.site.server}])
+		self.sign_in_as_assistant()
+		rows = list_documents("Agent Job", {"server": self.site.server, "server_type": "Server"})
+		self.assertIn(job.name, [row["name"] for row in rows])
