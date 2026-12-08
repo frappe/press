@@ -6,6 +6,7 @@ import inspect
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from press.api.site import protected
 from press.api.tests.test_troubleshoot import enable_troubleshoot
 from press.mcp import check_troubleshoot_enabled
 from press.mcp.dashboard import (
@@ -26,7 +27,13 @@ from press.press.doctype.press_role.test_press_role import (
 )
 from press.press.doctype.site.site import Site
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
+from press.press.doctype.team.team import Team
 from press.press.doctype.team.test_team import create_test_team
+
+
+@protected("Site")
+def read_site(name: str) -> str:
+	return name
 
 
 class TestDashboardTools(FrappeTestCase):
@@ -183,3 +190,21 @@ class TestDashboardTools(FrappeTestCase):
 		self.sign_in_as_staff_in_team_context()
 		with self.assertRaisesRegex(frappe.PermissionError, "Not permitted"):
 			call_document_method("Site", self.elsewhere, "set_redirect", {"domain": self.elsewhere})
+
+	def work_in_team_as_background_job(self) -> Team:
+		"""A member of this team who owns another one, in a job that works in this team, as run() sets it."""
+		own_team = create_test_team()
+		self.team.append("team_members", {"user": own_team.user})
+		self.team.save()
+		frappe.set_user(own_team.user)
+		frappe.local._current_team = frappe.get_doc("Team", self.team.name)
+		return own_team
+
+	def test_protected_lets_a_member_read_a_site_of_the_team_the_job_works_in(self):
+		self.work_in_team_as_background_job()
+		self.assertEqual(read_site(name=self.granted), self.granted)
+
+	def test_protected_refuses_the_members_own_team_while_the_job_works_in_another(self):
+		own_site = self.create_site(self.work_in_team_as_background_job(), "own")
+		with self.assertRaisesRegex(frappe.PermissionError, "Not Permitted"):
+			read_site(name=own_site)
