@@ -1,14 +1,32 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
+import unittest
 from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from press.access.support_access import AI_ASSISTANT_ROLE, has_support_access, is_ai_assistant
+from press.access.actions import SiteActions
+from press.access.support_access import (
+	AI_ASSISTANT_ROLE,
+	has_grant,
+	has_support_access,
+	is_ai_assistant,
+)
 from press.agent import Agent
-from press.api.ai_assistant import MAX_ROWS, read_bench_code, run_sql_query
+from press.api.ai_assistant import (
+	MAX_ROWS,
+	call_tool,
+	list_documents,
+	list_tools,
+	read_bench_code,
+	run_sql_query,
+)
+from press.auth import hook
+from press.mcp import frappe_mcp
+from press.overrides import before_request
+from press.press.doctype.agent_job.test_agent_job import create_test_agent_job
 from press.press.doctype.release_group.test_release_group import create_test_release_group
 from press.press.doctype.site.test_site import create_test_site
 from press.press.doctype.team.test_team import create_test_press_admin_team
@@ -39,12 +57,14 @@ class TestAIAssistant(IntegrationTestCase):
 		self.assistant = create_test_ai_assistant()
 
 	def tearDown(self):
+		if hasattr(frappe.local, "request"):
+			del frappe.local.request
 		frappe.set_user("Administrator")
 
-	def grant(self, ai_assistant=1):
+	def grant(self, ai_assistant=1, **fields):
 		"""The employee asks for the site, and its team accepts."""
 		frappe.set_user(self.employee.user)
-		access = self.request(ai_assistant=ai_assistant).insert()
+		access = self.request(ai_assistant=ai_assistant, **fields).insert()
 		frappe.set_user(frappe.db.get_value("Team", self.site.team, "user"))
 		with patch(
 			"press.press.doctype.support_access.support_access.get_current_team", return_value=self.site.team
@@ -68,6 +88,13 @@ class TestAIAssistant(IntegrationTestCase):
 
 	def act_as_assistant(self):
 		frappe.set_user(self.assistant.user)
+
+	def sign_in_as_assistant(self, cmd: str = "press.api.ai_assistant.list_tools"):
+		"""Sign in with the assistant's own team, the way a request does."""
+		self.act_as_assistant()
+		headers = {"X-Press-Team": self.assistant.name}
+		frappe.local.request = frappe._dict(method="POST", path=f"/api/method/{cmd}", headers=headers)
+		before_request()
 
 	def test_a_new_request_cannot_start_accepted(self, *_):
 		frappe.set_user(self.employee.user)
@@ -169,9 +196,15 @@ class TestAIAssistant(IntegrationTestCase):
 		frappe.set_user(self.employee.user)
 		self.assertTrue(has_support_access("Site", self.site.name))
 
-	def test_the_assistant_gets_no_other_access_from_a_grant(self, *_):
-		self.grant()
-		# Even with the employee role, which would make the grant count everywhere
+	def test_the_assistant_gets_only_reads_from_a_grant(self, *_):
+		self.grant(login_as_administrator=1)
+		self.act_as_assistant()
+		self.assertTrue(has_support_access("Site", self.site.name))
+		self.assertFalse(has_grant("Site", self.site.name, SiteActions.LoginAsAdmin.value))
+
+	def test_a_grant_without_the_assistant_gives_it_no_reads(self, *_):
+		self.grant(ai_assistant=0)
+		# Even with the employee role, which makes other grants count
 		frappe.get_doc("User", self.assistant.user).add_roles("Press Employee")
 		self.act_as_assistant()
 		self.assertFalse(has_support_access("Site", self.site.name))
@@ -182,10 +215,10 @@ class TestAIAssistant(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			run_sql_query(self.site.name, "SELECT 1")
 
-	def test_a_request_without_a_site_cannot_let_the_assistant_in(self, *_):
-		group = [{"document_type": "Release Group", "document_name": self.site.group}]
+	def test_a_request_for_a_bench_cannot_let_the_assistant_in(self, *_):
+		bench = [{"document_type": "Bench", "document_name": self.site.bench}]
 		with self.assertRaises(frappe.ValidationError):
-			self.request(ai_assistant=1, resources=group).insert(ignore_permissions=True)
+			self.request(ai_assistant=1, resources=bench).insert(ignore_permissions=True)
 
 	def test_administrator_is_not_the_assistant(self, *_):
 		# Administrator holds every role, the AI assistant's among them
@@ -203,3 +236,44 @@ class TestAIAssistant(IntegrationTestCase):
 			access.status = "Accepted"
 			with self.assertRaises(frappe.ValidationError):
 				access.save()
+
+	def test_the_assistant_can_call_only_its_own_api(self, *_):
+		with patch("press.auth.log"):
+			self.sign_in_as_assistant("press.api.ai_assistant.call_tool")
+			hook()
+			self.sign_in_as_assistant("press.api.site.archive")
+			with self.assertRaises(frappe.AuthenticationError):
+				hook()
+
+	def test_the_assistant_lists_the_jobs_of_a_granted_site(self, *_):
+		job = create_test_agent_job(server=self.site.server)
+		frappe.db.set_value("Agent Job", job.name, "site", self.site.name)
+		self.grant()
+		self.sign_in_as_assistant()
+		rows = list_documents("Agent Job", {"site": self.site.name})
+		self.assertIn(job.name, [row["name"] for row in rows])
+
+	def test_the_assistant_lists_only_what_a_grant_covers(self, *_):
+		self.grant()
+		other_site = create_test_site(team=self.site.team)
+		self.sign_in_as_assistant()
+		for filters in ({"status": "Failure"}, {"site": other_site.name}):
+			with self.subTest(filters=filters), self.assertRaises(frappe.PermissionError):
+				list_documents("Agent Job", filters)
+
+	@unittest.skipUnless(frappe_mcp, "the tools need frappe-mcp")
+	def test_the_assistant_reads_a_granted_site_through_a_tool(self, *_):
+		self.grant()
+		self.sign_in_as_assistant()
+		site = call_tool("get_document", {"doctype": "Site", "name": self.site.name})
+		self.assertEqual(site["name"], self.site.name)
+
+	@unittest.skipUnless(frappe_mcp, "the tools need frappe-mcp")
+	def test_the_assistant_gets_only_dashboard_reads(self, *_):
+		self.sign_in_as_assistant()
+		names = {tool["name"] for tool in list_tools()}
+		self.assertIn("list_documents", names)
+		# The Troubleshoot assistant's SQL and ticket tools need the customer's own consent
+		self.assertFalse(names & {"run_read_only_query", "draft_support_ticket"})
+		with self.assertRaises(frappe.ValidationError):
+			call_tool("run_read_only_query", {"query": "SELECT 1"})
