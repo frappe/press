@@ -17,6 +17,7 @@ class TroubleshootMessage(Document):
 		cache_creation_input_tokens: DF.Int
 		cache_read_input_tokens: DF.Int
 		conversation: DF.Link
+		cost: DF.Float
 		input_tokens: DF.Int
 		message: DF.JSON
 		message_id: DF.Data | None

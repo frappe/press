@@ -18,7 +18,7 @@ from press.press.doctype.troubleshoot_conversation.chat_model import (
 from press.press.doctype.troubleshoot_conversation.helpdesk import Helpdesk
 from press.press.doctype.troubleshoot_conversation.ticket_form import ticket
 from press.press.doctype.troubleshoot_message.troubleshoot_message import TroubleshootMessage
-from press.press.doctype.troubleshoot_settings.troubleshoot_settings import get_prompt
+from press.press.doctype.troubleshoot_settings.troubleshoot_settings import get_prompt, token_cost
 from press.press.doctype.troubleshoot_support_ticket.troubleshoot_support_ticket import (
 	TroubleshootSupportTicket,
 )
@@ -265,6 +265,12 @@ def anthropic_response(response: dict) -> tuple[dict, dict]:
 		"output_tokens": usage.get("output_tokens"),
 		"cache_creation_input_tokens": usage.get("cache_creation_input_tokens"),
 		"cache_read_input_tokens": usage.get("cache_read_input_tokens"),
+		# Writing to the cache is billed close to plain input
+		"cost": token_cost(
+			(usage.get("input_tokens") or 0) + (usage.get("cache_creation_input_tokens") or 0),
+			usage.get("cache_read_input_tokens"),
+			usage.get("output_tokens"),
+		),
 	}
 
 
@@ -278,13 +284,18 @@ def openai_response(response: dict) -> tuple[dict, dict]:
 		for key, value in choice["message"].items()
 		if key in OPENAI_ASSISTANT_KEYS and value is not None
 	}
+	cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
 	return message, {
 		"model": response.get("model"),
 		"message_id": response.get("id"),
 		"stop_reason": choice.get("finish_reason"),
 		"input_tokens": usage.get("prompt_tokens"),
 		"output_tokens": usage.get("completion_tokens"),
-		"cache_read_input_tokens": (usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
+		"cache_read_input_tokens": cached,
+		# The prompt's token count includes the cached ones
+		"cost": token_cost(
+			(usage.get("prompt_tokens") or 0) - cached, cached, usage.get("completion_tokens")
+		),
 	}
 
 

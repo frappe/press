@@ -16,7 +16,8 @@
 		"input_tokens",
 		"output_tokens",
 		"cache_creation_input_tokens",
-		"cache_read_input_tokens"
+		"cache_read_input_tokens",
+		"cost"
 	],
 	"fields": [
 		{
@@ -89,12 +90,19 @@
 			"fieldname": "cache_read_input_tokens",
 			"fieldtype": "Int",
 			"label": "Cache Read Input Tokens"
+		},
+		{
+			"description": "At the prices in Troubleshoot Settings when the reply came in",
+			"fieldname": "cost",
+			"fieldtype": "Float",
+			"label": "Cost (USD)",
+			"precision": "6"
 		}
 	],
 	"in_create": 1,
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-12-07 15:00:00.000000",
+	"modified": "2026-12-08 19:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Message",
