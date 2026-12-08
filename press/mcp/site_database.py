@@ -13,7 +13,8 @@ from press.mcp import READ_ONLY, dashboard_mcp
 from press.mcp.guardrails.redaction import redact
 
 MAX_ROWS = 50
-MAX_STATEMENT_TIME_SECONDS = 60
+# Under the Agent's 30s gunicorn timeout, which would end the request with a 502
+MAX_STATEMENT_TIME_SECONDS = 25
 READ_STATEMENTS = ("SELECT", "SHOW", "EXPLAIN", "DESCRIBE", "DESC", "WITH")
 
 
