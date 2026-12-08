@@ -33,21 +33,21 @@ def read_bench_code(site: str, tool: str, args: list[str]) -> dict:
 	"""Run one read-only command, such as grep, on the app code of the site's bench. The Agent checks it."""
 	check_access(site)
 	bench = get_shareable_bench(site)
-	server = frappe.db.get_value("Bench", bench, "server")
-	return Agent(server).read_bench_code(bench, tool, args)
+	return Agent(bench.server).read_bench_code(bench.name, tool, args)
 
 
-def get_shareable_bench(site: str) -> str:
+def get_shareable_bench(site: str):
 	"""The site's bench, if its code is the site team's to share: a shared bench, or one of the team's own."""
-	site_doc = frappe.db.get_value("Site", site, ["team", "bench", "group"], as_dict=True)
-	group = frappe.db.get_value(
-		"Release Group", site_doc.group, ["team", "public", "central_bench"], as_dict=True
-	)
-	if not (group.public or group.central_bench or group.team == site_doc.team):
-		frappe.throw(_("{0} runs on a bench of another team").format(site), frappe.PermissionError)
-	if not site_doc.bench:
+	team, bench_name = frappe.db.get_value("Site", site, ["team", "bench"])
+	if not bench_name:
 		frappe.throw(_("{0} has no bench").format(site))
-	return site_doc.bench
+	bench = frappe.db.get_value("Bench", bench_name, ["name", "group", "server"], as_dict=True)
+	group = frappe.db.get_value(
+		"Release Group", bench.group, ["team", "public", "central_bench"], as_dict=True
+	)
+	if not (group.public or group.central_bench or group.team == team):
+		frappe.throw(_("{0} runs on a bench of another team").format(site), frappe.PermissionError)
+	return bench
 
 
 def check_query(query: str):
