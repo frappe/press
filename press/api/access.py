@@ -21,6 +21,8 @@ def status(doctype: str, docname: str):
 		.on(AccessRequest.name == AccessRequestResource.parent)
 		.select(AccessRequest.star)
 		.where(AccessRequest.status == "Accepted")
+		# The AI assistant's grants are not this user's
+		.where(AccessRequest.ai_assistant == 0)
 		.where(AccessRequestResource.document_type == doctype)
 		.where(AccessRequestResource.document_name == docname)
 		.where(AccessRequest.access_allowed_till > frappe.utils.now_datetime())
