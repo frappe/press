@@ -155,6 +155,7 @@ class PressSettings(Document):
 		enable_server_snapshot_recovery: DF.Check
 		enable_site_pooling: DF.Check
 		enable_spam_check: DF.Check
+		enforce_frappe_io_login_for_employees: DF.Check
 		enforce_storage_limits: DF.Check
 		erpnext_api_key: DF.Data | None
 		erpnext_api_secret: DF.Password | None
