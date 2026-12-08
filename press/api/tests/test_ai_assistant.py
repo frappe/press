@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from press.access.support_access import AI_ASSISTANT_ROLE, has_support_access
+from press.access.support_access import AI_ASSISTANT_ROLE, has_support_access, is_ai_assistant
 from press.agent import Agent
 from press.api.ai_assistant import MAX_ROWS, read_bench_code, run_sql_query
 from press.press.doctype.release_group.test_release_group import create_test_release_group
@@ -185,3 +185,7 @@ class TestAIAssistant(IntegrationTestCase):
 		group = [{"document_type": "Release Group", "document_name": self.site.group}]
 		with self.assertRaises(frappe.ValidationError):
 			self.request(ai_assistant=1, resources=group).insert(ignore_permissions=True)
+
+	def test_administrator_is_not_the_assistant(self, *_):
+		# Administrator holds every role, the AI assistant's among them
+		self.assertFalse(is_ai_assistant("Administrator"))
