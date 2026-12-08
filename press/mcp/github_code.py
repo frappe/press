@@ -19,6 +19,7 @@ MAX_PATH_CHARS = 500
 MAX_QUERY_CHARS = 200
 MAX_SEARCH_RESULTS = 20
 TIMEOUT_SECONDS = (5, 20)
+VISIBILITY_CACHE_SECONDS = 24 * 60 * 60
 
 
 @dashboard_mcp.tool(annotations=READ_ONLY)
@@ -108,10 +109,19 @@ def release_source(app_release: str) -> tuple[str, str]:
 def check_public(repository: str):
 	if not REPOSITORY.match(repository or ""):
 		frappe.throw("Pass the repository as owner/name, such as frappe/erpnext")
-	# Press's token can read private repositories too, so GitHub's answer decides
-	details = github_get(f"/repos/{repository}")
-	if details.get("private") or details.get("visibility") != "public":
+	if not is_public(repository):
 		frappe.throw(f"{repository} isn't public, so its code can't be read", frappe.PermissionError)
+
+
+def is_public(repository: str) -> bool:
+	"""Press's token can read private repositories too, so GitHub's answer decides, kept for a day."""
+	key = f"press:github_repository_public:{repository.lower()}"
+	public = frappe.cache.get_value(key)
+	if public is None:
+		details = github_get(f"/repos/{repository}")
+		public = not details.get("private") and details.get("visibility") == "public"
+		frappe.cache.set_value(key, public, expires_in_sec=VISIBILITY_CACHE_SECONDS)
+	return public
 
 
 def check_query(query: str) -> str:
