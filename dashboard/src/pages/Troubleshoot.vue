@@ -38,7 +38,7 @@
 				v-else-if="conversation.isEmpty"
 				class="flex flex-1 items-center justify-center px-4 py-10"
 			>
-				<div class="flex w-full flex-col gap-6" :class="columnWidth">
+				<div class="flex w-full max-w-2xl flex-col gap-6">
 					<div class="flex flex-col items-center gap-2 text-center">
 						<h1 class="text-2xl font-semibold text-ink-gray-9">
 							What's going wrong?
@@ -74,21 +74,19 @@
 
 			<template v-else>
 				<div
-					class="mx-auto flex w-full flex-1 flex-col gap-8 px-4 py-8"
-					:class="columnWidth"
+					class="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-8 px-4 py-8"
 				>
 					<ChatMessage
 						v-for="message in conversation.messages"
 						:key="message.id"
 						:conversation="conversation.name"
 						:message
-						:layout="tweaks.layout"
 						@retry="conversation.retry()"
 					/>
 				</div>
 
 				<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
-					<div class="mx-auto flex w-full flex-col gap-2" :class="columnWidth">
+					<div class="mx-auto flex w-full max-w-2xl flex-col gap-2">
 						<ChatComposer
 							ref="composer"
 							v-model:resource="conversation.resource"
@@ -105,8 +103,6 @@
 				</div>
 			</template>
 		</div>
-
-		<TweakPanel v-if="isDev" v-model="tweaks" />
 	</div>
 </template>
 
@@ -123,13 +119,10 @@ import { consent, loadConsent } from '@/components/troubleshoot/consent'
 import type { Conversation } from '@/components/troubleshoot/conversation'
 import DataNotice from '@/components/troubleshoot/DataNotice.vue'
 import { history } from '@/components/troubleshoot/history'
-import TweakPanel from '@/components/troubleshoot/TweakPanel.vue'
-import type { Tweaks } from '@/components/troubleshoot/tweaks'
 import UsageMeter from '@/components/troubleshoot/UsageMeter.vue'
 import { limitReached, loadUsage } from '@/components/troubleshoot/usage'
 import { getTeam } from '@/data/team'
 
-const isDev = import.meta.env.DEV
 loadConsent()
 loadUsage()
 const suggestions = [
@@ -148,16 +141,7 @@ const teamContext = computed(() => {
 	return { title: team.team_title, owner: team.user || team.name }
 })
 const composer = ref<InstanceType<typeof ChatComposer>>()
-const tweaks = ref<Tweaks>({
-	layout: 'bubbles',
-	width: 'narrow',
-	preview: 'live',
-})
-const columnWidth = computed(() =>
-	tweaks.value.width === 'narrow' ? 'max-w-2xl' : 'max-w-4xl',
-)
 
-watch(() => tweaks.value.preview, showPreview)
 watch(
 	() => [conversation.value.id, conversation.value.messages.length],
 	scrollToBottom,
@@ -179,14 +163,6 @@ async function setAllowDatabase(allow: boolean) {
 
 function open(past: Conversation) {
 	history.open(past)
-}
-
-async function showPreview(preview: Tweaks['preview']) {
-	if (preview === 'live') return history.clear()
-	const { sampleConversations, samplePast } = await import(
-		'@/components/troubleshoot/sampleConversation'
-	)
-	history.replace(samplePast(), sampleConversations[preview])
 }
 
 function scrollToBottom() {
