@@ -7,6 +7,7 @@
 	"field_order": [
 		"title",
 		"status",
+		"run_started",
 		"provider",
 		"column_break_main",
 		"team",
@@ -33,6 +34,13 @@
 			"label": "Status",
 			"options": "Idle\nRunning\nFailed",
 			"reqd": 1
+		},
+		{
+			"description": "When the last answer was queued. A run older than the job timeout lost its job.",
+			"fieldname": "run_started",
+			"fieldtype": "Datetime",
+			"label": "Run Started",
+			"read_only": 1
 		},
 		{
 			"description": "The API that wrote this chat. Its messages are stored in that API's own format.",
@@ -106,7 +114,7 @@
 			"link_fieldname": "conversation"
 		}
 	],
-	"modified": "2026-12-08 01:00:00.000000",
+	"modified": "2026-12-08 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Conversation",
