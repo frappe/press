@@ -36,7 +36,8 @@ def reply(
 	check_prompts()
 	consent.check_consent()
 	doc = (
-		own_conversation(conversation)
+		# Locked, so a second request waits for this one and then sees it Running
+		own_conversation(conversation, for_update=True)
 		if conversation
 		else start_conversation(message, resource_type, resource, allow_database_queries)
 	)
@@ -169,8 +170,8 @@ def check_resource(resource_type: str | None, resource: str):
 		frappe.throw(f"You don't have access to {resource_type} {resource}", frappe.PermissionError)
 
 
-def own_conversation(name: str) -> TroubleshootConversation:
-	doc = TroubleshootConversation("Troubleshoot Conversation", name)
+def own_conversation(name: str, for_update: bool = False) -> TroubleshootConversation:
+	doc = TroubleshootConversation("Troubleshoot Conversation", name, for_update=for_update)
 	if doc.user != frappe.session.user or doc.team != frappe.local.team().name:
 		frappe.throw("Not permitted", frappe.PermissionError)
 	return doc
