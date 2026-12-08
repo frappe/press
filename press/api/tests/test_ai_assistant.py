@@ -9,6 +9,7 @@ from frappe.tests import IntegrationTestCase
 from press.access.support_access import AI_ASSISTANT_ROLE, has_support_access
 from press.agent import Agent
 from press.api.ai_assistant import MAX_ROWS, read_bench_code, run_sql_query
+from press.press.doctype.release_group.test_release_group import create_test_release_group
 from press.press.doctype.site.test_site import create_test_site
 from press.press.doctype.team.test_team import create_test_press_admin_team
 
@@ -118,8 +119,14 @@ class TestAIAssistant(IntegrationTestCase):
 		self.assertEqual(read_code.call_args.args[0], self.site.bench)
 
 	def test_the_assistant_cannot_read_a_bench_of_another_team(self, read_code, _):
+		bench_group = frappe.get_doc("Release Group", self.site.group)
+		apps = [frappe.get_doc("App", row.app) for row in bench_group.apps]
+		# The site's own record points at a shared group, but its bench is another team's
 		frappe.db.set_value(
-			"Release Group", self.site.group, {"team": create_test_press_admin_team().name, "public": 0}
+			"Site", self.site.name, "group", create_test_release_group(apps, public=True).name
+		)
+		frappe.db.set_value(
+			"Release Group", bench_group.name, {"team": create_test_press_admin_team().name, "public": 0}
 		)
 		self.grant(self.assistant)
 		frappe.set_user(self.assistant.user)
@@ -153,6 +160,13 @@ class TestAIAssistant(IntegrationTestCase):
 		frappe.set_user(self.assistant.user)
 		with self.assertRaises(frappe.PermissionError):
 			run_sql_query(self.site.name, "SELECT 1")
+
+	def test_an_answered_request_cannot_take_more_resources(self, *_):
+		access = frappe.get_doc("Support Access", self.grant(self.assistant).name)
+		other_site = create_test_site(team=self.site.team)
+		access.append("resources", {"document_type": "Site", "document_name": other_site.name})
+		with self.assertRaises(frappe.ValidationError):
+			access.save(ignore_permissions=True)
 
 	def site_team(self):
 		return frappe.db.get_value("Site", self.site.name, "team")
