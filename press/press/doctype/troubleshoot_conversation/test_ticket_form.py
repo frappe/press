@@ -238,7 +238,7 @@ class TestTicketForm(TicketFormTestCase):
 		self.assertIn("custom_bench_name", ticket_form.draft("New site fails", "Details", values)["dropped"])
 
 	def test_draft_names_the_required_fields_still_empty(self):
-		draft = ticket_form.draft("Site is slow", "Details", {"custom_reference_module": "Site"})
+		draft = ticket_form.draft("New site fails", "Details", SITE_CREATION)
 
 		self.assertEqual(draft["missing"], [])
 		draft = ticket_form.draft(
