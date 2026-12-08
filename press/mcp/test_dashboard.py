@@ -190,7 +190,9 @@ class TestDashboardTools(FrappeTestCase):
 
 	def test_staff_in_team_context_cannot_read_a_site_of_another_team(self):
 		self.sign_in_as_staff_in_team_context()
-		with self.assertRaisesRegex(frappe.PermissionError, "Not permitted"):
+		with self.assertRaisesRegex(
+			frappe.PermissionError, f"You don't have access to Site {self.elsewhere}"
+		):
 			get_document("Site", self.elsewhere)
 
 	def test_staff_in_team_context_cannot_run_a_method_on_a_site_of_another_team(self):
