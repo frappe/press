@@ -7,6 +7,8 @@ import traceback
 
 import frappe
 
+from press.access.support_access import is_ai_assistant
+
 PRESS_AUTH_KEY = "press-auth-logs"
 PRESS_AUTH_MAX_ENTRIES = 1000000
 
@@ -81,6 +83,9 @@ DENIED_WILDCARD_PATHS = [
 	"/api/",
 ]
 
+# The AI assistant reads through these methods only, so a grant never lets it write
+AI_ASSISTANT_PATHS = ("/api/method/press.api.ai_assistant.", "/api/v2/method/press.api.ai_assistant.")
+
 ALLOWED_OPTIONS_ENDPOINTS = [
 	"/api/method/press.mcp.handler",
 ]
@@ -102,6 +107,10 @@ def hook():  # noqa: C901
 	# Allow unchecked access to System Users
 	if user_type == "System User":
 		return
+
+	if is_ai_assistant() and not path.startswith(AI_ASSISTANT_PATHS):
+		log(path, user_type)
+		frappe.throw("The AI assistant can call press.api.ai_assistant only", frappe.AuthenticationError)
 
 	if path in DENIED_PATHS:
 		log(path, user_type)

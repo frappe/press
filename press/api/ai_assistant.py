@@ -61,7 +61,7 @@ def check_query(query: str):
 def check_access(site: str):
 	if _system_user() or not is_ai_assistant():
 		frappe.throw(_("Only the AI assistant's user can call this"), frappe.PermissionError)
-	if not has_ai_assistant_grant(site):
+	if not has_ai_assistant_grant("Site", site):
 		frappe.throw(
 			_("The team of {0} has not accepted a request that lets the AI assistant in").format(site),
 			frappe.PermissionError,
