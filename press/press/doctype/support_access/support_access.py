@@ -268,8 +268,9 @@ class SupportAccess(Document):
 			)
 
 	def validate_target_team(self):
-		# An answered request keeps the team that answered it, so a moved resource needs a new request
-		if not self.is_new() and frappe.db.get_value("Support Access", self.name, "status") != "Pending":
+		before = None if self.is_new() else self.get_doc_before_save()
+		if before and before.status != "Pending":
+			self.keep_answered_scope(before)
 			return
 		teams = set()
 		for resource in self.resources:
@@ -280,6 +281,12 @@ class SupportAccess(Document):
 				"All resources in a support access request must belong to the same team. Please create separate requests for each team's resources."
 			)
 		self.target_team = teams.pop()
+
+	def keep_answered_scope(self, before: "SupportAccess"):
+		"""An answered request keeps its team and resources, so a moved or added resource needs a new request."""
+		if resource_keys(self) != resource_keys(before):
+			frappe.throw(_("The resources of an answered request cannot change. Make a new request."))
+		self.target_team = before.target_team
 
 	def validate_validity_change(self):
 		if self.has_value_changed("allowed_for") and not self.acts_for_target_team:
@@ -421,6 +428,10 @@ class SupportAccess(Document):
 				"team": self.target_team,
 			},
 		)
+
+
+def resource_keys(access: SupportAccess) -> list[tuple[str, str]]:
+	return sorted((resource.document_type, resource.document_name) for resource in access.resources)
 
 
 def expire_pending_requests():
