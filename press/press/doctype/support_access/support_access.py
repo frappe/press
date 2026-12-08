@@ -253,8 +253,8 @@ class SupportAccess(Document):
 
 	def validate_target_team(self):
 		before = None if self.is_new() else self.get_doc_before_save()
-		if before and before.status != "Pending":
-			self.keep_answered_scope(before)
+		if before:
+			self.keep_scope(before)
 			return
 		teams = set()
 		for resource in self.resources:
@@ -266,10 +266,10 @@ class SupportAccess(Document):
 			)
 		self.target_team = teams.pop()
 
-	def keep_answered_scope(self, before: "SupportAccess"):
-		"""An answered request keeps its team and resources, so a moved or added resource needs a new request."""
+	def keep_scope(self, before: "SupportAccess"):
+		"""A sent request keeps its team and resources, so the team answers what it was shown."""
 		if resource_keys(self) != resource_keys(before):
-			frappe.throw(_("The resources of an answered request cannot change. Make a new request."))
+			frappe.throw(_("The resources of a sent request cannot change. Make a new request."))
 		self.target_team = before.target_team
 
 	def validate_validity_change(self):
