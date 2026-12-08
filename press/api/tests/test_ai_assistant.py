@@ -190,3 +190,15 @@ class TestAIAssistant(IntegrationTestCase):
 	def test_administrator_is_not_the_assistant(self, *_):
 		# Administrator holds every role, the AI assistant's among them
 		self.assertFalse(is_ai_assistant("Administrator"))
+
+	def test_the_old_team_cannot_accept_after_the_site_moves(self, *_):
+		access = self.request(ai_assistant=1).insert(ignore_permissions=True)
+		old_team = self.site.team
+		frappe.db.set_value("Site", self.site.name, "team", create_test_press_admin_team().name)
+		frappe.set_user(frappe.db.get_value("Team", old_team, "user"))
+		with patch(
+			"press.press.doctype.support_access.support_access.get_current_team", return_value=old_team
+		):
+			access.status = "Accepted"
+			with self.assertRaises(frappe.ValidationError):
+				access.save()
