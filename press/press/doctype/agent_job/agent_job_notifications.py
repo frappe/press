@@ -73,6 +73,11 @@ class JobErr(Enum):
 	APP_DEBUG = auto()
 	PKG_RESOURCES = auto()
 	DISK_FULL = auto()
+<<<<<<< HEAD
+=======
+	SHARED_SERVER_DISK_FULL = auto()
+	NODE_MODULES_SYMLINK = auto()
+>>>>>>> 15ee4bd (feat(agent-job): Link the shared server move guide in the disk full banner)
 
 
 DOC_URLS = {
@@ -89,6 +94,11 @@ DOC_URLS = {
 	JobErr.APP_DEBUG: "https://frappecloud.com/docs/benches/debugging",
 	JobErr.PKG_RESOURCES: "https://docs.frappe.io/cloud/private-benches/common-issues/pkg-resources-error-when-updating-site",
 	JobErr.DISK_FULL: "https://docs.frappe.io/cloud/servers/guidelines-for-choosing-a-server-plan#server-analytics",
+<<<<<<< HEAD
+=======
+	JobErr.SHARED_SERVER_DISK_FULL: "https://docs.frappe.io/cloud/move-site-to-another-shared-server",
+	JobErr.NODE_MODULES_SYMLINK: None,
+>>>>>>> 15ee4bd (feat(agent-job): Link the shared server move guide in the disk full banner)
 }
 
 
@@ -294,6 +304,8 @@ def update_with_shared_server_disk_full_err(details: Details, job: AgentJob) -> 
 		" go to <i>Migrations</i>, click <i>Trigger Migration</i> and select"
 		" <i>Move Site To Another Shared Server</i>.</p>"
 	)
+
+	details["assistance_url"] = DOC_URLS[JobErr.SHARED_SERVER_DISK_FULL]
 
 	return True
 
