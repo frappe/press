@@ -160,6 +160,8 @@ def has_ai_assistant_grant(site: str) -> bool:
 		["access_allowed_till", ">", frappe.utils.now_datetime()],
 		["ai_assistant", "=", 1],
 		["requested_by", "=", frappe.session.user],
+		# A site moved to another team needs that team's consent
+		["target_team", "=", frappe.db.get_value("Site", site, "team")],
 		["Support Access Resource", "document_type", "=", "Site"],
 		["Support Access Resource", "document_name", "=", site],
 	]

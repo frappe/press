@@ -190,9 +190,10 @@ class SupportAccess(Document):
 			return site
 
 	def validate(self):
+		# First, so that only the team that owns the resources now can answer
+		self.validate_target_team()
 		self.validate_status_change()
 		self.validate_expiry()
-		self.validate_target_team()
 		self.validate_ai_assistant()
 
 	def validate_ai_assistant(self):
@@ -402,7 +403,7 @@ class SupportAccess(Document):
 				"title": title,
 				"message": message,
 			}
-		).insert()
+		).insert(ignore_permissions=True)  # The AI assistant's role cannot create notifications
 
 		frappe.publish_realtime(
 			"press_notification",
