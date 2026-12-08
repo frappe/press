@@ -2002,11 +2002,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-<<<<<<< HEAD
-	"modified": "2026-12-02 12:00:00.000000",
-=======
 	"modified": "2026-12-07 12:00:00.000000",
->>>>>>> 687cfb6 (feat(auth): Require frappe.io login for Frappe employees)
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",
