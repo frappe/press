@@ -15,6 +15,7 @@ from press.api.account import (
 	login_with_frappe_io,
 	reactivate_account,
 	set_2fa_recovery_code_reminders,
+	setup_account,
 	signup,
 	validate_pincode,
 )
@@ -574,6 +575,92 @@ class TestLoginViaFrappe(TestCase):
 				on_login,
 				Mock(user=self.team.user),
 			)
+
+
+class TestFrappeEmployeeLogin(TestCase):
+	def setUp(self):
+		self.employee = create_test_team(email=f"{frappe.generate_hash(length=8)}@frappe.io").user
+		frappe.db.set_single_value("Press Settings", "enforce_frappe_io_login_for_employees", 1)
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def log_in(self, user: str):
+		with user_context("Guest"):
+			on_login(Mock(user=user))
+
+	def test_employee_password_login_is_blocked_when_frappe_io_login_is_required(self):
+		self.assertRaisesRegex(
+			frappe.AuthenticationError,
+			"Frappe employees must log in with frappe.io. Double-click the .+ icon above.",
+			self.log_in,
+			self.employee,
+		)
+
+	def test_employee_can_log_in_with_frappe_io_when_frappe_io_login_is_required(self):
+		login_hook = Mock(side_effect=lambda code, state: self.log_in(self.employee))
+		with user_context("Guest"), patch("press.overrides.oauth2_logins.login_via_frappe", login_hook):
+			login_via_frappe("code", "state")
+		login_hook.assert_called_once_with("code", "state")
+
+	def test_erpnext_com_employee_password_login_is_blocked_when_frappe_io_login_is_required(self):
+		employee = create_test_team(email=f"{frappe.generate_hash(length=8)}@erpnext.com").user
+		self.assertRaisesRegex(
+			frappe.AuthenticationError,
+			"Frappe employees must log in with frappe.io. Double-click the .+ icon above.",
+			self.log_in,
+			employee,
+		)
+
+	def test_non_employee_password_login_is_allowed_when_frappe_io_login_is_required(self):
+		self.log_in(create_test_team().user)
+
+	def test_employee_password_login_is_allowed_when_frappe_io_login_is_not_required(self):
+		frappe.db.set_single_value("Press Settings", "enforce_frappe_io_login_for_employees", 0)
+		self.log_in(self.employee)
+
+
+class TestFrappeEmployeeSignup(TestCase):
+	def setUp(self):
+		frappe.db.set_single_value("Press Settings", "enforce_frappe_io_login_for_employees", 1)
+		self.login_manager = Mock()
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def sign_up(self, email: str):
+		key = frappe.generate_hash(length=32)
+		frappe.get_doc(
+			{
+				"doctype": "Account Request",
+				"email": email,
+				"request_key": key,
+				"request_key_expiration_time": frappe.utils.add_days(frappe.utils.now_datetime(), 1),
+			}
+		).insert(ignore_permissions=True)
+		with (
+			user_context("Guest"),
+			patch.object(Team, "create_stripe_customer"),
+			patch.object(frappe.local, "login_manager", self.login_manager, create=True),
+		):
+			return setup_account(key, first_name="Jane", country="India")
+
+	def test_employee_signup_creates_the_team_and_sends_the_browser_to_frappe_io_login(self):
+		employee = f"{frappe.generate_hash(length=8)}@frappe.io"
+		self.assertEqual(self.sign_up(employee), {"redirect_url": "/f-login"})
+		self.assertTrue(frappe.db.exists("Team", {"user": employee}))
+		self.login_manager.login_as.assert_not_called()
+
+	def test_non_employee_signup_logs_in_when_frappe_io_login_is_required(self):
+		customer = frappe.mock("email")
+		self.sign_up(customer)
+		self.login_manager.login_as.assert_called_once_with(customer)
+
+	def test_employee_signup_logs_in_when_frappe_io_login_is_not_required(self):
+		frappe.db.set_single_value("Press Settings", "enforce_frappe_io_login_for_employees", 0)
+		employee = f"{frappe.generate_hash(length=8)}@frappe.io"
+		self.sign_up(employee)
+		self.login_manager.login_as.assert_called_once_with(employee)
 
 
 class TestReactivateAccount(TestCase):
