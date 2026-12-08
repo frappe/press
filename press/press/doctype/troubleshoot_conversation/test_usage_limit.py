@@ -19,6 +19,8 @@ def subscribe_to_site_plan(team: str, price_usd: float, is_trial_plan: bool = Fa
 	site = f"usage-{frappe.generate_hash(length=6)}.example.com"
 	create_test_site_record(site, site.split(".")[0], team)
 	plan = create_test_plan("Site", price_usd=price_usd, is_trial_plan=is_trial_plan)
+	# On the plan already, so the subscription doesn't save the bare site and check its links
+	frappe.db.set_value("Site", site, "plan", plan.name)
 	create_test_subscription(site, plan.name, team)
 
 

@@ -66,8 +66,11 @@ def enable_troubleshoot(team: str, plan: str | None = None):
 	"""Turn Troubleshoot on for a team, and give it the paid site it needs to use it."""
 	frappe.db.set_value("Team", team, "troubleshoot_enabled", 1)
 	site = f"paid-{frappe.generate_hash(length=6)}.example.com"
+	plan = plan or create_test_plan("Site").name
 	create_test_site_record(site, site.split(".")[0], team)
-	create_test_subscription(site, plan or create_test_plan("Site").name, team)
+	# On the plan already, so the subscription doesn't save the bare site and check its links
+	frappe.db.set_value("Site", site, "plan", plan)
+	create_test_subscription(site, plan, team)
 
 
 def sign_in(user: str, team: str):

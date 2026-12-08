@@ -2,6 +2,7 @@
 # See license.txt
 
 import inspect
+from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -28,7 +29,7 @@ from press.press.doctype.press_role.test_press_role import (
 from press.press.doctype.site.site import Site
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.team.team import Team
-from press.press.doctype.team.test_team import create_test_team
+from press.press.doctype.team.test_team import create_test_press_admin_team
 
 
 @protected("Site")
@@ -39,10 +40,11 @@ def read_site(name: str) -> str:
 class TestDashboardTools(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
-		self.team = create_test_team()
+		# Owners with only Press User; create_test_team gives every role, which reads past team checks
+		self.team = create_test_press_admin_team()
 		self.granted = self.create_site(self.team, "granted")
 		self.other = self.create_site(self.team, "other")
-		self.elsewhere = self.create_site(create_test_team(), "elsewhere")
+		self.elsewhere = self.create_site(create_test_press_admin_team(), "elsewhere")
 
 	def tearDown(self):
 		frappe.flags.in_team_context = False
@@ -65,6 +67,9 @@ class TestDashboardTools(FrappeTestCase):
 	def sign_in_as_staff_in_team_context(self):
 		"""Staff working in the picked team's context, the way the MCP handler sets it."""
 		self.sign_in("Administrator")
+		# A request's session has the user type, and get_current_team takes the header only from staff
+		frappe.session.data.user_type = "System User"
+		frappe.local._current_team = None
 		frappe.flags.in_team_context = True
 
 	def add_restricted_member(self) -> str:
@@ -177,7 +182,9 @@ class TestDashboardTools(FrappeTestCase):
 		with self.assertRaisesRegex(frappe.PermissionError, "Not permitted"):
 			call_document_method("Site", self.elsewhere, "set_redirect", {"domain": self.elsewhere})
 
+	@patch.object(Site, "get_doc", new=Mock(return_value={}))
 	def test_staff_in_team_context_read_a_site_of_the_picked_team(self):
+		# The bare test site has no bench group for get_doc to describe
 		self.sign_in_as_staff_in_team_context()
 		self.assertEqual(get_document("Site", self.granted)["name"], self.granted)
 
@@ -193,7 +200,7 @@ class TestDashboardTools(FrappeTestCase):
 
 	def work_in_team_as_background_job(self) -> Team:
 		"""A member of this team who owns another one, in a job that works in this team, as run() sets it."""
-		own_team = create_test_team()
+		own_team = create_test_press_admin_team()
 		self.team.append("team_members", {"user": own_team.user})
 		self.team.save()
 		frappe.set_user(own_team.user)

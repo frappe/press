@@ -98,6 +98,7 @@ class TestTroubleshootRun(FrappeTestCase):
 				"role": "assistant",
 				"content": "Your site looks fine.",
 				"steps": [{"label": "list_doctypes", "detail": "{}"}],
+				"ticket": None,
 			},
 		)
 
