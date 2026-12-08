@@ -919,8 +919,10 @@ class TestAgentJobNotifications(FrappeTestCase):
 
 		self.assertTrue(details["is_actionable"])
 		self.assertEqual(details["title"], "High number of queued jobs")
-		self.assertIn("<li><code>my_app.tasks.sync_orders</code> (12 jobs)</li>", details["message"])
-		self.assertIn("<li><code>&lt;b&gt;bad&lt;/b&gt;</code></li>", details["message"])
+		self.assertIn(
+			'<li><code class="break-all">my_app.tasks.sync_orders</code> (12 jobs)</li>', details["message"]
+		)
+		self.assertIn('<li><code class="break-all">&lt;b&gt;bad&lt;/b&gt;</code></li>', details["message"])
 
 	def test_queued_jobs_error_from_an_older_agent_keeps_the_generic_message(self):
 		traceback = self.QUEUED_JOBS_TRACEBACK.split(" Queued jobs:")[0]

@@ -433,7 +433,7 @@ def get_queued_jobs_message(job: AgentJob) -> str:
 		return ""
 
 	items = "".join(
-		f"<li><code>{escape_html(name)}</code>{f' ({count} jobs)' if count > 1 else ''}</li>"
+		f'<li><code class="break-all">{escape_html(name)}</code>{f" ({count} jobs)" if count > 1 else ""}</li>'
 		for name, count in jobs.items()
 	)
 	return (
