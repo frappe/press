@@ -84,7 +84,8 @@ def list_documents(
 	dashboard.check_readable(doctype)
 	client.check_permissions(doctype)
 	# Plain dashboard fields only: frappe.get_all puts names and sort orders into the SQL as written
-	allowed = {*getattr(get_controller(doctype), "dashboard_fields", ()), *default_fields}
+	# `doctype` is a standard field but not a column
+	allowed = {*getattr(get_controller(doctype), "dashboard_fields", ()), *default_fields} - {"doctype"}
 	# A dynamic link, such as Agent Job's server, needs its type field to name the server's doctype
 	link_types = {
 		field.options
