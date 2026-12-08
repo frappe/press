@@ -7,6 +7,7 @@ import re
 
 import frappe
 from frappe import _
+from frappe.model import default_fields
 from frappe.model.base_document import get_controller
 from frappe.utils import cint
 
@@ -83,7 +84,7 @@ def list_documents(
 	dashboard.check_readable(doctype)
 	client.check_permissions(doctype)
 	# Plain dashboard fields only: frappe.get_all puts names and sort orders into the SQL as written
-	allowed = set(getattr(get_controller(doctype), "dashboard_fields", ()))
+	allowed = {*getattr(get_controller(doctype), "dashboard_fields", ()), *default_fields}
 	# A dynamic link, such as Agent Job's server, needs its type field to name the server's doctype
 	link_types = {
 		field.options
