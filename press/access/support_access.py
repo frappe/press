@@ -150,7 +150,10 @@ def is_granted(doctype: str, docname: str, action: str | None) -> bool:
 
 
 def is_ai_assistant(user: str | None = None) -> bool:
-	return AI_ASSISTANT_ROLE in frappe.get_roles(user)
+	"""A Website User with the AI assistant role. Administrator holds every role, so the role alone is not enough."""
+	user = user or frappe.session.user
+	user_type = frappe.get_cached_value("User", user, "user_type")
+	return user_type == "Website User" and AI_ASSISTANT_ROLE in frappe.get_roles(user)
 
 
 def has_ai_assistant_grant(site: str) -> bool:
