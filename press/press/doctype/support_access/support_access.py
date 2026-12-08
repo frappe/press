@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import hmac
+from collections import Counter
 
 import frappe
 import frappe.utils
@@ -29,6 +30,7 @@ class SupportAccess(Document):
 		from press.press.doctype.support_access_resource.support_access_resource import SupportAccessResource
 
 		access_allowed_till: DF.Datetime | None
+		ai_assistant: DF.Check
 		allowed_for: DF.Literal["3", "6", "12", "24", "72", "168"]
 		bench_ssh: DF.Check
 		login_as_administrator: DF.Check
@@ -45,6 +47,7 @@ class SupportAccess(Document):
 
 	dashboard_fields = (
 		"access_allowed_till",
+		"ai_assistant",
 		"allowed_for",
 		"login_as_administrator",
 		"reason",
@@ -67,6 +70,7 @@ class SupportAccess(Document):
 		"site_release_group",
 		"bench_ssh",
 		"server_ssh",
+		"ai_assistant",
 	)
 
 	# What the target team answers a request with. `validate_status_change` and
@@ -174,9 +178,17 @@ class SupportAccess(Document):
 			return site
 
 	def validate(self):
+		# First, so that only the team that owns the resources now can answer
+		self.validate_target_team()
+		self.validate_new_status()
 		self.validate_status_change()
 		self.validate_expiry()
-		self.validate_target_team()
+		self.validate_ai_assistant()
+
+	def validate_ai_assistant(self):
+		"""The assistant reads sites only, so a request that lets it in must name one."""
+		if self.ai_assistant and not any(resource.document_type == "Site" for resource in self.resources):
+			frappe.throw(_("Only a request for a site can let the AI assistant in"))
 
 	@property
 	def target_statuses(self) -> list[str]:
@@ -210,6 +222,11 @@ class SupportAccess(Document):
 			"Expired": [],
 		}.get(status_from, [])
 
+	def validate_new_status(self):
+		"""Only the target team accepts a request, so it starts pending. Code that skips permissions may set any status."""
+		if self.is_new() and self.status != "Pending" and not self.flags.ignore_permissions:
+			frappe.throw(_("A new support access request must be pending"))
+
 	def validate_status_change(self):
 		status_changed = self.has_value_changed("status")
 		if not status_changed:
@@ -235,15 +252,34 @@ class SupportAccess(Document):
 			)
 
 	def validate_target_team(self):
-		teams = set()
-		for resource in self.resources:
-			team = frappe.get_value(resource.document_type, resource.document_name, "team")
-			teams.add(team)
+		before = None if self.is_new() else self.get_doc_before_save()
+		if before:
+			self.keep_scope(before)
+			return
+		self.target_team = self.resources_team()
+
+	def resources_team(self) -> str:
+		teams = self.resource_teams()
 		if len(teams) != 1:
 			frappe.throw(
 				"All resources in a support access request must belong to the same team. Please create separate requests for each team's resources."
 			)
-		self.target_team = teams.pop()
+		return teams.pop()
+
+	def resource_teams(self) -> set[str]:
+		return {
+			frappe.get_value(resource.document_type, resource.document_name, "team")
+			for resource in self.resources
+		}
+
+	def keep_scope(self, before: "SupportAccess"):
+		"""A sent request keeps its team and resources, so the team answers what it was shown."""
+		if resource_keys(self) != resource_keys(before):
+			frappe.throw(_("The resources of a sent request cannot change. Make a new request."))
+		self.target_team = before.target_team
+		accepted = before.status == "Pending" and self.status == "Accepted"
+		if accepted and self.resource_teams() != {self.target_team}:
+			frappe.throw(_("A resource of this request moved to another team. Make a new request."))
 
 	def validate_validity_change(self):
 		if self.has_value_changed("allowed_for") and not self.acts_for_target_team:
@@ -284,9 +320,7 @@ class SupportAccess(Document):
 			)
 		if status not in ("Accepted", "Rejected"):
 			frappe.throw(_("Choose Accept or Reject to answer this access request."))
-		mailed_team = self.target_team
-		self.validate_target_team()
-		if self.target_team != mailed_team:
+		if self.resource_teams() != {self.target_team}:
 			frappe.throw(
 				_("The resources in this request now belong to another team, so this link no longer works.")
 			)
@@ -361,6 +395,7 @@ class SupportAccess(Document):
 				"reason": self.reason,
 				"resources": self.resources,
 				"answer_url": self.create_answer_url(),
+				"ai_assistant": self.ai_assistant,
 			},
 		)
 
@@ -383,6 +418,10 @@ class SupportAccess(Document):
 				"team": self.target_team,
 			},
 		)
+
+
+def resource_keys(access: SupportAccess) -> Counter:
+	return Counter((resource.document_type, resource.document_name) for resource in access.resources)
 
 
 def expire_pending_requests():

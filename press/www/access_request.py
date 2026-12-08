@@ -15,6 +15,7 @@ PERMISSION_FIELDS = (
 	"site_release_group",
 	"bench_ssh",
 	"server_ssh",
+	"ai_assistant",
 )
 VALIDITY_OPTIONS = {
 	"3": "3 hours",

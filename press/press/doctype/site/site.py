@@ -3909,6 +3909,20 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@safe_for_readers
+	def get_prunable_logs(self, reload: bool = False):
+		from press.press.doctype.site.log_pruning import get_prunable_logs
+
+		return get_prunable_logs(self, reload=bool(cint(reload)))
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Inactive", "Suspended", "Broken"])
+	def prune_logs(self, doctypes: list[str], older_than_days: int):
+		from press.press.doctype.site.log_pruning import prune_logs
+
+		return prune_logs(self, doctypes, older_than_days)
+
+	@dashboard_whitelist()
+	@safe_for_readers
 	def get_database_performance_report(self):
 		from press.press.report.mariadb_slow_queries.mariadb_slow_queries import get_data as get_slow_queries
 
@@ -4341,6 +4355,13 @@ class Site(Document, TagHelpers):
 				"group": "Dangerous Actions",
 			},
 			{
+				"action": "Prune old logs",
+				"description": "Delete old document versions, error logs and other logs to free up database space",
+				"button_label": "Prune",
+				"doc_method": "prune_logs",
+				"group": "Dangerous Actions",
+			},
+			{
 				"action": "Reset site",
 				"description": "Reset your site database to a clean state",
 				"button_label": "Reset",
@@ -4537,6 +4558,12 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	def run_sql_query_in_database(self, query: str, commit: bool):
+		return self.run_logged_sql_query(query, commit)
+
+	def run_logged_sql_query(
+		self, query: str, commit: bool, max_rows: int | None = None, max_statement_time: float | None = None
+	):
+		"""Run a query through the Agent, and log it in SQL Playground Log."""
 		if not query:
 			return {"success": False, "output": "SQL Query cannot be empty"}
 		doc = frappe.get_doc(
@@ -4548,7 +4575,9 @@ class Site(Document, TagHelpers):
 				"committed": commit,
 			}
 		)
-		response = Agent(self.server).run_sql_query_in_database(self, query, commit)
+		response = Agent(self.server).run_sql_query_in_database(
+			self, query, commit, max_rows=max_rows, max_statement_time=max_statement_time
+		)
 		doc.is_successful = response.get("success", False)
 		doc.insert(ignore_permissions=True)
 		return response
