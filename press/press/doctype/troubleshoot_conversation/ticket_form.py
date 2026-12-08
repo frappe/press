@@ -116,7 +116,7 @@ def missing(form: dict, fields: dict) -> list[str]:
 def check_text(subject: str, description: str) -> tuple[str, str]:
 	subject, description = (subject or "").strip(), (description or "").strip()
 	if not (subject and description):
-		frappe.throw("A support ticket needs a subject and a description")
+		frappe.throw("A support ticket needs a subject and a description. Fill in both before you file it.")
 	return subject[:SUBJECT_LENGTH], description
 
 

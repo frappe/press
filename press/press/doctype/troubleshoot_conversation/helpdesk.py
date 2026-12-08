@@ -32,7 +32,7 @@ class Helpdesk:
 
 	def __init__(self):
 		if not is_set_up():
-			frappe.throw("Helpdesk isn't set up: fill in the Helpdesk section of Press Settings")
+			frappe.throw("Helpdesk isn't set up. Fill in the Helpdesk section of Press Settings.")
 		settings = frappe.get_cached_doc("Press Settings")
 		self.url = (settings.helpdesk_url or DEFAULT_URL).rstrip("/")
 		secret = settings.get_password("helpdesk_api_secret")
