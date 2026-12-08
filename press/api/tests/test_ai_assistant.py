@@ -168,6 +168,12 @@ class TestAIAssistant(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			access.save(ignore_permissions=True)
 
+	def test_an_answered_grant_cannot_change_whom_it_is_for(self, *_):
+		access = frappe.get_doc("Support Access", self.grant(self.assistant).name)
+		access.ai_assistant = 0
+		with self.assertRaises(frappe.CannotChangeConstantError):
+			access.save(ignore_permissions=True)
+
 	def site_team(self):
 		return frappe.db.get_value("Site", self.site.name, "team")
 
