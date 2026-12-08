@@ -1,11 +1,6 @@
 import { reactive } from 'vue'
 import dayjs from '@/utils/dayjs'
-import { Conversation, type MessageInput } from './conversation'
-
-export interface PastConversation {
-	messages: MessageInput[]
-	updatedAt: Date
-}
+import { Conversation } from './conversation'
 
 interface Group {
 	label: string
@@ -40,19 +35,6 @@ class ConversationHistory {
 
 	open(conversation: Conversation) {
 		this.active = conversation
-	}
-
-	replace(past: PastConversation[], active: MessageInput[]) {
-		this.conversations = past.map(
-			({ messages, updatedAt }) => new Conversation(messages, updatedAt),
-		)
-		this.active = new Conversation(active)
-		this.conversations.push(this.active)
-	}
-
-	clear() {
-		this.conversations = []
-		this.start()
 	}
 
 	private sorted() {
