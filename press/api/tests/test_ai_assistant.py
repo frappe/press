@@ -244,6 +244,10 @@ class TestAIAssistant(IntegrationTestCase):
 			self.sign_in_as_assistant("press.api.site.archive")
 			with self.assertRaises(frappe.AuthenticationError):
 				hook()
+			# A `cmd` in the body does not change the method that the path runs
+			cmd = {"cmd": "press.api.ai_assistant.call_tool"}
+			with patch.dict(frappe.form_dict, cmd), self.assertRaises(frappe.AuthenticationError):
+				hook()
 
 	def test_the_assistant_lists_the_jobs_of_a_granted_site(self, *_):
 		job = create_test_agent_job(server=self.site.server)
