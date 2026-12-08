@@ -1012,6 +1012,11 @@ def _get_team_dedicated_server_info(for_server: str | None = None):
 			"public",
 		],
 	)
+	servers = [server for server in servers if role_guard.permits("Server", server.name)]
+	only_on_servers = role_guard.creation.only_on_servers()
+	if only_on_servers:
+		permitted = role_guard.creation.creation_servers()
+		servers = [server for server in servers if server.name in permitted]
 
 	for server in servers:
 		# Combined app server + database server cost, matching the gate in
@@ -1031,12 +1036,12 @@ def _get_team_dedicated_server_info(for_server: str | None = None):
 
 	if len(servers) == 1:
 		return {
-			"case": "dedicated_only_single" if for_server else "user_choice_single",
+			"case": "dedicated_only_single" if for_server or only_on_servers else "user_choice_single",
 			"dedicated_servers": servers,
 		}
 
 	return {
-		"case": "user_choice_multiple",
+		"case": "dedicated_only_multiple" if only_on_servers else "user_choice_multiple",
 		"dedicated_servers": servers,
 	}
 

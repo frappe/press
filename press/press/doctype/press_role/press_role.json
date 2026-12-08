@@ -22,6 +22,7 @@
 		"allow_site_creation",
 		"allow_bench_creation",
 		"allow_server_creation",
+		"allow_creation_on_servers",
 		"allow_webhook_configuration",
 		"allow_local_payment",
 		"partner_permissions_section",
@@ -100,6 +101,13 @@
 			"fieldtype": "Check",
 			"label": "Allow Server Creation",
 			"search_index": 1
+		},
+		{
+			"default": "0",
+			"description": "Members can create sites and bench groups only on the dedicated servers in Resources",
+			"fieldname": "allow_creation_on_servers",
+			"fieldtype": "Check",
+			"label": "Create On Dedicated Servers"
 		},
 		{
 			"default": "0",
@@ -202,7 +210,7 @@
 	],
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-11-27 14:00:00.000000",
+	"modified": "2026-12-01 16:00:00.000000",
 	"modified_by": "hello@ssiyad.com",
 	"module": "Press",
 	"name": "Press Role",
