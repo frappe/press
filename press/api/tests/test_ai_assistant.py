@@ -143,6 +143,20 @@ class TestAIAssistant(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			run_sql_query(self.site.name, "SELECT 1")
 
+	def test_saving_a_grant_after_the_site_moves_keeps_the_team_that_accepted(self, _, run_sql):
+		access = self.grant(self.assistant)
+		frappe.db.set_value("Site", self.site.name, "team", create_test_press_admin_team().name)
+		access = frappe.get_doc("Support Access", access.name)
+		access.allowed_for = "6"
+		access.save(ignore_permissions=True)
+		self.assertNotEqual(access.target_team, self.site_team())
+		frappe.set_user(self.assistant.user)
+		with self.assertRaises(frappe.PermissionError):
+			run_sql_query(self.site.name, "SELECT 1")
+
+	def site_team(self):
+		return frappe.db.get_value("Site", self.site.name, "team")
+
 	def test_a_grant_to_another_assistant_user_does_not_count(self, _, run_sql):
 		self.grant(create_test_ai_assistant())
 		frappe.set_user(self.assistant.user)
