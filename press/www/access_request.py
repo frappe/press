@@ -5,10 +5,18 @@ import frappe
 from frappe.utils import format_datetime
 from frappe.utils.html_utils import sanitize_html
 
-from press.press.doctype.support_access.support_access import PERMISSION_FIELDS, SupportAccess
+from press.press.doctype.support_access.support_access import SupportAccess
 
 no_cache = 1
 
+PERMISSION_FIELDS = (
+	"login_as_administrator",
+	"site_domains",
+	"site_release_group",
+	"bench_ssh",
+	"server_ssh",
+	"ai_assistant",
+)
 VALIDITY_OPTIONS = {
 	"3": "3 hours",
 	"6": "6 hours",
@@ -67,4 +75,4 @@ def access_allowed_till(access: SupportAccess) -> str:
 
 def requested_permissions(access: SupportAccess) -> list[str]:
 	meta = frappe.get_meta("Support Access")
-	return [meta.get_label(field) for field in ("ai_assistant", *PERMISSION_FIELDS) if access.get(field)]
+	return [meta.get_label(field) for field in PERMISSION_FIELDS if access.get(field)]

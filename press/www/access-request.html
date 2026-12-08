@@ -11,7 +11,6 @@
 {%- endmacro -%}
 
 {%- block content -%}
-{%- set requester = "Frappe's AI support assistant" if access and access.ai_assistant else "Frappe support" -%}
 <section class="access-request">
 	<div class="card">
 		<div class="card-body">
@@ -21,15 +20,15 @@
 			<div class="alert alert-danger" role="alert">{{ error_message | e }}</div>
 			{%- endif %}
 			<p class="text-muted">
-				{%- if access.ai_assistant %}
-				Frappe's AI support assistant has requested access to your resources. With it, the
-				assistant can run read-only SQL queries on your site's database and read the code of its
-				bench. Accept only if you asked Frappe for help with them.
-				{%- else %}
 				<strong>{{ access.requested_by | e }}</strong> from Frappe support has requested access
 				to your resources. Accept only if you asked Frappe for help with them.
-				{%- endif %}
 			</p>
+			{%- if access.ai_assistant %}
+			<p class="text-muted">
+				Frappe's AI support assistant will also be able to run read-only SQL queries on your
+				site's database and read the code of its bench.
+			</p>
+			{%- endif %}
 
 			<dl>
 				{%- if reason %}
@@ -70,19 +69,19 @@
 			{%- elif state == "Accepted" and access.access_expired %}
 			<h1>Access ended</h1>
 			<p class="text-muted">
-				{{ requester }} could access your resources until {{ allowed_till }}. That time has passed.
+				Frappe support could access your resources until {{ allowed_till }}. That time has passed.
 			</p>
 
 			{%- elif state == "Accepted" %}
 			<h1>Access accepted</h1>
 			<p class="text-muted">
-				{{ requester }} can access your resources until {{ allowed_till }}. You can revoke access
+				Frappe support can access your resources until {{ allowed_till }}. You can revoke access
 				at any time from {{ dashboard_link() }} in the dashboard.
 			</p>
 
 			{%- elif state == "Rejected" %}
 			<h1>Access rejected</h1>
-			<p class="text-muted">{{ requester }} cannot access your resources. You can close this tab.</p>
+			<p class="text-muted">Frappe support cannot access your resources. You can close this tab.</p>
 
 			{%- elif state in ("Revoked", "Forfeited", "Expired") %}
 			<h1>Request closed</h1>

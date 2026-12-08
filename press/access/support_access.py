@@ -126,8 +126,6 @@ def is_granted(doctype: str, docname: str, action: str | None) -> bool:
 	filters: dict[str, object] = {
 		"status": "Accepted",
 		"access_allowed_till": (">", frappe.utils.now_datetime()),
-		# A team that consents to the AI assistant does not consent to every employee
-		"ai_assistant": 0,
 	}
 
 	if field := get_extra_field(doctype, action):
@@ -157,12 +155,11 @@ def is_ai_assistant(user: str | None = None) -> bool:
 
 
 def has_ai_assistant_grant(site: str) -> bool:
-	"""Whether the site's team accepted a request that this AI assistant user made for the site."""
+	"""Whether the site's team accepted a request for the site that lets the AI assistant in too."""
 	filters = [
 		["status", "=", "Accepted"],
 		["access_allowed_till", ">", frappe.utils.now_datetime()],
 		["ai_assistant", "=", 1],
-		["requested_by", "=", frappe.session.user],
 		# A site moved to another team needs that team's consent
 		["target_team", "=", frappe.db.get_value("Site", site, "team")],
 		["Support Access Resource", "document_type", "=", "Site"],

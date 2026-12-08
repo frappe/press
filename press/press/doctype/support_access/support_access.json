@@ -42,16 +42,14 @@
 			"in_standard_filter": 1,
 			"label": "Requested By",
 			"options": "User",
-			"read_only": 1,
-			"set_only_once": 1
+			"read_only": 1
 		},
 		{
 			"default": "0",
-			"description": "Requested by the AI support assistant. It may run read-only SQL queries on the sites and read the code of their benches, and nothing else.",
+			"description": "Frappe's AI support assistant may also run read-only SQL queries on the sites and read the code of their benches.",
 			"fieldname": "ai_assistant",
 			"fieldtype": "Check",
 			"label": "AI Assistant (read-only SQL and bench code)",
-			"read_only": 1,
 			"set_only_once": 1
 		},
 		{
@@ -214,11 +212,6 @@
 			"read": 1,
 			"report": 1,
 			"role": "Press Support L1"
-		},
-		{
-			"create": 1,
-			"read": 1,
-			"role": "Press AI Assistant"
 		}
 	],
 	"row_format": "Dynamic",

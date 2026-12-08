@@ -77,6 +77,7 @@ const permissionsState = reactive({
 	site_release_group: false,
 	bench_ssh: false,
 	server_ssh: false,
+	ai_assistant: true,
 })
 
 const permissionsMeta = computed(() => ({
@@ -101,6 +102,10 @@ const permissionsMeta = computed(() => ({
 		label: 'Server SSH',
 		enabled: props.doctype === 'Server',
 	},
+	ai_assistant: {
+		label: 'AI Assistant (read-only SQL and bench code)',
+		enabled: props.doctype === 'Site',
+	},
 }))
 
 const request = createResource({
@@ -109,7 +114,9 @@ const request = createResource({
 		const permission = Object.keys(permissionsMeta.value).reduce(
 			(acc, permission) => {
 				// @ts-ignore
-				acc[permission] = permissionsState[permission]
+				acc[permission] =
+					permissionsMeta.value[permission].enabled &&
+					permissionsState[permission]
 				return acc
 			},
 			{} as Record<string, boolean>,
