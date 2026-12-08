@@ -192,6 +192,7 @@ class SupportAccess(Document):
 	def validate(self):
 		# First, so that only the team that owns the resources now can answer
 		self.validate_target_team()
+		self.validate_new_status()
 		self.validate_status_change()
 		self.validate_expiry()
 		self.validate_ai_assistant()
@@ -236,6 +237,11 @@ class SupportAccess(Document):
 			"Revoked": [],
 			"Expired": [],
 		}.get(status_from, [])
+
+	def validate_new_status(self):
+		"""Only the target team accepts a request, so it starts pending. Desk and scripts may set any status."""
+		if self.is_new() and self.status != "Pending" and not self.flags.ignore_permissions:
+			frappe.throw(_("A new support access request must be pending"))
 
 	def validate_status_change(self):
 		status_changed = self.has_value_changed("status")

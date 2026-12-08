@@ -20,8 +20,14 @@
 			<div class="alert alert-danger" role="alert">{{ error_message | e }}</div>
 			{%- endif %}
 			<p class="text-muted">
+				{%- if access.ai_assistant %}
+				Frappe's AI support assistant has requested access to your resources. With it, the
+				assistant can run read-only SQL queries on your site's database and read the code of its
+				bench. Accept only if you asked Frappe for help with them.
+				{%- else %}
 				<strong>{{ access.requested_by | e }}</strong> from Frappe support has requested access
 				to your resources. Accept only if you asked Frappe for help with them.
+				{%- endif %}
 			</p>
 
 			<dl>
