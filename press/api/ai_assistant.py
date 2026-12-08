@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
-"""What the AI support assistant can do on a site whose team accepted its Support Access request."""
+"""What the AI support assistant can do on a site whose team accepted a request that lets it in."""
 
 import frappe
 from frappe import _
@@ -63,6 +63,6 @@ def check_access(site: str):
 		frappe.throw(_("Only the AI assistant's user can call this"), frappe.PermissionError)
 	if not has_ai_assistant_grant(site):
 		frappe.throw(
-			_("The team of {0} has not accepted an AI assistant request for it").format(site),
+			_("The team of {0} has not accepted a request that lets the AI assistant in").format(site),
 			frappe.PermissionError,
 		)
