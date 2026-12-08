@@ -239,7 +239,7 @@ class SupportAccess(Document):
 		}.get(status_from, [])
 
 	def validate_new_status(self):
-		"""Only the target team accepts a request, so it starts pending. Desk and scripts may set any status."""
+		"""Only the target team accepts a request, so it starts pending. Code that skips permissions may set any status."""
 		if self.is_new() and self.status != "Pending" and not self.flags.ignore_permissions:
 			frappe.throw(_("A new support access request must be pending"))
 

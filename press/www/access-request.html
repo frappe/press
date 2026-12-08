@@ -11,6 +11,7 @@
 {%- endmacro -%}
 
 {%- block content -%}
+{%- set requester = "Frappe's AI support assistant" if access and access.ai_assistant else "Frappe support" -%}
 <section class="access-request">
 	<div class="card">
 		<div class="card-body">
@@ -69,19 +70,19 @@
 			{%- elif state == "Accepted" and access.access_expired %}
 			<h1>Access ended</h1>
 			<p class="text-muted">
-				Frappe support could access your resources until {{ allowed_till }}. That time has passed.
+				{{ requester }} could access your resources until {{ allowed_till }}. That time has passed.
 			</p>
 
 			{%- elif state == "Accepted" %}
 			<h1>Access accepted</h1>
 			<p class="text-muted">
-				Frappe support can access your resources until {{ allowed_till }}. You can revoke access
+				{{ requester }} can access your resources until {{ allowed_till }}. You can revoke access
 				at any time from {{ dashboard_link() }} in the dashboard.
 			</p>
 
 			{%- elif state == "Rejected" %}
 			<h1>Access rejected</h1>
-			<p class="text-muted">Frappe support cannot access your resources. You can close this tab.</p>
+			<p class="text-muted">{{ requester }} cannot access your resources. You can close this tab.</p>
 
 			{%- elif state in ("Revoked", "Forfeited", "Expired") %}
 			<h1>Request closed</h1>
