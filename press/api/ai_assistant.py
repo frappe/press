@@ -12,14 +12,17 @@ from press.agent import Agent
 from press.utils import _system_user
 
 MAX_ROWS = 10_000
-MAX_STATEMENT_TIME = 60
+# Below the 30 second read timeout of the Agent client, so the Agent stops the query first
+MAX_STATEMENT_TIME = 25
+# Tables that hold live credentials: session ids and OAuth tokens and secrets
+SECRET_TABLES = {"tabsessions", "taboauth bearer token", "taboauth authorization code", "taboauth client"}
 
 
 @frappe.whitelist(methods=["POST"])
 def run_sql_query(site: str, query: str) -> dict:
 	"""Run one read-only query on the site's database. The Agent runs it in a read-only transaction."""
 	check_access(site)
-	check_read_only_statement(query)
+	check_query(query)
 	return frappe.get_doc("Site", site).run_logged_sql_query(
 		query, commit=False, max_rows=MAX_ROWS, max_statement_time=MAX_STATEMENT_TIME
 	)
@@ -32,6 +35,14 @@ def read_bench_code(site: str, tool: str, args: list[str]) -> dict:
 	bench = frappe.db.get_value("Site", site, "bench")
 	server = frappe.db.get_value("Bench", bench, "server")
 	return Agent(server).read_bench_code(bench, tool, args)
+
+
+def check_query(query: str):
+	for name, _is_keyword in check_read_only_statement(query):
+		if name.lower() in SECRET_TABLES:
+			frappe.throw(
+				_("{0} holds credentials, so it cannot be read").format(name), frappe.PermissionError
+			)
 
 
 def check_access(site: str):
