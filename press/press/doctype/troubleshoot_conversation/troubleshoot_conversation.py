@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 import frappe
 from frappe.model.document import Document
+from frappe.utils import now_datetime, time_diff_in_seconds
 
 from press.mcp import runner
 from press.press.doctype.troubleshoot_conversation.chat_model import (
@@ -25,6 +26,11 @@ from press.press.doctype.troubleshoot_support_ticket.troubleshoot_support_ticket
 # The keys an OpenAI assistant message may carry when it is sent back
 OPENAI_ASSISTANT_KEYS = ("role", "content", "refusal", "tool_calls")
 MAX_ROUNDS = 10
+# Tool calls against slow endpoints add up; the job must outlive the model's own timeout
+JOB_TIMEOUT_SECONDS = 15 * 60
+# The job stops itself at its timeout, so a run older than this lost its job, such as on a worker restart
+LOST_RUN_SECONDS = JOB_TIMEOUT_SECONDS + 5 * 60
+LOST_RUN_ERROR = "Troubleshoot stopped before it could answer. Try again."
 DRAFT_TOOL = "draft_support_ticket"
 # The resources a user can pick for a conversation: what the dashboard calls them, and their title field
 RESOURCE_TYPES = {
@@ -48,6 +54,7 @@ class TroubleshootConversation(Document):
 		provider: DF.Literal["Anthropic", "OpenAI"]
 		resource: DF.DynamicLink | None
 		resource_type: DF.Literal["", "Site", "Release Group", "Server"]
+		run_started: DF.Datetime | None
 		status: DF.Literal["Idle", "Running", "Failed"]
 		team: DF.Link
 		title: DF.Data | None
@@ -100,6 +107,24 @@ class TroubleshootConversation(Document):
 			for index, message in enumerate(messages)
 			if index >= current or not (message["role"] == "tool" or message.get("tool_calls"))
 		]
+
+	def start_run(self):
+		"""Queue the job that answers the latest question."""
+		self.db_set({"status": "Running", "error": None, "run_started": now_datetime()})
+		frappe.enqueue_doc(
+			self.doctype, self.name, "run", timeout=JOB_TIMEOUT_SECONDS, enqueue_after_commit=True
+		)
+
+	def current_status(self) -> tuple[str, str | None]:
+		"""The status and error, with a run whose job was lost shown as Failed."""
+		if self.status == "Running" and self.run_is_lost():
+			return "Failed", LOST_RUN_ERROR
+		return self.status, self.error
+
+	def run_is_lost(self) -> bool:
+		if not self.run_started:
+			return True
+		return time_diff_in_seconds(now_datetime(), self.run_started) > LOST_RUN_SECONDS
 
 	def run(self):
 		"""Background job: answer the latest question, running the tools that the model asks for."""

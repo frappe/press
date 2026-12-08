@@ -6,10 +6,10 @@ from unittest.mock import patch
 import frappe
 from frappe.model.document import clear_document_cache
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_to_date, now_datetime
 from frappe.utils.password import set_encrypted_password
 
 from press.api.troubleshoot import (
-	JOB_TIMEOUT_SECONDS,
 	agree_to_consent,
 	get_consent,
 	get_conversation,
@@ -36,6 +36,9 @@ from press.press.doctype.troubleshoot_consent.test_troubleshoot_consent import (
 	give_consent,
 )
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	JOB_TIMEOUT_SECONDS,
+	LOST_RUN_ERROR,
+	LOST_RUN_SECONDS,
 	TroubleshootConversation,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import configure_prompts
@@ -164,6 +167,26 @@ class TestTroubleshootReply(FrappeTestCase):
 
 		with self.assertRaisesRegex(frappe.ValidationError, "still answering the last question"):
 			reply(message="And the database?", conversation=name)
+
+	def lose_the_run(self, name: str):
+		"""Leave the conversation Running past the job timeout, as a killed worker does."""
+		started = add_to_date(now_datetime(), seconds=-(LOST_RUN_SECONDS + 1))
+		frappe.db.set_value("Troubleshoot Conversation", name, "run_started", started)
+
+	def test_a_run_whose_job_was_lost_shows_as_failed(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.lose_the_run(name)
+
+		conversation = get_conversation(name)
+		self.assertEqual((conversation["status"], conversation["error"]), ("Failed", LOST_RUN_ERROR))
+
+	def test_a_run_whose_job_was_lost_can_be_retried(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.lose_the_run(name)
+
+		reply(conversation=name)
+		self.assertEqual(get_conversation(name)["status"], "Running")
+		self.assertEqual(enqueue_doc.call_count, 2)
 
 	def test_retry_needs_a_failed_answer(self, enqueue_doc):
 		name = reply(message=QUESTION)["conversation"]
