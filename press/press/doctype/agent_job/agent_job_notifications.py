@@ -262,9 +262,9 @@ def update_with_oom_err(
 
 
 def update_with_disk_full_err(details: Details, job: AgentJob):
-	# Only dedicated servers, users can't add storage to a public server
+	# Users can't add storage to a public server, but they can move off it
 	if job.on_public_server:
-		return False
+		return update_with_shared_server_disk_full_err(details, job)
 
 	details["title"] = "Server disk full"
 
@@ -275,6 +275,31 @@ def update_with_disk_full_err(details: Details, job: AgentJob):
 	)
 
 	details["assistance_url"] = DOC_URLS[JobErr.DISK_FULL]
+
+	return True
+
+
+def update_with_shared_server_disk_full_err(details: Details, job: AgentJob) -> bool:
+	"""A deploy to a full shared server fails. The team can move its sites to another shared server.
+
+	AWS shared servers extend their storage automatically, so a full disk there is ours to fix."""
+	if job.job_type != "New Bench" or not job.bench:
+		return False
+
+	if frappe.db.get_value(job.server_type, job.server, "provider") == "AWS EC2":
+		return False
+
+	group = frappe.db.get_value("Bench", job.bench, "group")
+	details["title"] = "Deploy failed because the shared server is out of disk space"
+
+	details["message"] = (
+		"<p>The shared server ran out of disk space during the deploy, so your sites on this server"
+		" did not get the update.</p>"
+		"<p>Move your sites to another shared server, then deploy again."
+		f' Open each site from the <a class="underline" href="/dashboard/groups/{group}/sites">bench group</a>,'
+		" go to <i>Migrations</i>, click <i>Trigger Migration</i> and select"
+		" <i>Move Site To Another Shared Server</i>.</p>"
+	)
 
 	return True
 

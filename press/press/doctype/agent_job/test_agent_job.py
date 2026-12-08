@@ -670,6 +670,45 @@ class TestAgentJobNotifications(FrappeTestCase):
 		self.assertTrue(details["is_actionable"])
 		self.assertEqual(details["title"], "Server disk full")
 
+	DOCKER_DISK_FULL_OUTPUT = (
+		"docker: failed to register layer: write /home/frappe/frappe-bench/apps/frappe/setup.py:"
+		" no space left on device"
+	)
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_deploy_on_full_shared_server_suggests_another_shared_server(self):
+		job = self.new_bench_job(self.DOCKER_DISK_FULL_OUTPUT)
+		frappe.db.set_value("Server", job.server, "provider", "Hetzner")
+
+		details = get_details(job, "", "")
+
+		self.assertTrue(details["is_actionable"])
+		self.assertEqual(details["title"], "Deploy failed because the shared server is out of disk space")
+		self.assertIn("Move Site To Another Shared Server", details["message"])
+		group = frappe.db.get_value("Bench", job.bench, "group")
+		self.assertIn(f"/dashboard/groups/{group}/sites", details["message"])
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_deploy_on_full_aws_shared_server_is_not_actionable(self):
+		job = self.new_bench_job(self.DOCKER_DISK_FULL_OUTPUT)
+		frappe.db.set_value("Server", job.server, "provider", "AWS EC2")
+
+		self.assertFalse(get_details(job, "", "")["is_actionable"])
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch("press.press.doctype.agent_job.agent_job_notifications.frappe.db.commit", new=Mock())
+	def test_deploy_on_full_shared_server_notifies_the_bench_team(self):
+		job = self.new_bench_job(self.DOCKER_DISK_FULL_OUTPUT)
+		frappe.db.set_value("Server", job.server, "provider", "Hetzner")
+
+		send_job_failure_notification(job)
+
+		notification = frappe.get_last_doc(
+			"Press Notification", {"document_type": "Agent Job", "document_name": job.name}
+		)
+		self.assertEqual(notification.team, frappe.db.get_value("Bench", job.bench, "team"))
+		self.assertTrue(notification.is_actionable)
+
 	NODE_MODULES_OUTPUT = "cp: cannot stat 'sites/./assets/dummy_app/node_modules': No such file or directory"
 
 	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
