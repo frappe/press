@@ -15,7 +15,9 @@ from press.press.doctype.team.test_team import create_test_press_admin_team
 
 def create_test_ai_assistant():
 	team = create_test_press_admin_team()
-	frappe.get_doc("User", team.user).add_roles(AI_ASSISTANT_ROLE)
+	user = frappe.get_doc("User", team.user)
+	user.remove_roles("Press User")
+	user.add_roles(AI_ASSISTANT_ROLE)
 	return team
 
 
@@ -51,8 +53,18 @@ class TestAIAssistant(IntegrationTestCase):
 		)
 		return access
 
-	def test_a_request_from_the_assistant_is_marked(self, *_):
-		self.assertTrue(self.request_access(self.assistant).ai_assistant)
+	def test_the_assistant_requests_access_with_its_own_role(self, *_):
+		frappe.set_user(self.assistant.user)
+		access = frappe.get_doc(
+			{
+				"doctype": "Support Access",
+				"requested_team": self.assistant.name,
+				"reason": "Ticket 1234",
+				"resources": [{"document_type": "Site", "document_name": self.site.name}],
+			}
+		).insert()
+		self.assertTrue(access.ai_assistant)
+		self.assertEqual(access.status, "Pending")
 
 	def test_the_assistant_cannot_ask_for_extra_permissions(self, *_):
 		with self.assertRaises(frappe.ValidationError):
@@ -75,7 +87,13 @@ class TestAIAssistant(IntegrationTestCase):
 	def test_a_query_that_writes_is_refused_before_the_agent(self, _, run_sql):
 		self.grant(self.assistant)
 		frappe.set_user(self.assistant.user)
-		for query in ("DELETE FROM tabUser", "SELECT * FROM __Auth", "SELECT 1; SELECT 2"):
+		for query in (
+			"DELETE FROM tabUser",
+			"SELECT * FROM __Auth",
+			"SELECT sid FROM tabSessions",
+			"SELECT client_secret FROM `tabOAuth Client`",
+			"SELECT 1; SELECT 2",
+		):
 			with self.subTest(query=query), self.assertRaises(frappe.PermissionError):
 				run_sql_query(self.site.name, query)
 		run_sql.assert_not_called()
@@ -94,6 +112,13 @@ class TestAIAssistant(IntegrationTestCase):
 			read_bench_code(self.site.name, "ls", ["frappe"])
 		run_sql.assert_not_called()
 		read_code.assert_not_called()
+
+	def test_a_grant_ends_when_the_site_moves_to_another_team(self, _, run_sql):
+		self.grant(self.assistant)
+		frappe.db.set_value("Site", self.site.name, "team", create_test_press_admin_team().name)
+		frappe.set_user(self.assistant.user)
+		with self.assertRaises(frappe.PermissionError):
+			run_sql_query(self.site.name, "SELECT 1")
 
 	def test_a_grant_to_another_assistant_user_does_not_count(self, _, run_sql):
 		self.grant(create_test_ai_assistant())
