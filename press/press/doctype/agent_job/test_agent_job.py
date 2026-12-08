@@ -902,6 +902,35 @@ class TestAgentJobNotifications(FrappeTestCase):
 		self.assertFalse(details["is_actionable"])
 		self.assertIsNone(details["assistance_url"])
 
+	QUEUED_JOBS_TRACEBACK = (
+		"Traceback (most recent call last):\n"
+		'  File "/home/frappe/agent/repo/agent/site.py", line 700, in wait_till_ready\n'
+		"Exception: Site not ready for migration after 300s. Site might have lot of jobs in queue. Try again later."
+		' Queued jobs: {"my_app.tasks.sync_orders": 12, "<b>bad</b>": 1}'
+	)
+
+	def queued_jobs_job(self, traceback: str) -> AgentJob:
+		return frappe.get_doc(
+			{"doctype": "Agent Job", "job_type": "Update Site Migrate", "traceback": traceback}
+		)
+
+	def test_queued_jobs_error_lists_the_jobs_that_blocked_the_update(self):
+		details = get_details(self.queued_jobs_job(self.QUEUED_JOBS_TRACEBACK), "", "")
+
+		self.assertTrue(details["is_actionable"])
+		self.assertEqual(details["title"], "High number of queued jobs")
+		self.assertIn("<li><code>my_app.tasks.sync_orders</code> (12 jobs)</li>", details["message"])
+		self.assertIn("<li><code>&lt;b&gt;bad&lt;/b&gt;</code></li>", details["message"])
+
+	def test_queued_jobs_error_from_an_older_agent_keeps_the_generic_message(self):
+		traceback = self.QUEUED_JOBS_TRACEBACK.split(" Queued jobs:")[0]
+
+		details = get_details(self.queued_jobs_job(traceback), "", "")
+
+		self.assertTrue(details["is_actionable"])
+		self.assertNotIn("<ul", details["message"])
+		self.assertIn("<b>deactivate</b>", details["message"])
+
 
 class TestAgentJobOutputRedaction(FrappeTestCase):
 	def tearDown(self):
