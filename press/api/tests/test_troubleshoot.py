@@ -39,6 +39,8 @@ from press.press.doctype.troubleshoot_consent.test_troubleshoot_consent import (
 )
 from press.press.doctype.troubleshoot_conversation.test_usage_limit import add_reply
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	DATABASE_OFF,
+	DATABASE_ON,
 	JOB_TIMEOUT_SECONDS,
 	LOST_RUN_ERROR,
 	LOST_RUN_SECONDS,
@@ -319,6 +321,18 @@ class TestTroubleshootReply(FrappeTestCase):
 		self.assertEqual(
 			conversation.picked_resource(),
 			f'The user picked the bench "{group.title}" (Release Group {group.name}).',
+		)
+
+	def test_a_picked_sites_prompt_says_whether_site_database_access_is_on(self, enqueue_doc):
+		site = {"doctype": "Troubleshoot Conversation", "resource_type": "Site", "resource": "a.example.com"}
+
+		self.assertEqual(
+			TroubleshootConversation({**site, "allow_database_queries": 1}).picked_resource(),
+			f"The user picked the site a.example.com. {DATABASE_ON}",
+		)
+		self.assertEqual(
+			TroubleshootConversation({**site, "allow_database_queries": 0}).picked_resource(),
+			f"The user picked the site a.example.com. {DATABASE_OFF}",
 		)
 
 	def test_resources_list_the_teams_sites_benches_and_servers(self, enqueue_doc):
