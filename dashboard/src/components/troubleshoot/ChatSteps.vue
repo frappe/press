@@ -11,20 +11,15 @@
 		</summary>
 
 		<ol
-			class="flex flex-col gap-2.5 border-l border-outline-gray-2 py-1 pl-3 pt-2"
+			class="flex flex-col gap-2 border-l border-outline-gray-2 py-1 pl-3 pt-2"
 		>
 			<li
 				v-for="(view, index) in views"
 				:key="index"
-				class="flex flex-col gap-1"
-				:title="view.call"
+				class="break-words leading-5"
 			>
-				<span class="leading-tight text-ink-gray-8">{{ view.label }}</span>
-				<span
-					v-if="view.subject"
-					class="line-clamp-2 break-words font-mono text-xs leading-4 text-ink-gray-5"
-					>{{ view.subject }}</span
-				>
+				<span class="font-medium text-ink-gray-8">{{ view.label }}</span>
+				<span class="font-mono text-xs text-ink-gray-5">{{ view.args }}</span>
 			</li>
 		</ol>
 	</details>
