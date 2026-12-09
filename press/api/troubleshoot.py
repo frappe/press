@@ -15,6 +15,7 @@ from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	RESOURCE_TYPES,
 	TroubleshootConversation,
+	known_time_zone,
 )
 from press.press.doctype.troubleshoot_settings.troubleshoot_settings import check_settings
 
@@ -31,10 +32,14 @@ def reply(
 	resource_type: str | None = None,
 	resource: str | None = None,
 	allow_database_queries: bool = False,
+	time_zone: str | None = None,
 ) -> dict:
-	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed."""
+	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed.
+
+	`time_zone` is the browser's, such as "Asia/Kolkata", so the model reads the user's times in it.
+	"""
 	start_team_context()
-	ChatModel()  # Refuses now, not in the job, when the model isn't set up
+	model = ChatModel()  # Refuses now, not in the job, when the model isn't set up
 	check_settings()
 	consent.check_consent()
 	usage_limit.check_limit(frappe.local.team().name)
@@ -50,10 +55,13 @@ def reply(
 			"Troubleshoot is still answering the last question. Wait for its answer, then send yours."
 		)
 	if message:
+		doc.check_room(model, message)
 		doc.add_message({"role": "user", "content": message})
 	elif status != "Failed":
 		frappe.throw("Send a question: there is no failed answer to retry")
 
+	if (zone := known_time_zone(time_zone)) and zone != doc.time_zone:
+		doc.db_set("time_zone", zone)
 	doc.start_run()
 	return {"conversation": doc.name}
 
@@ -200,10 +208,11 @@ def start_conversation(
 
 
 def check_resource(resource_type: str | None, resource: str):
-	if resource_type not in RESOURCE_TYPES:
+	if not resource_type or resource_type not in RESOURCE_TYPES:
 		frappe.throw(
 			"Pick a site, bench or server from the list. The one sent isn't a kind that Troubleshoot reads."
 		)
+		return
 	# The same rule as the picker: the team owns it and the user's Press Roles allow it
 	if not (
 		ownership.has_document_access(resource_type, resource) and role_guard.permits(resource_type, resource)

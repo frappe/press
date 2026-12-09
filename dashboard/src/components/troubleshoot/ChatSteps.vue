@@ -11,20 +11,27 @@
 		</summary>
 
 		<ol
-			class="flex flex-col gap-1.5 border-l border-outline-gray-2 py-1 pl-3 pt-2"
+			class="flex flex-col gap-2 border-l border-outline-gray-2 py-1 pl-3 pt-2"
 		>
-			<li v-for="step in steps" :key="step.label" class="flex flex-col">
-				<span class="text-ink-gray-8">{{ step.label }}</span>
-				<span v-if="step.detail" class="text-ink-gray-5"
-					>{{ step.detail }}</span
-				>
+			<li
+				v-for="(view, index) in views"
+				:key="index"
+				class="break-words font-mono text-xs leading-5"
+			>
+				<span class="font-semibold text-ink-gray-8">{{ view.label }}</span>
+				<span class="text-ink-gray-5">{{ view.args }}</span>
 			</li>
 		</ol>
 	</details>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { Step } from './conversation'
+import { stepView } from './steps'
 
-defineProps<{ steps: Step[] }>()
+const props = defineProps<{ steps: Step[] }>()
+const views = computed(() =>
+	props.steps.map((step) => stepView(step.label, step.detail)),
+)
 </script>

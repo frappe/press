@@ -39,6 +39,8 @@ from press.press.doctype.troubleshoot_consent.test_troubleshoot_consent import (
 )
 from press.press.doctype.troubleshoot_conversation.test_usage_limit import add_reply
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	DATABASE_OFF,
+	DATABASE_ON,
 	JOB_TIMEOUT_SECONDS,
 	LOST_RUN_ERROR,
 	LOST_RUN_SECONDS,
@@ -111,6 +113,13 @@ class TestTroubleshootReply(FrappeTestCase):
 		enqueue_doc.assert_called_once_with(
 			"Troubleshoot Conversation", name, "run", timeout=JOB_TIMEOUT_SECONDS, enqueue_after_commit=True
 		)
+
+	def test_reply_keeps_the_browsers_time_zone_and_ignores_one_that_isnt_real(self, enqueue_doc):
+		name = reply(message=QUESTION, time_zone="Asia/Kolkata")["conversation"]
+		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", name, "time_zone"), "Asia/Kolkata")
+
+		other = reply(message=QUESTION, time_zone="Mars/Olympus_Mons")["conversation"]
+		self.assertIsNone(frappe.db.get_value("Troubleshoot Conversation", other, "time_zone"))
 
 	def test_reply_is_refused_while_the_team_flag_is_off(self, enqueue_doc):
 		frappe.db.set_value("Team", self.team.name, "troubleshoot_enabled", 0)
@@ -251,6 +260,26 @@ class TestTroubleshootReply(FrappeTestCase):
 		with self.assertRaisesRegex(frappe.PermissionError, f"You don't have access to Site {hidden}"):
 			reply(message=QUESTION, resource_type="Site", resource=hidden)
 
+	def test_a_new_press_role_allows_troubleshoot(self, enqueue_doc):
+		frappe.set_user("Administrator")
+		self.assertEqual(create_permission_role(self.team.name).allow_troubleshoot, 1)
+
+	def test_a_member_whose_press_role_leaves_out_troubleshoot_is_refused(self, enqueue_doc):
+		frappe.set_user("Administrator")
+		member = create_user(f"{frappe.generate_hash(length=8)}@example.com").name
+		team = frappe.get_doc("Team", self.team.name)
+		team.append("team_members", {"user": member})
+		team.save()
+		role = create_permission_role(self.team.name)
+		role.db_set("allow_troubleshoot", 0)
+		role.add_user(member)
+		give_consent(member, self.team.name)
+		sign_in(member, self.team.name)
+
+		with self.assertRaisesRegex(frappe.PermissionError, "doesn't include Troubleshoot"):
+			reply(message=QUESTION)
+		enqueue_doc.assert_not_called()
+
 	def allowed(self, conversation: str) -> int:
 		return frappe.db.get_value("Troubleshoot Conversation", conversation, "allow_database_queries")
 
@@ -299,6 +328,18 @@ class TestTroubleshootReply(FrappeTestCase):
 		self.assertEqual(
 			conversation.picked_resource(),
 			f'The user picked the bench "{group.title}" (Release Group {group.name}).',
+		)
+
+	def test_a_picked_sites_prompt_says_whether_site_database_access_is_on(self, enqueue_doc):
+		site = {"doctype": "Troubleshoot Conversation", "resource_type": "Site", "resource": "a.example.com"}
+
+		self.assertEqual(
+			TroubleshootConversation({**site, "allow_database_queries": 1}).picked_resource(),
+			f"The user picked the site a.example.com. {DATABASE_ON}",
+		)
+		self.assertEqual(
+			TroubleshootConversation({**site, "allow_database_queries": 0}).picked_resource(),
+			f"The user picked the site a.example.com. {DATABASE_OFF}",
 		)
 
 	def test_resources_list_the_teams_sites_benches_and_servers(self, enqueue_doc):

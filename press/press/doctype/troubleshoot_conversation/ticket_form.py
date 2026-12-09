@@ -3,6 +3,8 @@
 
 """Helpdesk's new ticket form as a member of this team sees it, for Troubleshoot's ticket drafts."""
 
+import json
+
 import frappe
 
 from press.api import client
@@ -24,6 +26,12 @@ TEAM_RECORDS = {
 	"custom_site_name": ("Site", "name"),
 	"custom_bench_name": ("Release Group", "title"),
 	"custom_server_name": ("Server", "title"),
+}
+# What a conversation's picked resource answers: the module and the field that names the record
+RESOURCE_FIELDS = {
+	"Site": ("Site", "custom_site_name"),
+	"Release Group": ("Bench", "custom_bench_name"),
+	"Server": ("Server", "custom_server_name"),
 }
 
 
@@ -77,17 +85,67 @@ def with_team_records(field: dict) -> dict:
 
 
 def draft(subject: str, description: str, values: dict) -> dict:
-	"""The model's draft: values the form doesn't accept are dropped, and named so it can tell the user."""
+	"""The model's draft: values the form doesn't accept are dropped, and named so it can tell the user.
+
+	The picked resource fills the module and the record's name; a value the model sends wins, unless
+	the form refuses it.
+	"""
 	subject, description = check_text(subject, description)
 	form = get_form()
-	fields, dropped = clean(form, values, by_user=False)
+	known = resource_values()
+	fields, dropped = clean(form, {**known, **values}, by_user=False)
+	if refused := {key: value for key, value in known.items() if key in dropped and values.get(key) != value}:
+		fields, dropped = clean(form, {**known, **values, **refused}, by_user=False)
 	return {
 		"subject": subject,
 		"description": description,
 		"fields": fields,
 		"dropped": dropped,
-		"missing": missing(form, fields),
+		"missing": [field["label"] for field in missing_fields(form, fields)],
+		"choices": choices(form, fields),
 	}
+
+
+def resource_values() -> dict:
+	"""The ticket values that the conversation's picked site, bench or server gives."""
+	conversation = frappe.flags.get("troubleshoot_conversation")
+	if not conversation:
+		return {}
+	resource_type, resource = frappe.db.get_value(
+		"Troubleshoot Conversation", conversation, ["resource_type", "resource"]
+	)
+	if not resource or resource_type not in RESOURCE_FIELDS:
+		return {}
+	module, fieldname = RESOURCE_FIELDS[resource_type]
+	return {"custom_reference_module": module, fieldname: resource}
+
+
+def choices(form: dict, fields: dict) -> dict:
+	"""The values each empty required field takes, by fieldname, for the fields the model may fill."""
+	return {
+		field["fieldname"]: allowed
+		for field in missing_fields(form, fields)
+		if not field["user_only"] and (allowed := allowed_options(field, fields)) is not None
+	}
+
+
+def draft_hint() -> str | None:
+	"""For the draft round: what the picked resource fills, and the choices still needed."""
+	form = get_form()
+	fields, _ = clean(form, resource_values(), by_user=False)
+	needed = choices(form, fields)
+	if not needed:
+		return None
+	labels = {field["fieldname"]: field["label"] for field in form["fields"]}
+	filled = ", ".join(f"{name} = {json.dumps(value)}" for name, value in fields.items())
+	lines = [f"- {name} ({labels[name]}): one of {json.dumps(options)}" for name, options in needed.items()]
+	return "\n".join(
+		[
+			f"The ticket form, filled from the picked resource: {filled}.",
+			"Send these too in draft_support_ticket's fields, picking the value that fits best:",
+			*lines,
+		]
+	)
 
 
 def ticket(subject: str, description: str, values: dict) -> dict:
@@ -97,15 +155,15 @@ def ticket(subject: str, description: str, values: dict) -> dict:
 	fields, dropped = clean(form, values, by_user=True)
 	if dropped:
 		frappe.throw(f"These fields have values the form doesn't accept: {', '.join(dropped)}")
-	if empty := missing(form, fields):
-		frappe.throw(f"Fill in {', '.join(empty)}")
+	if empty := missing_fields(form, fields):
+		frappe.throw(f"Fill in {', '.join(field['label'] for field in empty)}")
 	return {"subject": subject, "description": description, **fields}
 
 
-def missing(form: dict, fields: dict) -> list[str]:
-	"""The labels of fields the form requires, given the values chosen, that are still empty."""
+def missing_fields(form: dict, fields: dict) -> list[dict]:
+	"""The fields the form requires, given the values chosen, that are still empty."""
 	return [
-		field["label"]
+		field
 		for field in form["fields"]
 		if field_conditions.holds(field.get("shown_if"), fields)
 		and (field["required"] or field_conditions.holds(field.get("required_if", NEVER), fields))

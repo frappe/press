@@ -11,11 +11,17 @@ from frappe.tests.utils import FrappeTestCase
 from press.api.tests.test_troubleshoot import configure_model, enable_troubleshoot, sign_in
 from press.mcp import frappe_mcp
 from press.press.doctype.team.test_team import create_test_team
+from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversation import (
 	QUESTION,
 	openai_response,
 )
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	CHAT_TOO_LONG,
+	CUT_OFF_NOTE,
+	CUT_OFF_SUFFIX,
+	DATABASE_TOOL,
+	SHORTENED_RESULT,
 	TroubleshootConversation,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import TEST_PROMPTS
@@ -39,6 +45,14 @@ def calls(name: str, arguments: str = "{}") -> MagicMock:
 
 def answers(text: str) -> MagicMock:
 	return http(body=openai_response({"role": "assistant", "content": text}, "stop"))
+
+
+def cut(text: str) -> MagicMock:
+	return http(body=openai_response({"role": "assistant", "content": text}, "length"))
+
+
+def too_long() -> MagicMock:
+	return http(400, text="This model's maximum context length is 128000 tokens. Please reduce the length.")
 
 
 @unittest.skipUnless(frappe_mcp, "the assistant's tools need frappe-mcp")
@@ -175,3 +189,120 @@ class TestTroubleshootRun(FrappeTestCase):
 			refused, "Error: list_doctypes can't be used now. Only draft_support_ticket is left."
 		)
 		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_a_run_near_the_context_window_skips_to_the_draft_and_the_answer(self):
+		configure_model(troubleshoot_context_tokens=1000)
+		with patch(POST, side_effect=[answers("Here is what I found so far.")]) as post:
+			self.conversation.run()
+
+		# The system prompt alone fills most of a 1,000-token window, so the first round wraps up
+		request = post.call_args.kwargs["json"]
+		self.assertEqual(request["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
+		self.assertEqual([tool["function"]["name"] for tool in request["tools"]], ["draft_support_ticket"])
+		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_a_request_too_long_for_the_model_is_answered_without_this_questions_tool_results(self):
+		with patch(
+			POST, side_effect=[calls("list_doctypes"), too_long(), answers("Your sites look fine.")]
+		) as post:
+			self.conversation.run()
+
+		retry = post.call_args_list[-1].kwargs["json"]
+		self.assertEqual(retry["tool_choice"], "none")
+		self.assertEqual(retry["messages"][-1], {"role": "system", "content": FINAL_ROUND_PROMPT})
+		tool_results = [m["content"] for m in retry["messages"] if m["role"] == "tool"]
+		self.assertEqual(tool_results, [SHORTENED_RESULT])
+		# The stored transcript keeps the whole result
+		self.assertIn('"Site"', self.conversation.transcript()[2]["content"])
+		self.assertEqual(self.conversation.transcript()[-1]["content"], "Your sites look fine.")
+		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_a_chat_still_too_long_after_shortening_fails_with_a_clear_message(self):
+		with (
+			patch(POST, side_effect=[too_long(), too_long()]),
+			self.assertRaisesRegex(frappe.ValidationError, "Start a new chat"),
+		):
+			self.conversation.run()
+
+		self.assertEqual(self.status(), ("Failed", CHAT_TOO_LONG))
+
+	def test_a_cut_off_answer_is_asked_for_again_and_only_the_second_is_shown(self):
+		with patch(
+			POST, side_effect=[cut("Your site is **Active**. Its latest job is an Up"), answers("Short.")]
+		) as post:
+			self.conversation.run()
+
+		again = post.call_args_list[-1].kwargs["json"]["messages"]
+		self.assertEqual(again[-1], {"role": "system", "content": CUT_OFF_NOTE})
+		self.assertEqual(self.conversation.chat_view()[-1]["content"], "Short.")
+		stored = frappe.get_all(
+			"Troubleshoot Message",
+			filters={"conversation": self.conversation.name, "role": "assistant"},
+			fields=["discarded", "stop_reason"],
+			order_by="creation asc",
+		)
+		self.assertEqual([(m.discarded, m.stop_reason) for m in stored], [(1, "length"), (0, "stop")])
+
+	def test_an_answer_cut_off_twice_says_so(self):
+		with patch(POST, side_effect=[cut("First try"), cut("Second try")]):
+			self.conversation.run()
+
+		self.assertEqual(self.conversation.chat_view()[-1]["content"], "Second try" + CUT_OFF_SUFFIX)
+		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_each_reply_keeps_the_providers_whole_response(self):
+		with patch(POST, side_effect=[answers("Your site looks fine.")]):
+			self.conversation.run()
+
+		raw = frappe.db.get_value(
+			"Troubleshoot Message",
+			{"conversation": self.conversation.name, "role": "assistant"},
+			"raw_response",
+		)
+		self.assertEqual(json.loads(raw)["choices"][0]["finish_reason"], "stop")
+
+	def test_a_chat_whose_questions_and_answers_fill_the_window_takes_no_more_questions(self):
+		# About 100k estimated tokens, past 40% of the default 128k window
+		self.conversation.add_message({"role": "assistant", "content": "A long answer. " * 20_000})
+
+		with self.assertRaisesRegex(frappe.ValidationError, "Start a new chat"):
+			self.conversation.check_room(ChatModel(), "And now?")
+
+	def test_a_window_too_small_for_the_prompts_and_tools_takes_no_questions(self):
+		configure_model(troubleshoot_context_tokens=1000)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "can't take questions right now"):
+			self.conversation.check_room(ChatModel(), "Is my site up?")
+
+	def test_a_short_chat_takes_a_question(self):
+		self.conversation.check_room(ChatModel(), "Is my site up?")
+
+	def test_the_database_query_is_offered_only_for_a_site_with_site_database_access(self):
+		def offered() -> bool:
+			return DATABASE_TOOL in [tool["function"]["name"] for tool in self.conversation.chat_tools()]
+
+		self.assertFalse(offered())
+		self.conversation.update({"resource_type": "Site", "resource": "a.example.com"})
+		self.assertFalse(offered())
+		self.conversation.allow_database_queries = 1
+		self.assertTrue(offered())
+		self.conversation.update({"resource_type": "Server", "resource": "f1.example.com"})
+		self.assertFalse(offered())
+
+	def test_a_run_without_site_database_access_doesnt_send_the_database_query(self):
+		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		names = [tool["function"]["name"] for tool in post.call_args.kwargs["json"]["tools"]]
+		self.assertNotIn(DATABASE_TOOL, names)
+		self.assertIn("list_doctypes", names)
+
+	def test_the_time_note_gives_the_time_in_the_users_time_zone(self):
+		self.conversation.db_set("time_zone", "Asia/Kolkata")
+		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		note = post.call_args.kwargs["json"]["messages"][-1]["content"]
+		self.assertRegex(
+			note, r"^The time is \d{4}-\d\d-\d\dT.* \(UTC\), which is .* Asia/Kolkata \(UTC\+05:30\)"
+		)

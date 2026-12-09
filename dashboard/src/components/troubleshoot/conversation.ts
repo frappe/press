@@ -211,6 +211,8 @@ export class Conversation {
 				resource_type: this.resource?.doctype,
 				resource: this.resource?.name,
 				allow_database_queries: this.allowDatabase,
+				// So the model reads times such as "since 11am" in the user's time zone
+				time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			})
 			this.name = conversation
 			const answer = await waitForAnswer(conversation)
