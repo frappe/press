@@ -251,6 +251,26 @@ class TestTroubleshootReply(FrappeTestCase):
 		with self.assertRaisesRegex(frappe.PermissionError, f"You don't have access to Site {hidden}"):
 			reply(message=QUESTION, resource_type="Site", resource=hidden)
 
+	def test_a_new_press_role_allows_troubleshoot(self, enqueue_doc):
+		frappe.set_user("Administrator")
+		self.assertEqual(create_permission_role(self.team.name).allow_troubleshoot, 1)
+
+	def test_a_member_whose_press_role_leaves_out_troubleshoot_is_refused(self, enqueue_doc):
+		frappe.set_user("Administrator")
+		member = create_user(f"{frappe.generate_hash(length=8)}@example.com").name
+		team = frappe.get_doc("Team", self.team.name)
+		team.append("team_members", {"user": member})
+		team.save()
+		role = create_permission_role(self.team.name)
+		role.db_set("allow_troubleshoot", 0)
+		role.add_user(member)
+		give_consent(member, self.team.name)
+		sign_in(member, self.team.name)
+
+		with self.assertRaisesRegex(frappe.PermissionError, "doesn't include Troubleshoot"):
+			reply(message=QUESTION)
+		enqueue_doc.assert_not_called()
+
 	def allowed(self, conversation: str) -> int:
 		return frappe.db.get_value("Troubleshoot Conversation", conversation, "allow_database_queries")
 

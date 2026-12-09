@@ -24,7 +24,11 @@
 		"allow_server_creation",
 		"allow_creation_on_servers",
 		"allow_webhook_configuration",
+<<<<<<< HEAD
 		"allow_local_payment",
+=======
+		"allow_troubleshoot",
+>>>>>>> 8b5eeb9 (feat(troubleshoot): Let a Press Role leave Troubleshoot out for its members)
 		"partner_permissions_section",
 		"allow_dashboard",
 		"allow_leads",
@@ -130,11 +134,19 @@
 			"search_index": 1
 		},
 		{
+<<<<<<< HEAD
 			"default": "0",
 			"fieldname": "allow_local_payment",
 			"fieldtype": "Check",
 			"label": "Allow Local Payment",
 			"search_index": 1
+=======
+			"default": "1",
+			"description": "Ask Troubleshoot, the AI assistant, about the team's sites, benches and servers",
+			"fieldname": "allow_troubleshoot",
+			"fieldtype": "Check",
+			"label": "Allow Troubleshoot"
+>>>>>>> 8b5eeb9 (feat(troubleshoot): Let a Press Role leave Troubleshoot out for its members)
 		},
 		{
 			"depends_on": "allow_partner",
@@ -210,7 +222,7 @@
 	],
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-12-01 16:00:00.000000",
+	"modified": "2026-12-09 18:00:00.000000",
 	"modified_by": "hello@ssiyad.com",
 	"module": "Press",
 	"name": "Press Role",
