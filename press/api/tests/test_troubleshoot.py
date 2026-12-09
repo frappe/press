@@ -114,6 +114,13 @@ class TestTroubleshootReply(FrappeTestCase):
 			"Troubleshoot Conversation", name, "run", timeout=JOB_TIMEOUT_SECONDS, enqueue_after_commit=True
 		)
 
+	def test_reply_keeps_the_browsers_time_zone_and_ignores_one_that_isnt_real(self, enqueue_doc):
+		name = reply(message=QUESTION, time_zone="Asia/Kolkata")["conversation"]
+		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", name, "time_zone"), "Asia/Kolkata")
+
+		other = reply(message=QUESTION, time_zone="Mars/Olympus_Mons")["conversation"]
+		self.assertIsNone(frappe.db.get_value("Troubleshoot Conversation", other, "time_zone"))
+
 	def test_reply_is_refused_while_the_team_flag_is_off(self, enqueue_doc):
 		frappe.db.set_value("Team", self.team.name, "troubleshoot_enabled", 0)
 		sign_in(self.team.user, self.team.name)
