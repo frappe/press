@@ -111,6 +111,45 @@ class TestCheckIfAppUpdated(FrappeTestCase):
 		check_if_app_updated(old_build, new_dc)  # no raise
 
 
+class TestBlockedRetryMessage(FrappeTestCase):
+	def setUp(self):
+		from press.press.doctype.app.test_app import create_test_app
+		from press.press.doctype.app_release.test_app_release import create_test_app_release
+		from press.press.doctype.app_source.test_app_source import create_test_app_source
+
+		self.source = create_test_app_source("Version 15", create_test_app())
+		self.failed_release = create_test_app_release(self.source)
+		self.create_release = create_test_app_release
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def blocked_retry_message(self) -> str:
+		deps, env = {"python": "3.11"}, {"FOO": "bar"}
+		old_build = make_old_build(make_dc(self.failed_release.hash, deps, env))
+		new_dc = make_dc(self.failed_release.hash, deps, env)
+		new_dc.apps[0].update(release=self.failed_release.name, source=self.source.name)
+		with self.assertRaises(BuildValidationError) as raised:
+			check_if_app_updated(old_build, new_dc)
+		return str(raised.exception)
+
+	def test_blocked_retry_names_newer_approved_release_to_update_to(self):
+		newer = self.create_release(self.source)
+
+		message = self.blocked_retry_message()
+
+		self.assertIn(f"A newer release <b>{newer.hash[:10]}</b> is available", message)
+		self.assertNotIn("Push a fix", message)
+		self.assertIn(DOC_URLS["build-might-fail"], message)
+
+	def test_blocked_retry_asks_for_a_fix_when_no_newer_release_exists(self):
+		message = self.blocked_retry_message()
+
+		self.assertIn("Push a fix to the app", message)
+		self.assertNotIn("newer release", message)
+		self.assertIn(DOC_URLS["build-might-fail"], message)
+
+
 UV_FRAPPE_DEPENDENCY_OUTPUT = """
 Installing my_app
 $ uv pip install --quiet -e /home/frappe/frappe-bench/apps/my_app

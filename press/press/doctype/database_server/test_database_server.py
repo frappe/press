@@ -450,6 +450,19 @@ class TestDatabaseServer(FrappeTestCase):
 
 		purge.assert_called_once_with(database_server=server, to_binlog="mysql-bin.000042")
 
+	@patch.object(database_server, "log_error")
+	@patch.object(database_server.subprocess, "check_output")
+	def test_force_purge_shows_the_script_message_when_nothing_to_purge(self, ssh: Mock, log_error: Mock):
+		ssh.side_effect = subprocess.CalledProcessError(
+			3, "ssh", output=b"#### Welcome ####\nNo binlogs found. Nothing to purge.\n"
+		)
+		server = create_test_database_server()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "^No binlogs found. Nothing to purge.$"):
+			server.purge_binlogs_forcefully(10)
+
+		log_error.assert_not_called()
+
 
 def create_test_binlog_purge_job(server: DatabaseServer, status: str, hours_ago: float) -> AgentJob:
 	"""Purge agent job inserted straight into the db, so no HTTP request gets queued."""
@@ -536,7 +549,7 @@ class TestForcePurgeBinlogsScript(FrappeTestCase):
 
 		result = self.run_script(5)
 
-		self.assertEqual(result.returncode, 1)
+		self.assertEqual(result.returncode, 3)
 		self.assertIn("Nothing to purge", result.stderr)
 		self.assertEqual(self.binlogs_on_disk(), ["mysql-bin.000001"])
 		self.assertFalse((self.binlog_dir / "systemctl.log").exists())
