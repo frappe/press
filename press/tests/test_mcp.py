@@ -11,7 +11,7 @@ from frappe.tests.utils import FrappeTestCase
 import press.mcp
 from press.mcp import MCPNotInstalled
 
-CODEBASE = "press.mcp.tools.codebase"
+DASHBOARD = "press.mcp.dashboard"
 
 
 def reload_press_mcp_without_frappe_mcp():
@@ -21,9 +21,9 @@ def reload_press_mcp_without_frappe_mcp():
 
 class TestMCPNotInstalled(FrappeTestCase):
 	def setUp(self):
-		# A reload makes a new `mcp`, so keep the one that the tools are registered on
+		# A reload makes a new `dashboard_mcp`, so keep the one that the tools are registered on
 		self.modules = {
-			module: vars(module).copy() for module in (press.mcp, importlib.import_module(CODEBASE))
+			module: vars(module).copy() for module in (press.mcp, importlib.import_module(DASHBOARD))
 		}
 
 	def tearDown(self):
@@ -45,7 +45,7 @@ class TestMCPNotInstalled(FrappeTestCase):
 	def test_press_mcp_falls_back_when_frappe_mcp_is_missing(self):
 		module = reload_press_mcp_without_frappe_mcp()
 
-		self.assertIsInstance(module.mcp, module.MCPNotInstalled)
+		self.assertIsInstance(module.dashboard_mcp, module.MCPNotInstalled)
 
 	def test_handler_is_not_an_endpoint_when_frappe_mcp_is_missing(self):
 		module = reload_press_mcp_without_frappe_mcp()
@@ -53,15 +53,15 @@ class TestMCPNotInstalled(FrappeTestCase):
 		self.assertNotIn(module.handler, frappe.whitelisted)
 
 	def test_tear_down_restores_the_mcp_of_the_tools(self):
-		original = press.mcp.mcp
+		original = press.mcp.dashboard_mcp
 		reload_press_mcp_without_frappe_mcp()
 		self.tearDown()
 
-		self.assertIs(press.mcp.mcp, original)
+		self.assertIs(press.mcp.dashboard_mcp, original)
 
 	def test_tools_import_when_frappe_mcp_is_missing(self):
 		reload_press_mcp_without_frappe_mcp()
 
-		codebase = importlib.reload(importlib.import_module(CODEBASE))
+		dashboard = importlib.reload(importlib.import_module(DASHBOARD))
 
-		self.assertTrue(callable(codebase.get_site_apps_info))
+		self.assertTrue(callable(dashboard.list_doctypes))

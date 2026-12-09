@@ -152,7 +152,6 @@ class PressSettings(Document):
 		enable_chat: DF.Check
 		enable_email_pre_verification: DF.Check
 		enable_google_oauth: DF.Check
-		enable_mcp: DF.Check
 		enable_server_snapshot_recovery: DF.Check
 		enable_site_pooling: DF.Check
 		enable_spam_check: DF.Check
@@ -182,6 +181,9 @@ class PressSettings(Document):
 		github_pat_token: DF.Data | None
 		github_webhook_secret: DF.Data | None
 		gst_percentage: DF.Float
+		helpdesk_api_key: DF.Data | None
+		helpdesk_api_secret: DF.Password | None
+		helpdesk_url: DF.Data | None
 		hetzner_server_limit: DF.Int
 		hetzner_vcpu_limit: DF.Int
 		hybrid_cluster: DF.Link | None
@@ -270,6 +272,10 @@ class PressSettings(Document):
 		threshold: DF.Float
 		tls_renewal_queue_size: DF.Int
 		trial_sites_count: DF.Int
+		troubleshoot_api_key: DF.Password | None
+		troubleshoot_base_url: DF.Data | None
+		troubleshoot_model: DF.Data | None
+		troubleshoot_provider: DF.Literal["OpenAI", "Anthropic"]
 		twilio_account_sid: DF.Data | None
 		twilio_api_key_secret: DF.Password | None
 		twilio_api_key_sid: DF.Data | None
