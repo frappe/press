@@ -129,3 +129,21 @@ class TestDiskFullIncident(FrappeTestCase):
 
 		self.assertEqual(calls_create.call_count, 1)
 		self.assertEqual(frappe.db.get_value("Incident", incident.name, "status"), "Acknowledged")
+
+	@patch.object(Incident, "is_ongoing", new=True)
+	@patch(
+		"press.press.doctype.incident.test_incident.MockTwilioCallList.create",
+		wraps=MockTwilioCallList("completed").create,
+	)
+	def test_sites_down_incident_with_full_disk_calls_humans_only_on_public_server(self, calls_create: Mock):
+		sites_down = create_test_prometheus_alert_rule().name
+		dedicated = create_test_server(public=False)
+		for server in (self.server.name, dedicated.name):
+			with patch.object(Incident, "after_insert"):  # skip the Sites Down diagnosis
+				incident = frappe.get_doc(
+					{"doctype": "Incident", "alert": sites_down, "server": server}
+				).insert()
+			incident.db_set("subtype", "Disk full")
+			incident._call_humans()
+
+		self.assertEqual(calls_create.call_count, 1)  # the public server only

@@ -709,7 +709,7 @@ class Incident(WebsiteGenerator):
 		if self.ignored or not self.phone_call or not self.global_phone_call_enabled:
 			return
 		# The customer adds storage, and the disk full mail tells them how. Public servers are ours to fix
-		if self.subtype == "Disk full" and not self.is_disk_full:
+		if self.subtype == "Disk full" and not frappe.db.get_value("Server", self.server, "public"):
 			return
 		if (
 			ignore_till := frappe.db.get_value("Server", self.server, "ignore_incidents_till")
