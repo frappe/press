@@ -519,10 +519,7 @@ class TestServerPlansForUpgrade(FrappeTestCase):
 
 		self._plan(platform="arm64", legacy_plan=False)
 
-<<<<<<< HEAD
 		self.assertTrue(has_similar_enabled_plans("Database Server", "arm64", self.cluster.name))
-=======
-		self.assertTrue(has_similar_enabled_plans("arm64", self.cluster.name))
 
 
 class TestServerUsage(FrappeTestCase):
@@ -542,4 +539,3 @@ class TestServerUsage(FrappeTestCase):
 
 		self.assertEqual(result, {"disk": 12.35, "vcpu": 0.5})
 		self.assertEqual(instant_value.call_count, 3)
->>>>>>> 0e15d70 (fix(server): Refresh the storage meter after a cleanup or binlog purge)
