@@ -25,6 +25,21 @@ if typing.TYPE_CHECKING:
 	from press.press.doctype.server.server import Server
 
 
+def set_up_one_engineer_to_call():
+	frappe.db.set_single_value("Press Settings", "twilio_account_sid", "test")
+	frappe.db.set_single_value("Press Settings", "twilio_api_key_sid", "test")
+	frappe.db.set_single_value("Press Settings", "twilio_api_key_secret", "test")
+	frappe.db.set_single_value("Press Settings", "twilio_phone_number", "+911234567892")
+	if frappe.db.exists("Incident Settings"):
+		frappe.delete_doc("Incident Settings", "Incident Settings")
+	frappe.get_doc(
+		{
+			"doctype": "Incident Settings",
+			"users": [{"user": create_test_press_admin_team().user, "phone": "+911234567890"}],
+		}
+	).insert()
+
+
 @patch(
 	"press.press.doctype.alertmanager_webhook_log.alertmanager_webhook_log.enqueue_doc",
 	new=foreground_enqueue_doc,
@@ -38,19 +53,7 @@ if typing.TYPE_CHECKING:
 class TestDiskFullIncident(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
-		frappe.db.set_single_value("Press Settings", "twilio_account_sid", "test")
-		frappe.db.set_single_value("Press Settings", "twilio_api_key_sid", "test")
-		frappe.db.set_single_value("Press Settings", "twilio_api_key_secret", "test")
-		frappe.db.set_single_value("Press Settings", "twilio_phone_number", "+911234567892")
-		if frappe.db.exists("Incident Settings"):
-			frappe.delete_doc("Incident Settings", "Incident Settings")
-		frappe.get_doc(
-			{
-				"doctype": "Incident Settings",
-				"users": [{"user": create_test_press_admin_team().user, "phone": "+911234567890"}],
-			}
-		).insert()
-
+		set_up_one_engineer_to_call()
 		self.rule = create_test_prometheus_alert_rule(name=DISK_FULL_ALERT)
 		self.server: Server = create_test_server(public=True)
 

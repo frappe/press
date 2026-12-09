@@ -29,6 +29,11 @@ from press.press.doctype.bench.bench import Bench
 from press.press.doctype.communication_info.communication_info import get_communication_info
 from press.press.doctype.database_server.database_server import DatabaseServer
 from press.press.doctype.server.server import MARIADB_DATA_MNT_POINT
+from press.press.doctype.server.server_monitoring import (
+	DEPLOY_FAILURE_SUBJECT_PREFIX,
+	deploy_failure_subject,
+	failing_deploy_rates,
+)
 from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.utils import log_error
 from press.utils.raven import send_raven_message
@@ -146,6 +151,15 @@ class Incident(WebsiteGenerator):
 		return self.alert == DISK_FULL_ALERT
 
 	@property
+	def is_deploy_failure(self) -> bool:
+		return bool(self.subject and self.subject.startswith(DEPLOY_FAILURE_SUBJECT_PREFIX))
+
+	@property
+	def has_known_cause(self) -> bool:
+		"""Needs no diagnosis, and affects no one customer"""
+		return self.is_disk_full or self.is_deploy_failure
+
+	@property
 	def global_phone_call_enabled(self) -> bool:
 		return bool(frappe.db.get_single_value("Incident Settings", "phone_call_alerts", cache=True))
 
@@ -168,11 +182,11 @@ class Incident(WebsiteGenerator):
 		Start investigating the incident since we have already waited 5m before creating it
 		send sms and email notifications, also add a dashboard banner in case of insert taking users to the status page
 		"""
-		if not self.is_disk_full:  # the cause is already known
+		if not self.has_known_cause:
 			self.create_investigation_if_possible()
 		self.send_sms_via_twilio()
 		self.send_email_notification()
-		if not self.is_disk_full:
+		if not self.has_known_cause:
 			self.identify_affected_resource()
 
 	def on_update(self):
@@ -186,7 +200,7 @@ class Incident(WebsiteGenerator):
 			elif self.status == "Confirmed" and not self.confirmed_at:
 				self.db_set("confirmed_at", current_datetime)
 				self.create_log_for_server()
-				if not (self.called_customer or self.is_disk_full):  # public servers have no one customer
+				if not (self.called_customer or self.has_known_cause):
 					self.call_customers()
 
 	def vcpu(self, server_type, server_name):
@@ -249,7 +263,7 @@ class Incident(WebsiteGenerator):
 
 	def confirm(self):
 		self.status = "Confirmed"
-		if not self.is_disk_full:  # the cause is already known
+		if not self.has_known_cause:
 			self.diagnose_sites_down()
 		self.save()
 
@@ -737,7 +751,7 @@ class Incident(WebsiteGenerator):
 			return
 		domain = frappe.db.get_value("Press Settings", None, "domain")
 		incident_link = f"https://{domain}{self.get_url()}"
-		message = f"Incident on server: {self.server}\n\nURL: {incident_link}\n\nID: {self.name}"
+		message = f"{self.subject or f'Incident on server: {self.server}'}\n\nURL: {incident_link}\n\nID: {self.name}"
 		for human in self.get_humans():
 			self.twilio_client.messages.create(to=human.phone, from_=self.twilio_phone_number, body=message)
 		self.reload()  # In case the phone call status is modified by the investigator before the sms is sent
@@ -782,7 +796,7 @@ class Incident(WebsiteGenerator):
 		if not self.global_email_alerts_enabled:
 			return
 
-		if self.status == "Investigating" or self.is_disk_full:  # the messages are about sites being down
+		if self.status == "Investigating" or self.has_known_cause:  # the messages are about sites being down
 			return
 
 		if self.subtype == "Disk full":  # The disk full mail is enough. No engineer works on it
@@ -920,10 +934,12 @@ class Incident(WebsiteGenerator):
 
 		if self.is_disk_full:
 			return self.server in disk_full_servers()
+		if self.is_deploy_failure:
+			return any(self.subject == deploy_failure_subject(rate) for rate in failing_deploy_rates())
 		return bool(self.monitor_server.get_sites_down_for_server(str(self.server)))
 
 	def check_resolved(self):
-		if self.is_disk_full:
+		if self.has_known_cause:
 			if not self.is_ongoing:
 				self.resolve()
 			return
