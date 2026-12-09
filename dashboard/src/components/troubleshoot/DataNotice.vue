@@ -6,7 +6,7 @@
 			class="font-medium text-ink-gray-7 hover:text-ink-gray-9"
 			@click="open = true"
 		>
-			How your data is used
+			See how your data is used.
 		</button>
 	</p>
 
