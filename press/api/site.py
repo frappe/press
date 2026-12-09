@@ -14,6 +14,7 @@ from frappe.core.utils import find
 from frappe.desk.doctype.tag.tag import add_tag
 from frappe.query_builder import Case
 from frappe.query_builder.functions import Count
+from frappe.query_builder.terms import ValueWrapper
 from frappe.rate_limiter import rate_limit
 from frappe.utils import cint, flt, sbool, time_diff_in_hours
 from frappe.utils.data import format_datetime, get_datetime
@@ -93,8 +94,8 @@ def protected(doctypes):
 			"User", frappe.session.user, "user_type"
 		)
 
-		# System users have access to all endpoints.
-		if user_type == "System User":
+		# System users have access to all endpoints, except in a team's context.
+		if user_type == "System User" and not frappe.flags.in_team_context:
 			return wrapped(*args, **kwargs)
 
 		# Get the name of the document being accessed.
@@ -105,7 +106,8 @@ def protected(doctypes):
 		if not isinstance(docname, (str, int)):
 			frappe.throw("Invalid name, API access not permitted", frappe.PermissionError)  # nosemgrep
 
-		current_team = get_current_team()
+		# Not get_current_team: in a background job it ignores the team the job works in
+		current_team = frappe.local.team().name
 		for doctype in doctypes:
 			if has_protected_access(doctype, docname, current_team):
 				return wrapped(*args, **kwargs)
@@ -1012,6 +1014,11 @@ def _get_team_dedicated_server_info(for_server: str | None = None):
 			"public",
 		],
 	)
+	servers = [server for server in servers if role_guard.permits("Server", server.name)]
+	only_on_servers = role_guard.creation.only_on_servers()
+	if only_on_servers:
+		permitted = role_guard.creation.creation_servers()
+		servers = [server for server in servers if server.name in permitted]
 
 	for server in servers:
 		# Combined app server + database server cost, matching the gate in
@@ -1031,12 +1038,12 @@ def _get_team_dedicated_server_info(for_server: str | None = None):
 
 	if len(servers) == 1:
 		return {
-			"case": "dedicated_only_single" if for_server else "user_choice_single",
+			"case": "dedicated_only_single" if for_server or only_on_servers else "user_choice_single",
 			"dedicated_servers": servers,
 		}
 
 	return {
-		"case": "user_choice_multiple",
+		"case": "dedicated_only_multiple" if only_on_servers else "user_choice_multiple",
 		"dedicated_servers": servers,
 	}
 
@@ -3112,3 +3119,186 @@ def fetch_sites_data_for_export():
 		site.tags = [tag.tag_name for tag in tags if tag.parent == site.name]
 
 	return sites
+
+
+def get_next_version(version):
+	version_number = frappe.db.get_value("Frappe Version", version, "number")
+	if not version_number:
+		frappe.throw(f"Invalid Frappe version: {version}")  # nosemgrep
+
+	next_version = frappe.db.get_value(
+		"Frappe Version",
+		{
+			"number": version_number + 1,
+			"status": ("in", ("Stable", "End of Life")),
+			"public": True,
+		},
+		"name",
+	)
+	if not next_version:
+		frappe.throw(f"Next version not found for {version}")  # nosemgrep
+
+	return next_version
+
+
+def _check_public_apps_compatibility(public_apps, source_map, next_version):
+	compatible_set, _ = get_compatible_public_apps_and_sources(
+		public_apps,
+		next_version,
+	)
+	incompatible = []
+
+	for app in public_apps:
+		if app in compatible_set:
+			continue
+
+		source = source_map.get(app)
+		incompatible.append(source.app_title if source else app)
+
+	return incompatible
+
+
+def _get_apps_for_version_upgrade(  # noqa: C901
+	site_apps,
+	release_group_apps,
+	source_map,
+	compatible_map,
+	custom_source_map,
+	next_version,
+	team,
+):
+	apps = []
+	frappe_app = None
+
+	for row in release_group_apps:
+		app_name = row.app
+		source = source_map.get(row.source)
+		is_site_app = app_name in site_apps
+
+		if not source or not source.enabled:
+			if not is_site_app:
+				continue
+			frappe.throw(f"Invalid source for {app_name}")
+
+		# Public / Frappe app
+		if source.public or source.repository_owner == "frappe":
+			compatible_source = compatible_map.get(app_name)
+
+			if not compatible_source:
+				if not is_site_app:
+					continue
+				frappe.throw(
+					f"No compatible source for app {app_name} for {next_version}. Please reach out to <a href='https://support.frappe.io'>support.frappe.io</a>"
+				)
+
+			app_entry = (app_name, compatible_source)
+
+			if app_name == "frappe":
+				frappe_app = app_entry
+			else:
+				apps.append(app_entry)
+			continue
+
+		# Custom app
+		custom_source = custom_source_map.get(app_name)
+		if not custom_source:
+			if not is_site_app:
+				continue
+			frappe.throw(f"Custom app source not provided for {app_name}")
+
+		custom_source_name = _get_custom_app_upgrade_source(
+			app_name=app_name,
+			app_source=source,
+			custom_source=custom_source,
+			next_version=next_version,
+			team=team,
+		)
+		apps.append((app_name, custom_source_name))
+
+	return [frappe_app, *apps]
+
+
+def _get_custom_app_upgrade_source(
+	app_name,
+	app_source,
+	custom_source,
+	next_version,
+	team,
+):
+	from press.press.doctype.marketplace_app.marketplace_app import (
+		validate_frappe_version_for_branch,
+	)
+
+	branch = custom_source.get("branch")
+	repository_url = app_source.repository_url
+	github_installation_id = app_source.github_installation_id
+	if not branch:
+		frappe.throw(f"Branch not provided for {app_name}")  # nosemgrep
+	if not repository_url:
+		frappe.throw(f"Repository URL not provided for {app_name}")  # nosemgrep
+
+	validate_frappe_version_for_branch(
+		app_name=app_name,
+		owner=app_source.repository_owner,
+		repository=app_source.repository,
+		branch=branch,
+		version=next_version,
+		github_installation_id=github_installation_id,
+		ease_versioning_constrains=True,
+	)
+
+	existing_source = frappe.db.get_value(
+		"App Source",
+		{
+			"app": app_name,
+			"repository_url": repository_url.removesuffix(".git"),
+			"branch": branch,
+			"team": team,
+			"enabled": True,
+		},
+		"name",
+	)
+	if existing_source:
+		source_doc = frappe.get_doc("App Source", existing_source)
+		if next_version not in [v.version for v in source_doc.versions]:
+			source_doc.add_version(next_version)
+		return source_doc.name
+
+	app_doc = frappe.get_cached_doc("App", app_name)
+	custom_source = app_doc.add_source(
+		repository_url=repository_url,
+		branch=branch,
+		frappe_version=next_version,
+		team=team,
+		github_installation_id=github_installation_id,
+	)
+	return custom_source.name
+
+
+def get_compatible_public_apps_and_sources(app_names, next_version):
+	if not app_names:
+		return set(), {}
+
+	AppSource = frappe.qb.DocType("App Source")
+	AppSourceVersion = frappe.qb.DocType("App Source Version")
+	rows = (
+		frappe.qb.from_(AppSourceVersion)
+		.join(AppSource)
+		.on(AppSourceVersion.parent == AppSource.name)
+		.select(
+			AppSource.app,
+			AppSource.name.as_("source"),
+		)
+		.where(AppSourceVersion.version == next_version)
+		.where(AppSource.app.isin(app_names))
+		.where(AppSource.public == 1)
+		.where(AppSource.enabled == 1)
+	).run(as_dict=True)
+
+	compatible_apps = set()
+	compatible_sources = {}
+	for r in rows:
+		compatible_apps.add(r.app)
+		compatible_sources[r.app] = r.source
+
+	return compatible_apps, compatible_sources

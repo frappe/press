@@ -13,7 +13,7 @@ from cryptography.fernet import Fernet
 from frappe.model.naming import make_autoname
 from frappe.tests.utils import FrappeTestCase
 
-from press.agent import MINIMUM_RESTORE_TIMEOUT, Agent
+from press.agent import MAXIMUM_AGENT_JOB_TIMEOUT, MINIMUM_RESTORE_TIMEOUT, Agent
 from press.exceptions import InsufficientSpaceOnServer
 from press.press.doctype.agent_job.agent_job import AgentJob, poll_pending_jobs
 from press.press.doctype.app.test_app import create_test_app
@@ -616,6 +616,15 @@ class TestSite(FrappeTestCase):
 
 		self.assertEqual(
 			self._timeout_sent_by(Agent(site.server).restore_site, site), MINIMUM_RESTORE_TIMEOUT
+		)
+
+	def test_restore_job_timeout_stays_within_what_the_agent_accepts(self):
+		# The agent ignores a timeout above its MAX_TIMEOUT and uses its 4 hour default
+		site = create_test_site(backup_timeout=72 * 3600)
+		site.remote_database_file = create_test_remote_file(site=site.name).name
+
+		self.assertEqual(
+			self._timeout_sent_by(Agent(site.server).restore_site, site), MAXIMUM_AGENT_JOB_TIMEOUT
 		)
 
 	def test_new_site_from_backup_job_uses_backup_timeout_of_the_site_the_backup_was_taken_from(self):

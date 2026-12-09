@@ -1,0 +1,83 @@
+{
+	"actions": [],
+	"autoname": "hash",
+	"creation": "2026-12-07 18:30:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"conversation",
+		"draft",
+		"column_break_main",
+		"subject",
+		"ticket"
+	],
+	"fields": [
+		{
+			"fieldname": "conversation",
+			"fieldtype": "Link",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Conversation",
+			"options": "Troubleshoot Conversation",
+			"reqd": 1
+		},
+		{
+			"description": "The id of the draft_support_ticket call that drafted it",
+			"fieldname": "draft",
+			"fieldtype": "Data",
+			"label": "Draft",
+			"reqd": 1
+		},
+		{
+			"fieldname": "column_break_main",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "subject",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"label": "Subject"
+		},
+		{
+			"description": "The ticket's page on Helpdesk. Empty while it is being filed",
+			"fieldname": "ticket",
+			"fieldtype": "Data",
+			"label": "Ticket",
+			"options": "URL",
+			"read_only": 1
+		}
+	],
+	"in_create": 1,
+	"index_web_pages_for_search": 1,
+	"links": [],
+	"modified": "2026-12-09 10:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Press",
+	"name": "Troubleshoot Support Ticket",
+	"naming_rule": "Random",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"delete": 1,
+			"export": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager"
+		},
+		{
+			"read": 1,
+			"report": 1,
+			"role": "Press Support Engineer"
+		},
+		{
+			"read": 1,
+			"report": 1,
+			"role": "Press Support L1"
+		}
+	],
+	"row_format": "Dynamic",
+	"sort_field": "creation",
+	"sort_order": "DESC",
+	"states": [],
+	"title_field": "subject"
+}

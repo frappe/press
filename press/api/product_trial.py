@@ -10,6 +10,7 @@ import frappe.utils
 from frappe.rate_limiter import rate_limit
 
 from press.api.account import get_account_request_from_key
+from press.overrides import login_after_signup
 from press.press.doctype.team.team import Team
 from press.saas.doctype.product_trial.product_trial import ProductTrial, send_verification_mail_for_login
 from press.utils.telemetry import capture
@@ -143,7 +144,8 @@ def setup_account(key: str, country: str | None = None):
 	capture("completed_signup", "fc_product_trial", ar.email)
 	# login
 	frappe.set_user(ar.email)
-	frappe.local.login_manager.login_as(ar.email)
+	if login_route := login_after_signup(ar.email):
+		return {"account_request": ar.name, "location": login_route}
 	if _get_active_site(ar.product_trial, team.name):
 		return {
 			"account_request": ar.name,

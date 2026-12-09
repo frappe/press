@@ -1,0 +1,153 @@
+# Copyright (c) 2026, Frappe and contributors
+# For license information, please see license.txt
+
+"""Helpdesk's new ticket form as a member of this team sees it, for Troubleshoot's ticket drafts."""
+
+import frappe
+
+from press.api import client
+from press.press.doctype.troubleshoot_conversation import field_conditions, helpdesk
+
+PRODUCT = ("custom_app", "Frappe Cloud")
+SUBJECT_LENGTH = 140
+CACHE_KEY = "troubleshoot_ticket_form"
+CACHE_SECONDS = 10 * 60
+# An unreadable requirement is left to Helpdesk, which still refuses the ticket with its reason
+NEVER = {"all": [], "never": True}
+# Consent that only the user may give; the model never answers it
+USER_ONLY = {"custom_allow_database_access"}
+# Helpdesk's own scripts set these from the chosen site; Troubleshoot doesn't reproduce that yet
+LEFT_OUT = {"custom_subsite", "custom_is_managed_press"}
+# Helpdesk lists the customer's records through Frappe Cloud; here they come from the current team,
+# through the dashboard's own list queries, which already leave out archived ones
+TEAM_RECORDS = {
+	"custom_site_name": ("Site", "name"),
+	"custom_bench_name": ("Release Group", "title"),
+	"custom_server_name": ("Server", "title"),
+}
+
+
+def get_form() -> dict:
+	"""The form's fields with their options, and Helpdesk's description template."""
+	form = frappe.cache.get_value(CACHE_KEY)
+	if not form:
+		form = load_form()
+		frappe.cache.set_value(CACHE_KEY, form, expires_in_sec=CACHE_SECONDS)
+	return {**form, "fields": [with_team_records(field) for field in form["fields"]]}
+
+
+def load_form() -> dict:
+	desk = helpdesk.Helpdesk()
+	template = desk.template()
+	visible = {row["fieldname"] for row in desk.template_rows() if customer_sees(row)} - LEFT_OUT
+	rules = helpdesk.dependencies(template.get("_form_script"))
+	fields = [form_field(desk, field, rules) for field in template["fields"] if field["fieldname"] in visible]
+	return {"fields": fields, "description_template": template.get("description_template") or ""}
+
+
+def customer_sees(row: dict) -> bool:
+	# Older Helpdesk marks hidden rows with hide_from_customer, newer with visible_to
+	return not row.get("hide_from_customer") and row.get("visible_to") != "Agents"
+
+
+def form_field(desk: helpdesk.Helpdesk, field: dict, rules: dict) -> dict:
+	fieldname, fieldtype = field["fieldname"], field["fieldtype"]
+	out = {"fieldname": fieldname, "label": field.get("label") or fieldname, "type": fieldtype}
+	out |= {"required": bool(field.get("required")), "user_only": fieldname in USER_ONLY}
+	if fieldname in rules:
+		out["depends_on"], out["options_by_parent"] = rules[fieldname]
+	elif fieldtype == "Select":
+		out["options"] = [option for option in (field.get("options") or "").split("\n") if option]
+	elif fieldtype == "Link" and not field.get("url_method"):
+		out["options"] = desk.names(field["options"])
+	if fieldname == PRODUCT[0]:
+		out["default"] = PRODUCT[1]
+	out["shown_if"] = field_conditions.parse_or(field.get("depends_on"), None)
+	# No requirement condition means never required, not always
+	out["required_if"] = field_conditions.parse_or(field.get("mandatory_depends_on"), NEVER) or NEVER
+	return out
+
+
+def with_team_records(field: dict) -> dict:
+	if field["fieldname"] not in TEAM_RECORDS:
+		return field
+	doctype, label = TEAM_RECORDS[field["fieldname"]]
+	rows = client.get_list(doctype, fields=["name", label], limit=100)
+	return {**field, "options": [{"label": row[label] or row["name"], "value": row["name"]} for row in rows]}
+
+
+def draft(subject: str, description: str, values: dict) -> dict:
+	"""The model's draft: values the form doesn't accept are dropped, and named so it can tell the user."""
+	subject, description = check_text(subject, description)
+	form = get_form()
+	fields, dropped = clean(form, values, by_user=False)
+	return {
+		"subject": subject,
+		"description": description,
+		"fields": fields,
+		"dropped": dropped,
+		"missing": missing(form, fields),
+	}
+
+
+def ticket(subject: str, description: str, values: dict) -> dict:
+	"""The ticket the user submits, checked against the form as strictly as Helpdesk would."""
+	subject, description = check_text(subject, description)
+	form = get_form()
+	fields, dropped = clean(form, values, by_user=True)
+	if dropped:
+		frappe.throw(f"These fields have values the form doesn't accept: {', '.join(dropped)}")
+	if empty := missing(form, fields):
+		frappe.throw(f"Fill in {', '.join(empty)}")
+	return {"subject": subject, "description": description, **fields}
+
+
+def missing(form: dict, fields: dict) -> list[str]:
+	"""The labels of fields the form requires, given the values chosen, that are still empty."""
+	return [
+		field["label"]
+		for field in form["fields"]
+		if field_conditions.holds(field.get("shown_if"), fields)
+		and (field["required"] or field_conditions.holds(field.get("required_if", NEVER), fields))
+		and not fields.get(field["fieldname"])
+	]
+
+
+def check_text(subject: str, description: str) -> tuple[str, str]:
+	subject, description = (subject or "").strip(), (description or "").strip()
+	if not (subject and description):
+		frappe.throw("A support ticket needs a subject and a description. Fill in both before you file it.")
+	return subject[:SUBJECT_LENGTH], description
+
+
+def clean(form: dict, values: dict, by_user: bool) -> tuple[dict, list[str]]:
+	"""The values the form accepts, in field order, and the fieldnames it didn't."""
+	fields: dict = {}
+	dropped = [name for name in values if name not in {field["fieldname"] for field in form["fields"]}]
+	for field in form["fields"]:
+		value = values.get(field["fieldname"], field.get("default"))
+		if value in (None, ""):
+			continue
+		# Helpdesk hides this field for the values chosen so far, so its value isn't sent
+		if not field_conditions.holds(field.get("shown_if"), fields):
+			if not by_user:
+				dropped.append(field["fieldname"])
+			continue
+		allowed = allowed_options(field, fields)
+		if (field["user_only"] and not by_user) or (allowed is not None and value not in allowed):
+			dropped.append(field["fieldname"])
+			continue
+		fields[field["fieldname"]] = value
+	return fields, dropped
+
+
+def allowed_options(field: dict, chosen: dict) -> list | None:
+	"""The values a field takes, given what's chosen so far; None when any text goes."""
+	if "options_by_parent" in field:
+		return field["options_by_parent"].get(chosen.get(field["depends_on"]), [])
+	if field["type"] == "Check":
+		return [0, 1, True, False]
+	options = field.get("options")
+	if options is None:
+		return None
+	return [option["value"] if isinstance(option, dict) else option for option in options]

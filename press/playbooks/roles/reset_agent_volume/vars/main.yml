@@ -1,0 +1,3 @@
+---
+new_size: '{{ (agent_volume_size | int) * 1048576 }}'
+old_size: '{{ agent_volume_image.stat.size }}'

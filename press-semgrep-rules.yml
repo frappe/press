@@ -257,3 +257,43 @@ rules:
               Ansible(...)
           - pattern: |
               AnsibleAdHoc(...)
+
+  - id: large-table-filter-without-lower-time-bound
+    message: >-
+      This query on $DOCTYPE has only an upper bound on creation or modified. If no row matches, MariaDB reads the
+      index back to the first row of a table with millions of rows. Add a lower bound, for example
+      ["creation", ">", add_to_date(None, days=-1)]. An index on the other filter columns is not enough: with
+      ORDER BY creation LIMIT 1, MariaDB can still walk the creation index. The query is safe only if an index has
+      the equality columns first and the time column last, for example (server, job_type, creation), and EXPLAIN
+      uses it. Then add `# nosemgrep: large-table-filter-without-lower-time-bound` and name the index.
+      See https://github.com/frappe/press/pull/8422
+    languages: [python]
+    severity: ERROR
+    paths:
+      exclude:
+        - 'test_*.py'
+    patterns:
+      - pattern-inside: $FUNC($DOCTYPE, ...)
+      # The 15 largest tables on prod (over 6 GB each) on 2026-12-04. To refresh, run on prod:
+      # SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()
+      # ORDER BY data_length + index_length DESC LIMIT 15;
+      - metavariable-regex:
+          metavariable: $DOCTYPE
+          regex: ^["']?(Agent Job|Agent Job Step|Deploy Candidate|Deploy Candidate Build|Deploy Candidate Build Step|Version|Site Analytics|Site Analytics User|Site Analytics Active|Remote File|GitHub Webhook Log|Error Log|Tag Link|Ansible Task|Press Workflow Task)["']?$
+      - pattern-either:
+          - pattern: '{..., "creation": ("<", ...), ...}'
+          - pattern: '{..., "creation": ["<", ...], ...}'
+          - pattern: '["creation", "<", ...]'
+          - pattern: '{..., "creation": ("<=", ...), ...}'
+          - pattern: '{..., "creation": ["<=", ...], ...}'
+          - pattern: '["creation", "<=", ...]'
+          - pattern: '{..., "modified": ("<", ...), ...}'
+          - pattern: '{..., "modified": ["<", ...], ...}'
+          - pattern: '["modified", "<", ...]'
+          - pattern: '{..., "modified": ("<=", ...), ...}'
+          - pattern: '{..., "modified": ["<=", ...], ...}'
+          - pattern: '["modified", "<=", ...]'
+      - pattern-not-inside: '[..., ["creation", ">", $LOWER], ...]'
+      - pattern-not-inside: '[..., ["creation", ">=", $LOWER], ...]'
+      - pattern-not-inside: '[..., ["modified", ">", $LOWER], ...]'
+      - pattern-not-inside: '[..., ["modified", ">=", $LOWER], ...]'

@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { Button, Dropdown } from 'frappe-ui'
-import { computed, defineAsyncComponent, provide, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, provide, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import AISupportDialog from '@/components/troubleshoot/AISupportDialog.vue'
+import { canUseTroubleshoot } from '@/components/troubleshoot/availability'
 import { session } from '@/data/session'
 import { getTeam } from '@/data/team'
 import { mobileNav, partnerRegistrationModalOpen } from '@/data/ui'
+import { renderDialog } from '@/utils/components'
 import { isMobile } from '@/utils/device'
 import { setTheme } from '@/utils/useTheme'
 import LucideTriangleAlert from '~icons/lucide/alert-triangle'
@@ -56,8 +59,16 @@ const SwitchTeamDialog2 = defineAsyncComponent(
 	() => import('../../SwitchTeamDialog.vue'),
 )
 
+const openSupport = () => {
+	window.open(
+		'https://support.frappe.io/helpdesk/my-tickets/new?utm_source=frappe-cloud',
+		'_blank',
+	)
+}
+
 const support = () => {
-	window.open('https://support.frappe.io/helpdesk/my-tickets/new?utm_source=frappe-cloud', '_blank')
+	if (!canUseTroubleshoot()) return openSupport()
+	renderDialog(h(AISupportDialog, { openSupport }))
 }
 const docs = () => {
 	window.open('https://docs.frappe.io/cloud', '_blank')

@@ -1,0 +1,13 @@
+---
+# nginx.org has no 1.31 packages for Ubuntu 20.04, so nginx is built from source
+# on 20.04 and 22.04 alike. Checksums come from tarballs with a valid nginx.org
+# PGP signature.
+nginx_version: 1.31.10
+nginx_sha256: a9b690957fca84abdae8a9b52d66b1bb459282d7f01fe4b94b498ed8e977bdb3  # pragma: allowlist secret
+headers_more_version: '0.42'
+headers_more_sha256: 6f0e023e40149b19c8f9548a648ac53ac010e27829aee109abe88106609c041f  # pragma: allowlist secret
+# Ubuntu's OpenSSL 3.0 has no post-quantum key exchange, so nginx links this LTS
+# release statically. Its tarball has a valid signature from the OpenSSL key.
+openssl_version: 3.5.10
+openssl_sha256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  # pragma: allowlist secret
+nginx_build_directory: /opt/nginx

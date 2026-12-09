@@ -46,6 +46,7 @@ SYSTEM_MANAGER_ONLY = {
 	"Site Access Token",
 	"SSH Certificate Authority",
 	"Telegram Group",
+	"Troubleshoot Settings",
 }
 
 SECURITY_READ_ONLY = {

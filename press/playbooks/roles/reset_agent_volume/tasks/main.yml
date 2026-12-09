@@ -1,0 +1,98 @@
+---
+# Sets the agent volume to agent_volume_size MiB. Grows it online, or shrinks it with only the agent stopped.
+- name: Find Agent Volume Loop Device
+  command: findmnt -n -o SOURCE /home/frappe/agent
+  register: agent_volume_device
+  changed_when: false
+
+- name: Get Agent Volume Image Size
+  stat:
+    path: /home/frappe/agent.img
+  register: agent_volume_image
+
+- name: Get Root Disk Space
+  command: df -B1 --output=size,avail /home/frappe/agent.img
+  register: root_disk
+  changed_when: false
+
+- name: Get Agent Volume Usage
+  command: df -B1 --output=used /home/frappe/agent
+  register: agent_volume_usage
+  changed_when: false
+
+# Many small files need more inode tables, so the minimum can be above the space in use
+- name: Get Minimum Agent Volume Size
+  shell: |
+    blocks=$(resize2fs -P {{ agent_volume_device.stdout }} 2>/dev/null | awk -F': ' '/minimum/{print $2}')
+    echo $(( blocks * $(stat -f -c %S /home/frappe/agent) ))
+  register: agent_volume_minimum
+  changed_when: false
+
+- name: Refuse To Leave Less Than 10% Of Root Disk Free
+  when: (new_size | int) > (old_size | int)
+  vars:
+    root_size: '{{ root_disk.stdout_lines[1].split()[0] | int }}'
+    root_free: '{{ root_disk.stdout_lines[1].split()[1] | int }}'
+  assert:
+    that: (root_free | int) - (new_size | int) + (old_size | int) >= (root_size | int) * 0.1
+    fail_msg: 'The root disk has {{ ((root_free | int) / 1073741824) | round(1) }}G free. A {{ ((new_size | int) / 1073741824) | round(1) }}G agent volume leaves less than 10% of it free.'
+
+- name: Refuse A Size Too Small For The Agent Directory
+  when: (new_size | int) < (old_size | int)
+  vars:
+    used: '{{ agent_volume_usage.stdout_lines[1] | int }}'
+    minimum: '{{ agent_volume_minimum.stdout | int }}'
+  assert:
+    that: (used | int) <= (new_size | int) * 0.8 and (minimum | int) <= (new_size | int)
+    fail_msg: 'The agent volume uses {{ ((used | int) / 1073741824) | round(1) }}G. The new size must be {{ ([(used | int) / 0.8, minimum | int] | max / 1073741824) | round(1, "ceil") }}G or more.'
+
+- name: Grow Agent Volume Image
+  when: (new_size | int) > (old_size | int)
+  command: fallocate -l {{ agent_volume_size }}MiB /home/frappe/agent.img
+
+- name: Refresh Loop Device Size
+  when: (new_size | int) > (old_size | int)
+  command: losetup -c {{ agent_volume_device.stdout }}
+
+- name: Grow Agent Volume Filesystem
+  when: (new_size | int) > (old_size | int)
+  command: resize2fs {{ agent_volume_device.stdout }}
+
+# ext4 cannot shrink while mounted. Without the BindsTo drop-ins, the unmount does not stop nginx.
+# One task, so the trap puts the drop-ins back, mounts the volume and starts the agent on any failure.
+- name: Shrink Agent Volume
+  when: (new_size | int) < (old_size | int)
+  args:
+    executable: /bin/bash
+  shell: |
+    set -eu
+    keep=$(mktemp -d)
+    finish() {
+      mountpoint -q /home/frappe/agent || mount /home/frappe/agent
+      for unit in nginx supervisor; do
+        [ ! -f $keep/$unit.conf ] || mv $keep/$unit.conf /etc/systemd/system/$unit.service.d/mounts.conf
+      done
+      systemctl daemon-reload
+      supervisorctl update
+      supervisorctl start 'agent:'
+      rmdir $keep
+    }
+    trap finish EXIT
+    for unit in nginx supervisor; do
+      mv /etc/systemd/system/$unit.service.d/mounts.conf $keep/$unit.conf
+    done
+    systemctl daemon-reload
+    supervisorctl stop $(supervisorctl status | awk '/agent:worker/{print $1}')
+    supervisorctl stop 'agent:*'
+    # Removing the group closes the agent log files that supervisord holds open on the volume
+    supervisorctl remove agent
+    umount /home/frappe/agent
+    e2fsck -f -y /home/frappe/agent.img
+    resize2fs /home/frappe/agent.img {{ agent_volume_size }}M
+    truncate -s {{ agent_volume_size }}M /home/frappe/agent.img
+    mount /home/frappe/agent
+
+# resize2fs zeroes the new inode tables, and the loop device punches holes for those zeroes
+- name: Allocate Holes In Agent Volume Image
+  when: (new_size | int) != (old_size | int)
+  command: fallocate -l {{ agent_volume_size }}MiB /home/frappe/agent.img

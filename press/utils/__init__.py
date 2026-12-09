@@ -200,6 +200,9 @@ def is_admin_user(team: str) -> bool:
 
 
 def _system_user():
+	# Staff in a team's context, like Troubleshoot, see only what that team sees
+	if frappe.flags.in_team_context:
+		return False
 	return frappe.get_cached_value("User", frappe.session.user, "user_type") == "System User"
 
 

@@ -1,0 +1,371 @@
+# Copyright (c) 2026, Frappe and contributors
+# For license information, please see license.txt
+
+import json
+from datetime import datetime, timezone
+
+import frappe
+from frappe.model.document import Document
+from frappe.utils import now_datetime, time_diff_in_seconds
+
+from press.mcp import runner
+from press.press.doctype.troubleshoot_conversation.chat_model import (
+	ChatModel,
+	tool_calls,
+	tool_definitions,
+	tool_result,
+)
+from press.press.doctype.troubleshoot_conversation.helpdesk import Helpdesk
+from press.press.doctype.troubleshoot_conversation.ticket_form import ticket
+from press.press.doctype.troubleshoot_message.troubleshoot_message import TroubleshootMessage
+from press.press.doctype.troubleshoot_settings.troubleshoot_settings import get_prompt, token_cost
+from press.press.doctype.troubleshoot_support_ticket.troubleshoot_support_ticket import (
+	TroubleshootSupportTicket,
+)
+
+# The keys an OpenAI assistant message may carry when it is sent back
+OPENAI_ASSISTANT_KEYS = ("role", "content", "refusal", "tool_calls")
+MAX_ROUNDS = 10
+# Tool calls against slow endpoints add up; the job must outlive the model's own timeout
+JOB_TIMEOUT_SECONDS = 15 * 60
+# The job stops itself at its timeout, so a run older than this lost its job, such as on a worker restart
+LOST_RUN_SECONDS = JOB_TIMEOUT_SECONDS + 5 * 60
+LOST_RUN_ERROR = "Troubleshoot stopped before it could answer. Try again."
+DRAFT_TOOL = "draft_support_ticket"
+# The resources a user can pick for a conversation: what the dashboard calls them, and their title field
+RESOURCE_TYPES = {
+	"Site": ("site", None),
+	"Release Group": ("bench", "title"),
+	"Server": ("server", "title"),
+}
+
+
+class TroubleshootConversation(Document):
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.types import DF
+
+		allow_database_queries: DF.Check
+		error: DF.Code | None
+		provider: DF.Literal["Anthropic", "OpenAI"]
+		resource: DF.DynamicLink | None
+		resource_type: DF.Literal["", "Site", "Release Group", "Server"]
+		run_started: DF.Datetime | None
+		status: DF.Literal["Idle", "Running", "Failed"]
+		team: DF.Link
+		title: DF.Data | None
+		user: DF.Link
+	# end: auto-generated types
+
+	def add_message(self, message: dict) -> TroubleshootMessage:
+		"""Append a message in the provider's own format, such as a question or a tool result."""
+		return self.insert_message(message)
+
+	def add_response(self, response: dict) -> TroubleshootMessage:
+		"""Append the model's reply as the provider's API returned it, with its usage."""
+		message, fields = RESPONSE_PARSERS[self.provider](response)
+		return self.insert_message(message, **fields)
+
+	def insert_message(self, message: dict, **fields) -> TroubleshootMessage:
+		row = TroubleshootMessage(
+			{
+				"doctype": "Troubleshoot Message",
+				"conversation": self.name,
+				"role": message["role"],
+				"message": json.dumps(message),
+				**fields,
+			}
+		)
+		return row.insert(ignore_permissions=True)
+
+	def transcript(self) -> list[dict]:
+		"""The messages to send back to the provider's API, oldest first."""
+		messages = frappe.get_all(
+			"Troubleshoot Message",
+			filters={"conversation": self.name},
+			order_by="creation asc",
+			pluck="message",
+		)
+		return [json.loads(message) for message in messages]
+
+	def model_transcript(self) -> list[dict]:
+		"""The transcript for the model: earlier questions keep only their question and final answer.
+
+		Their tool calls and results stay stored, but sending them again costs tokens on every round.
+		Only the OpenAI shape is trimmed: there a tool result is its own message.
+		"""
+		messages = self.transcript()
+		if self.provider != "OpenAI":
+			return messages
+		current = max((i for i, m in enumerate(messages) if m["role"] == "user"), default=0)
+		return [
+			message
+			for index, message in enumerate(messages)
+			if index >= current or not (message["role"] == "tool" or message.get("tool_calls"))
+		]
+
+	def start_run(self):
+		"""Queue the job that answers the latest question."""
+		self.db_set({"status": "Running", "error": None, "run_started": now_datetime()})
+		frappe.enqueue_doc(
+			self.doctype, self.name, "run", timeout=JOB_TIMEOUT_SECONDS, enqueue_after_commit=True
+		)
+
+	def current_status(self) -> tuple[str, str | None]:
+		"""The status and error, with a run whose job was lost shown as Failed."""
+		if self.status == "Running" and self.run_is_lost():
+			return "Failed", LOST_RUN_ERROR
+		return self.status, self.error
+
+	def run_is_lost(self) -> bool:
+		if not self.run_started:
+			return True
+		return time_diff_in_seconds(now_datetime(), self.run_started) > LOST_RUN_SECONDS
+
+	def run(self):
+		"""Background job: answer the latest question, running the tools that the model asks for."""
+		# Work in the conversation's team, which may not be the user's default team
+		frappe.local._current_team = frappe.get_doc("Team", self.team)
+		frappe.flags.in_team_context = True
+		# Tools that need the user's leave in this chat, like database queries, read it from here
+		frappe.flags.troubleshoot_conversation = self.name
+		try:
+			self.answer()
+		except Exception as error:
+			self.mark_failed(error)
+			raise
+		self.db_set("status", "Idle")
+
+	def mark_failed(self, error: Exception):
+		"""Keep the failure for the chat page; the job's own rollback would undo it."""
+		rollback()
+		self.db_set({"status": "Failed", "error": str(error)})
+		commit()
+
+	def answer(self):
+		model = ChatModel()
+		tools = tool_definitions(runner.list_tools())
+		for attempt in range(1, MAX_ROUNDS + 1):
+			if not self.answer_round(model, tools, *round_plan(attempt)):
+				return
+		# The model asked for tools even in the last round; "none" drops the tools, and the cache with them
+		nudge, allowed, _ = round_plan(MAX_ROUNDS)
+		if self.answer_round(model, tools, nudge, allowed, "none"):
+			frappe.throw(f"Troubleshoot stopped after {MAX_ROUNDS} rounds of tool calls without an answer")
+
+	def answer_round(self, model, tools: list[dict], nudge: list[dict], allowed, choice: str) -> bool:
+		"""One round: send the chat, store the reply and run its tool calls. Whether it called any."""
+		messages = [self.system_message(), *self.model_transcript(), time_note(), *nudge]
+		response = model.complete(messages, offered_tools(tools, allowed), choice)
+		self.add_response(response)
+		for call in tool_calls(response):
+			self.add_message(tool_result(call, run_allowed(call, allowed)))
+		# A round is saved whole, so a failure never leaves a tool call without its result
+		commit()
+		return bool(tool_calls(response))
+
+	def system_message(self) -> dict:
+		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
+		prompt = get_prompt("system_prompt", team=team, resource=self.picked_resource())
+		sections = [prompt, get_prompt("press_map_prompt"), get_prompt("ticket_prompt")]
+		return {"role": "system", "content": "\n\n".join(sections)}
+
+	def picked_resource(self) -> str:
+		"""The resource the user picked, as a sentence for the system prompt."""
+		if not self.resource:
+			return "The user hasn't picked a site, bench or server."
+		label, title_field = RESOURCE_TYPES[self.resource_type]
+		title = frappe.db.get_value(self.resource_type, self.resource, title_field) if title_field else None
+		if title and title != self.resource:
+			return f'The user picked the {label} "{title}" ({self.resource_type} {self.resource}).'
+		return f"The user picked the {label} {self.resource}."
+
+	def chat_view(self) -> list[dict]:
+		"""The questions and answers that the chat page shows, with the tool calls and ticket draft behind each."""
+		transcript = self.transcript()
+		drafts, filed = self.drafts(transcript), self.filed_tickets()
+		view, steps, draft = [], [], None
+		for message in transcript:
+			if message["role"] == "user":
+				view.append({"role": "user", "content": message["content"]})
+			elif message["role"] == "tool" and message["tool_call_id"] in drafts:
+				name = message["tool_call_id"]
+				draft = {"draft": name, **drafts[name], "filed": filed.get(name)}
+			elif message["role"] == "assistant" and message.get("tool_calls"):
+				steps += [
+					{"label": call["function"]["name"], "detail": call["function"]["arguments"]}
+					for call in message["tool_calls"]
+				]
+			elif message["role"] == "assistant":
+				content = message.get("content") or ""
+				view.append({"role": "assistant", "content": content, "steps": steps, "ticket": draft})
+				steps, draft = [], None
+		return view
+
+	def drafts(self, transcript: list[dict]) -> dict[str, dict]:
+		"""The ticket drafts the model made, by the id of the call that made each one."""
+		calls = {
+			call["id"]
+			for message in transcript
+			if message["role"] == "assistant"
+			for call in message.get("tool_calls") or []
+			if call["function"]["name"] == DRAFT_TOOL
+		}
+		results = [
+			message
+			for message in transcript
+			if message["role"] == "tool" and message["tool_call_id"] in calls
+		]
+		return {
+			message["tool_call_id"]: draft
+			for message in results
+			if (draft := parse_draft(message["content"]))
+		}
+
+	def filed_tickets(self) -> dict[str, str]:
+		rows = frappe.get_all(
+			"Troubleshoot Support Ticket", filters={"conversation": self.name}, fields=["draft", "ticket"]
+		)
+		return {row.draft: row.ticket for row in rows}
+
+	def file_support_ticket(self, draft: str, subject: str, description: str, fields: dict) -> str:
+		"""File the user's version of a ticket draft on Helpdesk, once per draft, and return its page."""
+		if draft not in self.drafts(self.transcript()):
+			frappe.throw(
+				"Troubleshoot didn't draft that ticket in this conversation. File it from the conversation where it was drafted."
+			)
+		submitted = ticket(subject, description, fields)
+		if filed := self.filed_tickets().get(draft):
+			return filed
+		try:
+			# The unique (conversation, draft) row makes a second click wait, then fail here
+			record = TroubleshootSupportTicket(
+				{"doctype": "Troubleshoot Support Ticket", "conversation": self.name, "draft": draft}
+			).insert(ignore_permissions=True)
+		except frappe.UniqueValidationError:
+			frappe.clear_last_message()  # Frappe's "must be unique" message; the user gets the ticket instead
+			# A locking read sees the row the first click committed, which this request's snapshot predates
+			filters = {"conversation": self.name, "draft": draft}
+			return frappe.db.get_value("Troubleshoot Support Ticket", filters, "ticket", for_update=True)
+		record.db_set({"subject": submitted["subject"], "ticket": Helpdesk().file_ticket(submitted)})
+		return record.ticket
+
+	def on_trash(self):
+		frappe.db.delete("Troubleshoot Message", {"conversation": self.name})
+		frappe.db.delete("Troubleshoot Support Ticket", {"conversation": self.name})
+
+
+def anthropic_response(response: dict) -> tuple[dict, dict]:
+	"""Split a Messages API response into the assistant message and its metadata."""
+	usage = response.get("usage") or {}
+	message = {"role": "assistant", "content": response["content"]}
+	return message, {
+		"model": response.get("model"),
+		"message_id": response.get("id"),
+		"stop_reason": response.get("stop_reason"),
+		"input_tokens": usage.get("input_tokens"),
+		"output_tokens": usage.get("output_tokens"),
+		"cache_creation_input_tokens": usage.get("cache_creation_input_tokens"),
+		"cache_read_input_tokens": usage.get("cache_read_input_tokens"),
+		# Writing to the cache is billed close to plain input
+		"cost": token_cost(
+			(usage.get("input_tokens") or 0) + (usage.get("cache_creation_input_tokens") or 0),
+			usage.get("cache_read_input_tokens"),
+			usage.get("output_tokens"),
+		),
+	}
+
+
+def openai_response(response: dict) -> tuple[dict, dict]:
+	"""Split a Chat Completions response into the assistant message and its metadata."""
+	choice = response["choices"][0]
+	usage = response.get("usage") or {}
+	# A response message also carries output-only keys, such as annotations, that a request refuses
+	message = {
+		key: value
+		for key, value in choice["message"].items()
+		if key in OPENAI_ASSISTANT_KEYS and value is not None
+	}
+	cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+	return message, {
+		"model": response.get("model"),
+		"message_id": response.get("id"),
+		"stop_reason": choice.get("finish_reason"),
+		"input_tokens": usage.get("prompt_tokens"),
+		"output_tokens": usage.get("completion_tokens"),
+		"cache_read_input_tokens": cached,
+		# The prompt's token count includes the cached ones
+		"cost": token_cost(
+			(usage.get("prompt_tokens") or 0) - cached, cached, usage.get("completion_tokens")
+		),
+	}
+
+
+RESPONSE_PARSERS = {"Anthropic": anthropic_response, "OpenAI": openai_response}
+
+
+def time_note() -> dict:
+	"""The current time, sent after the chat: in the system prompt it would change every round and stop caching."""
+	now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+	return {"role": "system", "content": get_prompt("time_prompt", now=now)}
+
+
+def round_plan(attempt: int) -> tuple[list[dict], set[str] | None, str]:
+	"""A round's one-off system messages, the tools it may run (None for all), and its tool choice.
+
+	The second-to-last round may run only the draft tool, so a long investigation can still end in a
+	draft; the last runs none, so the model answers with what it found instead of throwing it away.
+	"""
+	if attempt == MAX_ROUNDS:
+		return [{"role": "system", "content": get_prompt("final_round_prompt")}], set(), "auto"
+	if attempt == MAX_ROUNDS - 1:
+		# One round is too few to read the form and then draft; the draft reports what it didn't accept
+		return [{"role": "system", "content": get_prompt("wrap_up_prompt")}], {DRAFT_TOOL}, "auto"
+	return [], None, "auto"
+
+
+def offered_tools(tools: list[dict], allowed: set[str] | None) -> list[dict]:
+	"""Every tool, which keeps the start of the request cacheable, except in the wrap-up round.
+
+	There only the draft tool is offered, so the round can't go on another call and lose the draft.
+	"""
+	if not allowed:
+		return tools
+	return [tool for tool in tools if tool["function"]["name"] in allowed]
+
+
+def run_allowed(call: dict, allowed: set[str] | None) -> str:
+	"""Run a tool call, or refuse it when the round doesn't allow that tool."""
+	name = call["function"]["name"]
+	if allowed is not None and name not in allowed:
+		return f"Error: {name} can't be used now. Only {', '.join(sorted(allowed)) or 'answering'} is left."
+	return runner.call_tool(name, call["function"]["arguments"])
+
+
+def parse_draft(content: str) -> dict | None:
+	"""A draft from its tool result; None when the tool refused it."""
+	try:
+		draft = json.loads(content)
+	except ValueError:
+		return None
+	return draft if isinstance(draft, dict) and draft.get("subject") else None
+
+
+def commit():
+	# Tests run in one transaction that they roll back at the end
+	if not frappe.flags.in_test:
+		frappe.db.commit()  # nosemgrep
+
+
+def rollback():
+	if not frappe.flags.in_test:
+		frappe.db.rollback()
+
+
+def on_doctype_update():
+	# Covers the chat history list: a user's conversations in one team, newest first
+	frappe.db.add_index("Troubleshoot Conversation", ["user", "team", "modified"])
