@@ -43,7 +43,7 @@
 						<h1 class="text-2xl font-semibold text-ink-gray-9">
 							What's going wrong?
 						</h1>
-						<p class="text-base text-ink-gray-6">
+						<p class="text-base leading-[1.6] text-ink-gray-6">
 							Describe the problem, and pick the site, bench or server it's on.
 							Troubleshoot checks its metrics, logs and recent changes.
 						</p>
