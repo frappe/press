@@ -1,0 +1,55 @@
+# MCP
+
+The MCP server gives the Troubleshoot assistant read-only tools. A tool sees
+only what the caller sees in the dashboard.
+
+## Files
+
+- `__init__.py`: the `dashboard_mcp` server and its `handler` endpoint. The
+  handler refuses a team without `troubleshoot_enabled`, and keeps staff in the
+  context of the team that they picked.
+- `dashboard.py`: the general tools `list_doctypes`, `list_documents` and
+  `get_document`. They call `press.api.client`.
+- `doctypes.py`: one line about each document type that the tools can read,
+  which `list_doctypes` returns. Add a line when you add a doctype to
+  `ALLOWED_DOCTYPES`: a test fails without it.
+- `whitelist.py`: the `@mcp_whitelist` decorator. Put it on a read-only
+  `press.api` function or doctype method to make it a tool.
+- `whitelisted_tools.py`: makes the tools from the functions that have
+  `@mcp_whitelist`.
+- `runner.py`: runs the tools in this process for the Troubleshoot reply loop.
+  A tool error goes back to the model as text.
+- `support_ticket.py`: `get_support_ticket_form` reads Helpdesk's new ticket
+  form as this team sees it, and `draft_support_ticket` drafts a ticket from
+  it. The draft tool is the only one not marked read-only, but it saves
+  nothing: the user edits the draft and files it from the chat page.
+- `bench_code.py`: `read_bench_code` reads the app code a bench runs, with
+  one of cat, head, tail, ls, wc, stat, grep or find. It checks the team and
+  Press Roles; the Agent's `/benches/<bench>/code/read` checks the tool, its
+  options and its paths, and runs it without a shell in the bench's container.
+- `site_database.py`: `run_read_only_query` runs one read-only SQL query on
+  the conversation's site, through the Agent's read-only mode. It works only
+  when the user allowed database queries in that conversation and the plan
+  has Database Access, and each query goes into SQL Playground Log.
+- `guardrails/redaction.py`: removes secrets from every result.
+- `tools/telemetry/clients.py`: the Prometheus and Elasticsearch clients. The
+  support agent and Request Abuse Daily use them. They are not tools.
+
+The draft tool aside, every tool is marked `readOnlyHint`, because MCP clients
+treat a tool without annotations as one that may write.
+
+## Removed staff tools
+
+The first MCP server ([#6539](https://github.com/frappe/press/pull/6539)) had 66
+tools for System Managers: documents, routes, codebase, telemetry and server
+actions. They read the database directly, with no team scope. They were removed
+because the dashboard tools replace them.
+
+The last commit that has them is `5be72fd4aa07ec1a4e8f88b91a4f905fa92ff635` on
+`develop`. To see them again:
+
+```bash
+git checkout 5be72fd4aa07ec1a4e8f88b91a4f905fa92ff635 -- press/mcp/tools press/mcp/utils.py
+```
+
+Before you serve them again, put them behind the dashboard's checks.

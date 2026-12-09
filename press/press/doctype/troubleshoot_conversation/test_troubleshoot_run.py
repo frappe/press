@@ -1,0 +1,177 @@
+# Copyright (c) 2026, Frappe and Contributors
+# See license.txt
+
+import json
+import unittest
+from unittest.mock import MagicMock, patch
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+
+from press.api.tests.test_troubleshoot import configure_model, enable_troubleshoot, sign_in
+from press.mcp import frappe_mcp
+from press.press.doctype.team.test_team import create_test_team
+from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversation import (
+	QUESTION,
+	openai_response,
+)
+from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	TroubleshootConversation,
+)
+from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import TEST_PROMPTS
+
+FINAL_ROUND_PROMPT = TEST_PROMPTS["final_round_prompt"]
+WRAP_UP_PROMPT = TEST_PROMPTS["wrap_up_prompt"]
+
+POST = "press.press.doctype.troubleshoot_conversation.chat_model.requests.post"
+MAX_ROUNDS = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.MAX_ROUNDS"
+
+
+def http(status: int = 200, body: dict | None = None, text: str = "") -> MagicMock:
+	return MagicMock(ok=status < 400, status_code=status, json=MagicMock(return_value=body), text=text)
+
+
+def calls(name: str, arguments: str = "{}") -> MagicMock:
+	call = {"id": f"call-{name}", "type": "function", "function": {"name": name, "arguments": arguments}}
+	message = {"role": "assistant", "content": None, "tool_calls": [call]}
+	return http(body=openai_response(message, "tool_calls"))
+
+
+def answers(text: str) -> MagicMock:
+	return http(body=openai_response({"role": "assistant", "content": text}, "stop"))
+
+
+@unittest.skipUnless(frappe_mcp, "the assistant's tools need frappe-mcp")
+class TestTroubleshootRun(FrappeTestCase):
+	def setUp(self):
+		super().setUp()
+		team = create_test_team()
+		enable_troubleshoot(team.name)
+		configure_model()
+		sign_in(team.user, team.name)
+		self.conversation = TroubleshootConversation(
+			{
+				"doctype": "Troubleshoot Conversation",
+				"team": team.name,
+				"user": team.user,
+				"provider": "OpenAI",
+				"status": "Running",
+			}
+		).insert(ignore_permissions=True)
+		self.conversation.add_message(QUESTION)
+
+	def tearDown(self):
+		frappe.flags.in_team_context = False
+		if hasattr(frappe.local, "request"):
+			del frappe.local.request
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def status(self) -> tuple:
+		return frappe.db.get_value("Troubleshoot Conversation", self.conversation.name, ["status", "error"])
+
+	def test_every_round_starts_alike_and_ends_with_the_time(self):
+		with patch(POST, side_effect=[calls("list_doctypes"), answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		first, second = (call.kwargs["json"]["messages"] for call in post.call_args_list)
+		# Only what changes goes last, so the gateway can cache everything before it
+		self.assertEqual(second[: len(first) - 1], first[:-1])
+		for messages in (first, second):
+			self.assertEqual(messages[-1]["role"], "system")
+			self.assertRegex(messages[-1]["content"], r"^The time is \d{4}-\d\d-\d\dT")
+
+	def test_run_calls_the_tools_the_model_asks_for_then_stores_its_answer(self):
+		with patch(POST, side_effect=[calls("list_doctypes"), answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		transcript = self.conversation.transcript()
+		self.assertEqual(
+			[message["role"] for message in transcript], ["user", "assistant", "tool", "assistant"]
+		)
+		self.assertIn('"Site"', transcript[2]["content"])
+		self.assertEqual(self.status(), ("Idle", None))
+		self.assertEqual(post.call_args.kwargs["json"]["messages"][0]["role"], "system")
+		self.assertEqual(
+			self.conversation.chat_view()[-1],
+			{
+				"role": "assistant",
+				"content": "Your site looks fine.",
+				"steps": [{"label": "list_doctypes", "detail": "{}"}],
+				"ticket": None,
+			},
+		)
+
+	def test_a_tool_error_goes_back_to_the_model_as_text(self):
+		hidden = '{"doctype": "Stripe Payment Method", "name": "any"}'
+		with patch(POST, side_effect=[calls("get_document", hidden), answers("I can't read that.")]):
+			self.conversation.run()
+
+		self.assertEqual(
+			self.conversation.transcript()[2]["content"],
+			"Error: Stripe Payment Method is not available to the assistant",
+		)
+
+	def test_run_marks_the_conversation_failed_when_the_model_endpoint_fails(self):
+		with (
+			patch(POST, return_value=http(500, text="upstream down")),
+			self.assertRaisesRegex(frappe.ValidationError, "returned 500"),
+		):
+			self.conversation.run()
+
+		self.assertEqual(self.status(), ("Failed", "The model's endpoint returned 500: upstream down"))
+
+	def test_the_last_round_asks_for_an_answer_with_what_the_tools_found(self):
+		with (
+			patch(MAX_ROUNDS, 2),
+			patch(POST, side_effect=[calls("list_doctypes"), answers("Two sites are broken.")]) as post,
+		):
+			self.conversation.run()
+
+		last_request = post.call_args.kwargs["json"]
+		# Tools stay offered, so the request still starts like the cached ones before it
+		self.assertEqual(last_request["tool_choice"], "auto")
+		self.assertEqual(last_request["messages"][-1], {"role": "system", "content": FINAL_ROUND_PROMPT})
+		self.assertEqual(self.status(), ("Idle", None))
+		self.assertEqual(self.conversation.transcript()[-1]["content"], "Two sites are broken.")
+		self.assertNotIn(FINAL_ROUND_PROMPT, json.dumps(self.conversation.transcript()))
+
+	def test_a_last_round_that_still_calls_tools_gets_one_more_call_without_them(self):
+		with (
+			patch(MAX_ROUNDS, 1),
+			patch(POST, side_effect=[calls("list_doctypes"), answers("Two sites are broken.")]) as post,
+		):
+			self.conversation.run()
+
+		self.assertEqual(post.call_args.kwargs["json"]["tool_choice"], "none")
+		self.assertEqual(
+			self.conversation.transcript()[-2]["content"],
+			"Error: list_doctypes can't be used now. Only answering is left.",
+		)
+		self.assertEqual(self.conversation.transcript()[-1]["content"], "Two sites are broken.")
+		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_the_round_before_last_offers_and_runs_only_the_draft(self):
+		with (
+			patch(MAX_ROUNDS, 3),
+			patch(
+				POST,
+				side_effect=[
+					calls("list_doctypes"),
+					calls("list_doctypes"),
+					answers("I couldn't find the cause."),
+				],
+			) as post,
+		):
+			self.conversation.run()
+
+		first, wrap_up, _ = (call.kwargs["json"] for call in post.call_args_list)
+		# Only the draft is offered, so the round can't be spent on another call
+		self.assertEqual([tool["function"]["name"] for tool in wrap_up["tools"]], ["draft_support_ticket"])
+		self.assertGreater(len(first["tools"]), 1)
+		self.assertEqual(wrap_up["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
+		refused = self.conversation.transcript()[-2]["content"]
+		self.assertEqual(
+			refused, "Error: list_doctypes can't be used now. Only draft_support_ticket is left."
+		)
+		self.assertEqual(self.status(), ("Idle", None))

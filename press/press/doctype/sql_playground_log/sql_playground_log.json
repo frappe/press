@@ -8,6 +8,7 @@
 		"site",
 		"column_break_mgop",
 		"team",
+		"source",
 		"section_break_fnmu",
 		"query",
 		"committed"
@@ -30,6 +31,16 @@
 			"options": "Team",
 			"read_only": 1
 		},
+		{
+			"default": "Dashboard",
+			"description": "Who wrote the query: the user in the dashboard, or Troubleshoot",
+			"fieldname": "source",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Source",
+			"options": "Dashboard\nTroubleshoot"
+		},
 		{ "fieldname": "section_break_fnmu", "fieldtype": "Section Break" },
 		{
 			"fieldname": "query",
@@ -49,7 +60,7 @@
 	],
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-11-06 12:30:00.000000",
+	"modified": "2026-12-08 01:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "SQL Playground Log",
