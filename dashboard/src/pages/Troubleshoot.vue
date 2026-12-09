@@ -4,9 +4,12 @@
 
 		<div class="flex min-w-0 flex-1 flex-col">
 			<Header class="sticky top-0 z-10 bg-surface-white">
-				<Breadcrumbs
-					:items="[{ label: 'Troubleshoot', route: '/troubleshoot' }]"
-				/>
+				<div class="flex items-center gap-2">
+					<Breadcrumbs
+						:items="[{ label: 'Troubleshoot', route: '/troubleshoot' }]"
+					/>
+					<Badge label="Beta" theme="orange" />
+				</div>
 				<Button
 					v-if="!conversation.isEmpty"
 					class="md:hidden"
@@ -105,7 +108,7 @@
 </template>
 
 <script setup lang="ts">
-import { Breadcrumbs, Button } from 'frappe-ui'
+import { Badge, Breadcrumbs, Button } from 'frappe-ui'
 import { computed, nextTick, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import Header from '@/components/Header.vue'
