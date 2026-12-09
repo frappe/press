@@ -16,9 +16,12 @@
 
 			<div
 				v-else-if="$resources?.cleanupSpaceEstimation?.error"
-				class="flex h-80 w-full items-center justify-center text-red-600"
+				class="flex h-80 w-full items-center justify-center px-8 text-center text-base text-red-600"
 			>
-				Failed to fetch cleanup data.
+				{{
+					$resources.cleanupSpaceEstimation.error.messages?.[0] ||
+					'Failed to fetch cleanup data.'
+				}}
 			</div>
 			<div v-else-if="parsedData" class="flex flex-col gap-4 text-ink-gray-8">
 				<AlertBanner

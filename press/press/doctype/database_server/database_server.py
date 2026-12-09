@@ -282,15 +282,19 @@ class DatabaseServer(BaseServer):
 		if self.public:
 			self.auto_add_storage_min = max(self.auto_add_storage_min, PUBLIC_SERVER_AUTO_ADD_STORAGE_MIN)
 
+	def dashboard_page_server(self) -> str | None:
+		"""The app server whose dashboard page shows this database server, or its replica."""
+		return frappe.db.exists(
+			"Server",
+			{
+				"database_server": self.primary or self.name,
+				"status": ["!=", "Archived"],
+			},
+		)
+
 	def publish_linked_server_realtime_update(self):
 		with contextlib.suppress(Exception):
-			app_server = frappe.db.exists(
-				"Server",
-				{
-					"database_server": self.name,
-					"status": ["!=", "Archived"],
-				},
-			)
+			app_server = self.dashboard_page_server()
 			if app_server:
 				frappe.publish_realtime(
 					"doc_update",
@@ -2369,6 +2373,7 @@ Latest binlog : {latest_binlog.get("name", "")} - {last_binlog_size_mb} MB {last
 
 			purged = self.agent.purge_binlog(database_server=self, to_binlog=new_binlog_than_requested)
 			# A failed purge can still delete some binlogs
+			self.publish_storage_update()
 			if self.enable_binlog_indexing:
 				self.sync_binlogs_info(index_binlogs=False, upload_binlogs=False)
 		except Exception as e:
@@ -2419,10 +2424,16 @@ Latest binlog : {latest_binlog.get("name", "")} - {last_binlog_size_mb} MB {last
 				stderr=subprocess.STDOUT,
 				timeout=120,
 			)
+		except subprocess.CalledProcessError as e:
+			if e.returncode == 3:  # Nothing to purge. See force_purge_binlogs.sh
+				frappe.throw(e.output.decode().strip().splitlines()[-1])
+			log_error("Failed to purge binlogs on server", output=e.output)
+			is_failed = True
 		except Exception as e:
 			log_error("Failed to purge binlogs on server", output=getattr(e, "output", None))
 			is_failed = True
 
+		self.publish_storage_update()
 		if is_failed:
 			frappe.throw("Failed to purge binlogs. Reach out to support.frappe.io if the issue persists.")
 
@@ -3223,15 +3234,17 @@ def process_purge_binlogs_by_size_limit_job_update(job: AgentJob):
 
 
 def previous_binlog_purge_job_status(job: AgentJob) -> str | None:
+	# Purges run hourly. Without a lower bound, a server with no earlier purge scans the whole table.
 	return frappe.db.get_value(
 		"Agent Job",
-		{
-			"job_type": job.job_type,
-			"server_type": job.server_type,
-			"server": job.server,
-			"status": ("in", ("Success", "Failure")),
-			"creation": ("<", job.creation),
-		},
+		[
+			["job_type", "=", job.job_type],
+			["server_type", "=", job.server_type],
+			["server", "=", job.server],
+			["status", "in", ("Success", "Failure")],
+			["creation", ">", frappe.utils.add_to_date(job.creation, hours=-3)],
+			["creation", "<", job.creation],
+		],
 		"status",
 		order_by="creation desc",
 	)

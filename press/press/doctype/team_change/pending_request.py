@@ -15,11 +15,19 @@ if TYPE_CHECKING:
 	from frappe.model.document import Document
 
 
-def open_requests(doctype: str, name: str) -> list[dict]:
-	"""Requests for this document that the receiving team can still accept, newest first."""
+def open_requests(doctype: str, name: str, team: str) -> list[dict]:
+	"""Requests that `team` sent for this document and the receiver can still accept, newest first.
+
+	A request sent by an earlier owner is left out. It can't be accepted, so it isn't pending."""
 	return frappe.get_all(
 		"Team Change",
-		filters={"document_type": doctype, "document_name": name, "transfer_completed": 0, "cancelled": 0},
+		filters={
+			"document_type": doctype,
+			"document_name": name,
+			"from_team": team,
+			"transfer_completed": 0,
+			"cancelled": 0,
+		},
 		# Requests made before expiry existed have no date and stay valid
 		or_filters=[["expires_on", ">", now_datetime()], ["expires_on", "is", "not set"]],
 		fields=["name", "to_team", "expires_on"],
@@ -29,7 +37,7 @@ def open_requests(doctype: str, name: str) -> list[dict]:
 
 def transfer_action(doc: Document, transfer_row: dict) -> dict:
 	"""The Transfer row of the Actions tab, or a row to cancel the request already sent."""
-	requests = open_requests(doc.doctype, doc.name)
+	requests = open_requests(doc.doctype, doc.name, doc.team)
 	if not requests:
 		return transfer_row
 
@@ -51,13 +59,14 @@ def cancel_transfer_requests(doc: Document):
 	"""Cancel every open request for `doc`, so none of the sent links work any more."""
 	label = DOCUMENT_LABELS[doc.doctype]
 	# Read from the database: a transfer accepted since `doc` was loaded has changed it
-	if frappe.db.get_value(doc.doctype, doc.name, "team") != get_current_team():
+	team = get_current_team()
+	if frappe.db.get_value(doc.doctype, doc.name, "team") != team:
 		frappe.throw(
 			f"This {label} doesn't belong to your current team. If the transfer was already accepted, "
 			"it now belongs to the receiving team. Otherwise, switch to the owning team and try again."
 		)
 
 	# Nothing open (a double click, or it expired): there is nothing left to stop
-	for request in open_requests(doc.doctype, doc.name):
+	for request in open_requests(doc.doctype, doc.name, team):
 		# Locked, so the receiver can't accept between the check and the save
 		TeamChange("Team Change", request["name"], for_update=True).cancel()

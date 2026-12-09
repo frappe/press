@@ -237,6 +237,9 @@ import ServerLoadAverage from './ServerLoadAverage.vue'
 import ServerPlansDialog from './ServerPlansDialog.vue'
 import StorageBreakdownDialog from './StorageBreakdownDialog.vue'
 
+// Prometheus scrapes node_exporter every 15s, so read again after one scrape.
+const STORAGE_RESCRAPE_DELAY_MS = 20000
+
 export default {
 	props: ['server'],
 	components: {
@@ -254,9 +257,12 @@ export default {
 			startedScaleDown: false,
 			autoscaleDiscount: null,
 			planTypes: {},
+			storageRefreshTimers: [],
 		}
 	},
 	async mounted() {
+		this.$socket.on('doc_update', this.onStorageUpdate)
+
 		const get = createResource({
 			url: 'press.api.server.get_autoscale_discount',
 			method: 'GET',
@@ -265,8 +271,26 @@ export default {
 		this.autoscaleDiscount = await get.fetch()
 		this.fetchPlanTypes()
 	},
+	beforeUnmount() {
+		this.$socket.off('doc_update', this.onStorageUpdate)
+		this.storageRefreshTimers.forEach(clearTimeout)
+	},
 
 	methods: {
+		onStorageUpdate(data) {
+			if (data.name !== this.server || !data.storage_updated) return
+			const resource = [
+				this.$appServer,
+				this.$dbServer,
+				this.$dbReplicaServer,
+			].find((server) => server?.name === data.storage_updated)
+			if (!resource) return
+			// DetailPage already reloads the page's own server on doc_update.
+			if (resource !== this.$appServer) resource.reload()
+			this.storageRefreshTimers.push(
+				setTimeout(() => resource.reload(), STORAGE_RESCRAPE_DELAY_MS),
+			)
+		},
 		async fetchPlanTypes() {
 			const plans = createResource({ url: 'press.api.server.plans' })
 			const data = await plans.fetch({ name: 'Server' })

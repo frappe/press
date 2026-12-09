@@ -1228,13 +1228,36 @@ def check_if_app_updated(old_dcb: "DeployCandidateBuild", new_dc: "DeployCandida
 	if build_inputs_changed(old_dcb.candidate, new_dc):
 		return
 
-	title = new_app.title or old_app.title
+	title = escape_html(new_app.title or old_app.title)
+	if newer_hash := newer_approved_release_hash(new_app):
+		advice = (
+			f"A newer release <b>{newer_hash[:10]}</b> is available. In the deploy dialog,"
+			" update the app to this release. Then deploy again."
+		)
+	else:
+		advice = (
+			"<b>Push a fix to the app, then fetch the new release.</b>"
+			" To build without a change, open the failed deploy and click <b>Redeploy</b>."
+		)
 	frappe.throw(
-		f"App <b>{escape_html(title)}</b> failed in the previous build. The app is still on release"
-		f" <b>{escape_html(new_hash[:10])}</b>. <b>Push a fix to the app, then fetch the new release.</b>"
-		" To build without a change, open the failed deploy and click <b>Redeploy</b>. "
+		f"App <b>{title}</b> failed in the previous build on release <b>{escape_html(new_hash[:10])}</b>. "
+		+ advice
+		+ " "
 		+ doc_link(DOC_URLS["build-might-fail"]),
 		BuildValidationError,
+	)
+
+
+def newer_approved_release_hash(app: "DeployCandidateApp") -> str | None:
+	# Yanked releases are not excluded. The deploy dialog does not offer them.
+	creation = frappe.db.get_value("App Release", app.release, "creation")
+	if not creation:
+		return None
+	return frappe.db.get_value(
+		"App Release",
+		{"source": app.source, "status": "Approved", "creation": (">", creation)},
+		"hash",
+		order_by="creation desc",
 	)
 
 

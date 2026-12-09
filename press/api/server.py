@@ -24,6 +24,7 @@ from press.api.analytics import (
 from press.api.bench import all as all_benches
 from press.api.site import protected
 from press.exceptions import MonitorServerDown
+from press.mcp.whitelist import mcp_whitelist
 from press.press.doctype.auto_scale_record.auto_scale_record import validate_scaling_schedule
 from press.press.doctype.cloud_provider.cloud_provider import get_cloud_providers
 from press.press.doctype.server_plan_type.server_plan_type import get_server_plan_types
@@ -201,8 +202,16 @@ def archive(name):
 @frappe.whitelist()
 @protected(["Server"])
 def get_reclaimable_size(name):
+	from press.agent import AgentRequestSkippedException
+
 	server: Server = frappe.get_doc("Server", name)
-	return server.agent.get("server/reclaimable-size")
+	try:
+		return server.agent.get("server/reclaimable-size")
+	except (AgentRequestSkippedException, requests.RequestException):
+		frappe.throw(
+			"Could not reach the server to estimate reclaimable space. Make sure the server is"
+			" running and try again in a few minutes. If the problem continues, contact support."
+		)
 
 
 @frappe.whitelist()
@@ -362,25 +371,17 @@ def usage(name):
 	# Changing CPU usage to a vector result averaging over a 120s window
 
 	query_map = {
-		"disk": (
-			f"""sum(node_filesystem_size_bytes{{instance="{name}", job="node", mountpoint=~"{mount_point}"}} - node_filesystem_avail_bytes{{instance="{name}", job="node", mountpoint=~"{mount_point}"}}) by ()/ (1024 * 1024 * 1024)""",
-			lambda x: x,
-		),
-		"memory": (
-			f"""(node_memory_MemTotal_bytes{{instance="{name}",job="node"}} - node_memory_MemFree_bytes{{instance="{name}",job="node"}} - (node_memory_Cached_bytes{{instance="{name}",job="node"}} + node_memory_Buffers_bytes{{instance="{name}",job="node"}})) / (1024 * 1024)""",
-			lambda x: x,
-		),
-		"free_memory": (
-			f"""avg_over_time(node_memory_MemAvailable_bytes{{instance="{name}", job="node"}}[10m])""",
-			lambda x: x,
-		),
+		"disk": f"""sum(node_filesystem_size_bytes{{instance="{name}", job="node", mountpoint=~"{mount_point}"}} - node_filesystem_avail_bytes{{instance="{name}", job="node", mountpoint=~"{mount_point}"}}) by ()/ (1024 * 1024 * 1024)""",
+		"memory": f"""(node_memory_MemTotal_bytes{{instance="{name}",job="node"}} - node_memory_MemFree_bytes{{instance="{name}",job="node"}} - (node_memory_Cached_bytes{{instance="{name}",job="node"}} + node_memory_Buffers_bytes{{instance="{name}",job="node"}})) / (1024 * 1024)""",
+		"free_memory": f"""avg_over_time(node_memory_MemAvailable_bytes{{instance="{name}", job="node"}}[10m])""",
 	}
 
 	result = {}
 	for usage_type, query in query_map.items():
-		response = prometheus_query(query[0], query[1], "Asia/Kolkata", 120, 120)["datasets"]
-		if response:
-			result[usage_type] = response[0]["values"][-1]
+		# Instant reads, so the meters show a cleanup at the next scrape and not a range step later.
+		value = prometheus_instant_value(query)
+		if value is not None:
+			result[usage_type] = flt(value, 2)
 
 	result["vcpu"] = get_cpu_and_memory_usage(name)["vcpu"]
 	return result
@@ -447,10 +448,21 @@ def calculate_swap(name):
 	return result
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected(["Server", "Database Server"])
 @redis_cache(ttl=10 * 60)
 def analytics(name, query, timezone, start, end, server_type=None):
+	"""Server: one Prometheus metric of an application or database server.
+
+	Args:
+		name: The server's name, from list_documents on "Server" or "Database Server".
+		query: "cpu", "network", "iops", "space", "loadavg", "memory" or "oom_kills". A database server also has "database_uptime", "database_commands_count", "database_connections", "innodb_bp_size", "innodb_bp_size_of_total_ram", "innodb_bp_miss_percent" and "innodb_avg_row_lock_time".
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+		server_type: "Application Server", "Database Server" or "Replication Server". Leave it empty to guess from the name.
+	"""
 	# If the server type is of unified server, then just show server's metrics as application server
 	server_type = "Application Server" if server_type == "Unified Server" else server_type
 	mount_point = get_mount_point(name, server_type)
@@ -541,10 +553,20 @@ avg by (instance) (
 	)
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected(["Server", "Database Server"])
 @redis_cache(ttl=10 * 60)
 def get_request_by_site(name, query, timezone, start, end):
+	"""Server: the sites on an application server with the most requests or request time.
+
+	Args:
+		name: The server's name, from list_documents on "Server" or "Database Server".
+		query: "count" ranks by how often, "duration" by total time, "average_duration" by time per run.
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+	"""
 	from press.api.analytics import ResourceType, get_request_by_
 
 	start = datetime.fromisoformat(start.replace("Z", "+00:00"))
@@ -567,10 +589,20 @@ def get_background_job_by_site(name, query, timezone, start, end):
 	return get_background_job_by_(name, query, timezone, start, end, timespan, timegrain, ResourceType.SERVER)
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected(["Server", "Database Server"])
 @redis_cache(ttl=10 * 60)
 def get_slow_logs_by_site(name, query, timezone, start, end):
+	"""Database server: the sites with the most slow queries or slow query time.
+
+	Args:
+		name: The server's name, from list_documents on "Server" or "Database Server".
+		query: "count" ranks by how often, "duration" by total time, "average_duration" by time per run.
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+	"""
 	from press.api.analytics import ResourceType, get_slow_logs
 
 	start = datetime.fromisoformat(start.replace("Z", "+00:00"))
@@ -619,7 +651,9 @@ def prometheus_instant_value(query: str) -> float | None:
 	url = f"https://{monitor_server}/prometheus/api/v1/query"
 	password = get_decrypted_password("Monitor Server", monitor_server, "grafana_password")
 	try:
-		response = requests.get(url, params={"query": query}, auth=("frappe", str(password))).json()
+		response = requests.get(
+			url, params={"query": query}, auth=("frappe", str(password)), timeout=10
+		).json()
 	except requests.exceptions.RequestException:
 		frappe.throw("Unable to connect to monitor server", MonitorServerDown)
 

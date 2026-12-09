@@ -408,6 +408,18 @@ class TestDatabaseServer(FrappeTestCase):
 
 		log_error.assert_not_called()
 
+	@patch.object(database_server, "log_error")
+	def test_binlog_purge_logs_again_when_the_previous_failure_is_older_than_three_hours(
+		self, log_error: Mock
+	):
+		server = create_test_database_server()
+		create_test_binlog_purge_job(server, "Failure", hours_ago=48)
+		job = create_test_binlog_purge_job(server, "Failure", hours_ago=1)
+
+		database_server.process_purge_binlogs_by_size_limit_job_update(job)
+
+		log_error.assert_called_once()
+
 	@patch("press.press.doctype.agent_job.agent_job_notifications.frappe.db.commit", new=Mock())
 	def test_failed_binlog_purge_does_not_notify_the_team_of_a_dedicated_server(self):
 		from press.press.doctype.agent_job.agent_job_notifications import send_job_failure_notification
@@ -437,6 +449,42 @@ class TestDatabaseServer(FrappeTestCase):
 			server.purge_binlogs("mysql-bin.000041")
 
 		purge.assert_called_once_with(database_server=server, to_binlog="mysql-bin.000042")
+
+	@patch.object(Agent, "purge_binlog", return_value=False)
+	@patch.object(DatabaseServer, "get_binlogs_raw_data")
+	def test_binlog_purge_reloads_storage_on_the_app_server_page_even_when_it_fails(
+		self, binlogs: Mock, purge: Mock
+	):
+		from press.press.doctype.server.test_server import create_test_server
+
+		binlogs.return_value = {
+			"binlogs_in_disk": [{"name": "mysql-bin.000041"}, {"name": "mysql-bin.000042"}]
+		}
+		database = create_test_database_server()
+		app_server = create_test_server(database_server=database.name)
+
+		with patch.object(frappe, "publish_realtime") as publish, self.assertRaises(frappe.ValidationError):
+			database.purge_binlogs("mysql-bin.000041")
+
+		publish.assert_called_once_with(
+			"doc_update",
+			{"doctype": "Server", "name": app_server.name, "storage_updated": database.name},
+			doctype="Server",
+			docname=app_server.name,
+		)
+
+	@patch.object(database_server, "log_error")
+	@patch.object(database_server.subprocess, "check_output")
+	def test_force_purge_shows_the_script_message_when_nothing_to_purge(self, ssh: Mock, log_error: Mock):
+		ssh.side_effect = subprocess.CalledProcessError(
+			3, "ssh", output=b"#### Welcome ####\nNo binlogs found. Nothing to purge.\n"
+		)
+		server = create_test_database_server()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "^No binlogs found. Nothing to purge.$"):
+			server.purge_binlogs_forcefully(10)
+
+		log_error.assert_not_called()
 
 
 def create_test_binlog_purge_job(server: DatabaseServer, status: str, hours_ago: float) -> AgentJob:
@@ -524,7 +572,7 @@ class TestForcePurgeBinlogsScript(FrappeTestCase):
 
 		result = self.run_script(5)
 
-		self.assertEqual(result.returncode, 1)
+		self.assertEqual(result.returncode, 3)
 		self.assertIn("Nothing to purge", result.stderr)
 		self.assertEqual(self.binlogs_on_disk(), ["mysql-bin.000001"])
 		self.assertFalse((self.binlog_dir / "systemctl.log").exists())

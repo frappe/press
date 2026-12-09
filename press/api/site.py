@@ -93,8 +93,8 @@ def protected(doctypes):
 			"User", frappe.session.user, "user_type"
 		)
 
-		# System users have access to all endpoints.
-		if user_type == "System User":
+		# System users have access to all endpoints, except in a team's context.
+		if user_type == "System User" and not frappe.flags.in_team_context:
 			return wrapped(*args, **kwargs)
 
 		# Get the name of the document being accessed.
@@ -105,7 +105,8 @@ def protected(doctypes):
 		if not isinstance(docname, (str, int)):
 			frappe.throw("Invalid name, API access not permitted", frappe.PermissionError)  # nosemgrep
 
-		current_team = get_current_team()
+		# Not get_current_team: in a background job it ignores the team the job works in
+		current_team = frappe.local.team().name
 		for doctype in doctypes:
 			if has_protected_access(doctype, docname, current_team):
 				return wrapped(*args, **kwargs)
@@ -2901,6 +2902,7 @@ def create_private_bench_for_site_upgrade(
 		"Release Group App",
 		filters={"parent": site_group},
 		fields=["app", "source"],
+		order_by="idx",  # the new group builds apps in this order
 	)
 	current_site_apps = frappe.db.get_all(
 		"Site App",
