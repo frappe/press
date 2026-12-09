@@ -11,37 +11,32 @@
 		</summary>
 
 		<ol
-			class="flex flex-col gap-2 border-l border-outline-gray-2 py-1 pl-3 pt-2 font-mono text-xs leading-5"
+			class="flex flex-col gap-2.5 border-l border-outline-gray-2 py-1 pl-3 pt-2"
 		>
 			<li
-				v-for="(step, index) in steps"
+				v-for="(view, index) in views"
 				:key="index"
-				class="break-words text-ink-gray-5"
+				class="flex flex-col gap-1"
+				:title="view.call"
 			>
-				<span class="font-semibold text-ink-gray-8"
-					>{{ step.label }}</span
-				>({{ callArguments(step.detail) }})
+				<span class="leading-tight text-ink-gray-8">{{ view.label }}</span>
+				<span
+					v-if="view.subject"
+					class="line-clamp-2 break-words font-mono text-xs leading-4 text-ink-gray-5"
+					>{{ view.subject }}</span
+				>
 			</li>
 		</ol>
 	</details>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { Step } from './conversation'
+import { stepView } from './steps'
 
-defineProps<{ steps: Step[] }>()
-
-// The model sends a tool's arguments as JSON; show them as name="value" pairs
-function callArguments(detail?: string): string {
-	if (!detail) return ''
-	try {
-		const args = JSON.parse(detail)
-		if (!args || typeof args !== 'object' || Array.isArray(args)) return detail
-		return Object.entries(args)
-			.map(([name, value]) => `${name}=${JSON.stringify(value)}`)
-			.join(', ')
-	} catch {
-		return detail
-	}
-}
+const props = defineProps<{ steps: Step[] }>()
+const views = computed(() =>
+	props.steps.map((step) => stepView(step.label, step.detail)),
+)
 </script>
