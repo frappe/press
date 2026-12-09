@@ -254,7 +254,8 @@ class TroubleshootConversation(Document):
 			return
 		if estimate_tokens([self.system_message(), {"role": "user", "content": question}], tools) > limit:
 			frappe.throw(
-				"Troubleshoot can't take questions now: the model's context window in Press Settings is too small for its prompts and tools."
+				"Troubleshoot can't take questions now: its model's context window is set too small for its prompts and tools. "
+				"Raise Context Window in the Troubleshoot section of Press Settings, or contact Frappe Cloud support."
 			)
 		frappe.throw(CHAT_TOO_LONG_FOR_QUESTION)
 
