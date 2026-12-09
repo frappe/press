@@ -3,6 +3,8 @@
 
 import frappe
 
+from press.guards import role_guard
+
 try:
 	import frappe_mcp
 except ImportError:
@@ -55,3 +57,8 @@ def check_troubleshoot_enabled():
 		frappe.throw("Troubleshoot is not enabled for this team", frappe.PermissionError)
 	if not team.has_paid_subscription():
 		frappe.throw("Troubleshoot is for teams with a paid site or server", frappe.PermissionError)
+	if not role_guard.allows("allow_troubleshoot"):
+		frappe.throw(
+			"Your role in this team doesn't include Troubleshoot. Ask the team owner to turn on Troubleshoot in your role.",
+			frappe.PermissionError,
+		)
