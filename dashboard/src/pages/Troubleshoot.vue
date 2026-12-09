@@ -70,16 +70,17 @@
 			</div>
 
 			<template v-else>
-				<div
-					class="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-8 px-4 py-8"
-				>
-					<ChatMessage
-						v-for="message in conversation.messages"
-						:key="message.id"
-						:conversation="conversation.name"
-						:message
-						@retry="conversation.retry()"
-					/>
+				<!-- Same column as the composer below, so both share their edges -->
+				<div class="flex-1 px-4 py-8">
+					<div class="mx-auto flex w-full max-w-2xl flex-col gap-8">
+						<ChatMessage
+							v-for="message in conversation.messages"
+							:key="message.id"
+							:conversation="conversation.name"
+							:message
+							@retry="conversation.retry()"
+						/>
+					</div>
 				</div>
 
 				<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">

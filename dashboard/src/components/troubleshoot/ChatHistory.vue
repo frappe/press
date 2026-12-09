@@ -25,7 +25,7 @@
 			<button
 				v-for="conversation in group.conversations"
 				:key="conversation.id"
-				class="flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+				class="flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors duration-100 focus:outline-none focus-visible:bg-surface-gray-2"
 				:class="
 					conversation === history.active
 						? 'bg-surface-gray-3 text-ink-gray-9 active:bg-surface-gray-4'
