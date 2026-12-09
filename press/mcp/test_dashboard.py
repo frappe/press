@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from press.api.bench import cached_processes, get_processes
 from press.api.site import protected
 from press.api.tests.test_troubleshoot import enable_troubleshoot
 from press.mcp import check_troubleshoot_enabled
@@ -18,8 +19,8 @@ from press.mcp.dashboard import (
 	readable_doctypes,
 )
 from press.mcp.doctypes import DESCRIPTIONS
-from press.mcp.whitelist import mcp_whitelist
-from press.mcp.whitelisted_tools import call_document_method, document_method_tool
+from press.mcp.whitelist import mcp_whitelist, whitelisted
+from press.mcp.whitelisted_tools import api_tool, call_document_method, document_method_tool
 from press.overrides import before_request
 from press.press.doctype.press_role.test_press_role import (
 	create_permission_role,
@@ -165,6 +166,19 @@ class TestDashboardTools(FrappeTestCase):
 		undocumented.__module__ = "press.api.site"
 		with self.assertRaisesRegex(ValueError, "needs a docstring"):
 			mcp_whitelist()(undocumented)
+
+	def test_bench_processes_are_a_tool_named_after_the_api(self):
+		self.assertIn(get_processes, whitelisted)
+		self.assertEqual(api_tool(get_processes).__name__, "bench_get_processes")
+
+	def test_bench_processes_for_the_assistant_run_supervisorctl_once_in_30_seconds(self):
+		bench = Mock(supervisorctl_status=Mock(return_value=[{"name": "web", "status": "Running"}]))
+		cached_processes.clear_cache()
+		with patch("press.api.bench.frappe.get_doc", return_value=bench):
+			cached_processes("bench-1")
+			self.assertEqual(cached_processes("bench-1"), [{"name": "web", "status": "Running"}])
+		bench.supervisorctl_status.assert_called_once()
+		cached_processes.clear_cache()
 
 	def test_document_method_tool_takes_the_document_name_and_the_method_arguments(self):
 		tool = document_method_tool(Site.set_redirect)
