@@ -11,13 +11,16 @@
 		</summary>
 
 		<ol
-			class="flex flex-col gap-1.5 border-l border-outline-gray-2 py-1 pl-3 pt-2"
+			class="flex flex-col gap-2 border-l border-outline-gray-2 py-1 pl-3 pt-2 font-mono text-xs leading-5"
 		>
-			<li v-for="step in steps" :key="step.label" class="flex flex-col">
-				<span class="text-ink-gray-8">{{ step.label }}</span>
-				<span v-if="step.detail" class="text-ink-gray-5"
-					>{{ step.detail }}</span
-				>
+			<li
+				v-for="(step, index) in steps"
+				:key="index"
+				class="break-words text-ink-gray-5"
+			>
+				<span class="font-semibold text-ink-gray-8"
+					>{{ step.label }}</span
+				>({{ callArguments(step.detail) }})
 			</li>
 		</ol>
 	</details>
@@ -27,4 +30,18 @@
 import type { Step } from './conversation'
 
 defineProps<{ steps: Step[] }>()
+
+// The model sends a tool's arguments as JSON; show them as name="value" pairs
+function callArguments(detail?: string): string {
+	if (!detail) return ''
+	try {
+		const args = JSON.parse(detail)
+		if (!args || typeof args !== 'object' || Array.isArray(args)) return detail
+		return Object.entries(args)
+			.map(([name, value]) => `${name}=${JSON.stringify(value)}`)
+			.join(', ')
+	} catch {
+		return detail
+	}
+}
 </script>
