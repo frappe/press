@@ -146,7 +146,11 @@ class CreateServerJob(PressJob):
 		if is_created:
 			return
 
+<<<<<<< HEAD
 		self.kv.set("volume_creation_attempts", self.kv.get("volume_creation_attempts") or 0 + 1)
+=======
+		self.kv.set("volume_creation_attempts", (self.kv.get("volume_creation_attempts") or 0) + 1)
+>>>>>>> 9216928 (fix(press-job): Read volume retry count without a kv default)
 		self.defer_current_task()
 
 	@task
