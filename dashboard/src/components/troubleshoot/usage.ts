@@ -1,6 +1,6 @@
-import { call } from 'frappe-ui'
 import { computed, reactive } from 'vue'
 import dayjs from '@/utils/dayjs'
+import { call } from './call'
 
 interface UsageState {
 	percentUsed: number

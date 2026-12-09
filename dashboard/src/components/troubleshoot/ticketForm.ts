@@ -1,4 +1,4 @@
-import { call } from 'frappe-ui'
+import { call } from './call'
 
 export type Option = string | { label: string; value: string }
 

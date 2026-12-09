@@ -1,4 +1,4 @@
-import { call } from 'frappe-ui'
+import { call } from './call'
 import { isConsentError, loadConsent } from './consent'
 import { loadUsage } from './usage'
 
