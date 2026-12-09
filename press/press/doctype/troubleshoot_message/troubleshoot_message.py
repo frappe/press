@@ -18,11 +18,13 @@ class TroubleshootMessage(Document):
 		cache_read_input_tokens: DF.Int
 		conversation: DF.Link
 		cost: DF.Float
+		discarded: DF.Check
 		input_tokens: DF.Int
 		message: DF.JSON
 		message_id: DF.Data | None
 		model: DF.Data | None
 		output_tokens: DF.Int
+		raw_response: DF.JSON | None
 		role: DF.Literal["user", "assistant", "system", "tool"]
 		stop_reason: DF.Data | None
 	# end: auto-generated types

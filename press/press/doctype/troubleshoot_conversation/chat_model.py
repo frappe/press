@@ -3,11 +3,30 @@
 
 """The model behind Troubleshoot: an OpenAI-compatible Chat Completions endpoint from Press Settings."""
 
+import json
+
 import frappe
 import requests
+from frappe.utils import cint
 
 # One answer can take a while on a slow model, and it runs in a background job
 TIMEOUT_SECONDS = 180
+DEFAULT_CONTEXT_TOKENS = 128_000
+# JSON and code come out near 3 characters a token; guessing high keeps the estimate on the safe side
+CHARS_PER_TOKEN = 3
+# How OpenAI-compatible endpoints word a request that doesn't fit the model's context window
+CONTEXT_ERRORS = (
+	"context length",
+	"context_length",
+	"context window",
+	"maximum context",
+	"too many tokens",
+	"too long",
+)
+
+
+class ContextTooLong(Exception):
+	"""The request doesn't fit in the model's context window."""
 
 
 class ChatModel:
@@ -16,6 +35,7 @@ class ChatModel:
 		self.base_url = (settings.troubleshoot_base_url or "").rstrip("/")
 		self.model = settings.troubleshoot_model
 		self.api_key = settings.get_password("troubleshoot_api_key", raise_exception=False)
+		self.context_tokens = cint(settings.troubleshoot_context_tokens) or DEFAULT_CONTEXT_TOKENS
 		if not (self.base_url and self.model and self.api_key):
 			frappe.throw(
 				"Troubleshoot's model isn't set up. Fill in the Troubleshoot section of Press Settings."
@@ -33,9 +53,28 @@ class ChatModel:
 			json={"model": self.model, "messages": messages, "tools": tools, "tool_choice": tool_choice},
 			timeout=TIMEOUT_SECONDS,
 		)
+		if response.status_code in (400, 413) and is_context_error(response.text):
+			raise ContextTooLong(response.text[:300])
 		if not response.ok:
 			frappe.throw(f"The model's endpoint returned {response.status_code}: {response.text[:300]}")
 		return response.json()
+
+
+def is_context_error(text: str) -> bool:
+	text = text.lower()
+	return any(phrase in text for phrase in CONTEXT_ERRORS)
+
+
+def estimate_tokens(messages: list[dict], tools: list[dict]) -> int:
+	"""A rough, high count of the tokens a request sends, without a tokenizer for every model."""
+	return len(json.dumps([messages, tools], ensure_ascii=False)) // CHARS_PER_TOKEN
+
+
+def cut_off(response: dict) -> bool:
+	"""Whether the model stopped because it reached its output limit, in either provider's shape."""
+	choices = response.get("choices")
+	reason = choices[0].get("finish_reason") if choices else response.get("stop_reason")
+	return reason in ("length", "max_tokens")
 
 
 def tool_definitions(tools: list[dict]) -> list[dict]:
