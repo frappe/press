@@ -8,7 +8,7 @@
 					<Breadcrumbs
 						:items="[{ label: 'Troubleshoot', route: '/troubleshoot' }]"
 					/>
-					<Badge label="Beta" theme="orange" />
+					<Badge label="Beta" theme="blue" />
 				</div>
 				<Button
 					v-if="!conversation.isEmpty"

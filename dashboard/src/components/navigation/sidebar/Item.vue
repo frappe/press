@@ -37,12 +37,7 @@ const props = withDefaults(defineProps<NavItemProps>(), {
 
 			<span class="text-sm flex-1" :class="collapsedCss">{{ name }}</span>
 			<slot name="suffix">
-				<Badge
-					v-if="badge"
-					:class="collapsedCss"
-					:label="badge"
-					theme="orange"
-				/>
+				<Badge v-if="badge" :class="collapsedCss" :label="badge" theme="blue" />
 				<span
 					v-if="suffix"
 					:class="collapsedCss"
