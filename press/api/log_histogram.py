@@ -13,6 +13,7 @@ from frappe.utils.password import get_decrypted_password
 from press.api.analytics import auto_timespan_timegrain, parse_iso_datetime
 from press.api.site import protected
 from press.guards import site
+from press.mcp.whitelist import mcp_whitelist
 
 if TYPE_CHECKING:
 	from datetime import datetime
@@ -24,11 +25,19 @@ STATUS_CLASSES: Final[list[dict]] = [
 ]
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Site")
 @site.feature("monitor_access", site_key="name")
 def request_logs(name: str, timezone: str, start: str, end: str) -> dict:
-	"""Histogram of the Frappe requests of a site, the same lines as `analytics.request_logs`."""
+	"""Site: Frappe requests per time bucket and HTTP status code. Needs monitor access on the plan.
+
+	Args:
+		name: The site's name, such as "example.frappe.cloud".
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+	"""
 	start_time, end_time = parse_iso_datetime(start), parse_iso_datetime(end)
 	query = {
 		"bool": {

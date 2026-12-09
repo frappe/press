@@ -5,6 +5,7 @@ import frappe
 from frappe.core.utils import find
 
 from press.api.account import get_account_request_from_key
+from press.overrides import login_after_signup
 from press.press.doctype.site.erpnext_site import get_erpnext_domain
 from press.press.doctype.site.saas_pool import get as get_pooled_saas_site
 from press.press.doctype.site.saas_site import (
@@ -301,7 +302,7 @@ def create_marketplace_subscription(account_request):
 		)
 
 	frappe.set_user(team_doc.user)
-	frappe.local.login_manager.login_as(team_doc.user)
+	login_after_signup(team_doc.user)
 
 	return site_name
 

@@ -1,14 +1,15 @@
 #!/bin/bash
 # Replace the runners on one VM with containers of the newest image, one idle
 # runner at a time, so that running jobs finish. Run it on your computer after
-# `docker compose build` on the VM. gh needs admin access to frappe/press.
+# `docker compose build` on the VM. gh needs admin access to the frappe org
+# (`gh auth refresh -s admin:org`).
 #
 # Usage: rolling.sh <ssh destination> <RUNNER_PREFIX> [number of runners]
 # The number of runners defaults to the number of containers on the VM.
 set -euo pipefail
 
 host=$1 prefix=$2
-api=repos/frappe/press/actions/runners
+api=orgs/frappe/actions/runners
 
 # Without a keepalive, a call on a dropped connection waits forever. With it,
 # the call fails after about two minutes, and you run the script again.

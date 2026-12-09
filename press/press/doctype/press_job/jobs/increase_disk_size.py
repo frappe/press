@@ -118,7 +118,7 @@ class IncreaseDiskSizeJob(PressJob):
 
 		self.server_doc._add_glass_file()
 
-	@task(queue="long", timeout=900)
+	@task(queue="long", timeout=3600)
 	def restore_truncated_configs(self):
 		self.server_doc.restore_truncated_configs()
 

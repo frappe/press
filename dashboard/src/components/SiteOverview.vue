@@ -55,9 +55,31 @@
 			<Button
 				class="ml-auto min-w-[7rem]"
 				variant="outline"
+				:route="pruneLogsRoute"
+			>
+				Prune Logs
+			</Button>
+			<Button
+				class="ml-2 min-w-[7rem]"
+				variant="outline"
 				link="https://docs.frappe.io/cloud/faq/site#my-site-is-suspended-what-do-i-do"
 			>
 				More Info
+			</Button>
+		</AlertBanner>
+
+		<AlertBanner
+			v-else-if="isNearingDatabaseLimit"
+			class="col-span-1 lg:col-span-2"
+			type="warning"
+			:title="databaseLimitBannerTitle"
+		>
+			<Button
+				class="ml-auto min-w-[7rem]"
+				variant="outline"
+				:route="pruneLogsRoute"
+			>
+				Prune Logs
 			</Button>
 		</AlertBanner>
 
@@ -407,6 +429,7 @@ import SiteDailyUsage from './SiteDailyUsage.vue'
 
 // A site is rate limited once it uses all the compute its plan allows for the day
 const DAILY_COMPUTE_WARNING_THRESHOLD = 80
+const DATABASE_USAGE_WARNING_THRESHOLD = 80
 
 export default {
 	name: 'SiteOverview',
@@ -425,6 +448,12 @@ export default {
 		}
 	},
 	mounted() {
+		// Watch from here: a `watch` option reads $resources before it exists and caches it as undefined
+		this.$watch(
+			() => this.isNearingDatabaseLimit,
+			(nearing) => nearing && this.$resources.prunableLogs.fetch(),
+			{ immediate: true },
+		)
 		if (this.$site?.doc?.status === 'Active') {
 			this.$site.isSetupWizardComplete.submit().then((res) => {
 				this.isSetupWizardComplete = res
@@ -508,6 +537,19 @@ export default {
 					}
 				},
 				auto: true,
+			}
+		},
+		prunableLogs() {
+			return {
+				url: 'press.api.client.run_doc_method',
+				makeParams() {
+					return {
+						dt: 'Site',
+						dn: this.site,
+						method: 'get_prunable_logs',
+					}
+				},
+				auto: false,
 			}
 		},
 		refreshDatabaseUsage() {
@@ -661,6 +703,31 @@ export default {
 			)
 			if (!hours) return ''
 			return ` The count resets in ${hours} ${plural(hours, 'hour', 'hours')}.`
+		},
+		databaseUsagePercent() {
+			const limit = this.currentPlan?.max_database_usage
+			if (!limit || this.currentUsageLoading) return 0
+			return Math.round((this.currentUsage.database / limit) * 100)
+		},
+		isNearingDatabaseLimit() {
+			if (this.$site?.doc?.status !== 'Active') return false
+			if (this.$site?.doc?.is_dedicated_server) return false
+			return this.databaseUsagePercent >= DATABASE_USAGE_WARNING_THRESHOLD
+		},
+		databaseLimitBannerTitle() {
+			const logsSize =
+				this.$resources.prunableLogs?.data?.message?.total_size ?? 0
+			const logs = logsSize
+				? ` Old logs, such as document versions and error logs, take up ${this.$format.bytes(logsSize)} of it.`
+				: ''
+			return `Database usage is at ${this.databaseUsagePercent}% of this plan's limit.${logs} Prune old logs or upgrade the plan to stay within the limit.`
+		},
+		pruneLogsRoute() {
+			return {
+				name: 'Site Detail Actions',
+				params: { name: this.site },
+				query: { action: 'Prune old logs' },
+			}
 		},
 		$site() {
 			return getCachedDocumentResource('Site', this.site)

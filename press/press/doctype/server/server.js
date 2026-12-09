@@ -544,24 +544,26 @@ frappe.ui.form.on('Server', {
 			)
 			if (!frm.doc.has_data_volume) {
 				frm.add_custom_button(
-					__('Increase Agent Volume'),
+					__('Reset Agent Volume'),
 					() => {
 						const dialog = new frappe.ui.Dialog({
-							title: __('Increase Agent Volume'),
+							title: __('Reset Agent Volume'),
 							fields: [
 								{
-									fieldtype: 'Int',
-									label: __('Size To Add (GB)'),
-									description: __('Add space to the agent volume'),
+									fieldtype: 'Float',
+									label: __('Size (GB)'),
+									description: __(
+										'New size of the agent volume. To grow it, the agent keeps running. To shrink it, the agent stops for a few seconds.',
+									),
 									fieldname: 'size',
-									default: 2,
+									default: 5,
 									reqd: 1,
 								},
 							],
 						})
 
-						dialog.set_primary_action(__('Increase Agent Volume'), (args) => {
-							frm.call('increase_agent_volume', args).then(() => {
+						dialog.set_primary_action(__('Reset Agent Volume'), (args) => {
+							frm.call('reset_agent_volume', args).then(() => {
 								dialog.hide()
 								frm.refresh()
 							})

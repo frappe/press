@@ -15,6 +15,7 @@ from press.agent import AgentRequestSkippedException
 from press.press.doctype.ansible_play.test_ansible_play import create_test_ansible_play
 from press.press.doctype.press_job.jobs.create_server import CreateServerJob
 from press.press.doctype.press_job.jobs.increase_disk_size import IncreaseDiskSizeJob
+from press.press.doctype.press_job.jobs.resize_server import ResizeServerJob
 from press.press.doctype.press_job.jobs.setup_agent_volume import SetupAgentVolumeJob
 from press.press.doctype.press_job.jobs.trigger_build_server_cleanup import TriggerBuildServerCleanupJob
 from press.press.doctype.press_settings.test_press_settings import create_test_press_settings
@@ -268,6 +269,35 @@ class TestSetupAgentVolumeJob(FrappeTestCase):
 	def test_play_timeout_outlasts_agent_worker_stop_wait(self, _poll: Mock, _handle: Mock, _defer: Mock):
 		"""Workers get up to 1500 seconds (stopwaitsecs) to stop."""
 		self.assertGreater(SetupAgentVolumeJob.setup_agent_volume._timeout, 1500)
+
+
+def make_same_type_disk_upgrade_job(root_disk_size: int) -> ResizeServerJob:
+	job = ResizeServerJob(
+		{
+			"doctype": "Press Job",
+			"job_type": "Resize Server",
+			"server_type": "Database Server",
+			"server": "m1-test.frappe.cloud",
+			"virtual_machine": "m1-test.frappe.cloud",
+			"arguments": json.dumps({"machine_type": "ccx33", "upgrade_disk": True, "disk": 240}),
+		}
+	)
+	job._virtual_machine_doc = Mock(machine_type="ccx33", root_disk_size=root_disk_size)
+	return job
+
+
+class TestResizeServerJob(FrappeTestCase):
+	def test_same_type_disk_upgrade_resizes_when_disk_is_smaller_than_the_plan(self):
+		job = make_same_type_disk_upgrade_job(root_disk_size=160)
+		job.resize_virtual_machine()
+
+		job.virtual_machine_doc.resize.assert_called_once_with("ccx33", True)
+
+	def test_retried_disk_upgrade_skips_resize_once_disk_matches_the_plan(self):
+		job = make_same_type_disk_upgrade_job(root_disk_size=240)
+		job.resize_virtual_machine()
+
+		job.virtual_machine_doc.resize.assert_not_called()
 
 
 @patch.object(IncreaseDiskSizeJob, "restart_active_benches")

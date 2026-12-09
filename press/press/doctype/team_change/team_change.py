@@ -102,8 +102,9 @@ class TeamChange(Document):
 			)
 
 	def validate_dashboard_request(self):
-		self.validate_owner()
+		# A cancel must work even if the document has since moved to another team
 		if self.is_new() or self.is_being_accepted:
+			self.validate_owner()
 			self.validate_document_can_move()
 		if self.is_being_accepted:
 			self.validate_acceptance()
@@ -165,6 +166,7 @@ class TeamChange(Document):
 			{
 				"document_type": self.document_type,
 				"document_name": self.document_name,
+				"from_team": self.from_team,
 				"transfer_completed": 0,
 				"cancelled": 0,
 				"expires_on": (">", now_datetime()),
