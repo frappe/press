@@ -11,6 +11,9 @@ from frappe.utils import now_datetime, time_diff_in_seconds
 from press.mcp import runner
 from press.press.doctype.troubleshoot_conversation.chat_model import (
 	ChatModel,
+	ContextTooLong,
+	cut_off,
+	estimate_tokens,
 	tool_calls,
 	tool_definitions,
 	tool_result,
@@ -32,6 +35,16 @@ JOB_TIMEOUT_SECONDS = 15 * 60
 LOST_RUN_SECONDS = JOB_TIMEOUT_SECONDS + 5 * 60
 LOST_RUN_ERROR = "Troubleshoot stopped before it could answer. Try again."
 DRAFT_TOOL = "draft_support_ticket"
+# A run wraps up once a round would fill this share of the model's context window
+WINDOW_SHARE = 0.7
+# A chat takes no more questions once its earlier questions and answers fill this share
+HISTORY_SHARE = 0.3
+SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
+CUT_OFF_NOTE = "Your last reply was cut off because it was too long. Reply again, shorter."
+CUT_OFF_SUFFIX = "\n\n*This answer was cut off because it was too long.*"
+CHAT_TOO_LONG = (
+	"This chat is too long for Troubleshoot to answer. Start a new chat, and say in it what you found here."
+)
 # The resources a user can pick for a conversation: what the dashboard calls them, and their title field
 RESOURCE_TYPES = {
 	"Site": ("site", None),
@@ -65,10 +78,10 @@ class TroubleshootConversation(Document):
 		"""Append a message in the provider's own format, such as a question or a tool result."""
 		return self.insert_message(message)
 
-	def add_response(self, response: dict) -> TroubleshootMessage:
+	def add_response(self, response: dict, discarded: bool = False) -> TroubleshootMessage:
 		"""Append the model's reply as the provider's API returned it, with its usage."""
 		message, fields = RESPONSE_PARSERS[self.provider](response)
-		return self.insert_message(message, **fields)
+		return self.insert_message(message, **fields, discarded=discarded, raw_response=json.dumps(response))
 
 	def insert_message(self, message: dict, **fields) -> TroubleshootMessage:
 		row = TroubleshootMessage(
@@ -86,7 +99,7 @@ class TroubleshootConversation(Document):
 		"""The messages to send back to the provider's API, oldest first."""
 		messages = frappe.get_all(
 			"Troubleshoot Message",
-			filters={"conversation": self.name},
+			filters={"conversation": self.name, "discarded": 0},
 			order_by="creation asc",
 			pluck="message",
 		)
@@ -149,9 +162,14 @@ class TroubleshootConversation(Document):
 	def answer(self):
 		model = ChatModel()
 		tools = tool_definitions(runner.list_tools())
-		for attempt in range(1, MAX_ROUNDS + 1):
+		attempt = 1
+		while attempt <= MAX_ROUNDS:
+			# Wrap up while there is still room in the model's context window for a draft and an answer
+			if attempt < MAX_ROUNDS - 1 and self.near_window(model, tools):
+				attempt = MAX_ROUNDS - 1
 			if not self.answer_round(model, tools, *round_plan(attempt)):
 				return
+			attempt += 1
 		# The model asked for tools even in the last round; "none" drops the tools, and the cache with them
 		nudge, allowed, _ = round_plan(MAX_ROUNDS)
 		if self.answer_round(model, tools, nudge, allowed, "none"):
@@ -159,14 +177,59 @@ class TroubleshootConversation(Document):
 
 	def answer_round(self, model, tools: list[dict], nudge: list[dict], allowed, choice: str) -> bool:
 		"""One round: send the chat, store the reply and run its tool calls. Whether it called any."""
-		messages = [self.system_message(), *self.model_transcript(), time_note(), *nudge]
-		response = model.complete(messages, offered_tools(tools, allowed), choice)
+		try:
+			response = self.complete(
+				model, self.request_messages(nudge), offered_tools(tools, allowed), choice
+			)
+		except ContextTooLong:
+			# Answer from what was found, without this question's tool results, rather than fail on them
+			final_nudge, _, _ = round_plan(MAX_ROUNDS)
+			try:
+				response = self.complete(
+					model, self.request_messages(final_nudge, shorten=True), tools, "none"
+				)
+			except ContextTooLong:
+				frappe.throw(CHAT_TOO_LONG)
 		self.add_response(response)
 		for call in tool_calls(response):
 			self.add_message(tool_result(call, run_allowed(call, allowed)))
 		# A round is saved whole, so a failure never leaves a tool call without its result
 		commit()
 		return bool(tool_calls(response))
+
+	def complete(self, model, messages: list[dict], tools: list[dict], choice: str) -> dict:
+		"""The model's reply. A reply cut off at its output limit is kept for its cost and asked for again."""
+		response = model.complete(messages, tools, choice)
+		if not cut_off(response):
+			return response
+		self.add_response(response, discarded=True)
+		response = model.complete([*messages, {"role": "system", "content": CUT_OFF_NOTE}], tools, choice)
+		if cut_off(response):
+			mark_cut_off(response)
+		return response
+
+	def request_messages(self, nudge: list[dict], shorten: bool = False) -> list[dict]:
+		"""What a round sends. `shorten` leaves out the tool results of the question being answered."""
+		transcript = self.model_transcript()
+		if shorten:
+			current = max((i for i, m in enumerate(transcript) if m["role"] == "user"), default=0)
+			transcript = [
+				{**m, "content": SHORTENED_RESULT} if i > current and m["role"] == "tool" else m
+				for i, m in enumerate(transcript)
+			]
+		return [self.system_message(), *transcript, time_note(), *nudge]
+
+	def near_window(self, model, tools: list[dict]) -> bool:
+		return estimate_tokens(self.request_messages([]), tools) > model.context_tokens * WINDOW_SHARE
+
+	def check_room(self, model):
+		"""Refuse another question once the earlier ones leave too little of the context window to investigate."""
+		# Only questions and answers: a new question resends none of the earlier tool traffic
+		history = [m for m in self.transcript() if m["role"] != "tool" and not m.get("tool_calls")]
+		if estimate_tokens(history, []) > model.context_tokens * HISTORY_SHARE:
+			frappe.throw(
+				"This chat is too long for another question. Start a new chat, and say in it what you found here."
+			)
 
 	def system_message(self) -> dict:
 		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
@@ -306,6 +369,15 @@ def openai_response(response: dict) -> tuple[dict, dict]:
 
 
 RESPONSE_PARSERS = {"Anthropic": anthropic_response, "OpenAI": openai_response}
+
+
+def mark_cut_off(response: dict):
+	"""Say in a Chat Completions reply that it was cut off; its tool calls may be cut too, so drop them."""
+	if not response.get("choices"):
+		return
+	message = response["choices"][0]["message"]
+	message.pop("tool_calls", None)
+	message["content"] = (message.get("content") or "") + CUT_OFF_SUFFIX
 
 
 def time_note() -> dict:
