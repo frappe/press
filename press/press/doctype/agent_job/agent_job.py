@@ -41,7 +41,9 @@ from press.utils.user import as_administrator
 AGENT_LOG_KEY = "agent-jobs"
 AGENT_JOB_TIMEOUT_HOURS = 4
 CALLBACK_FAILURE_LIMIT = 5000
-# fail_old_jobs gives up on a job this old, so the poller skips it too
+# fail_old_jobs gives up on a job this old, so the poller skips it too.
+# This is the real limit of a job's timeout: keep MAXIMUM_AGENT_JOB_TIMEOUT in press/agent.py
+# and the agent's MAX_TIMEOUT under it.
 STUCK_JOB_DAYS = 2
 
 BYPASS_AGENT_JOB_HALT = ["Change Bench Directory", "Remove Redis Localhost Bind"]

@@ -2432,6 +2432,11 @@ Latest binlog : {latest_binlog.get("name", "")} - {last_binlog_size_mb} MB {last
 				stderr=subprocess.STDOUT,
 				timeout=120,
 			)
+		except subprocess.CalledProcessError as e:
+			if e.returncode == 3:  # Nothing to purge. See force_purge_binlogs.sh
+				frappe.throw(e.output.decode().strip().splitlines()[-1])
+			log_error("Failed to purge binlogs on server", output=e.output)
+			is_failed = True
 		except Exception as e:
 			log_error("Failed to purge binlogs on server", output=getattr(e, "output", None))
 			is_failed = True
