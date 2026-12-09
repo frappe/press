@@ -157,6 +157,17 @@ class TestServer(FrappeTestCase):
 		self.assertEqual(server.team, server.subscription.team)
 		self.assertEqual(server.plan, server.subscription.plan)
 
+	@patch.object(BaseServer, "run_press_job")
+	def test_disk_upgrade_on_the_current_plan_resizes_without_a_plan_change(self, run_press_job):
+		create_test_press_settings()
+		server_plan = create_test_server_plan()
+		server = create_test_server(plan=server_plan.name)
+
+		server.change_plan(server_plan.name, ignore_card_setup=True, upgrade_disk=True)
+
+		self.assertFalse(frappe.db.exists("Plan Change", {"document_name": server.name, "type": "Upgrade"}))
+		self.assertTrue(run_press_job.call_args.args[1]["upgrade_disk"])
+
 	@mock_aws
 	@patch.object(BaseServer, "enqueue_extend_ec2_volume", new=Mock())
 	@patch("boto3.client")

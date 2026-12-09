@@ -1713,7 +1713,9 @@ class BaseServer(Document, TagHelpers):
 	def change_plan(self, plan: str, ignore_card_setup=False, upgrade_disk: bool = False):
 		plan_doc: ServerPlan = frappe.get_doc("Server Plan", plan)
 		self.can_change_plan(ignore_card_setup, new_plan=plan_doc, upgrade_disk=upgrade_disk)
-		self._change_plan(plan_doc)
+		if plan_doc.name != self.plan:
+			# A disk-only upgrade on the same plan is not a plan change
+			self._change_plan(plan_doc)
 		self.run_press_job(
 			"Resize Server",
 			{"machine_type": plan_doc.instance_type, "upgrade_disk": upgrade_disk, "disk": plan_doc.disk},
