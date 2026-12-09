@@ -125,6 +125,8 @@ import { getTeam } from '@/data/team'
 
 loadConsent()
 loadUsage()
+// Troubleshoot may be off for the team; the page says so through the consent notice
+history.load().catch(() => {})
 const suggestions = [
 	'My site has been slow since this morning',
 	'Pages fail with 504 Gateway Timeout',
@@ -161,8 +163,12 @@ async function setAllowDatabase(allow: boolean) {
 	}
 }
 
-function open(past: Conversation) {
-	history.open(past)
+async function open(past: Conversation) {
+	try {
+		await history.open(past)
+	} catch (error: any) {
+		toast.error(error?.messages?.join('\n') || error?.message)
+	}
 }
 
 function scrollToBottom() {
