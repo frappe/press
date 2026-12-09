@@ -199,13 +199,15 @@ def dispatch_pending_builds():
 		for server in servers:
 			if not builds:
 				break
-			if accepts(server, settings.thresholds):
-				build = builds.pop(0)
-				frappe.db.set_value("Deploy Candidate Build", build, "build_server", server)
-				frappe.enqueue_doc(
-					"Deploy Candidate Build",
-					build,
-					"start_build",
-					queue="long",
-					enqueue_after_commit=True,
-				)
+			if not accepts(server, settings.thresholds):
+				continue  # Declined or no answer: offer the same build to the next server
+
+			build = builds.pop(0)
+			frappe.db.set_value("Deploy Candidate Build", build, "build_server", server)
+			frappe.enqueue_doc(
+				"Deploy Candidate Build",
+				build,
+				"start_build",
+				queue="long",
+				enqueue_after_commit=True,
+			)
