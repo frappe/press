@@ -55,7 +55,12 @@ class PressSettings(Document):
 		backup_rotation_scheme: DF.Literal["FIFO", "Grandfather-father-son"]
 		bench_configuration: DF.Code
 		branch: DF.Data | None
+		build_cpu_threshold: DF.Float
 		build_directory: DF.Data | None
+		build_io_threshold: DF.Float
+		build_max_per_server: DF.Int
+		build_memory_threshold: DF.Float
+		build_ramp_window: DF.Int
 		build_server: DF.Link | None
 		central_migration_server: DF.Link | None
 		certbot_directory: DF.Data
@@ -286,6 +291,7 @@ class PressSettings(Document):
 		use_app_cache: DF.Check
 		use_asset_store: DF.Check
 		use_delta_builds: DF.Check
+		use_live_load_build_scheduler: DF.Check
 		use_new_deploy_flow: DF.Check
 		use_staging_ca: DF.Check
 		verify_cards_with_micro_charge: DF.Literal["No", "Only INR", "Only USD", "Both INR and USD"]
