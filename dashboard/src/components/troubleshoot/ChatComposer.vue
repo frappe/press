@@ -25,24 +25,22 @@
 				v-if="resource?.doctype === 'Site'"
 				:text="
 					allowDatabase
-						? 'Troubleshoot may run read-only queries on this site\'s database. Click to stop it.'
+						? 'Troubleshoot may run read-only queries on this site\'s database'
 						: 'Let Troubleshoot run read-only queries on this site\'s database'
 				"
 			>
-				<button
-					type="button"
-					class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-sm transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3"
-					:class="
-						allowDatabase
-							? 'border-transparent bg-surface-blue-1 text-ink-blue-3 hover:brightness-95'
-							: 'border-outline-gray-2 text-ink-gray-6 hover:bg-surface-gray-2 hover:text-ink-gray-8 active:bg-surface-gray-3'
-					"
-					:aria-pressed="allowDatabase"
-					@click="$emit('update:allowDatabase', !allowDatabase)"
+				<label
+					class="inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-2 rounded-full border border-outline-gray-2 px-2.5 text-sm transition-colors duration-100 hover:bg-surface-gray-2 active:bg-surface-gray-3 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-outline-gray-3"
+					:class="allowDatabase ? 'text-ink-gray-8' : 'text-ink-gray-6'"
 				>
-					<LucideDatabase class="size-3.5" />
-					Database
-				</button>
+					<input
+						type="checkbox"
+						class="size-3.5 rounded-sm border-outline-gray-4 bg-surface-white text-ink-gray-9 focus:ring-0 focus:ring-offset-0"
+						:checked="allowDatabase"
+						@change="$emit('update:allowDatabase', ($event.target as HTMLInputElement).checked)"
+					/>
+					Site Database Access
+				</label>
 			</Tooltip>
 			<span v-if="resource?.doctype === 'Site'" class="flex-1" />
 			<Button

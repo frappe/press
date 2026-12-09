@@ -44,6 +44,11 @@ HISTORY_SHARE = 0.3
 SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
 CUT_OFF_NOTE = "Your last reply was cut off because it was too long. Reply again, shorter."
 CUT_OFF_SUFFIX = "\n\n*This answer was cut off because it was too long.*"
+DATABASE_ON = "Site Database Access is on: run_read_only_query can read this site's database."
+DATABASE_OFF = (
+	"Site Database Access is off: run_read_only_query is refused until the user ticks Site Database Access "
+	"under the chat box."
+)
 CHAT_TOO_LONG = (
 	"This chat is too long for Troubleshoot to answer. Start a new chat, and say in it what you found here."
 )
@@ -250,7 +255,10 @@ class TroubleshootConversation(Document):
 		title = frappe.db.get_value(self.resource_type, self.resource, title_field) if title_field else None
 		if title and title != self.resource:
 			return f'The user picked the {label} "{title}" ({self.resource_type} {self.resource}).'
-		return f"The user picked the {label} {self.resource}."
+		picked = f"The user picked the {label} {self.resource}."
+		if self.resource_type != "Site":
+			return picked
+		return f"{picked} {DATABASE_ON if self.allow_database_queries else DATABASE_OFF}"
 
 	def chat_view(self) -> list[dict]:
 		"""The questions and answers that the chat page shows, with the tool calls and ticket draft behind each."""
