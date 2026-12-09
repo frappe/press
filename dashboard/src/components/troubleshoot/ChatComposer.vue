@@ -1,6 +1,6 @@
 <template>
 	<div
-		class="flex flex-col gap-1 rounded-2xl border border-outline-gray-2 bg-surface-white p-2 shadow-sm transition focus-within:border-outline-gray-4"
+		class="flex flex-col gap-1 rounded-2xl border border-outline-gray-2 bg-surface-white p-2 transition focus-within:border-outline-gray-4"
 	>
 		<textarea
 			ref="textarea"
