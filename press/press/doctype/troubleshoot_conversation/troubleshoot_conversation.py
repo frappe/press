@@ -5,10 +5,12 @@ import json
 from datetime import datetime, timezone
 
 import frappe
+import requests
 from frappe.model.document import Document
 from frappe.utils import now_datetime, time_diff_in_seconds
 
 from press.mcp import runner
+from press.press.doctype.troubleshoot_conversation import ticket_form
 from press.press.doctype.troubleshoot_conversation.chat_model import (
 	ChatModel,
 	ContextTooLong,
@@ -167,7 +169,10 @@ class TroubleshootConversation(Document):
 			# Wrap up while there is still room in the model's context window for a draft and an answer
 			if attempt < MAX_ROUNDS - 1 and self.near_window(model, tools):
 				attempt = MAX_ROUNDS - 1
-			if not self.answer_round(model, tools, *round_plan(attempt)):
+			nudge, allowed, choice = round_plan(attempt)
+			if allowed == {DRAFT_TOOL}:
+				nudge = [*draft_hint(), *nudge]
+			if not self.answer_round(model, tools, nudge, allowed, choice):
 				return
 			attempt += 1
 		# The model asked for tools even in the last round; "none" drops the tools, and the cache with them
@@ -369,6 +374,16 @@ def openai_response(response: dict) -> tuple[dict, dict]:
 
 
 RESPONSE_PARSERS = {"Anthropic": anthropic_response, "OpenAI": openai_response}
+
+
+def draft_hint() -> list[dict]:
+	"""The ticket form's values and choices for the draft round, which gets one draft."""
+	try:
+		hint = ticket_form.draft_hint()
+	except (frappe.ValidationError, requests.RequestException):
+		# Without Helpdesk's form, the draft still lists what's missing for the user
+		return []
+	return [{"role": "system", "content": hint}] if hint else []
 
 
 def mark_cut_off(response: dict):

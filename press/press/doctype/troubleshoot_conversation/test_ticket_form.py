@@ -247,3 +247,56 @@ class TestTicketForm(TicketFormTestCase):
 			{"custom_reference_module": "Site", "custom_sub_reference_module": "Backup"},
 		)
 		self.assertEqual(draft["missing"], ["Site"])
+
+
+class TestDraftFromPickedResource(TicketFormTestCase):
+	def pick(self, resource_type: str, resource: str):
+		conversation = frappe.get_doc(
+			{
+				"doctype": "Troubleshoot Conversation",
+				"team": self.team.name,
+				"user": self.team.user,
+				"provider": "OpenAI",
+				"resource_type": resource_type,
+				"resource": resource,
+			}
+		).insert(ignore_permissions=True)
+		frappe.flags.troubleshoot_conversation = conversation.name
+		self.addCleanup(frappe.flags.pop, "troubleshoot_conversation", None)
+
+	def test_a_draft_takes_the_module_and_the_site_from_the_picked_site(self):
+		self.pick("Site", self.site)
+
+		draft = ticket_form.draft("Site is slow", "Details", {"custom_sub_reference_module": "Performance"})
+
+		self.assertEqual(draft["fields"]["custom_reference_module"], "Site")
+		self.assertEqual(draft["fields"]["custom_site_name"], self.site)
+		self.assertEqual(draft["missing"], [])
+
+	def test_a_site_the_form_refuses_falls_back_to_the_picked_site(self):
+		self.pick("Site", self.site)
+
+		draft = ticket_form.draft("Site is slow", "Details", {"custom_site_name": "typo.example.com"})
+
+		self.assertEqual(draft["fields"]["custom_site_name"], self.site)
+		self.assertNotIn("custom_site_name", draft["dropped"])
+
+	def test_a_draft_lists_the_values_each_empty_required_field_takes(self):
+		draft = ticket_form.draft(
+			"Site is slow",
+			"Details",
+			{"custom_reference_module": "Site", "custom_sub_reference_module": "Backup"},
+		)
+
+		self.assertEqual(draft["choices"], {"custom_site_name": [self.site]})
+
+	def test_the_draft_hint_names_what_is_filled_and_the_choices_left(self):
+		hint = ticket_form.draft_hint()
+
+		self.assertIn('custom_app = "Frappe Cloud"', hint)
+		self.assertIn('- custom_reference_module (Module): one of ["Site", "Bench"]', hint)
+
+	def test_no_hint_when_the_picked_resource_fills_every_required_field(self):
+		self.pick("Site", self.site)
+
+		self.assertIsNone(ticket_form.draft_hint())
