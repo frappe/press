@@ -3026,8 +3026,8 @@ class VirtualMachine(Document):
 		cluster: Cluster = frappe.get_doc("Cluster", cluster_name)
 		client: HetznerClient = self.client()
 		try:
-			servers = client.servers.get_all()
-			instance_ids = frappe.get_all(
+			servers = {str(server.id): server for server in client.servers.get_all()}
+			machines = frappe.get_all(
 				"Virtual Machine",
 				filters={
 					"status": ("not in", ("Terminated", "Draft")),
@@ -3036,16 +3036,14 @@ class VirtualMachine(Document):
 					"instance_id": ("is", "set"),
 					"skip_sync": False,
 				},
-				pluck="instance_id",
+				fields=["name", "instance_id"],
 			)
-			instance_ids = set(instance_ids)
-			# filter out non-existing instances
-			servers = [server for server in servers if str(server.id) in instance_ids]
 
-			for server in servers:
-				machine: VirtualMachine = frappe.get_doc("Virtual Machine", {"instance_id": str(server.id)})
+			for row in machines:
+				machine = VirtualMachine("Virtual Machine", row.name)
 				try:
-					machine.sync(server_instance=server)
+					# A server missing from the list is fetched by id, so a deleted one becomes Terminated
+					machine.sync(server_instance=servers.get(row.instance_id))
 					frappe.db.commit()  # release lock
 				except Exception:
 					log_error("Virtual Machine Sync Error", virtual_machine=machine.name)
