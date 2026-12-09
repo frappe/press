@@ -92,9 +92,10 @@
 </template>
 
 <script setup lang="ts">
-import { Button, call, Dialog, FormControl } from 'frappe-ui'
+import { Button, Dialog, FormControl } from 'frappe-ui'
 import { computed, reactive, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
+import { call } from './call'
 import type { Ticket } from './conversation'
 import {
 	type FormField,

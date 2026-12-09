@@ -1,5 +1,5 @@
-import { call } from 'frappe-ui'
 import { reactive } from 'vue'
+import { call } from './call'
 
 interface ConsentState {
 	notice: string
