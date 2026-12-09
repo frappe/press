@@ -16,10 +16,10 @@
 			<li
 				v-for="(view, index) in views"
 				:key="index"
-				class="break-words leading-5"
+				class="break-words font-mono text-xs leading-5"
 			>
-				<span class="font-medium text-ink-gray-8">{{ view.label }}</span>
-				<span class="font-mono text-xs text-ink-gray-5">{{ view.args }}</span>
+				<span class="font-semibold text-ink-gray-8">{{ view.label }}</span>
+				<span class="text-ink-gray-5">{{ view.args }}</span>
 			</li>
 		</ol>
 	</details>
