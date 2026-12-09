@@ -256,6 +256,9 @@ def new(server):
 	server_plan_platform = frappe.get_value("Server Plan", server["app_plan"], "platform")
 	cluster_has_arm_support = frappe.get_value("Cluster", server["cluster"], "has_arm_support")
 	auto_increase_storage = server.get("auto_increase_storage", False)
+	public = bool(server.get("public"))
+	if public:
+		frappe.only_for("System Manager")
 
 	if server_plan_platform == "arm64" and not cluster_has_arm_support:
 		frappe.throw(f"ARM Instances are currently unavailable in the {server['cluster']} region")
@@ -307,7 +310,12 @@ def new(server):
 		)
 
 	app_server, job = cluster.create_server(
-		"Server", server["title"], app_plan, team=team.name, auto_increase_storage=auto_increase_storage
+		"Server",
+		server["title"],
+		app_plan,
+		team=team.name,
+		auto_increase_storage=auto_increase_storage,
+		public=public,
 	)
 
 	return {"server": app_server.name, "job": job.name}
