@@ -34,7 +34,7 @@
 					class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-sm transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3"
 					:class="
 						allowDatabase
-							? 'border-transparent bg-surface-blue-2 text-ink-blue-3 hover:bg-surface-blue-3'
+							? 'border-transparent bg-surface-blue-1 text-ink-blue-3 hover:brightness-95'
 							: 'border-outline-gray-2 text-ink-gray-6 hover:bg-surface-gray-2 hover:text-ink-gray-8 active:bg-surface-gray-3'
 					"
 					:aria-pressed="allowDatabase"
