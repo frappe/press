@@ -148,8 +148,11 @@ class TestStaffRoles(FrappeTestCase):
 
 	def test_press_support_reads_what_engineers_read_and_changes_nothing(self):
 		user = create_staff_user("Press Support L1")
-		# The bench shell and its logs hold command output from customer benches, so L1 gets neither
-		shell = ("not in", ["Bench Shell", "Bench Shell Log"])
+		# The bench shell, its logs and Troubleshoot's transcripts hold customer data, so L1 gets none
+		shell = (
+			"not in",
+			["Bench Shell", "Bench Shell Log", "Troubleshoot Conversation", "Troubleshoot Message"],
+		)
 		doctypes = frappe.get_all(
 			"DocPerm",
 			{"role": "Press Support Engineer", "read": 1, "permlevel": 0, "parent": shell},

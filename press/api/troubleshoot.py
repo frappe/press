@@ -50,7 +50,7 @@ def reply(
 			"Troubleshoot is still answering the last question. Wait for its answer, then send yours."
 		)
 	if message:
-		doc.check_room(model)
+		doc.check_room(model, message)
 		doc.add_message({"role": "user", "content": message})
 	elif status != "Failed":
 		frappe.throw("Send a question: there is no failed answer to retry")
@@ -201,10 +201,11 @@ def start_conversation(
 
 
 def check_resource(resource_type: str | None, resource: str):
-	if resource_type not in RESOURCE_TYPES:
+	if not resource_type or resource_type not in RESOURCE_TYPES:
 		frappe.throw(
 			"Pick a site, bench or server from the list. The one sent isn't a kind that Troubleshoot reads."
 		)
+		return
 	# The same rule as the picker: the team owns it and the user's Press Roles allow it
 	if not (
 		ownership.has_document_access(resource_type, resource) and role_guard.permits(resource_type, resource)

@@ -261,8 +261,17 @@ class TestTroubleshootRun(FrappeTestCase):
 		self.assertEqual(json.loads(raw)["choices"][0]["finish_reason"], "stop")
 
 	def test_a_chat_whose_questions_and_answers_fill_the_window_takes_no_more_questions(self):
-		self.conversation.add_message({"role": "assistant", "content": "A long answer. " * 200})
-		configure_model(troubleshoot_context_tokens=3000)
+		# About 100k estimated tokens, past 40% of the default 128k window
+		self.conversation.add_message({"role": "assistant", "content": "A long answer. " * 20_000})
 
 		with self.assertRaisesRegex(frappe.ValidationError, "Start a new chat"):
-			self.conversation.check_room(ChatModel())
+			self.conversation.check_room(ChatModel(), "And now?")
+
+	def test_a_window_too_small_for_the_prompts_and_tools_takes_no_questions(self):
+		configure_model(troubleshoot_context_tokens=1000)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "too small for its prompts and tools"):
+			self.conversation.check_room(ChatModel(), "Is my site up?")
+
+	def test_a_short_chat_takes_a_question(self):
+		self.conversation.check_room(ChatModel(), "Is my site up?")
