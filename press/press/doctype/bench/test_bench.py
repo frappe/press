@@ -87,6 +87,18 @@ class TestBench(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 
+	def test_bench_name_gets_one_more_than_the_highest_numeric_suffix(self):
+		bench = create_test_bench()
+		for suffix in ("-9", "-10", "-x", "x-99"):
+			copy = frappe.copy_doc(bench)
+			copy.name = bench.name + suffix
+			copy.db_insert()
+
+		new_bench = frappe.copy_doc(bench)
+		new_bench.autoname()
+
+		self.assertEqual(new_bench.name, f"{bench.name}-11")
+
 	def _create_bench_with_n_sites_with_cpu_time(
 		self, n: int, x: float, bench: str | None = None, public_server: bool = False
 	) -> Bench:
