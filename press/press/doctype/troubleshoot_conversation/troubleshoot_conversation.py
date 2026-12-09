@@ -39,8 +39,8 @@ LOST_RUN_ERROR = "Troubleshoot stopped before it could answer. Try again."
 DRAFT_TOOL = "draft_support_ticket"
 # A run wraps up once a round would fill this share of the model's context window
 WINDOW_SHARE = 0.7
-# A chat takes no more questions once its earlier questions and answers fill this share
-HISTORY_SHARE = 0.3
+# A question is taken only while its first request fills less than this, leaving rounds to investigate
+QUESTION_SHARE = 0.4
 SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
 CUT_OFF_NOTE = "Your last reply was cut off because it was too long. Reply again, shorter."
 CUT_OFF_SUFFIX = "\n\n*This answer was cut off because it was too long.*"
@@ -48,6 +48,9 @@ DATABASE_ON = "Site Database Access is on: run_read_only_query can read this sit
 DATABASE_OFF = (
 	"Site Database Access is off: run_read_only_query is refused until the user ticks Site Database Access "
 	"under the chat box."
+)
+CHAT_TOO_LONG_FOR_QUESTION = (
+	"This chat is too long for another question. Start a new chat, and say in it what you found here."
 )
 CHAT_TOO_LONG = (
 	"This chat is too long for Troubleshoot to answer. Start a new chat, and say in it what you found here."
@@ -232,14 +235,20 @@ class TroubleshootConversation(Document):
 	def near_window(self, model, tools: list[dict]) -> bool:
 		return estimate_tokens(self.request_messages([]), tools) > model.context_tokens * WINDOW_SHARE
 
-	def check_room(self, model):
-		"""Refuse another question once the earlier ones leave too little of the context window to investigate."""
+	def check_room(self, model, question: str):
+		"""Refuse a question whose first request would leave too little of the context window to investigate."""
+		tools = tool_definitions(runner.list_tools())
+		limit = model.context_tokens * QUESTION_SHARE
 		# Only questions and answers: a new question resends none of the earlier tool traffic
 		history = [m for m in self.transcript() if m["role"] != "tool" and not m.get("tool_calls")]
-		if estimate_tokens(history, []) > model.context_tokens * HISTORY_SHARE:
+		asked = [self.system_message(), *history, {"role": "user", "content": question}]
+		if estimate_tokens(asked, tools) <= limit:
+			return
+		if estimate_tokens([self.system_message(), {"role": "user", "content": question}], tools) > limit:
 			frappe.throw(
-				"This chat is too long for another question. Start a new chat, and say in it what you found here."
+				"Troubleshoot can't take questions now: the model's context window in Press Settings is too small for its prompts and tools."
 			)
+		frappe.throw(CHAT_TOO_LONG_FOR_QUESTION)
 
 	def system_message(self) -> dict:
 		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
