@@ -2437,6 +2437,11 @@ Latest binlog : {latest_binlog.get("name", "")} - {last_binlog_size_mb} MB {last
 				stderr=subprocess.STDOUT,
 				timeout=120,
 			)
+		except subprocess.CalledProcessError as e:
+			if e.returncode == 3:  # Nothing to purge. See force_purge_binlogs.sh
+				frappe.throw(e.output.decode().strip().splitlines()[-1])
+			log_error("Failed to purge binlogs on server", output=e.output)
+			is_failed = True
 		except Exception as e:
 			log_error("Failed to purge binlogs on server", output=getattr(e, "output", None))
 			is_failed = True
@@ -3242,15 +3247,17 @@ def process_purge_binlogs_by_size_limit_job_update(job: AgentJob):
 
 
 def previous_binlog_purge_job_status(job: AgentJob) -> str | None:
+	# Purges run hourly. Without a lower bound, a server with no earlier purge scans the whole table.
 	return frappe.db.get_value(
 		"Agent Job",
-		{
-			"job_type": job.job_type,
-			"server_type": job.server_type,
-			"server": job.server,
-			"status": ("in", ("Success", "Failure")),
-			"creation": ("<", job.creation),
-		},
+		[
+			["job_type", "=", job.job_type],
+			["server_type", "=", job.server_type],
+			["server", "=", job.server],
+			["status", "in", ("Success", "Failure")],
+			["creation", ">", frappe.utils.add_to_date(job.creation, hours=-3)],
+			["creation", "<", job.creation],
+		],
 		"status",
 		order_by="creation desc",
 	)

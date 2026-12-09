@@ -10,7 +10,7 @@
 					onClick: changePlan,
 					disabled:
 					!plan ||
-					plan?.name === $server?.doc.plan ||
+					(plan?.name === $server?.doc.plan && !upgradesDisk) ||
 					(($server?.doc?.provider === 'Hetzner' ||
 						$server?.doc?.provider === 'DigitalOcean') &&
 						cpuAndMemoryOnlyResize &&

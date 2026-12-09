@@ -1,0 +1,163 @@
+{
+	"actions": [],
+	"creation": "2026-12-07 20:00:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"prompts_section",
+		"system_prompt",
+		"time_prompt",
+		"press_map_prompt",
+		"ticket_prompt",
+		"rounds_section",
+		"wrap_up_prompt",
+		"final_round_prompt",
+		"consent_section",
+		"consent_notice",
+		"consent_version",
+		"usage_section",
+		"monthly_limit_percent",
+		"column_break_prices",
+		"input_token_price",
+		"cached_input_token_price",
+		"output_token_price"
+	],
+	"fields": [
+		{
+			"description": "Sent with every round.",
+			"fieldname": "prompts_section",
+			"fieldtype": "Section Break",
+			"label": "Prompts"
+		},
+		{
+			"description": "Placeholders: {team} (the team's title), {resource} (the site, bench or server the user picked, as a sentence). Keep it the same between rounds: the gateway caches what doesn't change.",
+			"fieldname": "system_prompt",
+			"fieldtype": "Long Text",
+			"label": "System Prompt",
+			"reqd": 1
+		},
+		{
+			"description": "Sent after the chat each round, so the prompts before it stay cacheable. Placeholder: {now} (the time in UTC)",
+			"fieldname": "time_prompt",
+			"fieldtype": "Small Text",
+			"label": "Time Prompt",
+			"reqd": 1
+		},
+		{
+			"description": "How Frappe Cloud's records fit together, and where to look for each kind of problem",
+			"fieldname": "press_map_prompt",
+			"fieldtype": "Long Text",
+			"label": "Press Map Prompt",
+			"reqd": 1
+		},
+		{
+			"description": "How to fill a support ticket draft",
+			"fieldname": "ticket_prompt",
+			"fieldtype": "Long Text",
+			"label": "Ticket Prompt",
+			"reqd": 1
+		},
+		{
+			"description": "Sent once, in the last two rounds of tool calls. Never stored in the transcript.",
+			"fieldname": "rounds_section",
+			"fieldtype": "Section Break",
+			"label": "Last Rounds"
+		},
+		{
+			"description": "The second-to-last round, which offers only the support ticket tools",
+			"fieldname": "wrap_up_prompt",
+			"fieldtype": "Long Text",
+			"label": "Wrap-up Prompt",
+			"reqd": 1
+		},
+		{
+			"description": "The last round, which offers no tools",
+			"fieldname": "final_round_prompt",
+			"fieldtype": "Long Text",
+			"label": "Final Round Prompt",
+			"reqd": 1
+		},
+		{
+			"description": "Users agree to this notice once per team before Troubleshoot answers them.",
+			"fieldname": "consent_section",
+			"fieldtype": "Section Break",
+			"label": "Consent"
+		},
+		{
+			"description": "In Markdown: what is sent, where it goes, and who sees it",
+			"fieldname": "consent_notice",
+			"fieldtype": "Long Text",
+			"label": "Consent Notice",
+			"reqd": 1
+		},
+		{
+			"default": "0",
+			"description": "Goes up by one whenever the notice changes, so everyone is asked again",
+			"fieldname": "consent_version",
+			"fieldtype": "Int",
+			"label": "Consent Version",
+			"read_only": 1
+		},
+		{
+			"description": "Each team may spend a share of its paid plans' monthly price on the model. A question is refused once the team has used all of it, until the next month.",
+			"fieldname": "usage_section",
+			"fieldtype": "Section Break",
+			"label": "Usage Limit"
+		},
+		{
+			"description": "Share of the monthly price in USD of the team's paid site and server plans",
+			"fieldname": "monthly_limit_percent",
+			"fieldtype": "Percent",
+			"label": "Monthly Limit",
+			"reqd": 1
+		},
+		{
+			"fieldname": "column_break_prices",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "USD per million input tokens that the provider didn't cache",
+			"fieldname": "input_token_price",
+			"fieldtype": "Float",
+			"label": "Input Token Price",
+			"precision": "4",
+			"reqd": 1
+		},
+		{
+			"description": "USD per million input tokens read from the provider's cache",
+			"fieldname": "cached_input_token_price",
+			"fieldtype": "Float",
+			"label": "Cached Input Token Price",
+			"precision": "4",
+			"reqd": 1
+		},
+		{
+			"description": "USD per million output tokens",
+			"fieldname": "output_token_price",
+			"fieldtype": "Float",
+			"label": "Output Token Price",
+			"precision": "4",
+			"reqd": 1
+		}
+	],
+	"issingle": 1,
+	"links": [],
+	"modified": "2026-12-08 19:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Press",
+	"name": "Troubleshoot Settings",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"create": 1,
+			"delete": 1,
+			"read": 1,
+			"role": "System Manager",
+			"write": 1
+		}
+	],
+	"row_format": "Dynamic",
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": []
+}

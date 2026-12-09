@@ -16,6 +16,7 @@ from press.access.actions import ReleaseGroupActions
 from press.access.decorators import ensure_can_perform
 from press.api.github import get_access_token, get_branches
 from press.api.site import protected
+from press.guards import role_guard
 from press.press.doctype.agent_job.agent_job import job_detail
 from press.press.doctype.app.app import get_app_from_policies
 from press.press.doctype.app_patch.app_patch import create_app_patch
@@ -290,7 +291,18 @@ def options():
 			f"Only enabled, public app sources appear here. To use a private app, add it to the bench from the Apps tab instead. {docs.doc_link(docs.CUSTOM_APP)}."
 		)
 
-	return {"versions": versions, "clusters": clusters}
+	return {"versions": versions, "clusters": clusters, "creation_servers": creation_server_options()}
+
+
+def creation_server_options() -> list[dict]:
+	"""Dedicated servers to pick from, for a member who can create benches only there."""
+	if not role_guard.creation.only_on_servers():
+		return []
+	return frappe.get_all(
+		"Server",
+		{"name": ("in", role_guard.creation.creation_servers()), "status": "Active"},
+		["name", "title", "cluster"],
+	)
 
 
 @frappe.whitelist()

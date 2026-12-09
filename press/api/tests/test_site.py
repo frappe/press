@@ -499,6 +499,9 @@ class TestAPISite(FrappeTestCase):
 		victim_site = create_test_site(team=victim_team.name)
 		victim_backup = create_test_site_backup(site=victim_site.name)
 		frappe.set_user(self.team.user)
+		# protected loads the team with get_doc, so load it before get_doc is faked
+		frappe.local._current_team = None
+		frappe.local.team()
 
 		def fake_get_doc(doctype, name):
 			self.assertEqual(doctype, "Remote File")
@@ -942,6 +945,37 @@ erpnext 0.8.3	    HEAD
 		site.reload()
 		site_version = frappe.db.get_value("Release Group", site.group, "version")
 		self.assertEqual(site_version, v15_group.version)
+
+	def test_private_bench_for_site_upgrade_keeps_the_app_order_of_the_current_group(self):
+		from press.api.site import create_private_bench_for_site_upgrade
+
+		frappe_app = create_test_app()
+		erpnext = create_test_app("erpnext", "ERPNext")
+		custom_app = create_test_app("custom_app", "Custom App")
+		group = create_test_release_group([frappe_app, erpnext, custom_app])
+		# The child doctype sorts by modified desc, so a newer row moves ahead of erpnext
+		frappe.db.set_value(
+			"Release Group App", group.apps[2].name, "modified", frappe.utils.add_days(None, 1)
+		)
+		site = create_test_site(bench=create_test_bench(group=group).name)
+
+		compatible_sources = {app.app: app.source for app in group.apps}
+		with (
+			patch(
+				"press.api.site.get_compatible_public_apps_and_sources", return_value=({}, compatible_sources)
+			),
+			patch(
+				"press.press.doctype.release_group.release_group.new_release_group",
+				side_effect=Exception("stop before the deploy"),
+			) as new_release_group,
+			self.assertRaises(frappe.ValidationError),
+		):
+			create_private_bench_for_site_upgrade(site.name, group.version, "Next version")
+
+		self.assertEqual(
+			[app["app"] for app in new_release_group.call_args.kwargs["apps"]],
+			["frappe", "erpnext", "custom_app"],
+		)
 
 	@patch(
 		"press.press.doctype.agent_job.agent_job.process_site_migration_job_update",

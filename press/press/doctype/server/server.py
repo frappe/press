@@ -1729,7 +1729,9 @@ class BaseServer(Document, TagHelpers):
 	def change_plan(self, plan: str, ignore_card_setup=False, upgrade_disk: bool = False):
 		plan_doc: ServerPlan = frappe.get_doc("Server Plan", plan)
 		self.can_change_plan(ignore_card_setup, new_plan=plan_doc, upgrade_disk=upgrade_disk)
-		self._change_plan(plan_doc)
+		if plan_doc.name != self.plan:
+			# A disk-only upgrade on the same plan is not a plan change
+			self._change_plan(plan_doc)
 		self.run_press_job(
 			"Resize Server",
 			{"machine_type": plan_doc.instance_type, "upgrade_disk": upgrade_disk, "disk": plan_doc.disk},
@@ -3503,7 +3505,10 @@ class Server(BaseServer):
 
 		if is_scan_active(self.name):
 			return
-		frappe.get_doc({"doctype": "Malware Scan", "server_type": self.doctype, "server": self.name}).insert()
+		# Only staff roles can create Malware Scan, and team members start scans from the dashboard
+		frappe.get_doc({"doctype": "Malware Scan", "server_type": self.doctype, "server": self.name}).insert(
+			ignore_permissions=True
+		)
 
 	@dashboard_whitelist()
 	def toggle_malware_scan(self, enable: bool):
@@ -3782,14 +3787,14 @@ class Server(BaseServer):
 		self._run_agent_volume_play("agent_volume.yml")
 
 	@frappe.whitelist()
-	def increase_agent_volume(self, size: int = 2):
-		size = int(size)
+	def reset_agent_volume(self, size: float = 5):
+		size = float(size)
 		if size < 1:
-			frappe.throw("The size to add must be 1 GB or more. Enter a whole number of GB, such as 2.")
-		frappe.enqueue_doc(self.doctype, self.name, "_increase_agent_volume", size=size)
+			frappe.throw("The agent volume must be 1 GB or more. Enter a size in GB, such as 2.5.")
+		frappe.enqueue_doc(self.doctype, self.name, "_reset_agent_volume", size_in_mib=int(size * 1024))
 
-	def _increase_agent_volume(self, size: int):
-		self._run_agent_volume_play("increase_agent_volume.yml", {"agent_volume_increase": size})
+	def _reset_agent_volume(self, size_in_mib: int):
+		self._run_agent_volume_play("reset_agent_volume.yml", {"agent_volume_size": size_in_mib})
 
 	def _restore_agent_directory(self):
 		self._run_agent_volume_play("restore_agent_directory.yml")
