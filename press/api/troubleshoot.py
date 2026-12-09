@@ -1,0 +1,218 @@
+# Copyright (c) 2026, Frappe and contributors
+# For license information, please see license.txt
+
+"""The Troubleshoot chat: ask a question, then poll the conversation until the answer is in."""
+
+import frappe
+
+from press.access import ownership
+from press.api import client
+from press.guards import role_guard
+from press.mcp import check_troubleshoot_enabled
+from press.press.doctype.troubleshoot_consent import troubleshoot_consent as consent
+from press.press.doctype.troubleshoot_conversation import ticket_form, usage_limit
+from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
+from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	RESOURCE_TYPES,
+	TroubleshootConversation,
+)
+from press.press.doctype.troubleshoot_settings.troubleshoot_settings import check_settings
+
+# The picker searches what it loaded, so a team with more of a kind sees the first ones only
+RESOURCE_LIMIT = 500
+# The sidebar lists the most recent ones
+PAST_CONVERSATION_LIMIT = 50
+
+
+@frappe.whitelist(methods=["POST"])
+def reply(
+	message: str | None = None,
+	conversation: str | None = None,
+	resource_type: str | None = None,
+	resource: str | None = None,
+	allow_database_queries: bool = False,
+) -> dict:
+	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed."""
+	start_team_context()
+	ChatModel()  # Refuses now, not in the job, when the model isn't set up
+	check_settings()
+	consent.check_consent()
+	usage_limit.check_limit(frappe.local.team().name)
+	doc = (
+		# Locked, so a second request waits for this one and then sees it Running
+		own_conversation(conversation, for_update=True)
+		if conversation
+		else start_conversation(message, resource_type, resource, allow_database_queries)
+	)
+	status, _ = doc.current_status()
+	if status == "Running":
+		frappe.throw(
+			"Troubleshoot is still answering the last question. Wait for its answer, then send yours."
+		)
+	if message:
+		doc.add_message({"role": "user", "content": message})
+	elif status != "Failed":
+		frappe.throw("Send a question: there is no failed answer to retry")
+
+	doc.start_run()
+	return {"conversation": doc.name}
+
+
+@frappe.whitelist()
+def get_conversation(name: str) -> dict:
+	"""The conversation's status, and its questions and answers for the chat page."""
+	start_team_context()
+	doc = own_conversation(name)
+	status, error = doc.current_status()
+	return {
+		"name": doc.name,
+		"status": status,
+		"error": error,
+		"resource_type": doc.resource_type,
+		"resource": doc.resource,
+		"allow_database_queries": doc.allow_database_queries,
+		"messages": doc.chat_view(),
+	}
+
+
+@frappe.whitelist()
+def get_conversations() -> list[dict]:
+	"""The user's past conversations in this team, newest first, for the chat page's sidebar."""
+	start_team_context()
+	rows = frappe.get_all(
+		"Troubleshoot Conversation",
+		filters={"user": frappe.session.user, "team": frappe.local.team().name},
+		fields=["name", "title", "resource_type", "resource", "modified"],
+		order_by="modified desc",
+		limit=PAST_CONVERSATION_LIMIT,
+	)
+	for row in rows:
+		row.resource_title = resource_title(row.resource_type, row.resource)
+	return rows
+
+
+def resource_title(resource_type: str | None, resource: str | None) -> str | None:
+	"""What the dashboard calls the picked resource: a bench's or server's title, a site's name."""
+	if not resource or resource_type not in RESOURCE_TYPES:
+		return None
+	title_field = RESOURCE_TYPES[resource_type][1]
+	return (title_field and frappe.db.get_value(resource_type, resource, title_field)) or resource
+
+
+@frappe.whitelist()
+def get_consent() -> dict:
+	"""The notice about how Troubleshoot uses data, and whether the user agreed to it in this team."""
+	start_team_context()
+	notice, version = consent.current_notice()
+	return {"notice": notice, "version": version, "agreed": consent.has_agreed(version)}
+
+
+@frappe.whitelist(methods=["POST"])
+def agree_to_consent(version: int) -> dict:
+	"""Agree to the notice the user read, for the current team."""
+	start_team_context()
+	consent.agree(version)
+	return get_consent()
+
+
+@frappe.whitelist()
+def get_usage() -> dict:
+	"""How much of this month's Troubleshoot limit the team has used, and when it starts again."""
+	start_team_context()
+	team = frappe.local.team().name
+	return {"percent_used": usage_limit.percent_used(team), "resets_on": usage_limit.resets_on()}
+
+
+@frappe.whitelist(methods=["POST"])
+def set_database_queries(conversation: str, allow: bool) -> dict:
+	"""Let Troubleshoot run read-only queries on the conversation's site, or stop it."""
+	start_team_context()
+	doc = own_conversation(conversation)
+	if doc.resource_type != "Site":
+		frappe.throw(
+			"Database queries need a site picked for the conversation. Start a new conversation with a site picked."
+		)
+	doc.db_set("allow_database_queries", int(bool(allow)))
+	return {"allow_database_queries": doc.allow_database_queries}
+
+
+@frappe.whitelist()
+def get_resources() -> list[dict]:
+	"""The team's sites, benches and servers that a conversation can be about, as the dashboard lists them."""
+	start_team_context()
+	groups = []
+	for doctype, (label, title_field) in RESOURCE_TYPES.items():
+		fields = ["name", title_field] if title_field else ["name"]
+		rows = client.get_list(doctype, fields=fields, limit=RESOURCE_LIMIT)
+		items = [
+			{"name": row["name"], "title": (title_field and row[title_field]) or row["name"]} for row in rows
+		]
+		groups.append({"doctype": doctype, "label": label, "items": items})
+	return groups
+
+
+@frappe.whitelist()
+def get_ticket_form() -> dict:
+	"""Helpdesk's new ticket form as this team sees it, for the editable preview of a ticket draft."""
+	start_team_context()
+	return ticket_form.get_form()
+
+
+@frappe.whitelist(methods=["POST"])
+def create_ticket(
+	conversation: str, draft: str, subject: str, description: str, fields: dict | str | None = None
+) -> dict:
+	"""File the user's version of one of Troubleshoot's ticket drafts on Helpdesk."""
+	start_team_context()
+	values = frappe.parse_json(fields) if isinstance(fields, str) else fields or {}
+	doc = own_conversation(conversation)
+	return {"ticket": doc.file_support_ticket(draft, subject, description, values)}
+
+
+def start_team_context():
+	check_troubleshoot_enabled()
+	# Staff act as a member of the team picked in the dashboard, as the Troubleshoot banner says
+	frappe.flags.in_team_context = True
+
+
+def start_conversation(
+	message: str | None, resource_type: str | None, resource: str | None, allow_database_queries: bool = False
+) -> TroubleshootConversation:
+	question = (message or "").strip()
+	if not question:
+		frappe.throw("Ask a question to start a conversation. Type it in the box and send it.")
+	if resource:
+		check_resource(resource_type, resource)
+
+	doc = TroubleshootConversation(
+		{
+			"doctype": "Troubleshoot Conversation",
+			"team": frappe.local.team().name,
+			"user": frappe.session.user,
+			"resource_type": resource_type if resource else None,
+			"resource": resource,
+			"allow_database_queries": bool(allow_database_queries and resource and resource_type == "Site"),
+			"provider": frappe.db.get_single_value("Press Settings", "troubleshoot_provider"),
+			"title": question[:140],
+		}
+	)
+	return doc.insert(ignore_permissions=True)
+
+
+def check_resource(resource_type: str | None, resource: str):
+	if resource_type not in RESOURCE_TYPES:
+		frappe.throw(
+			"Pick a site, bench or server from the list. The one sent isn't a kind that Troubleshoot reads."
+		)
+	# The same rule as the picker: the team owns it and the user's Press Roles allow it
+	if not (
+		ownership.has_document_access(resource_type, resource) and role_guard.permits(resource_type, resource)
+	):
+		frappe.throw(f"You don't have access to {resource_type} {resource}", frappe.PermissionError)
+
+
+def own_conversation(name: str, for_update: bool = False) -> TroubleshootConversation:
+	doc = TroubleshootConversation("Troubleshoot Conversation", name, for_update=for_update)
+	if doc.user != frappe.session.user or doc.team != frappe.local.team().name:
+		frappe.throw("Not permitted", frappe.PermissionError)
+	return doc

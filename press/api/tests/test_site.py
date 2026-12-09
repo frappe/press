@@ -499,6 +499,9 @@ class TestAPISite(FrappeTestCase):
 		victim_site = create_test_site(team=victim_team.name)
 		victim_backup = create_test_site_backup(site=victim_site.name)
 		frappe.set_user(self.team.user)
+		# protected loads the team with get_doc, so load it before get_doc is faked
+		frappe.local._current_team = None
+		frappe.local.team()
 
 		def fake_get_doc(doctype, name):
 			self.assertEqual(doctype, "Remote File")

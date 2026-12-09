@@ -25,6 +25,8 @@ from press.press.doctype.server.server_monitoring import (
 	_get_excluded_public_server_disk_issues,
 	_get_failed_public_group_builds,
 	_get_incomplete_signup_rate,
+	_get_public_database_server_disk_issues,
+	_get_public_server_pool_decision,
 	_get_servers_with_stuck_agent_jobs,
 	_get_trial_signup_failure_rate,
 	_send_public_server_pool_health_alert,
@@ -547,6 +549,49 @@ class TestExcludedPublicServerDiskIssues(FrappeTestCase):
 
 		self.assertEqual(issues[excluded.name], ["Disk utilization: 95.00%"])
 		self.assertNotIn(in_pool.name, issues)  # the pool check already reports it
+
+	def test_excluded_hetzner_server_above_85_percent_disk_is_reported(self, query_prometheus, _):
+		hetzner = create_test_server(public=True, provider="Hetzner")
+		other = create_test_server(public=True)
+		for server in (hetzner, other):
+			frappe.db.set_value("Server", server.name, "exclude_for_scheduling", 1)
+		query_prometheus.return_value = [
+			{"metric": {"instance": server.name}, "value": [0, "0.87"]} for server in (hetzner, other)
+		]
+
+		issues = _get_excluded_public_server_disk_issues()
+
+		self.assertEqual(issues[hetzner.name], ["Disk utilization: 87.00%"])
+		self.assertNotIn(other.name, issues)
+
+	def test_hetzner_database_server_above_85_percent_disk_is_reported(self, query_prometheus, _):
+		hetzner = create_test_database_server()
+		frappe.db.set_value("Database Server", hetzner.name, {"public": 1, "provider": "Hetzner"})
+		other = create_test_database_server()
+		frappe.db.set_value("Database Server", other.name, {"public": 1, "provider": "Generic"})
+		query_prometheus.return_value = [
+			{"metric": {"instance": server.name}, "value": [0, "0.87"]} for server in (hetzner, other)
+		]
+
+		issues = _get_public_database_server_disk_issues()
+
+		self.assertEqual(issues[hetzner.name], ["Disk utilization: 87.00%"])
+		self.assertNotIn(other.name, issues)
+
+
+class TestPublicServerPoolDiskAlert(FrappeTestCase):
+	def test_server_is_reported_above_its_own_disk_alert_threshold(self):
+		metrics = build_public_server_health_metrics(
+			{"hetzner.fc.dev": (0.6, 0.9, 0.87), "other.fc.dev": (0.6, 0.9, 0.87)}
+		)
+
+		decision = _get_public_server_pool_decision(
+			{"Default": ["hetzner.fc.dev", "other.fc.dev"]},
+			metrics,
+			disk_alert_thresholds={"hetzner.fc.dev": 0.85, "other.fc.dev": 0.9},
+		)
+
+		self.assertEqual(decision["server_issues"], {"hetzner.fc.dev": ["Disk utilization: 87.00%"]})
 
 
 @patch.object(server_monitoring, "send_raven_message")

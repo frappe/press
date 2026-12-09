@@ -268,6 +268,18 @@ class Agent:
 			site=site.name,
 		)
 
+	def fetch_prunable_logs(self, site):
+		return self.get(f"benches/{site.bench}/sites/{site.name}/logs/prunable")["data"]
+
+	def prune_logs(self, site, doctypes: list[str], older_than_days: int):
+		return self.create_agent_job(
+			"Prune Logs",
+			f"benches/{site.bench}/sites/{site.name}/logs/prune",
+			data={"doctypes": doctypes, "older_than_days": older_than_days},
+			bench=site.bench,
+			site=site.name,
+		)
+
 	def rename_upstream_site(self, server: str, site, new_name: str, domains: list[str]):
 		_server = frappe.get_doc("Server", server)
 		ip = _server.ip if _server.is_self_hosted else _server.private_ip
@@ -953,13 +965,13 @@ class Agent:
 	def get(self, path, raises=True):
 		return self.request("GET", path, raises=raises)
 
-	def post(self, path, data=None, raises=True):
-		return self.request("POST", path, data, raises=raises)
+	def post(self, path, data=None, raises=True, timeout=None):
+		return self.request("POST", path, data, raises=raises, timeout=timeout)
 
 	def delete(self, path, data=None, raises=True):
 		return self.request("DELETE", path, data, raises=raises)
 
-	def _make_req(self, method, path, data, files, agent_job_id):
+	def _make_req(self, method, path, data, files, agent_job_id, timeout=None):
 		url = self.get_request_url(path)
 		password = get_decrypted_password(self.server_type, self.server, "agent_password")
 		headers = {"Authorization": f"bearer {password}", "X-Agent-Job-Id": agent_job_id}
@@ -982,14 +994,16 @@ class Agent:
 			}
 			file_objects["json"] = json.dumps(data).encode()
 			return requests.request(method, url, headers=headers, files=file_objects, verify=verify)
-		return requests.request(method, url, headers=headers, json=data, verify=verify, timeout=(10, 30))
+		return requests.request(
+			method, url, headers=headers, json=data, verify=verify, timeout=timeout or (10, 30)
+		)
 
-	def request(self, method, path, data=None, files=None, agent_job=None, raises=True):
+	def request(self, method, path, data=None, files=None, agent_job=None, raises=True, timeout=None):
 		self.raise_if_past_requests_have_failed()
 		response = json_response = None
 		try:
 			agent_job_id = agent_job.name if agent_job else None
-			response = self._make_req(method, path, data, files, agent_job_id)
+			response = self._make_req(method, path, data, files, agent_job_id, timeout)
 			json_response = response.json()
 			if raises and response.status_code >= 400:
 				output = "\n\n".join([json_response.get("output", ""), json_response.get("traceback", "")])
@@ -1471,11 +1485,24 @@ Response: {reason or getattr(result, "text", "Unknown")}
 			reference_name=site.name,
 		)
 
-	def run_sql_query_in_database(self, site, query, commit):
+	def run_sql_query_in_database(
+		self, site, query, commit, max_rows: int | None = None, max_statement_time: float | None = None
+	):
+		data = {"query": query, "commit": commit, "as_dict": False}
+		if max_rows:
+			data["max_rows"] = max_rows
+		timeout = None
+		if max_statement_time:
+			data["max_statement_time"] = max_statement_time
+			# Wait past the Agent's own stop, so a slow query fails there and not as a timeout here
+			timeout = (10, max_statement_time + 30)
 		return self.post(
-			f"benches/{site.bench}/sites/{site.name}/database/query/execute",
-			data={"query": query, "commit": commit, "as_dict": False},
+			f"benches/{site.bench}/sites/{site.name}/database/query/execute", data=data, timeout=timeout
 		)
+
+	def read_bench_code(self, bench: str, tool: str, args: list[str]) -> dict:
+		# Not raised: a refused command comes back as {"error": ...}, which the caller shows
+		return self.post(f"benches/{bench}/code/read", data={"tool": tool, "args": args}, raises=False)
 
 	def get_summarized_performance_report_of_database(self, site):
 		return self.post(
