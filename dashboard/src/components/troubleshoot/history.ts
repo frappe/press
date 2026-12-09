@@ -1,13 +1,13 @@
 import { reactive } from 'vue'
 import dayjs from '@/utils/dayjs'
-import { Conversation } from './conversation'
+import { call } from './call'
+import { Conversation, type PastConversation } from './conversation'
 
 interface Group {
 	label: string
 	conversations: Conversation[]
 }
 
-// Kept for the browser session only, until the backend stores conversations
 class ConversationHistory {
 	conversations: Conversation[] = []
 	active = new Conversation()
@@ -35,6 +35,18 @@ class ConversationHistory {
 
 	open(conversation: Conversation) {
 		this.active = conversation
+		return conversation.load()
+	}
+
+	// The user's past conversations from the server, after the ones of this visit
+	async load() {
+		const rows: PastConversation[] = await call(
+			'press.api.troubleshoot.get_conversations',
+		)
+		const known = new Set(this.conversations.map((c) => c.name))
+		for (const row of rows) {
+			if (!known.has(row.name)) this.conversations.push(Conversation.past(row))
+		}
 	}
 
 	private sorted() {

@@ -20,6 +20,8 @@ from press.press.doctype.troubleshoot_settings.troubleshoot_settings import chec
 
 # The picker searches what it loaded, so a team with more of a kind sees the first ones only
 RESOURCE_LIMIT = 500
+# The sidebar lists the most recent ones
+PAST_CONVERSATION_LIMIT = 50
 
 
 @frappe.whitelist(methods=["POST"])
@@ -71,6 +73,30 @@ def get_conversation(name: str) -> dict:
 		"allow_database_queries": doc.allow_database_queries,
 		"messages": doc.chat_view(),
 	}
+
+
+@frappe.whitelist()
+def get_conversations() -> list[dict]:
+	"""The user's past conversations in this team, newest first, for the chat page's sidebar."""
+	start_team_context()
+	rows = frappe.get_all(
+		"Troubleshoot Conversation",
+		filters={"user": frappe.session.user, "team": frappe.local.team().name},
+		fields=["name", "title", "resource_type", "resource", "modified"],
+		order_by="modified desc",
+		limit=PAST_CONVERSATION_LIMIT,
+	)
+	for row in rows:
+		row.resource_title = resource_title(row.resource_type, row.resource)
+	return rows
+
+
+def resource_title(resource_type: str | None, resource: str | None) -> str | None:
+	"""What the dashboard calls the picked resource: a bench's or server's title, a site's name."""
+	if not resource or resource_type not in RESOURCE_TYPES:
+		return None
+	title_field = RESOURCE_TYPES[resource_type][1]
+	return (title_field and frappe.db.get_value(resource_type, resource, title_field)) or resource
 
 
 @frappe.whitelist()
