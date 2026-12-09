@@ -1,5 +1,5 @@
 <template>
-	<p class="text-center text-xs text-ink-gray-5">
+	<p class="px-2 text-center text-2xs leading-[1.6] text-ink-gray-5">
 		Your questions and the data Troubleshoot reads go to an AI model, and it can
 		be wrong: check what it finds before you act on it.
 		<button

@@ -23,12 +23,9 @@
 			>
 				<LucideInfo class="size-4 shrink-0 text-ink-blue-3" />
 				<span>
-					You're in the team
-					<template v-if="teamContext.title">
-						<span class="font-medium">{{ teamContext.title }}</span>,
-					</template>
-					owned by <span class="font-medium">{{ teamContext.owner }}</span>.
-					Troubleshoot sees and acts on this team's data only.
+					You're in the team owned by
+					<span class="font-medium">{{ teamContext.owner }}</span>. Troubleshoot
+					sees and acts on this team's data only.
 				</span>
 			</div>
 
@@ -86,7 +83,7 @@
 				</div>
 
 				<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
-					<div class="mx-auto flex w-full max-w-2xl flex-col gap-2">
+					<div class="mx-auto flex w-full max-w-2xl flex-col gap-3">
 						<ChatComposer
 							ref="composer"
 							v-model:resource="conversation.resource"
@@ -130,7 +127,7 @@ history.load().catch(() => {})
 const suggestions = [
 	'My site has been slow since this morning',
 	'Pages fail with 504 Gateway Timeout',
-	'The site shows 502 Bad Gateway',
+	'Submitting a Sales Invoice fails with an error',
 	'Background jobs are stuck in the queue',
 ]
 
@@ -140,7 +137,7 @@ const teamContext = computed(() => {
 	const team = getTeam()?.doc
 	if (!team?.is_desk_user) return null
 	// A team's name is a random ID; its owner's email says whose data this is
-	return { title: team.team_title, owner: team.user || team.name }
+	return { owner: team.user || team.name }
 })
 const composer = ref<InstanceType<typeof ChatComposer>>()
 
