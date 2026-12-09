@@ -116,22 +116,6 @@ class TroubleshootConversation(Document):
 		)
 		return [json.loads(message) for message in messages]
 
-	def model_transcript(self) -> list[dict]:
-		"""The transcript for the model: earlier questions keep only their question and final answer.
-
-		Their tool calls and results stay stored, but sending them again costs tokens on every round.
-		Only the OpenAI shape is trimmed: there a tool result is its own message.
-		"""
-		messages = self.transcript()
-		if self.provider != "OpenAI":
-			return messages
-		current = max((i for i, m in enumerate(messages) if m["role"] == "user"), default=0)
-		return [
-			message
-			for index, message in enumerate(messages)
-			if index >= current or not (message["role"] == "tool" or message.get("tool_calls"))
-		]
-
 	def start_run(self):
 		"""Queue the job that answers the latest question."""
 		self.db_set({"status": "Running", "error": None, "run_started": now_datetime()})
@@ -196,7 +180,7 @@ class TroubleshootConversation(Document):
 				model, self.request_messages(nudge), offered_tools(tools, allowed), choice
 			)
 		except ContextTooLong:
-			# Answer from what was found, without this question's tool results, rather than fail on them
+			# Answer from the chat without its tool results, rather than fail on them
 			final_nudge, _, _ = round_plan(MAX_ROUNDS)
 			try:
 				response = self.complete(
@@ -223,13 +207,11 @@ class TroubleshootConversation(Document):
 		return response
 
 	def request_messages(self, nudge: list[dict], shorten: bool = False) -> list[dict]:
-		"""What a round sends. `shorten` leaves out the tool results of the question being answered."""
-		transcript = self.model_transcript()
+		"""What a round sends: the whole chat, tool results included. `shorten` leaves the results out."""
+		transcript = self.transcript()
 		if shorten:
-			current = max((i for i, m in enumerate(transcript) if m["role"] == "user"), default=0)
 			transcript = [
-				{**m, "content": SHORTENED_RESULT} if i > current and m["role"] == "tool" else m
-				for i, m in enumerate(transcript)
+				{**m, "content": SHORTENED_RESULT} if m["role"] == "tool" else m for m in transcript
 			]
 		return [self.system_message(), *transcript, time_note(), *nudge]
 
@@ -247,9 +229,7 @@ class TroubleshootConversation(Document):
 		"""Refuse a question whose first request would leave too little of the context window to investigate."""
 		tools = self.chat_tools()
 		limit = model.context_tokens * QUESTION_SHARE
-		# Only questions and answers: a new question resends none of the earlier tool traffic
-		history = [m for m in self.transcript() if m["role"] != "tool" and not m.get("tool_calls")]
-		asked = [self.system_message(), *history, {"role": "user", "content": question}]
+		asked = [self.system_message(), *self.transcript(), {"role": "user", "content": question}]
 		if estimate_tokens(asked, tools) <= limit:
 			return
 		# The window setting leaves no room even for the prompts and tools: only staff can fix that
