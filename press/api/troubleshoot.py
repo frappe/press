@@ -15,6 +15,7 @@ from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	RESOURCE_TYPES,
 	TroubleshootConversation,
+	known_time_zone,
 )
 from press.press.doctype.troubleshoot_settings.troubleshoot_settings import check_settings
 
@@ -31,8 +32,12 @@ def reply(
 	resource_type: str | None = None,
 	resource: str | None = None,
 	allow_database_queries: bool = False,
+	time_zone: str | None = None,
 ) -> dict:
-	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed."""
+	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed.
+
+	`time_zone` is the browser's, such as "Asia/Kolkata", so the model reads the user's times in it.
+	"""
 	start_team_context()
 	model = ChatModel()  # Refuses now, not in the job, when the model isn't set up
 	check_settings()
@@ -55,6 +60,8 @@ def reply(
 	elif status != "Failed":
 		frappe.throw("Send a question: there is no failed answer to retry")
 
+	if (zone := known_time_zone(time_zone)) and zone != doc.time_zone:
+		doc.db_set("time_zone", zone)
 	doc.start_run()
 	return {"conversation": doc.name}
 

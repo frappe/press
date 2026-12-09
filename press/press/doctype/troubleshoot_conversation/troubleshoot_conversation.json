@@ -15,6 +15,7 @@
 		"resource_type",
 		"resource",
 		"allow_database_queries",
+		"time_zone",
 		"section_break_error",
 		"error"
 	],
@@ -95,6 +96,13 @@
 			"label": "Allow Database Queries"
 		},
 		{
+			"description": "The user's time zone, from their browser, so the model reads times such as \"since 11am\" in it",
+			"fieldname": "time_zone",
+			"fieldtype": "Data",
+			"label": "Time Zone",
+			"read_only": 1
+		},
+		{
 			"collapsible": 1,
 			"depends_on": "eval:doc.error",
 			"fieldname": "section_break_error",
@@ -115,7 +123,7 @@
 			"link_fieldname": "conversation"
 		}
 	],
-	"modified": "2026-12-09 18:00:00.000000",
+	"modified": "2026-12-09 21:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Conversation",
