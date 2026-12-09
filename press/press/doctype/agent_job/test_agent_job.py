@@ -26,7 +26,12 @@ from press.press.doctype.agent_job.agent_job import (
 	update_job,
 	update_step,
 )
-from press.press.doctype.agent_job.agent_job_notifications import DOC_URLS, JobErr, get_details
+from press.press.doctype.agent_job.agent_job_notifications import (
+	DOC_URLS,
+	JobErr,
+	get_details,
+	send_job_failure_notification,
+)
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.app_release.test_app_release import create_test_app_release
 from press.press.doctype.app_source.test_app_source import create_test_app_source
@@ -631,42 +636,6 @@ class TestAgentJobNotifications(FrappeTestCase):
 		self.assertFalse(details["is_actionable"])
 		self.assertIsNone(details["assistance_url"])
 
-<<<<<<< HEAD
-=======
-	DISK_FULL_TRACEBACK = (
-		"redis.exceptions.ResponseError: MISCONF Errors writing to the AOF file: No space left on device"
-	)
-
-	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
-	def test_disk_full_on_dedicated_server_links_the_disk_chart(self):
-		job = self.restore_job(public=False)
-
-		details = get_details(job, "", "")
-
-		self.assertTrue(details["is_actionable"])
-		self.assertEqual(details["title"], "Server disk full")
-		self.assertIn(f"/dashboard/servers/{job.server}/analytics", details["message"])
-		self.assertEqual(details["assistance_url"], DOC_URLS[JobErr.DISK_FULL])
-
-	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
-	def test_disk_full_on_public_server_is_not_actionable(self):
-		details = get_details(self.restore_job(public=True), "", "")
-
-		self.assertFalse(details["is_actionable"])
-
-	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
-	def test_disk_full_in_lowercase_from_docker_on_dedicated_server_is_actionable(self):
-		job = self.new_bench_job(
-			"docker: failed to register layer: write /home/frappe/frappe-bench/apps/frappe/setup.py:"
-			" no space left on device"
-		)
-		frappe.db.set_value("Server", job.server, "public", False)
-
-		details = get_details(job, "", "")
-
-		self.assertTrue(details["is_actionable"])
-		self.assertEqual(details["title"], "Server disk full")
-
 	DOCKER_DISK_FULL_OUTPUT = (
 		"docker: failed to register layer: write /home/frappe/frappe-bench/apps/frappe/setup.py:"
 		" no space left on device"
@@ -765,7 +734,6 @@ class TestAgentJobNotifications(FrappeTestCase):
 			}
 		).insert(ignore_permissions=True)
 
->>>>>>> 93ce45d (feat(agent-job): Suggest a move to another shared server when a deploy fills the disk)
 	FOLDER_IN_BACKUPS_TRACEBACK = (
 		'  File "apps/frappe/frappe/utils/backups.py", line 662, in delete_temp_backups\n'
 		"    os.remove(this_file_path)\n"
