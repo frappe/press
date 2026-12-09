@@ -1,29 +1,11 @@
-// Shows a tool call as its name in words and its arguments as code: Get Document(doctype="Site", …)
+// Shows a tool call as code: list_documents(doctype="Site", …)
 export interface StepView {
 	label: string
 	args: string
 }
 
-const ACRONYMS: Record<string, string> = {
-	cpu: 'CPU',
-	sql: 'SQL',
-	mariadb: 'MariaDB',
-	nginx: 'NGINX',
-	github: 'GitHub',
-}
-
 export function stepView(name: string, detail?: string): StepView {
-	return { label: titleCase(name), args: `(${callArguments(detail)})` }
-}
-
-function titleCase(name: string): string {
-	return name
-		.split('_')
-		.filter(Boolean)
-		.map(
-			(word) => ACRONYMS[word] ?? word.charAt(0).toUpperCase() + word.slice(1),
-		)
-		.join(' ')
+	return { label: name, args: `(${callArguments(detail)})` }
 }
 
 // The model sends a tool's arguments as JSON; show them as name="value" pairs
