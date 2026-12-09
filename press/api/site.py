@@ -2933,6 +2933,7 @@ def create_private_bench_for_site_upgrade(
 		"Release Group App",
 		filters={"parent": site_group},
 		fields=["app", "source"],
+		order_by="idx",  # the new group builds apps in this order
 	)
 	current_site_apps = frappe.db.get_all(
 		"Site App",
