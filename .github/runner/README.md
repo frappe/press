@@ -6,6 +6,15 @@ These files set up GitHub Actions runners for the `frappe` organization on a VM 
 
 Each runner is a Docker container. The container also runs its own Docker daemon. Jobs on one VM therefore do not share port 3306, the `mariadb` container name, or `/home/runner/frappe-bench`.
 
+The VM runs two kinds of runners, each from its own image and compose service. A job picks one by its label:
+
+| Service | Label | Image target | Repositories | MariaDB |
+| --- | --- | --- | --- | --- |
+| `runner` | `press` | `press` | `frappe/press` | 10.11 client from Ubuntu |
+| `pilot` | `pilot` | `pilot` | `frappe/pilot`, `frappe/atlas` | 11.8 from MariaDB's apt repository |
+
+The runners are separate because a runner keeps the packages that its jobs install. The pilot and atlas jobs install MariaDB 11.8. After that, the press jobs on the same runner use the MariaDB 11.8 client against the `mariadb:10.6` container, and they fail. Every runner also has the `self-hosted` label, so a workflow must use `press` or `pilot` in `runs-on`, not `self-hosted`.
+
 systemd is PID 1 in each container, like on GitHub's runners. systemd starts dockerd (`docker.service`) and the runner (`actions-runner.service`). Jobs can start services with `sudo systemctl` and benches with `systemctl --user`. The pilot and atlas workflows do this.
 
 The image is `ghcr.io/actions/actions-runner` (Ubuntu 24.04), plus the tools that the jobs need and that GitHub's `ubuntu-24.04` image has. The `Dockerfile` lists these tools.
@@ -14,7 +23,7 @@ GitHub-hosted runners give each job a new VM. Here, a container runs many jobs. 
 
 Press jobs on self-hosted runners do not use GitHub's cache. Jobs of other repositories can still use it. All runners on the VM share the pip and yarn caches in `/opt/runner-cache/pip` and `/opt/runner-cache/yarn`. The Install step of Setup Bench holds a file lock (`flock /cache/yarn/.lock`), so two installs do not write the yarn cache at the same time. Do not use yarn's own `--mutex`: the press postinstall runs yarn inside yarn, and the inner yarn waits forever for its parent's lock. Setup Bench copies the bench and the MariaDB data to `/opt/runner-cache/runs/<run id>` on the VM. The Client and Server jobs copy the MariaDB data from there. They mount the bench with overlayfs (`.github/helper/mount-bench.sh`), so the saved bench stays read-only and each job writes its changes to an `overlay.*` directory next to it. `cleanup.sh` removes runs older than one day. Each run uses some GB of disk. This works only while all runners are on one VM. All repositories in the runner group share `/opt/runner-cache`, so a job of one repository can read the saved runs of the others.
 
-The organization variable `SELF_HOSTED_RUNNERS` selects the runners. It applies to each job whose `runs-on` uses the expression in `.github/workflows/main.yaml`. The variable is shared with the same repositories as the runner group:
+The organization variable `SELF_HOSTED_RUNNERS` selects the runners. It applies to each job whose `runs-on` uses the expression in `.github/workflows/main.yaml`, with the label of the repository. The variable is shared with the same repositories as the runner group:
 
 - When the value is `true`, the jobs use the self-hosted runners. Pull requests from forks still use GitHub-hosted runners, so code from a fork never runs on your VM.
 - When the value is different, or the variable does not exist, all jobs use GitHub-hosted runners.
@@ -36,7 +45,7 @@ GitHub does not move a job to a GitHub-hosted runner when no self-hosted runner 
 ## Requirements
 
 - An x86_64 VM with Ubuntu. The first VM has Ubuntu 26.04. The VM needs outbound internet access only.
-- Memory and CPU for each runner. One press CI run uses 4 runners at the same time. A VM with 16 host threads and 60 GB of memory runs 6 runners. The jobs of pilot and atlas use the same runners.
+- Memory and CPU for each runner. One press CI run uses 4 runners at the same time. A VM with 16 host threads and 60 GB of memory runs 6 runners in total. The `pilot` runners are part of this total.
 - Owner access to the `frappe` organization, to create the runner group and get a registration token. The GitHub CLI needs the `admin:org` scope: `gh auth refresh -s admin:org`.
 
 > **CAUTION:** Use a VM that runs nothing else. The containers are privileged, so a job has root access to the VM. A job that runs `sudo sysctl` changes the kernel of the VM, for all runners. The pilot integration test does this.
@@ -87,7 +96,7 @@ Do these steps as root on the VM, unless the step says "on your computer".
 6. Build the image and start the runners:
 
    ```sh
-   docker compose up -d --build --scale runner=6
+   docker compose up -d --build --scale runner=4 --scale pilot=2
    ```
 
 7. After one minute, make sure that the runners are online. Each runner name is `<RUNNER_PREFIX>-<container id>`:
@@ -141,6 +150,28 @@ Do this one time on a VM whose runners are registered to `frappe/press`. `rollin
      --visibility selected --repos press,pilot,atlas
    ```
 
+## Split the runners into press and pilot
+
+Do this one time on a VM whose runners have no `press` label. Until then, the press jobs that use the `press` label wait.
+
+1. Copy this directory to `/opt/runner` on the VM, and build the images (steps 1 and 2 of Update the image).
+2. On your computer, get a token and start the `pilot` runners. Keep the current `runner` containers:
+
+   ```sh
+   token=$(gh api -X POST orgs/frappe/actions/runners/registration-token -q .token)
+   printf 'RUNNER_PREFIX=vm101\nRUNNER_TOKEN=%s\n' "$token" |
+     ssh root@<vm> 'umask 077; cat > /opt/runner/.env; cd /opt/runner && docker compose up -d --no-recreate --scale runner=6 --scale pilot=2'
+   ```
+
+3. Replace the old `runner` containers. The new ones register with the `press` label. Give the scale that you want to keep:
+
+   ```sh
+   .github/runner/rolling.sh root@<vm> vm101 '--scale runner=4 --scale pilot=2'
+   ```
+
+4. In `frappe/pilot` and `frappe/atlas`, change `'self-hosted'` in `runs-on` to `'pilot'`. Until then, their jobs can run on the `press` runners and install MariaDB 11.8 there.
+5. Merge the press change that uses the `press` label in `runs-on`.
+
 ## Add a repository
 
 1. On your computer, add the repository to the runner group and to the variable:
@@ -153,7 +184,7 @@ Do this one time on a VM whose runners are registered to `frappe/press`. `rollin
    ```
 
 2. In the repository, make sure that workflows from fork pull requests need approval.
-3. In the workflows of the repository, change `runs-on` to the expression in `.github/workflows/main.yaml`. Keep the GitHub-hosted label after `||`.
+3. In the workflows of the repository, change `runs-on` to the expression in `.github/workflows/main.yaml`. Replace `press` with the label of the runners that the repository uses, for example `pilot`. Keep the GitHub-hosted label after `||`. If the jobs need tools that the images do not have, add a service and an image target for them.
 4. Add the repository to the list at the top of this file.
 
 Do not change these jobs, because they must stay on GitHub-hosted runners:
@@ -173,10 +204,16 @@ Do this when you change the `Dockerfile` or the scripts. Running jobs continue d
    docker compose build
    ```
 
-3. On your computer, replace the runners. Give the SSH destination of the VM and its `RUNNER_PREFIX`. The script keeps the number of runners that run on the VM now. To change the number, give it as the third argument:
+3. On your computer, replace the runners. Give the SSH destination of the VM and its `RUNNER_PREFIX`. The script keeps the number of runners of each service that run on the VM now:
 
    ```sh
    .github/runner/rolling.sh root@<vm> vm101
+   ```
+
+   To change the number of runners of each service, give the `--scale` options as the third argument:
+
+   ```sh
+   .github/runner/rolling.sh root@<vm> vm101 '--scale runner=4 --scale pilot=2'
    ```
 
    If you reach the VM through a jump host, put the jump host in `~/.ssh/config`, because the script gives `ssh` only the destination:
@@ -208,8 +245,10 @@ gh api orgs/frappe/actions/runners --paginate \
 To add runners, put a new token in `.env`. Then start more containers, and keep the current ones:
 
 ```sh
-docker compose up -d --no-recreate --scale runner=8
+docker compose up -d --no-recreate --scale runner=6 --scale pilot=2
 ```
+
+Give the scale of each service. Without a scale, compose runs 1 runner of a service.
 
 To remove runners, set a lower number. Then remove the offline runners from GitHub (see Remove offline runners from GitHub).
 
@@ -231,12 +270,15 @@ Then remove the offline runners from GitHub (see Remove offline runners from Git
   docker compose exec --index 1 runner journalctl -u actions-runner
   ```
 
+  For a `pilot` runner, use `pilot` in place of `runner`.
+
 - **Docker fails inside a job.** The log of the inner Docker daemon is in the container:
 
   ```sh
   docker compose exec --index 1 runner journalctl -u docker
   ```
 
+- **Setup Bench fails with `ERROR 2026 (HY000): TLS/SSL error: SSL is required, but the server does not support it`.** A pilot or atlas job ran on a `press` runner and installed MariaDB 11.8. Make sure that the workflows of pilot and atlas use the `pilot` label. Then, when the runner is idle, remove its container with `docker rm -f -v <name>`, put a new token in `.env`, and start a new container (see Change the number of runners). Then remove the offline runner from GitHub.
 - **Registration fails.** The token expired. Get a new token, put it in `.env`, and start the runners again.
 - **rolling.sh stops with an SSH error.** The connection to the VM dropped. Run the script again. It continues with the runners that still use the old image.
 - **rolling.sh does not replace a runner.** GitHub does not delete a runner while it runs a job. The API returns HTTP 422 ("is currently running a job and cannot be deleted"). The script tries again on each pass and replaces the runner when it is idle. Do not remove the container by hand, because that stops the job.
