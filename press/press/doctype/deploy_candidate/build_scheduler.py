@@ -25,29 +25,19 @@ from press.press.doctype.server.server_monitoring import (
 	_query_prometheus_vector,
 )
 
-# Press Settings field -> value used when the field is empty
-DEFAULTS = {
-	"build_io_threshold": 0.80,
-	"build_cpu_threshold": 0.85,
-	"build_memory_threshold": 0.85,
-	"build_max_per_server": 4,
-	"build_ramp_window": 2,
-}
-
 
 def get_scheduler_settings() -> frappe._dict:
-	value = {
-		field: frappe.db.get_single_value("Press Settings", field) or default
-		for field, default in DEFAULTS.items()
-	}
+	"""Defaults live in press_settings.json and are stored by the set_build_scheduler_defaults patch"""
+
+	settings = frappe.get_doc("Press Settings")
 	return frappe._dict(
 		thresholds={
-			"io": value["build_io_threshold"],
-			"cpu": value["build_cpu_threshold"],
-			"memory": value["build_memory_threshold"],
+			"io": settings.build_io_threshold,
+			"cpu": settings.build_cpu_threshold,
+			"memory": settings.build_memory_threshold,
 		},
-		max_per_server=value["build_max_per_server"],
-		ramp_window=value["build_ramp_window"],
+		max_per_server=settings.build_max_per_server,
+		ramp_window=settings.build_ramp_window,
 	)
 
 

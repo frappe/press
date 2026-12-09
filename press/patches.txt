@@ -182,5 +182,6 @@ press.patches.v0_8_0.set_cluster_mariadb_monitor_password
 press.press.doctype.press_role.patches.set_all_repositories
 press.patches.v0_8_0.settle_payment_due_extensions
 press.patches.v0_8_0.convert_investigator_wait_time_to_seconds
+press.patches.v0_8_0.set_build_scheduler_defaults
 # run by hand after deploy, with the execute command
 # press.patches.v0_8_0.bump_v16_nightly_node_version_to_24_22_1
