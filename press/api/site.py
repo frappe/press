@@ -105,7 +105,6 @@ def protected(doctypes):
 		if not isinstance(docname, (str, int)):
 			frappe.throw("Invalid name, API access not permitted", frappe.PermissionError)  # nosemgrep
 
-		# Not get_current_team: in a background job it ignores the team the job works in
 		current_team = frappe.local.team().name
 		for doctype in doctypes:
 			if has_protected_access(doctype, docname, current_team):

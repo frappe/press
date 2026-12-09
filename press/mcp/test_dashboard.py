@@ -30,6 +30,7 @@ from press.press.doctype.site.site import Site
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.team.team import Team
 from press.press.doctype.team.test_team import create_test_press_admin_team
+from press.utils import get_current_team
 
 
 @protected("Site")
@@ -212,6 +213,12 @@ class TestDashboardTools(FrappeTestCase):
 	def test_protected_lets_a_member_read_a_site_of_the_team_the_job_works_in(self):
 		self.work_in_team_as_background_job()
 		self.assertEqual(read_site(name=self.granted), self.granted)
+
+	def test_press_roles_limit_a_member_in_a_job_that_works_in_the_team(self):
+		frappe.set_user(self.add_restricted_member())
+		frappe.local._current_team = frappe.get_doc("Team", self.team.name)
+		self.assertEqual(get_current_team(), self.team.name)
+		self.assertEqual(self.site_names(), {self.granted})
 
 	def test_protected_refuses_the_members_own_team_while_the_job_works_in_another(self):
 		own_site = self.create_site(self.work_in_team_as_background_job(), "own")
