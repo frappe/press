@@ -25,6 +25,7 @@
 		"allow_creation_on_servers",
 		"allow_webhook_configuration",
 		"allow_local_payment",
+		"allow_troubleshoot",
 		"partner_permissions_section",
 		"allow_dashboard",
 		"allow_leads",
@@ -137,6 +138,13 @@
 			"search_index": 1
 		},
 		{
+			"default": "1",
+			"description": "Ask Troubleshoot, the AI assistant, about the team's sites, benches and servers",
+			"fieldname": "allow_troubleshoot",
+			"fieldtype": "Check",
+			"label": "Allow Troubleshoot"
+		},
+		{
 			"depends_on": "allow_partner",
 			"fieldname": "partner_permissions_section",
 			"fieldtype": "Section Break",
@@ -210,7 +218,7 @@
 	],
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-12-01 16:00:00.000000",
+	"modified": "2026-12-09 18:00:00.000000",
 	"modified_by": "hello@ssiyad.com",
 	"module": "Press",
 	"name": "Press Role",
