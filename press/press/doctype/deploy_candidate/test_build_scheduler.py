@@ -10,6 +10,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
 
 from press.agent import Agent
+from press.patches.v0_8_0 import set_build_scheduler_defaults
 from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.deploy_candidate.build_scheduler import (
@@ -60,6 +61,7 @@ class BuildServersTestCase(FrappeTestCase):
 		self.a = create_test_server(platform="x86_64", use_for_build=True).name
 		self.b = create_test_server(platform="x86_64", use_for_build=True).name
 		self.c = create_test_server(platform="x86_64", use_for_build=True).name
+		set_build_scheduler_defaults.execute()
 		self.settings = get_scheduler_settings()
 
 	def tearDown(self):
@@ -93,19 +95,22 @@ class TestSchedulerSettings(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 
-	def test_empty_fields_use_defaults(self):
+	def test_patch_stores_defaults_in_empty_fields(self):
 		for field in SETTINGS_FIELDS:
 			frappe.db.set_single_value("Press Settings", field, 0)
 
+		set_build_scheduler_defaults.execute()
 		settings = get_scheduler_settings()
 
 		self.assertEqual(settings.thresholds, {"io": 0.80, "cpu": 0.85, "memory": 0.85})
 		self.assertEqual((settings.max_per_server, settings.ramp_window), (4, 2))
 
-	def test_set_fields_override_defaults(self):
+	def test_patch_keeps_values_already_set(self):
+		set_build_scheduler_defaults.execute()
 		frappe.db.set_single_value("Press Settings", "build_io_threshold", 0.6)
 		frappe.db.set_single_value("Press Settings", "build_max_per_server", 2)
 
+		set_build_scheduler_defaults.execute()
 		settings = get_scheduler_settings()
 
 		self.assertEqual(settings.thresholds["io"], 0.6)
