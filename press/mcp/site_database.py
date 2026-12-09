@@ -69,7 +69,7 @@ def check_allowed(site: str):
 		)
 	if not allowed:
 		frappe.throw(
-			"The user hasn't allowed database queries in this conversation. They can allow them under the chat box.",
+			"The user hasn't allowed database queries in this conversation. Ask them to tick Site Database Access under the chat box.",
 			frappe.PermissionError,
 		)
 	if not (ownership.has_document_access("Site", site) and role_guard.permits("Site", site)):
