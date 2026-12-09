@@ -1,3 +1,4 @@
+import { dayjsLocal } from '@/utils/dayjs'
 import { call } from './call'
 import { isConsentError, loadConsent } from './consent'
 import { loadUsage } from './usage'
@@ -52,6 +53,16 @@ export function resourceLabel(resource: Resource) {
 	return `${RESOURCE_KINDS[resource.doctype].label} · ${resource.title}`
 }
 
+// A row of get_conversations, for the sidebar
+export interface PastConversation {
+	name: string
+	title: string
+	resource_type: Resource['doctype'] | null
+	resource: string | null
+	resource_title: string | null
+	modified: string
+}
+
 interface Answer {
 	content: string
 	steps: Step[]
@@ -73,6 +84,9 @@ export class Conversation {
 	// The user let Troubleshoot run read-only queries on the picked site's database
 	allowDatabase = false
 	updatedAt: Date
+	// A past conversation shows its title until its messages are fetched
+	storedTitle: string | undefined = undefined
+	loaded = true
 
 	constructor(messages: MessageInput[] = [], updatedAt = new Date()) {
 		this.messages = messages.map(createMessage)
@@ -82,12 +96,58 @@ export class Conversation {
 	get title() {
 		return (
 			this.messages.find((message) => message.role === 'user')?.content ??
+			this.storedTitle ??
 			'New chat'
 		)
 	}
 
 	get isEmpty() {
-		return this.messages.length === 0
+		return this.loaded && this.messages.length === 0
+	}
+
+	// One from an earlier visit, listed before its messages are fetched
+	static past(row: PastConversation) {
+		const conversation = new Conversation([], dayjsLocal(row.modified).toDate())
+		conversation.name = row.name
+		conversation.storedTitle = row.title
+		conversation.loaded = false
+		if (row.resource_type && row.resource) {
+			conversation.resource = {
+				doctype: row.resource_type,
+				name: row.resource,
+				title: row.resource_title || row.resource,
+			}
+		}
+		return conversation
+	}
+
+	// Fetch a past conversation's messages, and wait on its answer if it is still running
+	async load() {
+		if (this.loaded || !this.name) return
+		this.loaded = true
+		let conversation
+		try {
+			conversation = await call('press.api.troubleshoot.get_conversation', {
+				name: this.name,
+			})
+		} catch (error) {
+			this.loaded = false
+			throw error
+		}
+		this.messages = conversation.messages.map(createMessage)
+		this.allowDatabase = Boolean(conversation.allow_database_queries)
+		if (conversation.status === 'Running') {
+			this.resume()
+		} else if (conversation.status === 'Failed') {
+			// The server kept the question, so Retry asks for its answer again
+			this.messages.push(
+				createMessage({
+					role: 'assistant',
+					status: 'error',
+					error: conversation.error,
+				}),
+			)
+		}
 	}
 
 	get isReplying() {
@@ -125,10 +185,25 @@ export class Conversation {
 		}
 	}
 
-	private async reply(message?: string) {
+	private pending() {
 		this.messages.push(createMessage({ role: 'assistant', status: 'pending' }))
-		// Read it back from the array so the updates below go through the reactive proxy
-		const reply = this.messages.at(-1)!
+		// Read it back from the array so the updates go through the reactive proxy
+		return this.messages.at(-1)!
+	}
+
+	private async resume() {
+		const reply = this.pending()
+		try {
+			const answer = await waitForAnswer(this.name!)
+			Object.assign(reply, { ...answer, status: 'done' })
+		} catch (error: any) {
+			reply.status = 'error'
+			reply.error = error?.messages?.join('\n') || error?.message
+		}
+	}
+
+	private async reply(message?: string) {
+		const reply = this.pending()
 		try {
 			const { conversation } = await call('press.api.troubleshoot.reply', {
 				message,

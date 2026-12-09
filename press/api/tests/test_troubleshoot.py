@@ -13,6 +13,7 @@ from press.api.troubleshoot import (
 	agree_to_consent,
 	get_consent,
 	get_conversation,
+	get_conversations,
 	get_resources,
 	get_usage,
 	reply,
@@ -306,6 +307,43 @@ class TestTroubleshootReply(FrappeTestCase):
 		self.assertEqual([group["doctype"] for group in groups], ["Site", "Release Group", "Server"])
 		self.assertEqual([group["label"] for group in groups], ["site", "bench", "server"])
 		self.assertTrue(groups[0]["items"])
+
+	def test_past_conversations_list_the_users_own_in_this_team_newest_first(self, enqueue_doc):
+		frappe.set_user("Administrator")
+		group = create_test_release_group([create_test_app()], user=self.team.user)
+		sign_in(self.team.user, self.team.name)
+		first = reply(message="First question")["conversation"]
+		frappe.db.set_value("Troubleshoot Conversation", first, "status", "Idle")
+		second = reply(message="Second question", resource_type="Release Group", resource=group.name)[
+			"conversation"
+		]
+		frappe.db.set_value(
+			"Troubleshoot Conversation",
+			first,
+			"modified",
+			add_days(now_datetime(), -1),
+			update_modified=False,
+		)
+
+		rows = get_conversations()
+
+		self.assertEqual([row.name for row in rows], [second, first])
+		self.assertEqual(rows[0].title, "Second question")
+		self.assertEqual(
+			(rows[0].resource_type, rows[0].resource, rows[0].resource_title),
+			("Release Group", group.name, group.title),
+		)
+
+	def test_past_conversations_leave_out_another_members(self, enqueue_doc):
+		reply(message=QUESTION)
+		member = create_user(f"{frappe.generate_hash(length=8)}@example.com").name
+		# Reload: self.team predates the flag, and saving it would turn the flag off
+		team = frappe.get_doc("Team", self.team.name)
+		team.append("team_members", {"user": member})
+		team.save()
+		sign_in(member, self.team.name)
+
+		self.assertEqual(get_conversations(), [])
 
 	def test_a_team_member_cannot_read_another_members_conversation(self, enqueue_doc):
 		name = reply(message=QUESTION)["conversation"]
