@@ -34,7 +34,7 @@ def reply(
 ) -> dict:
 	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed."""
 	start_team_context()
-	ChatModel()  # Refuses now, not in the job, when the model isn't set up
+	model = ChatModel()  # Refuses now, not in the job, when the model isn't set up
 	check_settings()
 	consent.check_consent()
 	usage_limit.check_limit(frappe.local.team().name)
@@ -50,6 +50,7 @@ def reply(
 			"Troubleshoot is still answering the last question. Wait for its answer, then send yours."
 		)
 	if message:
+		doc.check_room(model)
 		doc.add_message({"role": "user", "content": message})
 	elif status != "Failed":
 		frappe.throw("Send a question: there is no failed answer to retry")
