@@ -98,6 +98,7 @@ const list = computed(() => {
 			name: 'Troubleshoot',
 			icon: LucideSparkles,
 			route: '/troubleshoot',
+			badge: 'Beta',
 			isActive: routeName === 'Troubleshoot',
 			// The team's flag is the only switch: a team still onboarding may need help most
 			condition: canUseTroubleshoot(),

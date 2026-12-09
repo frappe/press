@@ -1,12 +1,12 @@
 <template>
-	<p class="text-center text-xs text-ink-gray-5">
+	<p class="px-2 text-center text-2xs leading-[1.6] text-ink-gray-5">
 		Your questions and the data Troubleshoot reads go to an AI model, and it can
 		be wrong: check what it finds before you act on it.
 		<button
 			class="font-medium text-ink-gray-7 hover:text-ink-gray-9"
 			@click="open = true"
 		>
-			How your data is used
+			See how your data is used.
 		</button>
 	</p>
 
@@ -16,7 +16,7 @@
 	>
 		<template #body-content>
 			<div
-				class="prose prose-sm max-w-none text-base leading-6 text-ink-gray-8 prose-p:my-2 prose-ul:my-2 prose-li:my-0.5 [&>*:first-child]:mt-0"
+				class="prose prose-sm max-w-none text-base leading-6 text-ink-gray-8 prose-p:my-2 prose-ul:my-2 prose-li:my-0.5 prose-code:font-medium prose-code:before:content-none prose-code:after:content-none [&>*:first-child]:mt-0"
 				v-html="html"
 			/>
 		</template>

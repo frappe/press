@@ -20,6 +20,7 @@ from press.access.staff_roles import safe_for_readers
 from press.access.utils import is_outside_employee
 from press.api.client import dashboard_whitelist
 from press.exceptions import FrappeioServerNotSet
+from press.guards import role_guard
 from press.guards.team_guard import only_admin
 from press.partner.doctype.partner_onboarding.partner_onboarding import has_partner_onboarding
 from press.press.doctype.account_request.account_request import AccountRequest
@@ -240,7 +241,8 @@ class Team(Document):
 		doc.user_info = user
 		doc.balance = self.get_balance()
 		doc.is_desk_user = user.user_type == "System User"
-		doc.can_use_troubleshoot = self.can_use_troubleshoot()
+		# The dashboard loads the team it works in, so the roles checked are this team's
+		doc.can_use_troubleshoot = self.can_use_troubleshoot() and role_guard.allows("allow_troubleshoot")
 		doc.is_support_agent = has_role("Press Employee")
 		doc.can_request_access = has_role("Press Employee")
 		doc.valid_teams = get_valid_teams_for_user(frappe.session.user)

@@ -224,6 +224,7 @@
 		"troubleshoot_base_url",
 		"column_break_troubleshoot",
 		"troubleshoot_model",
+		"troubleshoot_context_tokens",
 		"troubleshoot_api_key",
 		"helpdesk_section",
 		"helpdesk_url",
@@ -2040,6 +2041,13 @@
 			"label": "Model"
 		},
 		{
+			"default": "128000",
+			"description": "The model's context window. A chat that nears it is wrapped up, and a long chat asks the user to start a new one.",
+			"fieldname": "troubleshoot_context_tokens",
+			"fieldtype": "Int",
+			"label": "Context Window (tokens)"
+		},
+		{
 			"fieldname": "troubleshoot_api_key",
 			"fieldtype": "Password",
 			"label": "API Key"
@@ -2073,7 +2081,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-08 19:00:00.000000",
+	"modified": "2026-12-09 20:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",

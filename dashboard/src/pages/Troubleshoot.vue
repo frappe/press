@@ -4,9 +4,12 @@
 
 		<div class="flex min-w-0 flex-1 flex-col">
 			<Header class="sticky top-0 z-10 bg-surface-white">
-				<Breadcrumbs
-					:items="[{ label: 'Troubleshoot', route: '/troubleshoot' }]"
-				/>
+				<div class="flex items-center gap-2">
+					<Breadcrumbs
+						:items="[{ label: 'Troubleshoot', route: '/troubleshoot' }]"
+					/>
+					<Badge label="Beta" theme="blue" />
+				</div>
 				<Button
 					v-if="!conversation.isEmpty"
 					class="md:hidden"
@@ -23,12 +26,9 @@
 			>
 				<LucideInfo class="size-4 shrink-0 text-ink-blue-3" />
 				<span>
-					You're in the team
-					<template v-if="teamContext.title">
-						<span class="font-medium">{{ teamContext.title }}</span>,
-					</template>
-					owned by <span class="font-medium">{{ teamContext.owner }}</span>.
-					Troubleshoot sees and acts on this team's data only.
+					You're in the team owned by
+					<span class="font-medium">{{ teamContext.owner }}</span>. Troubleshoot
+					sees and acts on this team's data only.
 				</span>
 			</div>
 
@@ -43,7 +43,7 @@
 						<h1 class="text-2xl font-semibold text-ink-gray-9">
 							What's going wrong?
 						</h1>
-						<p class="text-base text-ink-gray-6">
+						<p class="text-base leading-[1.6] text-ink-gray-6">
 							Describe the problem, and pick the site, bench or server it's on.
 							Troubleshoot checks its metrics, logs and recent changes.
 						</p>
@@ -73,20 +73,21 @@
 			</div>
 
 			<template v-else>
-				<div
-					class="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-8 px-4 py-8"
-				>
-					<ChatMessage
-						v-for="message in conversation.messages"
-						:key="message.id"
-						:conversation="conversation.name"
-						:message
-						@retry="conversation.retry()"
-					/>
+				<!-- Same column as the composer below, so both share their edges -->
+				<div class="flex-1 px-4 py-8">
+					<div class="mx-auto flex w-full max-w-2xl flex-col gap-8">
+						<ChatMessage
+							v-for="message in conversation.messages"
+							:key="message.id"
+							:conversation="conversation.name"
+							:message
+							@retry="conversation.retry()"
+						/>
+					</div>
 				</div>
 
 				<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
-					<div class="mx-auto flex w-full max-w-2xl flex-col gap-2">
+					<div class="mx-auto flex w-full max-w-2xl flex-col gap-3">
 						<ChatComposer
 							ref="composer"
 							v-model:resource="conversation.resource"
@@ -107,7 +108,7 @@
 </template>
 
 <script setup lang="ts">
-import { Breadcrumbs, Button } from 'frappe-ui'
+import { Badge, Breadcrumbs, Button } from 'frappe-ui'
 import { computed, nextTick, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import Header from '@/components/Header.vue'
@@ -130,7 +131,7 @@ history.load().catch(() => {})
 const suggestions = [
 	'My site has been slow since this morning',
 	'Pages fail with 504 Gateway Timeout',
-	'The site shows 502 Bad Gateway',
+	'Submitting a Sales Invoice fails with an error',
 	'Background jobs are stuck in the queue',
 ]
 
@@ -140,7 +141,7 @@ const teamContext = computed(() => {
 	const team = getTeam()?.doc
 	if (!team?.is_desk_user) return null
 	// A team's name is a random ID; its owner's email says whose data this is
-	return { title: team.team_title, owner: team.user || team.name }
+	return { owner: team.user || team.name }
 })
 const composer = ref<InstanceType<typeof ChatComposer>>()
 

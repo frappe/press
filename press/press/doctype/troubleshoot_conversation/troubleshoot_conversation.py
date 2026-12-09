@@ -3,14 +3,20 @@
 
 import json
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import frappe
+import requests
 from frappe.model.document import Document
 from frappe.utils import now_datetime, time_diff_in_seconds
 
 from press.mcp import runner
+from press.press.doctype.troubleshoot_conversation import ticket_form
 from press.press.doctype.troubleshoot_conversation.chat_model import (
 	ChatModel,
+	ContextTooLong,
+	cut_off,
+	estimate_tokens,
 	tool_calls,
 	tool_definitions,
 	tool_result,
@@ -32,6 +38,25 @@ JOB_TIMEOUT_SECONDS = 15 * 60
 LOST_RUN_SECONDS = JOB_TIMEOUT_SECONDS + 5 * 60
 LOST_RUN_ERROR = "Troubleshoot stopped before it could answer. Try again."
 DRAFT_TOOL = "draft_support_ticket"
+# A run wraps up once a round would fill this share of the model's context window
+WINDOW_SHARE = 0.7
+# A question is taken only while its first request fills less than this, leaving rounds to investigate
+QUESTION_SHARE = 0.4
+SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
+CUT_OFF_NOTE = "Your last reply was cut off because it was too long. Reply again, shorter."
+CUT_OFF_SUFFIX = "\n\n*This answer was cut off because it was too long.*"
+DATABASE_TOOL = "run_read_only_query"
+DATABASE_ON = f"Site Database Access is on: {DATABASE_TOOL} can read this site's database."
+DATABASE_OFF = (
+	"Site Database Access is off, so you have no tool that queries this site's database. The user can turn "
+	"it on by ticking Site Database Access under the chat box."
+)
+CHAT_TOO_LONG_FOR_QUESTION = (
+	"This chat is too long for another question. Start a new chat, and say in it what you found here."
+)
+CHAT_TOO_LONG = (
+	"This chat is too long for Troubleshoot to answer. Start a new chat, and say in it what you found here."
+)
 # The resources a user can pick for a conversation: what the dashboard calls them, and their title field
 RESOURCE_TYPES = {
 	"Site": ("site", None),
@@ -57,6 +82,7 @@ class TroubleshootConversation(Document):
 		run_started: DF.Datetime | None
 		status: DF.Literal["Idle", "Running", "Failed"]
 		team: DF.Link
+		time_zone: DF.Data | None
 		title: DF.Data | None
 		user: DF.Link
 	# end: auto-generated types
@@ -65,10 +91,10 @@ class TroubleshootConversation(Document):
 		"""Append a message in the provider's own format, such as a question or a tool result."""
 		return self.insert_message(message)
 
-	def add_response(self, response: dict) -> TroubleshootMessage:
+	def add_response(self, response: dict, discarded: bool = False) -> TroubleshootMessage:
 		"""Append the model's reply as the provider's API returned it, with its usage."""
 		message, fields = RESPONSE_PARSERS[self.provider](response)
-		return self.insert_message(message, **fields)
+		return self.insert_message(message, **fields, discarded=discarded, raw_response=json.dumps(response))
 
 	def insert_message(self, message: dict, **fields) -> TroubleshootMessage:
 		row = TroubleshootMessage(
@@ -86,27 +112,11 @@ class TroubleshootConversation(Document):
 		"""The messages to send back to the provider's API, oldest first."""
 		messages = frappe.get_all(
 			"Troubleshoot Message",
-			filters={"conversation": self.name},
+			filters={"conversation": self.name, "discarded": 0},
 			order_by="creation asc",
 			pluck="message",
 		)
 		return [json.loads(message) for message in messages]
-
-	def model_transcript(self) -> list[dict]:
-		"""The transcript for the model: earlier questions keep only their question and final answer.
-
-		Their tool calls and results stay stored, but sending them again costs tokens on every round.
-		Only the OpenAI shape is trimmed: there a tool result is its own message.
-		"""
-		messages = self.transcript()
-		if self.provider != "OpenAI":
-			return messages
-		current = max((i for i, m in enumerate(messages) if m["role"] == "user"), default=0)
-		return [
-			message
-			for index, message in enumerate(messages)
-			if index >= current or not (message["role"] == "tool" or message.get("tool_calls"))
-		]
 
 	def start_run(self):
 		"""Queue the job that answers the latest question."""
@@ -148,10 +158,18 @@ class TroubleshootConversation(Document):
 
 	def answer(self):
 		model = ChatModel()
-		tools = tool_definitions(runner.list_tools())
-		for attempt in range(1, MAX_ROUNDS + 1):
-			if not self.answer_round(model, tools, *round_plan(attempt)):
+		tools = self.chat_tools()
+		attempt = 1
+		while attempt <= MAX_ROUNDS:
+			# Wrap up while there is still room in the model's context window for a draft and an answer
+			if attempt < MAX_ROUNDS - 1 and self.near_window(model, tools):
+				attempt = MAX_ROUNDS - 1
+			nudge, allowed, choice = round_plan(attempt)
+			if allowed == {DRAFT_TOOL}:
+				nudge = [*draft_hint(), *nudge]
+			if not self.answer_round(model, tools, nudge, allowed, choice):
 				return
+			attempt += 1
 		# The model asked for tools even in the last round; "none" drops the tools, and the cache with them
 		nudge, allowed, _ = round_plan(MAX_ROUNDS)
 		if self.answer_round(model, tools, nudge, allowed, "none"):
@@ -159,14 +177,69 @@ class TroubleshootConversation(Document):
 
 	def answer_round(self, model, tools: list[dict], nudge: list[dict], allowed, choice: str) -> bool:
 		"""One round: send the chat, store the reply and run its tool calls. Whether it called any."""
-		messages = [self.system_message(), *self.model_transcript(), time_note(), *nudge]
-		response = model.complete(messages, offered_tools(tools, allowed), choice)
+		try:
+			response = self.complete(
+				model, self.request_messages(nudge), offered_tools(tools, allowed), choice
+			)
+		except ContextTooLong:
+			# Answer from the chat without its tool results, rather than fail on them
+			final_nudge, _, _ = round_plan(MAX_ROUNDS)
+			try:
+				response = self.complete(
+					model, self.request_messages(final_nudge, shorten=True), tools, "none"
+				)
+			except ContextTooLong:
+				frappe.throw(CHAT_TOO_LONG)
 		self.add_response(response)
 		for call in tool_calls(response):
 			self.add_message(tool_result(call, run_allowed(call, allowed)))
 		# A round is saved whole, so a failure never leaves a tool call without its result
 		commit()
 		return bool(tool_calls(response))
+
+	def complete(self, model, messages: list[dict], tools: list[dict], choice: str) -> dict:
+		"""The model's reply. A reply cut off at its output limit is kept for its cost and asked for again."""
+		response = model.complete(messages, tools, choice)
+		if not cut_off(response):
+			return response
+		self.add_response(response, discarded=True)
+		response = model.complete([*messages, {"role": "system", "content": CUT_OFF_NOTE}], tools, choice)
+		if cut_off(response):
+			mark_cut_off(response)
+		return response
+
+	def request_messages(self, nudge: list[dict], shorten: bool = False) -> list[dict]:
+		"""What a round sends: the whole chat, tool results included. `shorten` leaves the results out."""
+		transcript = self.transcript()
+		if shorten:
+			transcript = [
+				{**m, "content": SHORTENED_RESULT} if m["role"] == "tool" else m for m in transcript
+			]
+		return [self.system_message(), *transcript, time_note(self.time_zone), *nudge]
+
+	def near_window(self, model, tools: list[dict]) -> bool:
+		return estimate_tokens(self.request_messages([]), tools) > model.context_tokens * WINDOW_SHARE
+
+	def chat_tools(self) -> list[dict]:
+		"""Every tool, except the database query unless the user ticked Site Database Access for a picked site."""
+		tools = runner.list_tools()
+		if not (self.resource_type == "Site" and self.allow_database_queries):
+			tools = [tool for tool in tools if tool["name"] != DATABASE_TOOL]
+		return tool_definitions(tools)
+
+	def check_room(self, model, question: str):
+		"""Refuse a question whose first request would leave too little of the context window to investigate."""
+		tools = self.chat_tools()
+		limit = model.context_tokens * QUESTION_SHARE
+		asked = [self.system_message(), *self.transcript(), {"role": "user", "content": question}]
+		if estimate_tokens(asked, tools) <= limit:
+			return
+		# The window setting leaves no room even for the prompts and tools: only staff can fix that
+		if estimate_tokens([self.system_message(), {"role": "user", "content": question}], tools) > limit:
+			frappe.throw(
+				"Troubleshoot can't take questions right now. Contact Frappe Cloud support, and we'll fix it."
+			)
+		frappe.throw(CHAT_TOO_LONG_FOR_QUESTION)
 
 	def system_message(self) -> dict:
 		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
@@ -182,7 +255,10 @@ class TroubleshootConversation(Document):
 		title = frappe.db.get_value(self.resource_type, self.resource, title_field) if title_field else None
 		if title and title != self.resource:
 			return f'The user picked the {label} "{title}" ({self.resource_type} {self.resource}).'
-		return f"The user picked the {label} {self.resource}."
+		picked = f"The user picked the {label} {self.resource}."
+		if self.resource_type != "Site":
+			return picked
+		return f"{picked} {DATABASE_ON if self.allow_database_queries else DATABASE_OFF}"
 
 	def chat_view(self) -> list[dict]:
 		"""The questions and answers that the chat page shows, with the tool calls and ticket draft behind each."""
@@ -308,10 +384,50 @@ def openai_response(response: dict) -> tuple[dict, dict]:
 RESPONSE_PARSERS = {"Anthropic": anthropic_response, "OpenAI": openai_response}
 
 
-def time_note() -> dict:
+def draft_hint() -> list[dict]:
+	"""The ticket form's values and choices for the draft round, which gets one draft."""
+	try:
+		hint = ticket_form.draft_hint()
+	except (frappe.ValidationError, requests.RequestException):
+		# Without Helpdesk's form, the draft still lists what's missing for the user
+		return []
+	return [{"role": "system", "content": hint}] if hint else []
+
+
+def mark_cut_off(response: dict):
+	"""Say in a Chat Completions reply that it was cut off; its tool calls may be cut too, so drop them."""
+	if not response.get("choices"):
+		return
+	message = response["choices"][0]["message"]
+	message.pop("tool_calls", None)
+	message["content"] = (message.get("content") or "") + CUT_OFF_SUFFIX
+
+
+def time_note(time_zone: str | None) -> dict:
 	"""The current time, sent after the chat: in the system prompt it would change every round and stop caching."""
-	now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-	return {"role": "system", "content": get_prompt("time_prompt", now=now)}
+	return {"role": "system", "content": get_prompt("time_prompt", now=now_in(time_zone))}
+
+
+def now_in(time_zone: str | None) -> str:
+	"""The time now in UTC, and in the user's time zone when it is known."""
+	now = datetime.now(timezone.utc)
+	utc = f"{now.isoformat(timespec='seconds')} (UTC)"
+	if not (zone := known_time_zone(time_zone)):
+		return f"{utc}. The user's time zone isn't known"
+	local = now.astimezone(ZoneInfo(zone))
+	offset = local.strftime("%z")
+	return f"{utc}, which is {local:%Y-%m-%d %H:%M} in the user's time zone, {zone} (UTC{offset[:3]}:{offset[3:]})"
+
+
+def known_time_zone(name: str | None) -> str | None:
+	"""The name, if it is an IANA time zone such as "Asia/Kolkata"."""
+	if not name or len(name) > 64:
+		return None
+	try:
+		ZoneInfo(name)
+	except (ZoneInfoNotFoundError, ValueError):
+		return None
+	return name
 
 
 def round_plan(attempt: int) -> tuple[list[dict], set[str] | None, str]:

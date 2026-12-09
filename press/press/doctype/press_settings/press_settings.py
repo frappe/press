@@ -274,6 +274,7 @@ class PressSettings(Document):
 		trial_sites_count: DF.Int
 		troubleshoot_api_key: DF.Password | None
 		troubleshoot_base_url: DF.Data | None
+		troubleshoot_context_tokens: DF.Int
 		troubleshoot_model: DF.Data | None
 		troubleshoot_provider: DF.Literal["OpenAI", "Anthropic"]
 		twilio_account_sid: DF.Data | None
