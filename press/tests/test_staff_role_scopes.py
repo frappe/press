@@ -338,6 +338,14 @@ class TestStaffRoleScopes(FrappeTestCase):
 				self.assertFalse(frappe.has_permission("Virtual Disk Resize", ptype, user=l1))
 		self.assertFalse(frappe.has_permission("Virtual Disk Resize", "delete", user=engineer))
 
+	def test_only_support_engineers_read_troubleshoot_transcripts(self):
+		engineer = create_staff_user("Press Support Engineer")
+		l1 = create_staff_user("Press Support L1")
+		for doctype in ("Troubleshoot Conversation", "Troubleshoot Message"):
+			with self.subTest(doctype=doctype):
+				self.assertTrue(frappe.has_permission(doctype, "read", user=engineer))
+				self.assertFalse(frappe.has_permission(doctype, "read", user=l1))
+
 	def test_scope_roles_cannot_call_methods_that_return_secrets(self):
 		frappe.set_user(create_staff_user(*PROFILE_SCOPES))
 		for doctype, method in SECRET_METHODS:
