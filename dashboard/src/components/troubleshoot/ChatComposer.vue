@@ -21,14 +21,30 @@
 				{{ resourceLabel(resource) }}
 			</span>
 			<span v-else />
-			<FormControl
+			<Tooltip
 				v-if="resource?.doctype === 'Site'"
-				class="mr-auto"
-				type="checkbox"
-				label="Let Troubleshoot query this site's database"
-				:model-value="allowDatabase"
-				@update:model-value="$emit('update:allowDatabase', Boolean($event))"
-			/>
+				:text="
+					allowDatabase
+						? 'Troubleshoot may run read-only queries on this site\'s database. Click to stop it.'
+						: 'Let Troubleshoot run read-only queries on this site\'s database'
+				"
+			>
+				<button
+					type="button"
+					class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-sm transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+					:class="
+						allowDatabase
+							? 'border-transparent bg-surface-blue-2 text-ink-blue-3 hover:bg-surface-blue-3'
+							: 'border-outline-gray-2 text-ink-gray-6 hover:bg-surface-gray-2 hover:text-ink-gray-8 active:bg-surface-gray-3'
+					"
+					:aria-pressed="allowDatabase"
+					@click="$emit('update:allowDatabase', !allowDatabase)"
+				>
+					<LucideDatabase class="size-3.5" />
+					Database
+				</button>
+			</Tooltip>
+			<span v-if="resource?.doctype === 'Site'" class="flex-1" />
 			<Button
 				variant="solid"
 				class="!rounded-full"
@@ -43,7 +59,7 @@
 </template>
 
 <script setup lang="ts">
-import { Button, FormControl } from 'frappe-ui'
+import { Button, Tooltip } from 'frappe-ui'
 import { computed, nextTick, ref, watch } from 'vue'
 import { type Resource, resourceLabel } from './conversation'
 import ResourcePicker from './ResourcePicker.vue'
