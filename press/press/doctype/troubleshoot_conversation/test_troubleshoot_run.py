@@ -271,7 +271,7 @@ class TestTroubleshootRun(FrappeTestCase):
 	def test_a_window_too_small_for_the_prompts_and_tools_takes_no_questions(self):
 		configure_model(troubleshoot_context_tokens=1000)
 
-		with self.assertRaisesRegex(frappe.ValidationError, "too small for its prompts and tools"):
+		with self.assertRaisesRegex(frappe.ValidationError, "can't take questions right now"):
 			self.conversation.check_room(ChatModel(), "Is my site up?")
 
 	def test_a_short_chat_takes_a_question(self):
