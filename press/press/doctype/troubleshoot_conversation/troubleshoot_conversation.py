@@ -44,10 +44,11 @@ QUESTION_SHARE = 0.4
 SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
 CUT_OFF_NOTE = "Your last reply was cut off because it was too long. Reply again, shorter."
 CUT_OFF_SUFFIX = "\n\n*This answer was cut off because it was too long.*"
-DATABASE_ON = "Site Database Access is on: run_read_only_query can read this site's database."
+DATABASE_TOOL = "run_read_only_query"
+DATABASE_ON = f"Site Database Access is on: {DATABASE_TOOL} can read this site's database."
 DATABASE_OFF = (
-	"Site Database Access is off: run_read_only_query is refused until the user ticks Site Database Access "
-	"under the chat box."
+	"Site Database Access is off, so you have no tool that queries this site's database. The user can turn "
+	"it on by ticking Site Database Access under the chat box."
 )
 CHAT_TOO_LONG_FOR_QUESTION = (
 	"This chat is too long for another question. Start a new chat, and say in it what you found here."
@@ -171,7 +172,7 @@ class TroubleshootConversation(Document):
 
 	def answer(self):
 		model = ChatModel()
-		tools = tool_definitions(runner.list_tools())
+		tools = self.chat_tools()
 		attempt = 1
 		while attempt <= MAX_ROUNDS:
 			# Wrap up while there is still room in the model's context window for a draft and an answer
@@ -235,9 +236,16 @@ class TroubleshootConversation(Document):
 	def near_window(self, model, tools: list[dict]) -> bool:
 		return estimate_tokens(self.request_messages([]), tools) > model.context_tokens * WINDOW_SHARE
 
+	def chat_tools(self) -> list[dict]:
+		"""Every tool, except the database query unless the user ticked Site Database Access for a picked site."""
+		tools = runner.list_tools()
+		if not (self.resource_type == "Site" and self.allow_database_queries):
+			tools = [tool for tool in tools if tool["name"] != DATABASE_TOOL]
+		return tool_definitions(tools)
+
 	def check_room(self, model, question: str):
 		"""Refuse a question whose first request would leave too little of the context window to investigate."""
-		tools = tool_definitions(runner.list_tools())
+		tools = self.chat_tools()
 		limit = model.context_tokens * QUESTION_SHARE
 		# Only questions and answers: a new question resends none of the earlier tool traffic
 		history = [m for m in self.transcript() if m["role"] != "tool" and not m.get("tool_calls")]
