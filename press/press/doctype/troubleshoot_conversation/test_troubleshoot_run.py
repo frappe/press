@@ -296,3 +296,13 @@ class TestTroubleshootRun(FrappeTestCase):
 		names = [tool["function"]["name"] for tool in post.call_args.kwargs["json"]["tools"]]
 		self.assertNotIn(DATABASE_TOOL, names)
 		self.assertIn("list_doctypes", names)
+
+	def test_the_time_note_gives_the_time_in_the_users_time_zone(self):
+		self.conversation.db_set("time_zone", "Asia/Kolkata")
+		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		note = post.call_args.kwargs["json"]["messages"][-1]["content"]
+		self.assertRegex(
+			note, r"^The time is \d{4}-\d\d-\d\dT.* \(UTC\), which is .* Asia/Kolkata \(UTC\+05:30\)"
+		)

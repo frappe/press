@@ -3,6 +3,7 @@
 
 import json
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import frappe
 import requests
@@ -81,6 +82,7 @@ class TroubleshootConversation(Document):
 		run_started: DF.Datetime | None
 		status: DF.Literal["Idle", "Running", "Failed"]
 		team: DF.Link
+		time_zone: DF.Data | None
 		title: DF.Data | None
 		user: DF.Link
 	# end: auto-generated types
@@ -213,7 +215,7 @@ class TroubleshootConversation(Document):
 			transcript = [
 				{**m, "content": SHORTENED_RESULT} if m["role"] == "tool" else m for m in transcript
 			]
-		return [self.system_message(), *transcript, time_note(), *nudge]
+		return [self.system_message(), *transcript, time_note(self.time_zone), *nudge]
 
 	def near_window(self, model, tools: list[dict]) -> bool:
 		return estimate_tokens(self.request_messages([]), tools) > model.context_tokens * WINDOW_SHARE
@@ -401,10 +403,31 @@ def mark_cut_off(response: dict):
 	message["content"] = (message.get("content") or "") + CUT_OFF_SUFFIX
 
 
-def time_note() -> dict:
+def time_note(time_zone: str | None) -> dict:
 	"""The current time, sent after the chat: in the system prompt it would change every round and stop caching."""
-	now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-	return {"role": "system", "content": get_prompt("time_prompt", now=now)}
+	return {"role": "system", "content": get_prompt("time_prompt", now=now_in(time_zone))}
+
+
+def now_in(time_zone: str | None) -> str:
+	"""The time now in UTC, and in the user's time zone when it is known."""
+	now = datetime.now(timezone.utc)
+	utc = f"{now.isoformat(timespec='seconds')} (UTC)"
+	if not (zone := known_time_zone(time_zone)):
+		return f"{utc}. The user's time zone isn't known"
+	local = now.astimezone(ZoneInfo(zone))
+	offset = local.strftime("%z")
+	return f"{utc}, which is {local:%Y-%m-%d %H:%M} in the user's time zone, {zone} (UTC{offset[:3]}:{offset[3:]})"
+
+
+def known_time_zone(name: str | None) -> str | None:
+	"""The name, if it is an IANA time zone such as "Asia/Kolkata"."""
+	if not name or len(name) > 64:
+		return None
+	try:
+		ZoneInfo(name)
+	except (ZoneInfoNotFoundError, ValueError):
+		return None
+	return name
 
 
 def round_plan(attempt: int) -> tuple[list[dict], set[str] | None, str]:
