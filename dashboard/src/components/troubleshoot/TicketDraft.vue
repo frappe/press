@@ -148,7 +148,7 @@ const fields = computed(() =>
 const missing = computed(() =>
 	fields.value
 		.filter((field) => field.required && !values[field.fieldname])
-		.map((field) => field.label),
+		.map((field) => shownLabel(field.label)),
 )
 
 function choicesOf(field: FormField) {
@@ -175,7 +175,13 @@ watch(fields, (current) => {
 })
 
 function labelOf(field: FormField) {
-	return field.required ? `${field.label} *` : field.label
+	const label = shownLabel(field.label)
+	return field.required ? `${label} *` : label
+}
+
+// The helpdesk's labels say "Reference" (as in Sub Reference Module), which means nothing to a customer
+function shownLabel(label: string) {
+	return label.replace(/\s*\bReference\b/g, '').trim() || label
 }
 
 async function file() {
