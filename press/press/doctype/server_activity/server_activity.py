@@ -23,6 +23,7 @@ class ServerActivity(Document):
 			"Disk Size Change",
 			"Terminated",
 			"Incident",
+			"Audit Log",
 		]
 		document_name: DF.DynamicLink
 		document_type: DF.Link
@@ -36,7 +37,7 @@ class ServerActivity(Document):
 def log_server_activity(
 	series: Literal["f", "m", "u"],
 	server: str,
-	action: Literal["Created", "Reboot", "Volume", "Terminated", "Disk Size Change"],
+	action: Literal["Created", "Reboot", "Volume", "Terminated", "Disk Size Change", "Audit Log"],
 	reason: str | None = None,
 ) -> None:
 	"""Create a log of server activity"""
