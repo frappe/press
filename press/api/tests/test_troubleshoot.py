@@ -47,6 +47,8 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 	JOB_TIMEOUT_SECONDS,
 	LOST_RUN_ERROR,
 	LOST_RUN_SECONDS,
+	LOST_WAIT_ERROR,
+	LOST_WAIT_SECONDS,
 	TroubleshootConversation,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import configure_settings
@@ -273,6 +275,47 @@ class TestTroubleshootReply(FrappeTestCase):
 		reply(conversation=name)
 		self.assertEqual(get_conversation(name)["status"], "Waiting")
 		self.assertEqual(enqueue_doc.call_count, 1)
+
+	def lose_the_wait(self, name: str):
+		"""Leave the answer Waiting past the wait limit, as a closed chat page does."""
+		began = add_to_date(now_datetime(), seconds=-(LOST_WAIT_SECONDS + 1))
+		frappe.db.set_value("Troubleshoot Conversation", name, "modified", began, update_modified=False)
+
+	def test_an_answer_the_page_stopped_fetching_for_shows_as_failed(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.wait_for_the_browser(name, "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py")
+		self.lose_the_wait(name)
+
+		conversation = get_conversation(name)
+		self.assertEqual((conversation["status"], conversation["error"]), ("Failed", LOST_WAIT_ERROR))
+		self.assertEqual(conversation["browser_fetches"], [])
+
+	def test_an_answer_waiting_within_the_limit_still_waits(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.wait_for_the_browser(name, "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py")
+
+		self.assertEqual(get_conversation(name)["status"], "Waiting")
+
+	def test_a_question_is_taken_once_the_page_stopped_fetching(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.wait_for_the_browser(name, "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py")
+		self.lose_the_wait(name)
+
+		reply(message="And the database?", conversation=name)
+		status, round_ = frappe.db.get_value("Troubleshoot Conversation", name, ["status", "current_round"])
+		self.assertEqual((status, round_), ("Running", 1))
+		self.assertEqual(enqueue_doc.call_count, 2)
+
+	def test_a_retry_after_the_page_stopped_fetching_goes_on_in_the_same_round(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		frappe.db.set_value("Troubleshoot Conversation", name, "current_round", 4)
+		self.wait_for_the_browser(name, "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py")
+		self.lose_the_wait(name)
+
+		reply(conversation=name)
+		status, round_ = frappe.db.get_value("Troubleshoot Conversation", name, ["status", "current_round"])
+		self.assertEqual((status, round_), ("Running", 4))
+		self.assertEqual(enqueue_doc.call_count, 2)
 
 	def test_what_the_browser_fetched_is_kept_and_the_answer_goes_on_in_the_same_round(self, enqueue_doc):
 		url = "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py"
