@@ -624,6 +624,17 @@ class TestTroubleshootReply(FrappeTestCase):
 		steps = get_conversation(name)["progress"]["steps"]
 		self.assertEqual([(s["label"], s["state"]) for s in steps], [("read_github_code", "running")])
 
+	def test_progress_lists_a_call_paused_on_the_browser_after_the_calls_that_ran(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		calls = {"call-code": "find_github_files", "call-slow": "slow_queries", "call-locks": "deadlocks"}
+		self.call_tools(name, calls, answered=["call-slow", "call-locks"])
+
+		steps = get_conversation(name)["progress"]["steps"]
+		self.assertEqual(
+			[(s["label"], s["state"]) for s in steps],
+			[("slow_queries", "done"), ("deadlocks", "done"), ("find_github_files", "running")],
+		)
+
 	def test_progress_is_null_once_the_answer_is_in_or_the_run_failed(self, enqueue_doc):
 		name = reply(message=QUESTION)["conversation"]
 		self.call_tools(name, {"call-cpu": "analytics_get_cpu_usage"}, answered=["call-cpu"])
