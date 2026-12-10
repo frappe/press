@@ -76,3 +76,17 @@ class TestTroubleshootSettings(FrappeTestCase):
 			get_prompt("system_prompt", team="Acme", resource="no site"),
 			'Team Acme, no site, JSON like {"a": 1}',
 		)
+
+	def test_a_saved_prompt_change_is_kept_as_a_version_with_the_old_and_new_text(self):
+		configure_settings(consent_notice="Data goes to the model.")
+		settings = frappe.get_doc("Troubleshoot Settings")
+		settings.system_prompt = "Help {team} with {resource}, briefly."
+		settings.save()
+
+		version = frappe.get_last_doc(
+			"Version", filters={"ref_doctype": "Troubleshoot Settings", "docname": "Troubleshoot Settings"}
+		)
+		self.assertIn(
+			["system_prompt", TEST_PROMPTS["system_prompt"], "Help {team} with {resource}, briefly."],
+			frappe.parse_json(version.data)["changed"],
+		)
