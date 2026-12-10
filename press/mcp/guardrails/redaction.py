@@ -125,6 +125,14 @@ PATTERNS = [
 		),
 		keep_prefix=True,
 	),
+	# A value after its quoted name, as in set_value(..., "db_password", "...") in a console log
+	RedactionPattern(
+		re.compile(
+			r"""(["'][\w.\-]*(?:password|passwd|pwd|secret|token|api_?key|private_key)[\w.\-]*["']\s*,\s*["'])[^"'\n]+""",
+			re.IGNORECASE,
+		),
+		keep_prefix=True,
+	),
 	# Cookie header
 	RedactionPattern(
 		re.compile(r"(Cookie:\s*).+", re.IGNORECASE),
@@ -202,6 +210,8 @@ def _is_sensitive_key(key: Any) -> bool:
 	return any(part in normalized for part in SENSITIVE_KEY_PARTS)
 
 
+# A quoted string with no spaces, checked on its own, since text around it hides it from the check below
+QUOTED_PATTERN = re.compile(r"""(["'])([^"'\s]{16,})\1""")
 TOKEN_LIKE_PATTERN = re.compile(r"^[A-Za-z0-9_\-+=./@$!%*#?&]+$")
 
 
@@ -244,7 +254,13 @@ def _redact_string(value: str) -> str:
 
 		value = item.pattern.sub(replace, value)
 
+	value = QUOTED_PATTERN.sub(_redact_quoted, value)
 	if _looks_like_secret(value):
 		return REDACTED
 
 	return value
+
+
+def _redact_quoted(match: re.Match) -> str:
+	quote, text = match.groups()
+	return f"{quote}{REDACTED}{quote}" if _looks_like_secret(text) else match.group(0)

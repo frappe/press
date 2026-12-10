@@ -184,6 +184,16 @@ class TestTroubleshootReply(FrappeTestCase):
 		with self.assertRaisesRegex(frappe.PermissionError, "Agree to how Troubleshoot uses your data"):
 			reply(message=QUESTION)
 
+	def test_a_changed_notice_says_when_it_changed(self, enqueue_doc):
+		frappe.set_user("Administrator")
+		settings = frappe.get_doc("Troubleshoot Settings")
+		before = frappe.utils.now_datetime().replace(microsecond=0)
+		settings.consent_notice = "Troubleshoot now also reads your backups."
+		settings.save()
+		sign_in(self.team.user, self.team.name)
+
+		self.assertGreaterEqual(frappe.utils.get_datetime(get_consent()["updated"]), before)
+
 	def test_reply_is_refused_when_a_prompt_is_not_set_up(self, enqueue_doc):
 		configure_settings(system_prompt="")
 

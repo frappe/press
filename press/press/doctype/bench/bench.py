@@ -728,6 +728,13 @@ class Bench(Document):
 		check_log_name(log)
 		return Agent(self.server).get(f"benches/{self.name}/logs_v2/{log}")
 
+	def get_server_log_lines(self, log, lines: int | None = None, search: str | None = None):
+		"""The log's last lines, or its last lines that hold `search`. An older agent sends it whole."""
+		from press.agent import log_window
+
+		check_log_name(log)
+		return Agent(self.server).get(log_window(f"benches/{self.name}/logs/{log}", lines, search))
+
 	@frappe.whitelist()
 	def move_sites(self, server: str):
 		try:
