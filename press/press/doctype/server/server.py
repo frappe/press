@@ -189,6 +189,22 @@ class BaseServer(Document, TagHelpers):
 		"""Helper to log server activity"""
 		log_server_activity(self._series, self.name, action, reason)
 
+	def dashboard_page_server(self) -> str | None:
+		"""The server whose dashboard page shows this server."""
+		return self.name
+
+	def publish_storage_update(self):
+		"""Tell an open dashboard page to read this server's disk usage again."""
+		page_server = self.dashboard_page_server()
+		if not page_server:
+			return
+		frappe.publish_realtime(
+			"doc_update",
+			{"doctype": "Server", "name": page_server, "storage_updated": self.name},
+			doctype="Server",
+			docname=page_server,
+		)
+
 	def get_doc(self, doc):  # noqa: C901
 		from press.api.client import get
 		from press.api.server import usage
@@ -4934,9 +4950,12 @@ def process_cleanup_unused_files_job_update(job):
 	# A forced cleanup breaks glass for room; restore the buffer once it settles.
 	if job.status not in ("Success", "Failure"):
 		return
+	server = frappe.get_doc(job.server_type, job.server)
+	# A failed cleanup can still free some space.
+	server.publish_storage_update()
 	if not json.loads(job.request_data or "{}").get("force"):
 		return
-	frappe.get_doc(job.server_type, job.server).restore_glass_file()
+	server.restore_glass_file()
 
 
 WAZUH_SERVER_TYPES = (
