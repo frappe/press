@@ -1,6 +1,7 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
+import json
 from unittest.mock import patch
 
 import frappe
@@ -18,7 +19,9 @@ from press.api.troubleshoot import (
 	get_usage,
 	reply,
 	set_database_queries,
+	submit_browser_fetches,
 )
+from press.mcp.browser_fetch import fetched
 from press.overrides import before_request
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.app_release.test_app_release import create_test_app_release
@@ -237,6 +240,60 @@ class TestTroubleshootReply(FrappeTestCase):
 
 		with self.assertRaisesRegex(frappe.ValidationError, "no failed answer to retry"):
 			reply(conversation=name)
+
+	def wait_for_the_browser(self, name: str, url: str):
+		"""Leave the answer Waiting for the browser to fetch the URL, as a run that read GitHub does."""
+		fetches = json.dumps([{"url": url, "kind": "file"}])
+		frappe.db.set_value(
+			"Troubleshoot Conversation", name, {"status": "Waiting", "browser_fetches": fetches}
+		)
+
+	def test_a_waiting_answer_tells_the_browser_what_to_fetch(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.wait_for_the_browser(name, "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py")
+
+		conversation = get_conversation(name)
+		self.assertEqual(conversation["status"], "Waiting")
+		self.assertEqual(
+			conversation["browser_fetches"],
+			[{"url": "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py", "kind": "file"}],
+		)
+
+	def test_a_question_is_refused_while_the_answer_waits_for_the_browser(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.wait_for_the_browser(name, "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py")
+
+		with self.assertRaisesRegex(frappe.ValidationError, "still answering the last question"):
+			reply(message="And the database?", conversation=name)
+
+	def test_a_retry_while_the_answer_waits_for_the_browser_leaves_it_waiting(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.wait_for_the_browser(name, "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py")
+
+		reply(conversation=name)
+		self.assertEqual(get_conversation(name)["status"], "Waiting")
+		self.assertEqual(enqueue_doc.call_count, 1)
+
+	def test_what_the_browser_fetched_is_kept_and_the_answer_goes_on_in_the_same_round(self, enqueue_doc):
+		url = "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py"
+		name = reply(message=QUESTION)["conversation"]
+		frappe.db.set_value("Troubleshoot Conversation", name, "current_round", 4)
+		self.wait_for_the_browser(name, url)
+
+		submit_browser_fetches(name, [{"url": url, "status": 200, "body": "app_name = 'myapp'"}])
+
+		frappe.flags.troubleshoot_conversation = name
+		self.assertEqual(fetched(url, "file"), {"status": 200, "body": "app_name = 'myapp'"})
+		frappe.flags.troubleshoot_conversation = None
+		status, round_ = frappe.db.get_value("Troubleshoot Conversation", name, ["status", "current_round"])
+		self.assertEqual((status, round_), ("Running", 4))
+		self.assertEqual(enqueue_doc.call_count, 2)
+
+	def test_fetches_sent_after_the_answer_went_on_are_ignored(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+
+		submit_browser_fetches(name, [{"url": "https://api.github.com/anything", "status": 200, "body": ""}])
+		self.assertEqual(enqueue_doc.call_count, 1)
 
 	def test_a_member_sees_and_picks_only_what_their_press_role_allows(self, enqueue_doc):
 		frappe.set_user("Administrator")
