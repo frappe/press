@@ -3346,6 +3346,7 @@ class Server(BaseServer):
 		frappe_user_password: DF.Password | None
 		halt_agent_jobs: DF.Check
 		has_data_volume: DF.Check
+		has_docker_volume: DF.Check
 		hostname: DF.Data
 		hostname_abbreviation: DF.Data | None
 		ignore_incidents_till: DF.Datetime | None

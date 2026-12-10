@@ -256,7 +256,7 @@ class CreateServerJob(PressJob):
 	@task(queue="long", timeout=1200)
 	def mount_docker_volume_hetzner(self):
 		server = self.server_doc
-		if server.provider != "Hetzner" or server.doctype != "Server" or not server.public:
+		if not getattr(server, "has_docker_volume", False):
 			return
 
 		if not server.docker_data_root:
