@@ -19,6 +19,7 @@
 				class="prose prose-sm max-w-none text-base leading-6 text-ink-gray-8 prose-p:my-2 prose-ul:my-2 prose-li:my-0.5 prose-code:font-medium prose-code:before:content-none prose-code:after:content-none [&>*:first-child]:mt-0"
 				v-html="html"
 			/>
+			<p v-if="updated" class="mt-4 text-sm text-ink-gray-5">{{ updated }}</p>
 		</template>
 	</Dialog>
 </template>
@@ -26,9 +27,11 @@
 <script setup lang="ts">
 import { Dialog } from 'frappe-ui'
 import { computed, ref } from 'vue'
-import { consent } from './consent'
+import { consent, noticeUpdated } from './consent'
 import { renderMarkdown } from './markdown'
 
 const open = ref(false)
 const html = computed(() => renderMarkdown(consent.notice))
+// Worked out on opening, so it isn't stale from when the page loaded
+const updated = computed(() => open.value && noticeUpdated(consent.updated))
 </script>

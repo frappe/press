@@ -8,6 +8,7 @@ from press.api import log_browser
 from press.api.log_browser import list_logs, read_log
 from press.api.tests.test_troubleshoot import sign_in
 from press.mcp.test_bench_code import create_bench_record, create_group_record
+from press.mcp.whitelisted_tools import api_tool
 from press.press.doctype.team.test_team import create_test_team
 
 AGENT = "press.press.doctype.bench.bench.Agent"
@@ -30,12 +31,12 @@ class TestLogTools(FrappeTestCase):
 		frappe.db.rollback()
 
 	@patch(AGENT)
-	def test_the_list_leaves_out_console_and_request_logs(self, agent):
+	def test_the_list_has_every_log_including_console_and_request_logs(self, agent):
 		agent.return_value.get.return_value = LOGS
 
 		logs = list_logs("bench", self.bench)
 
-		self.assertEqual([log["name"] for log in logs], ["worker.error.log"])
+		self.assertEqual([log["name"] for log in logs], ["worker.error.log", "ipython.log", "monitor.json.1"])
 
 	@patch(AGENT)
 	def test_a_read_asks_the_agent_for_the_last_lines_only(self, agent):
@@ -67,11 +68,13 @@ class TestLogTools(FrappeTestCase):
 		self.assertLessEqual(len(result["text"]), log_browser.MAX_LOG_CHARS)
 
 	@patch(AGENT)
-	def test_console_and_request_logs_are_refused_before_the_agent(self, agent):
-		for name in ("ipython.log", "monitor.json", "monitor.json.1"):
-			with self.subTest(name=name), self.assertRaises(frappe.ValidationError):
-				read_log("bench", self.bench, name)
-		agent.assert_not_called()
+	def test_a_secret_typed_in_the_console_is_redacted_before_the_model(self, agent):
+		line = 'frappe.db.set_single_value("Press Settings", "troubleshoot_api_key", "abc123")'
+		agent.return_value.get.return_value = {"ipython.log": f"In [1]: {line}\n"}
+
+		result = api_tool(read_log)(log_type="bench", doc_name=self.bench, log_name="ipython.log")
+
+		self.assertNotIn("abc123", result["text"])
 
 	@patch(AGENT)
 	def test_another_teams_bench_is_refused(self, agent):
