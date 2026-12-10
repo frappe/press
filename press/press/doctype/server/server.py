@@ -114,7 +114,7 @@ PUBLIC_SERVER_AUTO_ADD_STORAGE_MIN = 50
 MARIADB_DATA_MNT_POINT = "/opt/volumes/mariadb"
 BENCH_DATA_MNT_POINT = "/opt/volumes/benches"
 DOCKER_DATA_MNT_POINT = "/opt/volumes/docker"
-SHARED_SERVER_DOCKER_VOLUME_SIZE = 500  # GB
+SHARED_SERVER_DOCKER_VOLUME_SIZE = 250  # GB
 GLASS_FILE_SIZE = 200 * 1024 * 1024  # /root/glass, see glass_file.yml
 DISK_RESIZE_PROVIDERS = ("AWS EC2", "OCI", "Frappe Compute")
 # clamscan holds about 1 GB of signatures in memory, too much for small servers
