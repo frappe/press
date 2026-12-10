@@ -61,7 +61,7 @@ const tone = computed(() =>
 )
 const details = computed(
 	() =>
-		`${tokens(props.context.used)} of ${tokens(props.context.window)} context tokens used`,
+		`${tokens(props.context.used)} of ${tokens(props.context.window)} context tokens used in the conversation`,
 )
 
 function tokens(count: number) {
