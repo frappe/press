@@ -53,7 +53,7 @@
 		<!-- Lets the last chat scroll up into the lighter part of the fade over the usage bar -->
 		<div
 			v-if="history.conversations.length"
-			class="h-[8vh] shrink-0"
+			class="h-[4vh] shrink-0"
 			aria-hidden="true"
 		/>
 
