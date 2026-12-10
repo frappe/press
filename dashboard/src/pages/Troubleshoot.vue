@@ -122,6 +122,7 @@ import { consent, loadConsent } from '@/components/troubleshoot/consent'
 import type { Conversation } from '@/components/troubleshoot/conversation'
 import DataNotice from '@/components/troubleshoot/DataNotice.vue'
 import { history } from '@/components/troubleshoot/history'
+import { pickSuggestions } from '@/components/troubleshoot/suggestions'
 import UsageMeter from '@/components/troubleshoot/UsageMeter.vue'
 import { limitReached, loadUsage } from '@/components/troubleshoot/usage'
 import { getTeam } from '@/data/team'
@@ -130,12 +131,8 @@ loadConsent()
 loadUsage()
 // Troubleshoot may be off for the team; the page says so through the consent notice
 history.load().catch(() => {})
-const suggestions = [
-	'My site has been slow since this morning',
-	'Pages fail with 504 Gateway Timeout',
-	'Submitting a Sales Invoice fails with an error',
-	'Background jobs are stuck in the queue',
-]
+// Each new chat gets a fresh pick, so the page shows more of what Troubleshoot can do
+const suggestions = computed(() => history.active && pickSuggestions())
 
 const conversation = computed(() => history.active)
 // Staff can switch into any team, so name the one Troubleshoot works in
