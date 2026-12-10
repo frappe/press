@@ -88,10 +88,10 @@
 
 				<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
 					<div class="relative mx-auto flex w-full max-w-2xl flex-col gap-3">
-						<!-- Floats over the last answer, above the composer, without moving it -->
+						<!-- From sm up it floats over the last answer; on a phone it would hide it, so it sits above the composer -->
 						<FeedbackCard
 							:conversation="conversation"
-							class="absolute bottom-full right-0 z-20 mb-3"
+							class="sm:absolute sm:bottom-full sm:right-0 sm:z-20 sm:mb-3"
 						/>
 						<ChatComposer
 							ref="composer"

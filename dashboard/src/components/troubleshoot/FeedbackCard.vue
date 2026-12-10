@@ -7,7 +7,7 @@
 	>
 		<section
 			v-if="visible"
-			class="w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-outline-gray-2 bg-surface-white p-4 shadow-2xl"
+			class="w-full rounded-xl sm:w-80 border border-outline-gray-2 bg-surface-white p-4 shadow-2xl"
 			aria-label="Rate this chat"
 		>
 			<div class="flex items-start gap-3">
@@ -72,12 +72,7 @@
 						placeholder="What helped, or what was missing? (optional)"
 					/>
 					<div class="flex justify-end">
-						<Button
-							variant="solid"
-							:disabled="!text.trim()"
-							:loading="saving"
-							@click="save"
-						>
+						<Button variant="solid" :loading="saving" @click="save">
 							Save
 						</Button>
 					</div>
@@ -127,7 +122,7 @@ const subheading = computed(() =>
 		? 'It helps us make Troubleshoot better.'
 		: stage.value === 'more'
 			? 'Saved. Tell us more if you like.'
-			: 'Rate this chat. Your rating saves as you pick it.',
+			: 'Pick a rating. It saves at once.',
 )
 
 watch(
@@ -149,16 +144,22 @@ async function rate(stars: number) {
 }
 
 async function save() {
+	// The note is optional: Save with none just closes
+	if (!text.value.trim()) return thank()
 	saving.value = true
 	try {
 		await props.conversation.saveFeedback(text.value)
-		stage.value = 'thanks'
-		setTimeout(() => (stage.value = 'done'), THANKS_MS)
+		thank()
 	} catch (error: any) {
 		toast.error(error?.messages?.join('\n') || "Couldn't save your feedback")
 	} finally {
 		saving.value = false
 	}
+}
+
+function thank() {
+	stage.value = 'thanks'
+	setTimeout(() => (stage.value = 'done'), THANKS_MS)
 }
 
 function close() {
