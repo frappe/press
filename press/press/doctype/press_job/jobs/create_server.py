@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 import frappe
 
 from press.press.doctype.press_job.press_job import PressJob
+from press.press.doctype.server.server import SHARED_SERVER_DOCKER_VOLUME_SIZE
 from press.workflow_engine.doctype.press_workflow.decorators import flow, task
 
 if TYPE_CHECKING:
@@ -30,6 +31,7 @@ class CreateServerJob(PressJob):
 
 		if self.server_doc.provider == "Hetzner" and self.virtual_machine:
 			self.create_and_mount_volumes_hetzner()
+			self.mount_docker_volume_hetzner()
 			self.configure_apps_for_mounts_hetzner()
 
 		self.update_tls_certificate()
@@ -144,7 +146,7 @@ class CreateServerJob(PressJob):
 		if is_created:
 			return
 
-		self.kv.set("volume_creation_attempts", self.kv.get("volume_creation_attempts") or 0 + 1)
+		self.kv.set("volume_creation_attempts", (self.kv.get("volume_creation_attempts") or 0) + 1)
 		self.defer_current_task()
 
 	@task
@@ -246,15 +248,33 @@ class CreateServerJob(PressJob):
 		server.save(ignore_version=True)
 		server.mount_volumes(now=True)
 
+	# After create_and_mount_volumes_hetzner: validate_mounts takes every volume while the mounts are empty
+	@task(queue="long", timeout=1200)
+	def mount_docker_volume_hetzner(self):
+		server = self.server_doc
+		if not getattr(server, "has_docker_volume", False):
+			return
+
+		if not server.docker_data_root:
+			volume_id = self.virtual_machine_doc.attach_temporary_volume_hetzner(
+				f"{self.virtual_machine}-docker", SHARED_SERVER_DOCKER_VOLUME_SIZE
+			)
+			server.reload()
+			server.add_docker_mount(volume_id)
+
+		self.virtual_machine_doc.sync()
+		server.mount_docker_volume()
+
 	@task(queue="long", timeout=1200)
 	def configure_apps_for_mounts_hetzner(self):
 		server = self.server_doc
-		if server.provider != "Hetzner" or not getattr(server, "has_data_volume", False):
+		if server.provider != "Hetzner":
 			return
 
-		if server.doctype == "Server":
-			server.setup_docker(now=True)
-		elif server.doctype == "Database Server":
+		if server.doctype == "Server" and (server.has_data_volume or server.docker_data_root):
+			# Without data-root, Docker on a shared server stays on the data volume
+			server.setup_docker(now=True, throw_on_failure=bool(server.docker_data_root))
+		elif server.doctype == "Database Server" and server.has_data_volume:
 			server.set_mariadb_mount_dependency(now=True)
 
 	@task(queue="long", timeout=1200)

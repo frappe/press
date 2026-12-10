@@ -152,8 +152,14 @@
 								</div>
 							</div>
 							<div v-else-if="d.type === 'progress'">
-								<div class="flex items-center justify-between space-x-2">
+								<div class="flex flex-wrap items-center justify-between gap-2">
 									<div class="text-base text-ink-gray-7">{{ d.label }}</div>
+									<TabButtons
+										v-if="d.storageSwitch"
+										class="ml-auto"
+										:buttons="[{ label: 'Disk' }, { label: 'Docker' }]"
+										v-model="storageView"
+									/>
 									<div v-if="d.actions" class="flex items-center space-x-2">
 										<Badge
 											v-if="d.actionRequired"
@@ -223,7 +229,12 @@
 </template>
 
 <script>
-import { createResource, getCachedDocumentResource, Progress } from 'frappe-ui'
+import {
+	createResource,
+	getCachedDocumentResource,
+	Progress,
+	TabButtons,
+} from 'frappe-ui'
 import { defineAsyncComponent, h } from 'vue'
 import { toast } from 'vue-sonner'
 import { confirmDialog, renderDialog } from '../../utils/components'
@@ -241,6 +252,7 @@ export default {
 	props: ['server'],
 	components: {
 		Progress,
+		TabButtons,
 		Badge,
 		ServerLoadAverage,
 		ServerPlansDialog,
@@ -254,6 +266,7 @@ export default {
 			startedScaleDown: false,
 			autoscaleDiscount: null,
 			planTypes: {},
+			storageView: 'Disk',
 		}
 	},
 	async mounted() {
@@ -756,9 +769,23 @@ export default {
 										}
 										return true
 									}),
+								...this.dockerStorage(serverType, currentUsage),
 							},
 						]),
 			]
+		},
+		dockerStorage(serverType, usage) {
+			if (serverType !== 'Server' || !usage.docker_disk_size) return {}
+			if (this.storageView !== 'Docker') return { storageSwitch: true }
+			return {
+				storageSwitch: true,
+				actionRequired: '',
+				progress_value: (usage.docker_disk / usage.docker_disk_size) * 100,
+				value: `${usage.docker_disk || 0} GB of ${Math.round(usage.docker_disk_size)} GB`,
+				help: '',
+				note: 'Auto Increase Storage is on',
+				actions: [],
+			}
 		},
 	},
 	computed: {

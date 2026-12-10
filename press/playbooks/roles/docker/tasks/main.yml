@@ -72,6 +72,15 @@
     mode: 0644
   when: docker_depends_on_mounts | default(false) | bool
 
+- name: Set Docker to depend on its Data Root Mount
+  template:
+    src: data-root.conf
+    dest: /etc/systemd/system/docker.service.d/data-root.conf
+    owner: root
+    group: root
+    mode: 0644
+  when: docker_data_root | default("") | length > 0
+
 - name: Restart Docker Daemon
   systemd:
     daemon_reload: true
