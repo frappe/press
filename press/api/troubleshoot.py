@@ -109,7 +109,7 @@ def get_conversations() -> list[dict]:
 	rows = frappe.get_all(
 		"Troubleshoot Conversation",
 		filters={"user": frappe.session.user, "team": frappe.local.team().name},
-		fields=["name", "title", "resource_type", "resource", "modified"],
+		fields=["name", "title", "resource_type", "resource", "creation", "modified"],
 		order_by="modified desc",
 		limit=PAST_CONVERSATION_LIMIT,
 	)
