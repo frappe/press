@@ -62,7 +62,9 @@ class MonitorServer(BaseServer):
 		private_vlan_id: DF.Data | None
 		prometheus_data_directory: DF.Data | None
 		prometheus_username: DF.Data | None
-		provider: DF.Literal["Generic", "Scaleway", "AWS EC2", "OCI"]
+		provider: DF.Literal[
+			"Generic", "Scaleway", "AWS EC2", "OCI", "Hetzner", "Vodacom", "DigitalOcean", "Frappe Compute"
+		]
 		root_public_key: DF.Code | None
 		ssh_port: DF.Int
 		ssh_user: DF.Data | None
