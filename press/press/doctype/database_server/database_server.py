@@ -1418,6 +1418,7 @@ class DatabaseServer(BaseServer):
 		except Exception:
 			self.stop_billing_unless_logging()
 			raise
+		self.create_log("Audit Log", "Database audit logging enabled")
 
 	def update_database_audit_log(self, capture_reads: bool, retention_days: int):
 		"""Retention is only read by the cleanup job, so only a mode change reaches MariaDB."""
@@ -1537,6 +1538,7 @@ class DatabaseServer(BaseServer):
 		except Exception:
 			self.settle_audit_log_status()
 			raise
+		self.create_log("Audit Log", "Database audit logging disabled")
 
 	def stop_billing_unless_logging(self):
 		"""Enable failed, so drop the subscription it created unless logs are stored."""

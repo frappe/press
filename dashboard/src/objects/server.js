@@ -971,6 +971,7 @@ export default {
 									'Terminated',
 									'Incident',
 									'Disk Size Change',
+									'Audit Log',
 								],
 							},
 						]
