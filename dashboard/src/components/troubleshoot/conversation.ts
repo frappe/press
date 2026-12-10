@@ -61,6 +61,7 @@ export interface PastConversation {
 	resource_type: Resource['doctype'] | null
 	resource: string | null
 	resource_title: string | null
+	creation: string
 	modified: string
 }
 
@@ -92,6 +93,8 @@ export class Conversation {
 	allowDatabase = false
 	context: ContextUsage | undefined = undefined
 	updatedAt: Date
+	// When the first question was asked, in the browser's time zone
+	startedAt = new Date()
 	// A past conversation shows its title until its messages are fetched
 	storedTitle: string | undefined = undefined
 	loaded = true
@@ -118,6 +121,7 @@ export class Conversation {
 		const conversation = new Conversation([], dayjsLocal(row.modified).toDate())
 		conversation.name = row.name
 		conversation.storedTitle = row.title
+		conversation.startedAt = dayjsLocal(row.creation).toDate()
 		conversation.loaded = false
 		if (row.resource_type && row.resource) {
 			conversation.resource = {

@@ -25,9 +25,11 @@ class ConversationHistory {
 	}
 
 	send(text: string) {
-		this.active.send(text)
-		if (!this.conversations.includes(this.active))
+		if (!this.conversations.includes(this.active)) {
+			this.active.startedAt = new Date()
 			this.conversations.push(this.active)
+		}
+		this.active.send(text)
 	}
 
 	start() {
@@ -52,6 +54,7 @@ class ConversationHistory {
 				resource_type: null,
 				resource: null,
 				resource_title: null,
+				creation: new Date().toISOString(),
 				modified: new Date().toISOString(),
 			})
 		return this.open(conversation)
