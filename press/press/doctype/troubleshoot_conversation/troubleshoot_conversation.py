@@ -52,10 +52,12 @@ LOST_WAIT_ERROR = (
 )
 DRAFT_TOOL = "draft_support_ticket"
 FEEDBACK_TOOL = "ask_for_feedback"
+# Most people leave after the first answer, so the ask comes with it rather than at a chat's end
 FEEDBACK_PROMPT = (
-	"When the user's problem looks solved or the chat is ending, such as when they thank you, say it works, "
-	f"or have nothing more to ask, call {FEEDBACK_TOOL} once, then answer as usual. Never call it while you "
-	"are still investigating, and never ask for a rating in your own words."
+	f"Call {FEEDBACK_TOOL} once per chat, when you have investigated with tools and are about to give your "
+	"first real answer: what you found and what to do. Then give that answer. Don't wait for the user to say "
+	"it's solved. Don't call it for a clarifying question or a greeting, and never ask for a rating in your "
+	"own words."
 )
 # A run wraps up once a round would fill this share of the model's context window
 WINDOW_SHARE = 0.95
