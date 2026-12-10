@@ -176,7 +176,7 @@ class TestGithubCode(FrappeTestCase):
 			read_github_code("https://github.com/acme/myapp")
 
 	def test_a_ref_that_climbs_out_of_the_url_is_refused(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "Pass the ref as a branch, tag or commit"):
+		with self.assertRaisesRegex(frappe.ValidationError, "That ref isn.t a branch, tag or commit name"):
 			read_github_code("acme/myapp", "hooks.py", ref="../../other/repo")
 
 	def test_find_matches_file_paths_ignoring_case_and_skips_directories(self):
