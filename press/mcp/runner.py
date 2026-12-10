@@ -8,6 +8,7 @@ import json
 import frappe
 
 from press.mcp import dashboard_mcp, frappe_mcp
+from press.mcp.browser_fetch import NeedsBrowser
 
 # A tool result is sent to the model on every later call, so a long one costs on each of them
 MAX_RESULT_CHARS = 20_000
@@ -31,6 +32,9 @@ def call_tool(name: str, arguments: str) -> str:
 
 	try:
 		result = run_tool(tool, json.loads(arguments or "{}"))
+	except NeedsBrowser:
+		# Not an error: the answer pauses until the user's browser fetches what the tool needs
+		raise
 	except Exception as error:
 		# The model reads the error and can fix its arguments or try another tool
 		return f"Error: {error}"

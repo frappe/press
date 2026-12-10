@@ -1,4 +1,5 @@
 import { dayjsLocal } from '@/utils/dayjs'
+import { fetchAll } from './browserFetch'
 import { call } from './call'
 import { isConsentError, loadConsent } from './consent'
 import { loadUsage } from './usage'
@@ -136,7 +137,7 @@ export class Conversation {
 		}
 		this.messages = conversation.messages.map(createMessage)
 		this.allowDatabase = Boolean(conversation.allow_database_queries)
-		if (conversation.status === 'Running') {
+		if (['Running', 'Waiting'].includes(conversation.status)) {
 			this.resume()
 		} else if (conversation.status === 'Failed') {
 			// The server kept the question, so Retry asks for its answer again
@@ -243,7 +244,13 @@ async function waitForAnswer(name: string): Promise<Answer> {
 		if (conversation.status === 'Failed') {
 			throw new Error(conversation.error || 'Troubleshoot could not answer')
 		}
-		if (conversation.status !== 'Running') {
+		if (conversation.status === 'Waiting') {
+			// The answer waits for this browser to read GitHub for it
+			await call('press.api.troubleshoot.submit_browser_fetches', {
+				conversation: name,
+				results: await fetchAll(conversation.browser_fetches),
+			})
+		} else if (conversation.status !== 'Running') {
 			return conversation.messages.at(-1)
 		}
 	}
