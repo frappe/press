@@ -40,6 +40,12 @@ JOB_TIMEOUT_SECONDS = 15 * 60
 # The job stops itself at its timeout, so a run older than this lost its job, such as on a worker restart
 LOST_RUN_SECONDS = JOB_TIMEOUT_SECONDS + 5 * 60
 LOST_RUN_ERROR = "Troubleshoot stopped before it could answer. Try again."
+# An open chat page fetches within seconds, even in a background tab; a closed one never does
+LOST_WAIT_SECONDS = 5 * 60
+LOST_WAIT_ERROR = (
+	"Troubleshoot stopped waiting for this page to read code from GitHub. "
+	"Try again, and keep the page open until it answers."
+)
 DRAFT_TOOL = "draft_support_ticket"
 # A run wraps up once a round would fill this share of the model's context window
 WINDOW_SHARE = 0.7
@@ -135,15 +141,21 @@ class TroubleshootConversation(Document):
 		)
 
 	def current_status(self) -> tuple[str, str | None]:
-		"""The status and error, with a run whose job was lost shown as Failed."""
+		"""The status and error, with a run whose job was lost, or a page that stopped fetching, as Failed."""
 		if self.status == "Running" and self.run_is_lost():
 			return "Failed", LOST_RUN_ERROR
+		if self.status == "Waiting" and self.wait_is_lost():
+			return "Failed", LOST_WAIT_ERROR
 		return self.status, self.error
 
 	def run_is_lost(self) -> bool:
 		if not self.run_started:
 			return True
 		return time_diff_in_seconds(now_datetime(), self.run_started) > LOST_RUN_SECONDS
+
+	def wait_is_lost(self) -> bool:
+		# Nothing changes a waiting conversation, so it was last modified when the wait began
+		return time_diff_in_seconds(now_datetime(), self.modified) > LOST_WAIT_SECONDS
 
 	def run(self):
 		"""Background job: answer the latest question, running the tools that the model asks for."""
