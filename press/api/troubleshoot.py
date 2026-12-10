@@ -25,6 +25,7 @@ from press.press.doctype.troubleshoot_settings.troubleshoot_settings import chec
 RESOURCE_LIMIT = 500
 # The sidebar lists the most recent ones
 PAST_CONVERSATION_LIMIT = 50
+MAX_FEEDBACK_CHARS = 2000
 
 
 @frappe.whitelist(methods=["POST"])
@@ -79,6 +80,7 @@ def get_conversation(name: str) -> dict:
 	start_team_context()
 	doc = own_conversation(name)
 	status, error = doc.current_status()
+	transcript = doc.transcript()
 	return {
 		"name": doc.name,
 		"status": status,
@@ -86,11 +88,45 @@ def get_conversation(name: str) -> dict:
 		"resource_type": doc.resource_type,
 		"resource": doc.resource,
 		"allow_database_queries": doc.allow_database_queries,
-		"messages": doc.chat_view(),
+		"messages": doc.chat_view(transcript),
+		"feedback": doc.feedback_view(transcript),
+		# The steps of the answer in the works, which the page shows until the answer is in
+		"progress": doc.progress_view(transcript) if status in ("Running", "Waiting") else None,
 		"context": doc.context_usage(),
 		# What the browser must fetch from GitHub before the answer goes on
 		"browser_fetches": json.loads(doc.browser_fetches or "[]") if status == "Waiting" else [],
 	}
+
+
+@frappe.whitelist(methods=["POST"])
+def rate_conversation(name: str, rating: int) -> dict:
+	"""Save the user's stars for a chat, from 1 to 5. A later rating replaces it."""
+	start_team_context()
+	stars = int(rating)
+	if not 1 <= stars <= 5:
+		frappe.throw("Pick from 1 to 5 stars")
+	doc = own_conversation(name)
+	# Not modified: the chat list and the lost-wait check read it as the chat's last activity
+	doc.db_set({"rating": stars / 5, "feedback_dismissed": 0}, update_modified=False)
+	return doc.feedback_view()
+
+
+@frappe.whitelist(methods=["POST"])
+def save_feedback(name: str, feedback: str) -> dict:
+	"""Save what the user wrote with their rating."""
+	start_team_context()
+	doc = own_conversation(name)
+	doc.db_set("feedback", (feedback or "").strip()[:MAX_FEEDBACK_CHARS], update_modified=False)
+	return doc.feedback_view()
+
+
+@frappe.whitelist(methods=["POST"])
+def dismiss_feedback(name: str) -> dict:
+	"""Close the rating card for a chat, so it doesn't come back."""
+	start_team_context()
+	doc = own_conversation(name)
+	doc.db_set("feedback_dismissed", 1, update_modified=False)
+	return doc.feedback_view()
 
 
 @frappe.whitelist(methods=["POST"])

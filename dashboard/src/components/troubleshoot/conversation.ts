@@ -12,6 +12,19 @@ export interface Step {
 	detail?: string
 }
 
+// A tool call of the answer Troubleshoot is working on
+export interface ProgressStep extends Step {
+	state: 'done' | 'running'
+}
+
+// What the pending answer shows while Troubleshoot works
+export interface Progress {
+	steps: ProgressStep[]
+	startedAt: Date
+	// The answer waits for this browser to read GitHub for it
+	waiting: boolean
+}
+
 // A support ticket the assistant drafted; the user edits and files it
 export interface Ticket {
 	draft: string
@@ -29,6 +42,7 @@ export interface Message {
 	steps?: Step[]
 	ticket?: Ticket | null
 	error?: string
+	progress?: Progress
 }
 
 export type MessageInput = Omit<Message, 'id'>
@@ -71,6 +85,22 @@ export interface ContextUsage {
 	window: number
 }
 
+// The rating card: whether Troubleshoot asked for a rating, and what the user gave
+export interface Feedback {
+	requested: boolean
+	rating: number | null
+	text: string
+	dismissed: boolean
+}
+
+// What each poll of get_conversation brings while an answer is on its way
+interface Poll {
+	status: string
+	context?: ContextUsage
+	feedback?: Feedback
+	progress?: { steps: ProgressStep[]; run_started: string } | null
+}
+
 interface Answer {
 	content: string
 	steps: Step[]
@@ -92,6 +122,12 @@ export class Conversation {
 	// The user let Troubleshoot run read-only queries on the picked site's database
 	allowDatabase = false
 	context: ContextUsage | undefined = undefined
+	feedback: Feedback = {
+		requested: false,
+		rating: null,
+		text: '',
+		dismissed: false,
+	}
 	updatedAt: Date
 	// When the first question was asked, in the browser's time zone
 	startedAt = new Date()
@@ -156,6 +192,7 @@ export class Conversation {
 			name: this.name,
 		})
 		this.context = conversation.context
+		this.mergeFeedback(conversation.feedback)
 		// Redrawing would drop edits to an open ticket draft, so an unchanged chat stays as it is
 		const shown = this.messages.filter((m) => m.status !== 'error').length
 		if (
@@ -170,8 +207,9 @@ export class Conversation {
 		this.messages = conversation.messages.map(createMessage)
 		this.allowDatabase = Boolean(conversation.allow_database_queries)
 		this.context = conversation.context
+		this.mergeFeedback(conversation.feedback)
 		if (['Running', 'Waiting'].includes(conversation.status)) {
-			this.resume()
+			this.resume(conversation)
 		} else if (conversation.status === 'Failed') {
 			// The server kept the question, so Retry asks for its answer again
 			this.messages.push(
@@ -225,8 +263,9 @@ export class Conversation {
 		return this.messages.at(-1)!
 	}
 
-	private async resume() {
+	private async resume(conversation: Poll) {
 		const reply = this.pending()
+		this.track(conversation)
 		try {
 			const answer = await waitForAnswer(this.name!, (c) => this.track(c))
 			Object.assign(reply, { ...answer, status: 'done' })
@@ -263,8 +302,51 @@ export class Conversation {
 
 	// Each poll brings the context used so far, so the meter moves while Troubleshoot works.
 	// A method, not an arrow field: called on the reactive proxy, its update reaches the page.
-	private track(conversation: { context?: ContextUsage }) {
+	private track(conversation: Poll) {
 		this.context = conversation.context
+		this.mergeFeedback(conversation.feedback)
+		const reply = this.messages.at(-1)
+		if (reply?.status === 'pending') reply.progress = progressOf(conversation)
+	}
+
+	// Stars save as soon as they're picked; the card shows them before the server answers
+	async rate(stars: number) {
+		const before = this.feedback.rating
+		this.feedback.rating = stars
+		this.feedback.dismissed = false
+		try {
+			await call('press.api.troubleshoot.rate_conversation', {
+				name: this.name,
+				rating: stars,
+			})
+		} catch (error) {
+			this.feedback.rating = before
+			throw error
+		}
+	}
+
+	async saveFeedback(text: string) {
+		await call('press.api.troubleshoot.save_feedback', {
+			name: this.name,
+			feedback: text,
+		})
+		this.feedback.text = text.trim()
+	}
+
+	async dismissFeedback() {
+		this.feedback.dismissed = true
+		await call('press.api.troubleshoot.dismiss_feedback', { name: this.name })
+	}
+
+	// What this page set wins: a poll sent before a click may answer after it
+	private mergeFeedback(server?: Feedback) {
+		if (!server) return
+		this.feedback = {
+			requested: this.feedback.requested || server.requested,
+			rating: this.feedback.rating ?? server.rating,
+			text: this.feedback.text || server.text,
+			dismissed: this.feedback.dismissed || server.dismissed,
+		}
 	}
 
 	private lastQuestion() {
@@ -275,7 +357,7 @@ export class Conversation {
 
 async function waitForAnswer(
 	name: string,
-	onPoll: (conversation: { context?: ContextUsage }) => void,
+	onPoll: (conversation: Poll) => void,
 ): Promise<Answer> {
 	const deadline = Date.now() + POLL_LIMIT_MS
 	while (Date.now() < deadline) {
@@ -298,6 +380,16 @@ async function waitForAnswer(
 		}
 	}
 	throw new Error('Troubleshoot is taking too long. Try again in a minute.')
+}
+
+function progressOf({ status, progress }: Poll): Progress | undefined {
+	if (!progress) return undefined
+	return {
+		steps: progress.steps,
+		// Server times are in the system time zone
+		startedAt: dayjsLocal(progress.run_started).toDate(),
+		waiting: status === 'Waiting',
+	}
 }
 
 function createMessage(message: Partial<Message>): Message {

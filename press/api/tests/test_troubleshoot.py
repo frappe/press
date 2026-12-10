@@ -11,13 +11,17 @@ from frappe.utils import add_days, add_to_date, get_last_day, getdate, now_datet
 from frappe.utils.password import set_encrypted_password
 
 from press.api.troubleshoot import (
+	MAX_FEEDBACK_CHARS,
 	agree_to_consent,
+	dismiss_feedback,
 	get_consent,
 	get_conversation,
 	get_conversations,
 	get_resources,
 	get_usage,
+	rate_conversation,
 	reply,
+	save_feedback,
 	set_database_queries,
 	submit_browser_fetches,
 )
@@ -44,6 +48,7 @@ from press.press.doctype.troubleshoot_conversation.test_usage_limit import add_r
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	DATABASE_OFF,
 	DATABASE_ON,
+	FEEDBACK_TOOL,
 	JOB_TIMEOUT_SECONDS,
 	LOST_RUN_ERROR,
 	LOST_RUN_SECONDS,
@@ -57,6 +62,7 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import configure_settings
 
 QUESTION = "My site is slow since 11am"
+ARGUMENTS = '{"name": "a.example.com"}'
 
 
 def configure_model(**settings):
@@ -549,6 +555,141 @@ class TestTroubleshootReply(FrappeTestCase):
 		sign_in(member, self.team.name)
 
 		self.assertEqual(get_conversations(), [])
+
+	def ask_for_feedback(self, name: str):
+		"""Store a round where the model asked for a rating, then answered."""
+		conversation = TroubleshootConversation("Troubleshoot Conversation", name)
+		call = {
+			"id": "call-feedback",
+			"type": "function",
+			"function": {"name": FEEDBACK_TOOL, "arguments": "{}"},
+		}
+		conversation.add_message({"role": "assistant", "content": None, "tool_calls": [call]})
+		conversation.add_message(
+			{"role": "tool", "tool_call_id": "call-feedback", "content": '{"shown": true}'}
+		)
+		conversation.add_message({"role": "assistant", "content": "Glad it works now."})
+
+	def test_the_rating_card_shows_once_the_model_asks_for_it(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.assertFalse(get_conversation(name)["feedback"]["requested"])
+
+		self.ask_for_feedback(name)
+
+		conversation = get_conversation(name)
+		self.assertEqual(
+			conversation["feedback"], {"requested": True, "rating": None, "text": "", "dismissed": False}
+		)
+		# The card is the ask, so the call isn't listed as a step
+		self.assertEqual(conversation["messages"][-1]["steps"], [])
+
+	def call_tools(self, name: str, calls: dict[str, str], answered: list[str]):
+		"""Store a reply that calls the tools, by call id, and the results of the answered calls."""
+		conversation = TroubleshootConversation("Troubleshoot Conversation", name)
+		tool_calls = [
+			{"id": call_id, "type": "function", "function": {"name": tool, "arguments": ARGUMENTS}}
+			for call_id, tool in calls.items()
+		]
+		conversation.add_message({"role": "assistant", "content": None, "tool_calls": tool_calls})
+		for call_id in answered:
+			conversation.add_message({"role": "tool", "tool_call_id": call_id, "content": "[]"})
+
+	def test_progress_lists_the_calls_since_the_last_answer_as_done_or_running(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		conversation = TroubleshootConversation("Troubleshoot Conversation", name)
+		self.call_tools(name, {"call-old": "bench_get_processes"}, answered=["call-old"])
+		conversation.add_message({"role": "assistant", "content": "The workers are busy."})
+		conversation.add_message({"role": "user", "content": "Since when?"})
+		self.call_tools(name, {"call-cpu": "analytics_get_cpu_usage"}, answered=["call-cpu"])
+		self.call_tools(
+			name, {"call-logs": "nginx_logs_get", FEEDBACK_TOOL: FEEDBACK_TOOL}, answered=[FEEDBACK_TOOL]
+		)
+
+		progress = get_conversation(name)["progress"]
+		self.assertEqual(
+			progress["steps"],
+			[
+				{"label": "analytics_get_cpu_usage", "detail": ARGUMENTS, "state": "done"},
+				{"label": "nginx_logs_get", "detail": ARGUMENTS, "state": "running"},
+			],
+		)
+		started = frappe.db.get_value("Troubleshoot Conversation", name, "run_started")
+		self.assertEqual(progress["run_started"], started)
+
+	def test_progress_shows_the_call_a_waiting_answer_paused_on_as_running(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.call_tools(name, {"call-code": "read_github_code"}, answered=[])
+		self.wait_for_the_browser(name, "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py")
+
+		steps = get_conversation(name)["progress"]["steps"]
+		self.assertEqual([(s["label"], s["state"]) for s in steps], [("read_github_code", "running")])
+
+	def test_progress_is_null_once_the_answer_is_in_or_the_run_failed(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.call_tools(name, {"call-cpu": "analytics_get_cpu_usage"}, answered=["call-cpu"])
+		frappe.db.set_value("Troubleshoot Conversation", name, "status", "Idle")
+		self.assertIsNone(get_conversation(name)["progress"])
+
+		frappe.db.set_value("Troubleshoot Conversation", name, "status", "Running")
+		self.lose_the_run(name)
+		self.assertIsNone(get_conversation(name)["progress"])
+
+	def test_stars_save_as_a_share_of_five_and_a_later_rating_replaces_them(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+
+		rate_conversation(name, 2)
+		self.assertEqual(rate_conversation(name, 4)["rating"], 4)
+
+		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", name, "rating"), 0.8)
+
+	def test_a_rating_outside_one_to_five_stars_is_refused(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+
+		for stars in (0, 6):
+			with self.subTest(stars=stars), self.assertRaisesRegex(frappe.ValidationError, "1 to 5 stars"):
+				rate_conversation(name, stars)
+
+	def test_rating_leaves_the_chats_last_activity_alone(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		modified = frappe.db.get_value("Troubleshoot Conversation", name, "modified")
+
+		rate_conversation(name, 5)
+		save_feedback(name, "Found it fast.")
+
+		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", name, "modified"), modified)
+
+	def test_feedback_is_trimmed_and_cut_to_its_limit(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+
+		self.assertEqual(save_feedback(name, "  Found it fast.  ")["text"], "Found it fast.")
+		self.assertEqual(
+			len(save_feedback(name, "x" * (MAX_FEEDBACK_CHARS + 10))["text"]), MAX_FEEDBACK_CHARS
+		)
+
+	def test_a_dismissed_card_stays_closed_until_the_user_rates(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.ask_for_feedback(name)
+
+		self.assertTrue(dismiss_feedback(name)["dismissed"])
+		self.assertTrue(get_conversation(name)["feedback"]["dismissed"])
+		self.assertFalse(rate_conversation(name, 3)["dismissed"])
+
+	def test_a_team_member_cannot_rate_another_members_conversation(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		member = create_user(f"{frappe.generate_hash(length=8)}@example.com").name
+		# Reload: self.team predates the flag, and saving it would turn the flag off
+		team = frappe.get_doc("Team", self.team.name)
+		team.append("team_members", {"user": member})
+		team.save()
+		sign_in(member, self.team.name)
+
+		for action in (
+			lambda: rate_conversation(name, 5),
+			lambda: save_feedback(name, "x"),
+			lambda: dismiss_feedback(name),
+		):
+			with self.assertRaises(frappe.PermissionError):
+				action()
 
 	def test_a_team_member_cannot_read_another_members_conversation(self, enqueue_doc):
 		name = reply(message=QUESTION)["conversation"]

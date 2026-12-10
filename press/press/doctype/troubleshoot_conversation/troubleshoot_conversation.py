@@ -34,7 +34,7 @@ from press.press.doctype.troubleshoot_support_ticket.troubleshoot_support_ticket
 
 # The keys an OpenAI assistant message may carry when it is sent back
 OPENAI_ASSISTANT_KEYS = ("role", "content", "refusal", "tool_calls")
-MAX_ROUNDS = 10
+MAX_ROUNDS = 20
 # Tool calls against slow endpoints add up; the job must outlive the model's own timeout
 JOB_TIMEOUT_SECONDS = 15 * 60
 # The job stops itself at its timeout, so a run older than this lost its job, such as on a worker restart
@@ -51,8 +51,16 @@ LOST_WAIT_ERROR = (
 	"Try again, and keep the page open until it answers."
 )
 DRAFT_TOOL = "draft_support_ticket"
+FEEDBACK_TOOL = "ask_for_feedback"
+# Most people leave after the first answer, so the ask comes with it rather than at a chat's end
+FEEDBACK_PROMPT = (
+	f"Call {FEEDBACK_TOOL} once per chat, when you have investigated with tools and are about to give your "
+	"first real answer: what you found and what to do. Then give that answer. Don't wait for the user to say "
+	"it's solved. Don't call it for a clarifying question or a greeting, and never ask for a rating in your "
+	"own words."
+)
 # A run wraps up once a round would fill this share of the model's context window
-WINDOW_SHARE = 0.7
+WINDOW_SHARE = 0.95
 # A question is taken only while its first request fills less than this, leaving rounds to investigate
 QUESTION_SHARE = 0.4
 SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
@@ -98,7 +106,10 @@ class TroubleshootConversation(Document):
 		browser_fetches: DF.Code | None
 		current_round: DF.Int
 		error: DF.Code | None
+		feedback: DF.SmallText | None
+		feedback_dismissed: DF.Check
 		provider: DF.Literal["Anthropic", "OpenAI"]
+		rating: DF.Rating
 		resource: DF.DynamicLink | None
 		resource_type: DF.Literal["", "Site", "Release Group", "Server"]
 		run_started: DF.Datetime | None
@@ -248,6 +259,8 @@ class TroubleshootConversation(Document):
 			except ContextTooLong:
 				frappe.throw(CHAT_TOO_LONG)
 		self.add_response(response)
+		# The chat page shows the calls while they run; a retry runs again those left without a result
+		commit()
 		return bool(tool_calls(response)), self.run_calls(tool_calls(response), allowed)
 
 	def run_calls(self, calls: list[dict], allowed: set[str] | None) -> list[dict]:
@@ -259,7 +272,6 @@ class TroubleshootConversation(Document):
 			except NeedsBrowser as need:
 				if need.fetch not in fetches:
 					fetches.append(need.fetch)
-		# A round is saved whole, so a failure leaves no tool call without its result, except those paused on
 		commit()
 		return fetches
 
@@ -349,7 +361,13 @@ class TroubleshootConversation(Document):
 	def system_message(self) -> dict:
 		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
 		prompt = get_prompt("system_prompt", team=team, resource=self.picked_resource())
-		sections = [prompt, get_prompt("press_map_prompt"), get_prompt("ticket_prompt"), TOOL_OUTPUT_IS_DATA]
+		sections = [
+			prompt,
+			get_prompt("press_map_prompt"),
+			get_prompt("ticket_prompt"),
+			TOOL_OUTPUT_IS_DATA,
+			FEEDBACK_PROMPT,
+		]
 		return {"role": "system", "content": "\n\n".join(sections)}
 
 	def picked_resource(self) -> str:
@@ -365,9 +383,25 @@ class TroubleshootConversation(Document):
 			return picked
 		return f"{picked} {DATABASE_ON if self.allow_database_queries else DATABASE_OFF}"
 
-	def chat_view(self) -> list[dict]:
+	def feedback_view(self, transcript: list[dict] | None = None) -> dict:
+		"""Whether the model asked the user to rate this chat, and the stars and words they gave."""
+		calls = (
+			call["function"]["name"]
+			for message in (self.transcript() if transcript is None else transcript)
+			if message["role"] == "assistant"
+			for call in message.get("tool_calls") or []
+		)
+		return {
+			"requested": FEEDBACK_TOOL in calls,
+			# The Rating field keeps a share of the 5 stars
+			"rating": round(self.rating * 5) if self.rating else None,
+			"text": self.feedback or "",
+			"dismissed": bool(self.feedback_dismissed),
+		}
+
+	def chat_view(self, transcript: list[dict] | None = None) -> list[dict]:
 		"""The questions and answers that the chat page shows, with the tool calls and ticket draft behind each."""
-		transcript = self.transcript()
+		transcript = self.transcript() if transcript is None else transcript
 		drafts, filed = self.drafts(transcript), self.filed_tickets()
 		view, steps, draft = [], [], None
 		for message in transcript:
@@ -377,15 +411,29 @@ class TroubleshootConversation(Document):
 				name = message["tool_call_id"]
 				draft = {"draft": name, **drafts[name], "filed": filed.get(name)}
 			elif message["role"] == "assistant" and message.get("tool_calls"):
-				steps += [
-					{"label": call["function"]["name"], "detail": call["function"]["arguments"]}
-					for call in message["tool_calls"]
-				]
+				steps += [call_step(call) for call in shown_calls(message)]
 			elif message["role"] == "assistant":
 				content = message.get("content") or ""
 				view.append({"role": "assistant", "content": content, "steps": steps, "ticket": draft})
 				steps, draft = [], None
 		return view
+
+	def progress_view(self, transcript: list[dict]) -> dict:
+		"""The tool calls since the last answer, done or still running, for the chat page while it waits."""
+		answers = [
+			index
+			for index, message in enumerate(transcript)
+			if message["role"] == "assistant" and not message.get("tool_calls")
+		]
+		run = transcript[answers[-1] + 1 :] if answers else transcript
+		done = {message["tool_call_id"] for message in run if message["role"] == "tool"}
+		steps = [
+			{**call_step(call), "state": "done" if call["id"] in done else "running"}
+			for message in run
+			if message["role"] == "assistant"
+			for call in shown_calls(message)
+		]
+		return {"steps": steps, "run_started": self.run_started}
 
 	def drafts(self, transcript: list[dict]) -> dict[str, dict]:
 		"""The ticket drafts the model made, by the id of the call that made each one."""
@@ -565,6 +613,15 @@ def run_allowed(call: dict, allowed: set[str] | None) -> str:
 	if allowed is not None and name not in allowed:
 		return f"Error: {name} can't be used now. Only {', '.join(sorted(allowed)) or 'answering'} is left."
 	return runner.call_tool(name, call["function"]["arguments"])
+
+
+def shown_calls(message: dict) -> list[dict]:
+	# The rating card shows the ask for feedback itself
+	return [call for call in message.get("tool_calls") or [] if call["function"]["name"] != FEEDBACK_TOOL]
+
+
+def call_step(call: dict) -> dict:
+	return {"label": call["function"]["name"], "detail": call["function"]["arguments"]}
 
 
 def parse_draft(content: str) -> dict | None:
