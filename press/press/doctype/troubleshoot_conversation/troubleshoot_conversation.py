@@ -433,6 +433,8 @@ class TroubleshootConversation(Document):
 			if message["role"] == "assistant"
 			for call in shown_calls(message)
 		]
+		# Read as a log: a call paused on the browser goes below the calls that ran after it
+		steps.sort(key=lambda step: step["state"] == "running")
 		return {"steps": steps, "run_started": self.run_started}
 
 	def drafts(self, transcript: list[dict]) -> dict[str, dict]:
