@@ -87,7 +87,12 @@
 				</div>
 
 				<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
-					<div class="mx-auto flex w-full max-w-2xl flex-col gap-3">
+					<div class="relative mx-auto flex w-full max-w-2xl flex-col gap-3">
+						<!-- From sm up it floats over the last answer; on a phone it would hide it, so it sits above the composer -->
+						<FeedbackCard
+							:conversation="conversation"
+							class="sm:absolute sm:bottom-full sm:right-0 sm:z-20 sm:mb-3"
+						/>
 						<ChatComposer
 							ref="composer"
 							v-model:resource="conversation.resource"
@@ -121,6 +126,7 @@ import ConsentNotice from '@/components/troubleshoot/ConsentNotice.vue'
 import { consent, loadConsent } from '@/components/troubleshoot/consent'
 import type { Conversation } from '@/components/troubleshoot/conversation'
 import DataNotice from '@/components/troubleshoot/DataNotice.vue'
+import FeedbackCard from '@/components/troubleshoot/FeedbackCard.vue'
 import { history } from '@/components/troubleshoot/history'
 import { pickSuggestions } from '@/components/troubleshoot/suggestions'
 import UsageMeter from '@/components/troubleshoot/UsageMeter.vue'

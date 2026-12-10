@@ -51,6 +51,14 @@ LOST_WAIT_ERROR = (
 	"Try again, and keep the page open until it answers."
 )
 DRAFT_TOOL = "draft_support_ticket"
+FEEDBACK_TOOL = "ask_for_feedback"
+# Most people leave after the first answer, so the ask comes with it rather than at a chat's end
+FEEDBACK_PROMPT = (
+	f"Call {FEEDBACK_TOOL} once per chat, when you have investigated with tools and are about to give your "
+	"first real answer: what you found and what to do. Then give that answer. Don't wait for the user to say "
+	"it's solved. Don't call it for a clarifying question or a greeting, and never ask for a rating in your "
+	"own words."
+)
 # A run wraps up once a round would fill this share of the model's context window
 WINDOW_SHARE = 0.95
 # A question is taken only while its first request fills less than this, leaving rounds to investigate
@@ -92,7 +100,10 @@ class TroubleshootConversation(Document):
 		browser_fetches: DF.Code | None
 		current_round: DF.Int
 		error: DF.Code | None
+		feedback: DF.SmallText | None
+		feedback_dismissed: DF.Check
 		provider: DF.Literal["Anthropic", "OpenAI"]
+		rating: DF.Rating
 		resource: DF.DynamicLink | None
 		resource_type: DF.Literal["", "Site", "Release Group", "Server"]
 		run_started: DF.Datetime | None
@@ -343,7 +354,7 @@ class TroubleshootConversation(Document):
 	def system_message(self) -> dict:
 		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
 		prompt = get_prompt("system_prompt", team=team, resource=self.picked_resource())
-		sections = [prompt, get_prompt("press_map_prompt"), get_prompt("ticket_prompt")]
+		sections = [prompt, get_prompt("press_map_prompt"), get_prompt("ticket_prompt"), FEEDBACK_PROMPT]
 		return {"role": "system", "content": "\n\n".join(sections)}
 
 	def picked_resource(self) -> str:
@@ -359,9 +370,25 @@ class TroubleshootConversation(Document):
 			return picked
 		return f"{picked} {DATABASE_ON if self.allow_database_queries else DATABASE_OFF}"
 
-	def chat_view(self) -> list[dict]:
+	def feedback_view(self, transcript: list[dict] | None = None) -> dict:
+		"""Whether the model asked the user to rate this chat, and the stars and words they gave."""
+		calls = (
+			call["function"]["name"]
+			for message in (self.transcript() if transcript is None else transcript)
+			if message["role"] == "assistant"
+			for call in message.get("tool_calls") or []
+		)
+		return {
+			"requested": FEEDBACK_TOOL in calls,
+			# The Rating field keeps a share of the 5 stars
+			"rating": round(self.rating * 5) if self.rating else None,
+			"text": self.feedback or "",
+			"dismissed": bool(self.feedback_dismissed),
+		}
+
+	def chat_view(self, transcript: list[dict] | None = None) -> list[dict]:
 		"""The questions and answers that the chat page shows, with the tool calls and ticket draft behind each."""
-		transcript = self.transcript()
+		transcript = self.transcript() if transcript is None else transcript
 		drafts, filed = self.drafts(transcript), self.filed_tickets()
 		view, steps, draft = [], [], None
 		for message in transcript:
@@ -374,6 +401,8 @@ class TroubleshootConversation(Document):
 				steps += [
 					{"label": call["function"]["name"], "detail": call["function"]["arguments"]}
 					for call in message["tool_calls"]
+					# The rating card shows the ask itself
+					if call["function"]["name"] != FEEDBACK_TOOL
 				]
 			elif message["role"] == "assistant":
 				content = message.get("content") or ""
