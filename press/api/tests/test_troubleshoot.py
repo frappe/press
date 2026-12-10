@@ -21,7 +21,7 @@ from press.api.troubleshoot import (
 	set_database_queries,
 	submit_browser_fetches,
 )
-from press.mcp.browser_fetch import fetched
+from press.mcp.browser_fetch import NeedsBrowser, fetched
 from press.overrides import before_request
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.app_release.test_app_release import create_test_app_release
@@ -454,3 +454,20 @@ class TestTroubleshootReply(FrappeTestCase):
 
 		with self.assertRaisesRegex(frappe.PermissionError, "Not permitted"):
 			get_conversation(name)
+
+	def test_a_late_send_for_an_earlier_pause_is_dropped_while_the_answer_waits_on_another_fetch(
+		self, enqueue_doc
+	):
+		tree = "https://api.github.com/repos/acme/myapp/git/trees/HEAD?recursive=1"
+		file = "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py"
+		name = reply(message=QUESTION)["conversation"]
+		self.wait_for_the_browser(name, file)
+
+		submit_browser_fetches(name, [{"url": tree, "status": 200, "body": {"truncated": False, "rows": []}}])
+
+		frappe.flags.troubleshoot_conversation = name
+		with self.assertRaises(NeedsBrowser):
+			fetched(file, "file")
+		frappe.flags.troubleshoot_conversation = None
+		self.assertEqual(get_conversation(name)["status"], "Waiting")
+		self.assertEqual(enqueue_doc.call_count, 1)
