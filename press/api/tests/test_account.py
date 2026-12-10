@@ -492,9 +492,10 @@ class TestAccountApi(TestCase):
 
 
 class TestSignsUpOnV2(TestCase):
-	def test_india_erpnext_and_hrms_signups_go_to_v2(self):
+	def test_india_erpnext_hrms_and_lending_signups_go_to_v2(self):
 		self.assertTrue(_signs_up_on_v2("erpnext", "India", is_invitation=False))
 		self.assertTrue(_signs_up_on_v2("hrms", "India", is_invitation=False))
+		self.assertTrue(_signs_up_on_v2("lending", "India", is_invitation=False))
 
 	def test_other_products_countries_and_invitations_stay_on_v1(self):
 		self.assertFalse(_signs_up_on_v2("crm", "India", is_invitation=False))

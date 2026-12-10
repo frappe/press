@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 	from press.press.doctype.user_2fa_recovery_code import User2FARecoveryCode
 
 # Product trials whose India signups go to Cloud v2.
-V2_SIGNUP_PRODUCTS = ("erpnext", "hrms")
+V2_SIGNUP_PRODUCTS = ("erpnext", "hrms", "lending")
 
 
 @frappe.whitelist(allow_guest=True)
