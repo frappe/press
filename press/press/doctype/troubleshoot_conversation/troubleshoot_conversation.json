@@ -19,7 +19,12 @@
 		"time_zone",
 		"section_break_error",
 		"error",
-		"browser_fetches"
+		"browser_fetches",
+		"section_break_feedback",
+		"rating",
+		"column_break_feedback",
+		"feedback",
+		"feedback_dismissed"
 	],
 	"fields": [
 		{
@@ -132,6 +137,37 @@
 			"label": "Browser Fetches",
 			"options": "JSON",
 			"read_only": 1
+		},
+		{
+			"fieldname": "section_break_feedback",
+			"fieldtype": "Section Break",
+			"label": "Feedback"
+		},
+		{
+			"description": "The user's stars for this chat",
+			"fieldname": "rating",
+			"fieldtype": "Rating",
+			"label": "Rating",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_feedback",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "What the user wrote with their rating",
+			"fieldname": "feedback",
+			"fieldtype": "Small Text",
+			"label": "Feedback",
+			"read_only": 1
+		},
+		{
+			"default": "0",
+			"description": "The user closed the rating card without rating",
+			"fieldname": "feedback_dismissed",
+			"fieldtype": "Check",
+			"label": "Feedback Dismissed",
+			"read_only": 1
 		}
 	],
 	"index_web_pages_for_search": 1,
@@ -141,7 +177,7 @@
 			"link_fieldname": "conversation"
 		}
 	],
-	"modified": "2026-12-10 12:00:00.000000",
+	"modified": "2026-12-10 20:10:52.808411",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Conversation",
