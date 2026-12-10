@@ -17,8 +17,12 @@
 		<div class="flex min-w-0 flex-1 flex-col gap-2 pt-0.5">
 			<ChatSteps v-if="message.steps?.length" :steps="message.steps" />
 
+			<ChatProgress
+				v-if="message.status === 'pending' && message.progress?.steps.length"
+				:progress="message.progress"
+			/>
 			<p
-				v-if="message.status === 'pending'"
+				v-else-if="message.status === 'pending'"
 				class="shimmer text-base leading-6 text-ink-gray-8"
 			>
 				Investigating…
@@ -54,6 +58,7 @@
 <script setup lang="ts">
 import { Button } from 'frappe-ui'
 import { computed } from 'vue'
+import ChatProgress from './ChatProgress.vue'
 import ChatSteps from './ChatSteps.vue'
 import type { Message } from './conversation'
 import { renderMarkdown } from './markdown'
