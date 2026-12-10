@@ -80,7 +80,9 @@ class PublicRepository:
 				"Pass the repository as owner/name, such as frappe/erpnext. A URL or a name alone isn't accepted."
 			)
 		if ref and (not REF.match(ref) or ".." in ref):
-			frappe.throw("Pass the ref as a branch, tag or commit, such as develop or v15.0.0")
+			frappe.throw(
+				"That ref isn't a branch, tag or commit name. Pass one such as develop, v15.0.0 or a commit SHA."
+			)
 		self.repository, self.ref = repository, ref or "HEAD"
 
 	@classmethod
