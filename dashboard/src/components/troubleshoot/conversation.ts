@@ -134,6 +134,7 @@ export class Conversation {
 	// A past conversation shows its title until its messages are fetched
 	storedTitle: string | undefined = undefined
 	loaded = true
+	refreshing = false
 
 	constructor(messages: MessageInput[] = [], updatedAt = new Date()) {
 		this.messages = messages.map(createMessage)
@@ -188,19 +189,29 @@ export class Conversation {
 	// Another tab may have asked or answered since; this tab's own wait already polls
 	async refresh() {
 		if (!this.name || !this.loaded || this.isReplying) return
-		const conversation = await call('press.api.troubleshoot.get_conversation', {
-			name: this.name,
-		})
-		this.context = conversation.context
-		this.mergeFeedback(conversation.feedback)
-		// Redrawing would drop edits to an open ticket draft, so an unchanged chat stays as it is
+		this.refreshing = true
+		try {
+			const conversation = await call(
+				'press.api.troubleshoot.get_conversation',
+				{ name: this.name },
+			)
+			this.context = conversation.context
+			this.mergeFeedback(conversation.feedback)
+			if (this.isStale(conversation)) this.apply(conversation)
+		} finally {
+			this.refreshing = false
+		}
+	}
+
+	// A redraw drops edits to an open ticket draft, so only a chat that moved on is redrawn
+	private isStale(conversation: { status: string; messages: unknown[] }) {
+		const failed = this.messages.at(-1)?.status === 'error'
 		const shown = this.messages.filter((m) => m.status !== 'error').length
-		if (
-			conversation.status === 'Idle' &&
-			conversation.messages.length === shown
-		)
-			return
-		this.apply(conversation)
+		if (conversation.status === 'Failed')
+			return !failed || conversation.messages.length !== shown
+		if (conversation.status !== 'Idle') return true
+		// A question the server refused, such as over the limit, stays with its error
+		return conversation.messages.length > shown - (failed ? 1 : 0)
 	}
 
 	private apply(conversation: any) {
@@ -226,16 +237,21 @@ export class Conversation {
 		return this.messages.at(-1)?.status === 'pending'
 	}
 
+	// A question waits for a refresh, which would redraw over it
+	get isBusy() {
+		return this.isReplying || this.refreshing
+	}
+
 	send(content: string) {
 		const text = content.trim()
-		if (!text || this.isReplying) return
+		if (!text || this.isBusy) return
 		this.messages.push(createMessage({ role: 'user', content: text }))
 		this.updatedAt = new Date()
 		this.reply(text)
 	}
 
 	retry() {
-		if (this.messages.at(-1)?.status !== 'error') return
+		if (this.refreshing || this.messages.at(-1)?.status !== 'error') return
 		this.messages.pop()
 		// The server keeps the question once it has a conversation, and retries its answer
 		this.reply(this.name ? undefined : this.lastQuestion())
@@ -268,7 +284,7 @@ export class Conversation {
 		this.track(conversation)
 		try {
 			const answer = await waitForAnswer(this.name!, (c) => this.track(c))
-			Object.assign(reply, { ...answer, status: 'done' })
+			this.answered(reply, answer)
 		} catch (error: any) {
 			reply.status = 'error'
 			reply.error = error?.messages?.join('\n') || error?.message
@@ -289,7 +305,7 @@ export class Conversation {
 			})
 			this.name = conversation
 			const answer = await waitForAnswer(conversation, (c) => this.track(c))
-			Object.assign(reply, { ...answer, status: 'done' })
+			this.answered(reply, answer)
 		} catch (error: any) {
 			reply.status = 'error'
 			reply.error = error?.messages?.join('\n') || error?.message
@@ -298,6 +314,12 @@ export class Conversation {
 			// Each answer spends some of the team's monthly limit
 			loadUsage()
 		}
+	}
+
+	// Each answer, like each question, moves the chat up the history
+	private answered(reply: Message, answer: Answer) {
+		Object.assign(reply, { ...answer, status: 'done' })
+		this.updatedAt = new Date()
 	}
 
 	// Each poll brings the context used so far, so the meter moves while Troubleshoot works.
