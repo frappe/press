@@ -27,6 +27,7 @@ from press.exceptions import MonitorServerDown
 from press.mcp.whitelist import mcp_whitelist
 from press.press.doctype.auto_scale_record.auto_scale_record import validate_scaling_schedule
 from press.press.doctype.cloud_provider.cloud_provider import get_cloud_providers
+from press.press.doctype.server.server import DOCKER_DATA_MNT_POINT
 from press.press.doctype.server_plan_type.server_plan_type import get_server_plan_types
 from press.press.doctype.site_plan.plan import Plan, filter_by_roles
 from press.press.doctype.team.team import get_child_team_members
@@ -383,6 +384,12 @@ def usage(name):
 		"memory": f"""(node_memory_MemTotal_bytes{{instance="{name}",job="node"}} - node_memory_MemFree_bytes{{instance="{name}",job="node"}} - (node_memory_Cached_bytes{{instance="{name}",job="node"}} + node_memory_Buffers_bytes{{instance="{name}",job="node"}})) / (1024 * 1024)""",
 		"free_memory": f"""avg_over_time(node_memory_MemAvailable_bytes{{instance="{name}", job="node"}}[10m])""",
 	}
+	if frappe.db.get_value("Server", name, "has_docker_volume"):
+		docker = f'instance="{name}", job="node", mountpoint="{DOCKER_DATA_MNT_POINT}"'
+		query_map["docker_disk"] = (
+			f"(node_filesystem_size_bytes{{{docker}}} - node_filesystem_avail_bytes{{{docker}}}) / 1024^3"
+		)
+		query_map["docker_disk_size"] = f"node_filesystem_size_bytes{{{docker}}} / 1024^3"
 
 	result = {}
 	for usage_type, query in query_map.items():
