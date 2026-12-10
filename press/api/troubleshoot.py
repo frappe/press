@@ -68,7 +68,8 @@ def reply(
 
 	if (zone := known_time_zone(time_zone)) and zone != doc.time_zone:
 		doc.db_set("time_zone", zone)
-	doc.start_run()
+	# A retry after a lost wait goes on with the round that paused, which asks the page again
+	doc.start_run(first_round=bool(message) or doc.status != "Waiting")
 	return {"conversation": doc.name}
 
 

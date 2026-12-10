@@ -5,6 +5,7 @@
 
 A tool asks for a URL with `fetched`. Until the browser has sent what it got, that raises `NeedsBrowser`:
 the answer pauses, the browser fetches the URL, `store` keeps the result for the chat, and the tool runs again.
+If the chat page has left, such as a closed tab, Press fetches the URL itself after a while: see server_fetch.
 """
 
 import hashlib
