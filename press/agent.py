@@ -2123,3 +2123,12 @@ class AgentCallbackException(Exception):
 
 class AgentRequestSkippedException(Exception):
 	pass
+
+
+def log_window(path: str, lines: int | None, search: str | None) -> str:
+	"""A log's agent path asking for only its last lines, or its lines that hold `search`.
+
+	An agent without these arguments ignores them and sends the whole log.
+	"""
+	query = urlencode({key: value for key, value in {"lines": lines, "search": search}.items() if value})
+	return f"{path}?{query}" if query else path

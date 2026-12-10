@@ -84,7 +84,7 @@ from typing import TYPE_CHECKING
 from frappe.permissions import is_system_user
 from frappe.utils.password import get_decrypted_password
 
-from press.agent import Agent, AgentRequestSkippedException
+from press.agent import Agent, AgentRequestSkippedException, log_window
 from press.api.client import dashboard_whitelist
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.marketplace_app.marketplace_app import (
@@ -4033,8 +4033,9 @@ class Site(Document, TagHelpers):
 	def server_logs(self):
 		return Agent(self.server).get(f"benches/{self.bench}/sites/{self.name}/logs")
 
-	def get_server_log(self, log):
-		return Agent(self.server).get(f"benches/{self.bench}/sites/{self.name}/logs/{log}")
+	def get_server_log(self, log, lines: int | None = None, search: str | None = None):
+		path = f"benches/{self.bench}/sites/{self.name}/logs/{log}"
+		return Agent(self.server).get(log_window(path, lines, search))
 
 	def get_server_log_for_log_browser(self, log):
 		return Agent(self.server).get(f"benches/{self.bench}/sites/{self.name}/logs_v2/{log}")

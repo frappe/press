@@ -6,6 +6,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	TOOL_OUTPUT_IS_DATA,
 	TroubleshootConversation,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import (
@@ -174,7 +175,7 @@ class TestTroubleshootConversation(FrappeTestCase):
 
 		self.assertFalse(frappe.db.exists("Troubleshoot Message", {"conversation": conversation.name}))
 
-	def test_system_message_joins_the_system_map_and_ticket_prompts(self):
+	def test_system_message_joins_the_prompts_and_the_tool_output_rule(self):
 		configure_settings()
 		content = self.create_conversation("OpenAI").system_message()["content"]
 
@@ -182,5 +183,5 @@ class TestTroubleshootConversation(FrappeTestCase):
 		self.assertEqual(
 			content,
 			f"Help the team {team}. The user hasn't picked a site, bench or server.\n\n"
-			f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}",
+			f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}\n\n{TOOL_OUTPUT_IS_DATA}",
 		)

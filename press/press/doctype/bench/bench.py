@@ -19,7 +19,7 @@ from frappe.permissions import is_system_user
 from frappe.query_builder.functions import Sum
 from frappe.utils import get_system_timezone
 
-from press.agent import Agent
+from press.agent import Agent, log_window
 from press.api.client import dashboard_whitelist
 from press.api.server import usage
 from press.exceptions import ArchiveBenchError
@@ -724,8 +724,8 @@ class Bench(Document):
 	def server_logs(self):
 		return Agent(self.server).get(f"benches/{self.name}/logs")
 
-	def get_server_log(self, log):
-		return Agent(self.server).get(f"benches/{self.name}/logs/{log}")
+	def get_server_log(self, log, lines: int | None = None, search: str | None = None):
+		return Agent(self.server).get(log_window(f"benches/{self.name}/logs/{log}", lines, search))
 
 	def get_server_log_for_log_browser(self, log):
 		return Agent(self.server).get(f"benches/{self.name}/logs_v2/{log}")
