@@ -67,7 +67,7 @@
 							/>
 						</template>
 					</div>
-					<p v-if="missing.length" class="text-p-sm text-ink-gray-6">
+					<p v-if="missing.length" class="text-p-sm text-ink-amber-3">
 						Fill in {{ missing.join(', ') }} to file it.
 					</p>
 					<p v-if="fileError" role="alert" class="text-p-sm text-ink-red-4">
@@ -136,7 +136,7 @@ loadTicketForm()
 // The fields Helpdesk shows for the values chosen so far, with their choices and whether they're required
 const fields = computed(() =>
 	form.fields
-		.filter((field) => holds(field.shown_if, values))
+		.filter((field) => !field.fixed && holds(field.shown_if, values))
 		.map((field) => ({
 			...field,
 			choices: choicesOf(field),

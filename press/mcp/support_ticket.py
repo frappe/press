@@ -32,6 +32,7 @@ def draft_support_ticket(subject: str, description: str, fields: dict | None = N
 	Args:
 		subject: One line that names the problem, such as "example.frappe.cloud returns 502 since 11am".
 		description: In Markdown: what the user reported, what you checked and found, and what you couldn't check.
-		fields: Values for the form's other fields, by fieldname, such as {"custom_reference_module": "Site"}.
+		fields: Values for the form's other fields, by fieldname, such as {"ticket_type": "Question"}.
+			The product and module are always Frappe Cloud and Custom.
 	"""
 	return ticket_form.draft(subject, description, fields or {})

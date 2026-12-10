@@ -93,6 +93,7 @@
 							v-model:resource="conversation.resource"
 							resource-locked
 							:allow-database="conversation.allowDatabase"
+							:context="conversation.context"
 							@update:allow-database="setAllowDatabase"
 							placeholder="Ask a follow-up"
 							:busy="conversation.isReplying || limitReached"
@@ -109,7 +110,8 @@
 
 <script setup lang="ts">
 import { Badge, Breadcrumbs, Button } from 'frappe-ui'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import Header from '@/components/Header.vue'
 import ChatComposer from '@/components/troubleshoot/ChatComposer.vue'
@@ -144,6 +146,37 @@ const teamContext = computed(() => {
 	return { owner: team.user || team.name }
 })
 const composer = ref<InstanceType<typeof ChatComposer>>()
+const route = useRoute()
+const router = useRouter()
+const routed = computed(() => route.params.conversation as string | undefined)
+
+// The URL says which chat is open; without a conversation it's a new chat
+watch(
+	routed,
+	async (name) => {
+		if (!name) {
+			if (history.active.name) history.start()
+			return
+		}
+		try {
+			await history.openByName(name)
+		} catch (error: any) {
+			toast.error(error?.messages?.join('\n') || error?.message)
+			router.replace({ name: 'Troubleshoot' })
+		}
+	},
+	{ immediate: true },
+)
+
+// A new chat gets its id with its first question, and the URL follows without a new history entry
+watch(
+	() => conversation.value.name,
+	(name) => {
+		if (name && name !== routed.value) {
+			router.replace({ name: 'Troubleshoot', params: { conversation: name } })
+		}
+	},
+)
 
 watch(
 	() => [conversation.value.id, conversation.value.messages.length],
@@ -151,8 +184,20 @@ watch(
 	{ flush: 'post' },
 )
 
-function startOver() {
-	history.start()
+// Back on this tab, show what other tabs asked and answered meanwhile
+function onVisible() {
+	if (document.visibilityState !== 'visible') return
+	history.load().catch(() => {})
+	conversation.value.refresh().catch(() => {})
+}
+onMounted(() => document.addEventListener('visibilitychange', onVisible))
+onBeforeUnmount(() =>
+	document.removeEventListener('visibilitychange', onVisible),
+)
+
+async function startOver() {
+	if (routed.value) await router.push({ name: 'Troubleshoot' })
+	else history.start()
 	nextTick(() => composer.value?.focus())
 }
 
@@ -164,12 +209,10 @@ async function setAllowDatabase(allow: boolean) {
 	}
 }
 
-async function open(past: Conversation) {
-	try {
-		await history.open(past)
-	} catch (error: any) {
-		toast.error(error?.messages?.join('\n') || error?.message)
-	}
+function open(past: Conversation) {
+	// A chat of this visit has no id until the server answers its first question
+	if (!past.name) return history.open(past)
+	router.push({ name: 'Troubleshoot', params: { conversation: past.name } })
 }
 
 function scrollToBottom() {

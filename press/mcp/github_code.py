@@ -1,28 +1,35 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
-"""Read and search the code of public GitHub repositories, such as Frappe Framework or a team's open source app."""
+"""Read public GitHub code, such as Frappe Framework or a team's open source app.
 
-import base64
+The user's browser fetches it without a login. GitHub then counts the calls against the user rather than
+against Press, and answers 404 for a private repository, so only public code can come back.
+"""
+
 import re
+from datetime import datetime, timezone
 from urllib.parse import quote
 
 import frappe
-import requests
 
-from press.mcp import READ_ONLY, dashboard_mcp
+from press.mcp import READ_ONLY, troubleshoot_mcp
+from press.mcp.browser_fetch import fetched
 from press.mcp.guardrails.redaction import redact
 
 API = "https://api.github.com"
+RAW = "https://raw.githubusercontent.com"
 REPOSITORY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
+REF = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
 MAX_PATH_CHARS = 500
 MAX_QUERY_CHARS = 200
-MAX_SEARCH_RESULTS = 20
-TIMEOUT_SECONDS = (5, 20)
-VISIBILITY_CACHE_SECONDS = 24 * 60 * 60
+MAX_FILE_BYTES = 1_000_000
+MAX_FOUND_FILES = 50
+RATE_LIMITED = (403, 429)
+ROW_TYPES = {"blob": "file", "tree": "dir", "commit": "submodule"}
 
 
-@dashboard_mcp.tool(annotations=READ_ONLY)
+@troubleshoot_mcp.tool(annotations=READ_ONLY)
 def read_github_code(
 	repository: str = "",
 	path: str = "",
@@ -31,7 +38,7 @@ def read_github_code(
 	start_line: int = 1,
 	end_line: int = 0,
 ) -> dict:
-	"""Read a file, or list a directory, in a public GitHub repository. Private repositories are refused.
+	"""Read a file, or list a directory, in a public GitHub repository. Private repositories can't be read.
 
 	To read the exact code a bench runs, pass app_release: the release of an app in the bench's apps table
 	(Bench App). Its repository and commit are used, and the reply names them. Otherwise pass repository.
@@ -45,45 +52,110 @@ def read_github_code(
 		start_line: The first line of a file to return.
 		end_line: The last line of a file to return, or 0 for the end of the file.
 	"""
-	if app_release:
-		repository, ref = release_source(app_release)
-	check_public(repository)
-	content = github_get(f"/repos/{repository}/contents/{quoted(path)}", {"ref": ref} if ref else None)
-	result = {"repository": repository, "ref": ref or None, "path": path}
-	if isinstance(content, list):
-		entries = [{"name": entry["name"], "type": entry["type"], "size": entry["size"]} for entry in content]
-		return {**result, "entries": entries}
-	return redact({**result, **file_lines(content, start_line, end_line)})
+	return PublicRepository.pick(repository, ref, app_release).read(path, start_line, end_line)
 
 
-@dashboard_mcp.tool(annotations=READ_ONLY)
-def search_github_code(repository: str, query: str) -> dict:
-	"""Find the files in a public GitHub repository that contain a text, such as an error message or a function name.
+@troubleshoot_mcp.tool(annotations=READ_ONLY)
+def find_github_files(text: str, repository: str = "", ref: str = "", app_release: str = "") -> dict:
+	"""Find the files in a public GitHub repository whose path contains a text, such as hooks.py or sales_invoice.
 
-	GitHub searches only the default branch, as an exact phrase. Up to 20 files come back, each with its
-	matching lines. Then read a file with read_github_code.
+	It matches paths, not what the files contain. To find a text inside the code a bench runs, use
+	read_bench_code with grep. Up to 50 paths come back. Then read a file with read_github_code.
 
 	Args:
-		repository: owner/name on GitHub, such as frappe/frappe. read_github_code with app_release names it.
-		query: The text to find, such as "def get_permission_query_conditions".
+		text: A part of the path to find, such as "doctype/sales_invoice" or "hooks.py". Case is ignored.
+		repository: owner/name on GitHub, such as frappe/frappe. Leave it empty with app_release.
+		ref: A branch, tag or commit. Empty for the default branch, or for the release's commit with app_release.
+		app_release: An App Release from a Bench App row of one of the team's benches.
 	"""
-	if not github_token():
-		frappe.throw(
-			"Code search needs a GitHub Access Token in Press Settings. Use read_github_code to read files instead."
+	return PublicRepository.pick(repository, ref, app_release).find(text)
+
+
+class PublicRepository:
+	"""A public repository at one ref, read through the user's browser."""
+
+	def __init__(self, repository: str, ref: str):
+		if not REPOSITORY.match(repository or ""):
+			frappe.throw(
+				"Pass the repository as owner/name, such as frappe/erpnext. A URL or a name alone isn't accepted."
+			)
+		if ref and (not REF.match(ref) or ".." in ref):
+			frappe.throw(
+				"That ref isn't a branch, tag or commit name. Pass one such as develop, v15.0.0 or a commit SHA."
+			)
+		self.repository, self.ref = repository, ref or "HEAD"
+
+	@classmethod
+	def pick(cls, repository: str, ref: str, app_release: str) -> "PublicRepository":
+		if app_release:
+			repository, ref = release_source(app_release)
+		return cls(repository, ref)
+
+	def read(self, path: str, start_line: int, end_line: int) -> dict:
+		path = clean_path(path)
+		result = {"repository": self.repository, "ref": self.ref, "path": path}
+		if self.is_directory(path):
+			return {**result, "entries": self.entries(path)}
+		return redact({**result, **numbered_lines(self.file(path), start_line, end_line)})
+
+	def find(self, text: str) -> dict:
+		text = clean_query(text).lower()
+		tree = self.listed_tree()
+		found = [path for path, kind, _ in tree["rows"] if kind == "blob" and text in path.lower()]
+		result = {"repository": self.repository, "ref": self.ref, "total": len(found)}
+		result["files"] = found[:MAX_FOUND_FILES]
+		if tree["truncated"]:
+			result["note"] = "GitHub listed only part of this repository, so some files may be missing."
+		return result
+
+	def is_directory(self, path: str) -> bool:
+		if path == "":
+			return True
+		tree = self.tree()
+		# Without a listing, read it as a file: the file's own fetch says if there is none
+		if tree is None:
+			return False
+		row = next((row for row in tree["rows"] if row[0] == path), None)
+		if row is None and not tree["truncated"]:
+			frappe.throw(f"{self.repository} has nothing at {path} on {self.ref}")
+		if row and row[1] == "blob" and row[2] > MAX_FILE_BYTES:
+			frappe.throw(f"{path} is {row[2]} bytes, too large to read. Find a smaller file with the code.")
+		return row is not None and row[1] == "tree"
+
+	def entries(self, path: str) -> list[dict]:
+		prefix = f"{path}/" if path else ""
+		return [
+			{"name": name.removeprefix(prefix), "type": ROW_TYPES.get(kind, kind), "size": size}
+			for name, kind, size in self.listed_tree()["rows"]
+			if name.startswith(prefix) and "/" not in name.removeprefix(prefix)
+		]
+
+	def listed_tree(self) -> dict:
+		if (tree := self.tree()) is not None:
+			return tree
+		raise frappe.ValidationError(
+			f"GitHub's hourly limit for the user's network is used up{until(self.tree_result().get('reset'))}, "
+			"so it can't list files now. read_github_code can still read a file by its path."
 		)
-	check_public(repository)
-	phrase = check_query(query)
-	found = github_get(
-		"/search/code",
-		{"q": f'"{phrase}" repo:{repository}', "per_page": MAX_SEARCH_RESULTS},
-		accept="application/vnd.github.text-match+json",
-	)
-	files = [
-		{"path": item["path"], "matches": [match["fragment"] for match in item.get("text_matches", [])]}
-		for item in found["items"]
-		if item["repository"]["full_name"].lower() == repository.lower()
-	]
-	return redact({"repository": repository, "total": found["total_count"], "files": files})
+
+	def tree(self) -> dict | None:
+		"""Every path in the repository, as [path, type, size] rows. None when GitHub's limit is used up."""
+		result = self.tree_result()
+		if result["status"] in RATE_LIMITED:
+			return None
+		if result["status"] == 404:
+			frappe.throw(f"{self.repository} isn't a public repository with a ref {self.ref}")
+		return github_body(result)
+
+	def tree_result(self) -> dict:
+		url = f"{API}/repos/{self.repository}/git/trees/{quote(self.ref, safe='')}?recursive=1"
+		return fetched(url, "tree")
+
+	def file(self, path: str) -> str:
+		result = fetched(f"{RAW}/{self.repository}/{self.ref}/{quote(path, safe='/')}", "file")
+		if result["status"] == 404:
+			frappe.throw(f"{self.repository} has no file at {path} on {self.ref}, or it isn't public")
+		return github_body(result)
 
 
 def release_source(app_release: str) -> tuple[str, str]:
@@ -108,63 +180,44 @@ def release_source(app_release: str) -> tuple[str, str]:
 	return f"{owner}/{name}", commit
 
 
-def check_public(repository: str):
-	if not REPOSITORY.match(repository or ""):
-		frappe.throw(
-			"Pass the repository as owner/name, such as frappe/erpnext. A URL or a name alone isn't accepted."
-		)
-	if not is_public(repository):
-		frappe.throw(f"{repository} isn't public, so its code can't be read", frappe.PermissionError)
+def github_body(result: dict):
+	"""The body of a fetch that worked. A failed one stops the tool with what went wrong."""
+	if result["status"] != 200:
+		frappe.throw(failure_message(result))
+	return result["body"]
 
 
-def is_public(repository: str) -> bool:
-	"""Press's token can read private repositories too, so GitHub's answer decides, kept for a day."""
-	key = f"press:github_repository_public:{repository.lower()}"
-	public = frappe.cache.get_value(key)
-	if public is None:
-		details = github_get(f"/repos/{repository}")
-		public = not details.get("private") and details.get("visibility") == "public"
-		frappe.cache.set_value(key, public, expires_in_sec=VISIBILITY_CACHE_SECONDS)
-	return public
+def failure_message(result: dict) -> str:
+	if result["status"] == 0:
+		return f"The user's browser couldn't read GitHub: {result['body']}"
+	if result["status"] in RATE_LIMITED:
+		return f"GitHub's hourly limit for the user's network is used up{until(result.get('reset'))}"
+	return f"GitHub answered {result['status']}: {result['body']}"
 
 
-def check_query(query: str) -> str:
-	"""The query as one exact phrase, so it can't add qualifiers such as repo: of its own."""
-	phrase = (query or "").strip()
-	if not phrase or len(phrase) > MAX_QUERY_CHARS or '"' in phrase:
-		frappe.throw(f"Send a query of 1 to {MAX_QUERY_CHARS} characters, without double quotes")
-	return phrase
+def until(reset: int | None) -> str:
+	if not reset:
+		return ""
+	return f" until {datetime.fromtimestamp(reset, tz=timezone.utc):%H:%M} UTC"
 
 
-def quoted(path: str) -> str:
+def clean_query(text: str) -> str:
+	text = (text or "").strip()
+	if not text or len(text) > MAX_QUERY_CHARS:
+		frappe.throw(f"Send a text of 1 to {MAX_QUERY_CHARS} characters to find in the paths")
+	return text
+
+
+def clean_path(path: str) -> str:
 	path = (path or "").strip().strip("/")
 	if len(path) > MAX_PATH_CHARS or ".." in path.split("/"):
 		frappe.throw(f"Send a path inside the repository, of at most {MAX_PATH_CHARS} characters")
-	return quote(path, safe="/")
+	return path
 
 
-def file_lines(content: dict, start_line: int, end_line: int) -> dict:
-	# The contents API sends no content for files over 1 MB
-	if content.get("type") != "file" or content.get("encoding") != "base64":
-		frappe.throw(f"{content.get('path')} is a {content.get('type')} or too large to read")
-	lines = base64.b64decode(content["content"]).decode("utf-8", errors="replace").splitlines()
+def numbered_lines(text: str, start_line: int, end_line: int) -> dict:
+	lines = text.splitlines()
 	start = max(start_line or 1, 1)
 	end = end_line or len(lines)
 	numbered = "\n".join(f"{number}\t{line}" for number, line in enumerate(lines[start - 1 : end], start))
 	return {"total_lines": len(lines), "lines": numbered}
-
-
-def github_get(path: str, params: dict | None = None, accept: str = "application/vnd.github+json"):
-	headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
-	if token := github_token():
-		headers["Authorization"] = f"Bearer {token}"
-	response = requests.get(f"{API}{path}", params=params, headers=headers, timeout=TIMEOUT_SECONDS)
-	if response.status_code == 404:
-		frappe.throw(f"GitHub has nothing at {path}")
-	if not response.ok:
-		frappe.throw(f"GitHub answered {response.status_code}: {response.text[:300]}")
-	return response.json()
-
-
-def github_token() -> str | None:
-	return frappe.get_cached_value("Press Settings", None, "github_access_token")

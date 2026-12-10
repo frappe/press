@@ -19,6 +19,8 @@ export interface FormField {
 	depends_on?: string
 	options_by_parent?: Record<string, string[]>
 	shown_if?: Condition | null
+	// Troubleshoot always sends the field's default, so the draft doesn't show it
+	fixed?: boolean
 	required_if?: Condition | null
 }
 

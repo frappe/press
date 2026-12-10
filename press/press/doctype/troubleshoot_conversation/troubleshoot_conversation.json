@@ -8,6 +8,7 @@
 		"title",
 		"status",
 		"run_started",
+		"current_round",
 		"provider",
 		"column_break_main",
 		"team",
@@ -17,7 +18,8 @@
 		"allow_database_queries",
 		"time_zone",
 		"section_break_error",
-		"error"
+		"error",
+		"browser_fetches"
 	],
 	"fields": [
 		{
@@ -33,7 +35,7 @@
 			"in_list_view": 1,
 			"in_standard_filter": 1,
 			"label": "Status",
-			"options": "Idle\nRunning\nFailed",
+			"options": "Idle\nRunning\nWaiting\nFailed",
 			"reqd": 1
 		},
 		{
@@ -41,6 +43,14 @@
 			"fieldname": "run_started",
 			"fieldtype": "Datetime",
 			"label": "Run Started",
+			"read_only": 1
+		},
+		{
+			"default": "1",
+			"description": "The round of tool calls the answer is in. It is kept while the answer waits for the user's browser.",
+			"fieldname": "current_round",
+			"fieldtype": "Int",
+			"label": "Current Round",
 			"read_only": 1
 		},
 		{
@@ -114,6 +124,14 @@
 			"fieldtype": "Code",
 			"label": "Error",
 			"read_only": 1
+		},
+		{
+			"description": "While Waiting: the URLs the user's browser must fetch before the answer goes on",
+			"fieldname": "browser_fetches",
+			"fieldtype": "Code",
+			"label": "Browser Fetches",
+			"options": "JSON",
+			"read_only": 1
 		}
 	],
 	"index_web_pages_for_search": 1,
@@ -123,7 +141,7 @@
 			"link_fieldname": "conversation"
 		}
 	],
-	"modified": "2026-12-09 21:00:00.000000",
+	"modified": "2026-12-10 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Conversation",

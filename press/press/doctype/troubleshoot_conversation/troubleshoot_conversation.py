@@ -10,11 +10,13 @@ import requests
 from frappe.model.document import Document
 from frappe.utils import now_datetime, time_diff_in_seconds
 
-from press.mcp import runner
+from press.mcp import browser_fetch, runner
+from press.mcp.browser_fetch import NeedsBrowser
 from press.press.doctype.troubleshoot_conversation import ticket_form
 from press.press.doctype.troubleshoot_conversation.chat_model import (
 	ChatModel,
 	ContextTooLong,
+	context_window,
 	cut_off,
 	estimate_tokens,
 	tool_calls,
@@ -22,6 +24,7 @@ from press.press.doctype.troubleshoot_conversation.chat_model import (
 	tool_result,
 )
 from press.press.doctype.troubleshoot_conversation.helpdesk import Helpdesk
+from press.press.doctype.troubleshoot_conversation.retention import delete_records_of
 from press.press.doctype.troubleshoot_conversation.ticket_form import ticket
 from press.press.doctype.troubleshoot_message.troubleshoot_message import TroubleshootMessage
 from press.press.doctype.troubleshoot_settings.troubleshoot_settings import get_prompt, token_cost
@@ -43,6 +46,7 @@ WINDOW_SHARE = 0.7
 # A question is taken only while its first request fills less than this, leaving rounds to investigate
 QUESTION_SHARE = 0.4
 SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
+STOPPED_CALL = "Error: Troubleshoot stopped before this call finished."
 CUT_OFF_NOTE = "Your last reply was cut off because it was too long. Reply again, shorter."
 CUT_OFF_SUFFIX = "\n\n*This answer was cut off because it was too long.*"
 DATABASE_TOOL = "run_read_only_query"
@@ -75,12 +79,14 @@ class TroubleshootConversation(Document):
 		from frappe.types import DF
 
 		allow_database_queries: DF.Check
+		browser_fetches: DF.Code | None
+		current_round: DF.Int
 		error: DF.Code | None
 		provider: DF.Literal["Anthropic", "OpenAI"]
 		resource: DF.DynamicLink | None
 		resource_type: DF.Literal["", "Site", "Release Group", "Server"]
 		run_started: DF.Datetime | None
-		status: DF.Literal["Idle", "Running", "Failed"]
+		status: DF.Literal["Idle", "Running", "Waiting", "Failed"]
 		team: DF.Link
 		time_zone: DF.Data | None
 		title: DF.Data | None
@@ -118,9 +124,12 @@ class TroubleshootConversation(Document):
 		)
 		return [json.loads(message) for message in messages]
 
-	def start_run(self):
-		"""Queue the job that answers the latest question."""
-		self.db_set({"status": "Running", "error": None, "run_started": now_datetime()})
+	def start_run(self, first_round: bool = True):
+		"""Queue the job that answers the latest question, or that goes on with an answer that paused."""
+		values = {"status": "Running", "error": None, "run_started": now_datetime(), "browser_fetches": None}
+		if first_round:
+			values["current_round"] = 1
+		self.db_set(values)
 		frappe.enqueue_doc(
 			self.doctype, self.name, "run", timeout=JOB_TIMEOUT_SECONDS, enqueue_after_commit=True
 		)
@@ -144,11 +153,14 @@ class TroubleshootConversation(Document):
 		# Tools that need the user's leave in this chat, like database queries, read it from here
 		frappe.flags.troubleshoot_conversation = self.name
 		try:
-			self.answer()
+			fetches = self.answer()
 		except Exception as error:
 			self.mark_failed(error)
 			raise
-		self.db_set("status", "Idle")
+		if fetches:
+			self.db_set({"status": "Waiting", "browser_fetches": json.dumps(fetches)})
+		else:
+			self.db_set("status", "Idle")
 
 	def mark_failed(self, error: Exception):
 		"""Keep the failure for the chat page; the job's own rollback would undo it."""
@@ -156,27 +168,50 @@ class TroubleshootConversation(Document):
 		self.db_set({"status": "Failed", "error": str(error)})
 		commit()
 
-	def answer(self):
+	def answer(self) -> list[dict]:
+		"""Answer the latest question. If it pauses, the fetches the user's browser must make first."""
 		model = ChatModel()
 		tools = self.chat_tools()
-		attempt = 1
-		while attempt <= MAX_ROUNDS:
+		if fetches := self.finish_paused_round():
+			return fetches
+		while self.current_round <= MAX_ROUNDS:
 			# Wrap up while there is still room in the model's context window for a draft and an answer
-			if attempt < MAX_ROUNDS - 1 and self.near_window(model, tools):
-				attempt = MAX_ROUNDS - 1
-			nudge, allowed, choice = round_plan(attempt)
+			if self.current_round < MAX_ROUNDS - 1 and self.near_window(model, tools):
+				self.current_round = MAX_ROUNDS - 1
+			nudge, allowed, choice = round_plan(self.current_round)
 			if allowed == {DRAFT_TOOL}:
 				nudge = [*draft_hint(), *nudge]
-			if not self.answer_round(model, tools, nudge, allowed, choice):
-				return
-			attempt += 1
+			called, fetches = self.answer_round(model, tools, nudge, allowed, choice)
+			if fetches or not called:
+				return fetches
+			self.next_round()
 		# The model asked for tools even in the last round; "none" drops the tools, and the cache with them
 		nudge, allowed, _ = round_plan(MAX_ROUNDS)
-		if self.answer_round(model, tools, nudge, allowed, "none"):
+		if self.answer_round(model, tools, nudge, allowed, "none")[0]:
 			frappe.throw(f"Troubleshoot stopped after {MAX_ROUNDS} rounds of tool calls without an answer")
+		return []
 
-	def answer_round(self, model, tools: list[dict], nudge: list[dict], allowed, choice: str) -> bool:
-		"""One round: send the chat, store the reply and run its tool calls. Whether it called any."""
+	def finish_paused_round(self) -> list[dict]:
+		"""Run the calls that a round paused on. The fetches still missing, if it must pause again."""
+		calls = self.unanswered_calls()
+		if not calls:
+			return []
+		_, allowed, _ = round_plan(self.current_round)
+		if fetches := self.run_calls(calls, allowed):
+			return fetches
+		self.next_round()
+		return []
+
+	def next_round(self):
+		self.db_set("current_round", self.current_round + 1, update_modified=False)
+
+	def answer_round(
+		self, model, tools: list[dict], nudge: list[dict], allowed, choice: str
+	) -> tuple[bool, list[dict]]:
+		"""One round: send the chat, store the reply and run its tool calls.
+
+		Whether it called any, and the fetches the user's browser must make for the calls that paused.
+		"""
 		try:
 			response = self.complete(
 				model, self.request_messages(nudge), offered_tools(tools, allowed), choice
@@ -191,11 +226,47 @@ class TroubleshootConversation(Document):
 			except ContextTooLong:
 				frappe.throw(CHAT_TOO_LONG)
 		self.add_response(response)
-		for call in tool_calls(response):
-			self.add_message(tool_result(call, run_allowed(call, allowed)))
-		# A round is saved whole, so a failure never leaves a tool call without its result
+		return bool(tool_calls(response)), self.run_calls(tool_calls(response), allowed)
+
+	def run_calls(self, calls: list[dict], allowed: set[str] | None) -> list[dict]:
+		"""Run tool calls and save their results. The fetches that the calls without a result wait on."""
+		fetches = []
+		for call in calls:
+			try:
+				self.add_message(tool_result(call, run_allowed(call, allowed)))
+			except NeedsBrowser as need:
+				if need.fetch not in fetches:
+					fetches.append(need.fetch)
+		# A round is saved whole, so a failure leaves no tool call without its result, except those paused on
 		commit()
-		return bool(tool_calls(response))
+		return fetches
+
+	def unanswered_calls(self) -> list[dict]:
+		"""The calls of the last reply that have no result yet, because the round paused on them."""
+		transcript = self.transcript()
+		replies = [index for index, message in enumerate(transcript) if message["role"] == "assistant"]
+		if not replies:
+			return []
+		answered = {m["tool_call_id"] for m in transcript[replies[-1] :] if m["role"] == "tool"}
+		return [
+			call for call in transcript[replies[-1]].get("tool_calls") or [] if call["id"] not in answered
+		]
+
+	def close_paused_calls(self):
+		"""Give the calls a stopped answer left without a result one, so that a new question can follow."""
+		for call in self.unanswered_calls():
+			self.add_message(tool_result(call, STOPPED_CALL))
+
+	def resume_with(self, results: list):
+		"""Keep what the user's browser fetched for a paused answer, then go on with the answer."""
+		sent = {result.get("url"): result for result in results if isinstance(result, dict)}
+		waiting = json.loads(self.browser_fetches or "[]")
+		# A late send from another tab, or for an earlier pause; the browser always sends every URL it got
+		if self.status != "Waiting" or any(fetch["url"] not in sent for fetch in waiting):
+			return
+		for fetch in waiting:
+			browser_fetch.store(self.name, fetch, sent[fetch["url"]])
+		self.start_run(first_round=False)
 
 	def complete(self, model, messages: list[dict], tools: list[dict], choice: str) -> dict:
 		"""The model's reply. A reply cut off at its output limit is kept for its cost and asked for again."""
@@ -226,6 +297,18 @@ class TroubleshootConversation(Document):
 		if not (self.resource_type == "Site" and self.allow_database_queries):
 			tools = [tool for tool in tools if tool["name"] != DATABASE_TOOL]
 		return tool_definitions(tools)
+
+	def context_usage(self) -> dict:
+		"""How much of the model's context window the chat fills: the last reply's input and output tokens."""
+		last = frappe.get_all(
+			"Troubleshoot Message",
+			filters={"conversation": self.name, "role": "assistant", "discarded": 0},
+			fields=["input_tokens", "output_tokens"],
+			order_by="creation desc",
+			limit=1,
+		)
+		used = (last[0].input_tokens or 0) + (last[0].output_tokens or 0) if last else 0
+		return {"used": used, "window": context_window()}
 
 	def check_room(self, model, question: str):
 		"""Refuse a question whose first request would leave too little of the context window to investigate."""
@@ -315,6 +398,7 @@ class TroubleshootConversation(Document):
 				"Troubleshoot didn't draft that ticket in this conversation. File it from the conversation where it was drafted."
 			)
 		submitted = ticket(subject, description, fields)
+		submitted["description"] += ticket_form.resource_line(self.resource_type, self.resource)
 		if filed := self.filed_tickets().get(draft):
 			return filed
 		try:
@@ -331,8 +415,7 @@ class TroubleshootConversation(Document):
 		return record.ticket
 
 	def on_trash(self):
-		frappe.db.delete("Troubleshoot Message", {"conversation": self.name})
-		frappe.db.delete("Troubleshoot Support Ticket", {"conversation": self.name})
+		delete_records_of([self.name])
 
 
 def anthropic_response(response: dict) -> tuple[dict, dict]:
