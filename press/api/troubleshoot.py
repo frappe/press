@@ -86,6 +86,7 @@ def get_conversation(name: str) -> dict:
 		"resource": doc.resource,
 		"allow_database_queries": doc.allow_database_queries,
 		"messages": doc.chat_view(),
+		"context": doc.context_usage(),
 		# What the browser must fetch from GitHub before the answer goes on
 		"browser_fetches": json.loads(doc.browser_fetches or "[]") if status == "Waiting" else [],
 	}

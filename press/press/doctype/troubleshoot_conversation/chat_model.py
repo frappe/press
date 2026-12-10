@@ -35,7 +35,7 @@ class ChatModel:
 		self.base_url = (settings.troubleshoot_base_url or "").rstrip("/")
 		self.model = settings.troubleshoot_model
 		self.api_key = settings.get_password("troubleshoot_api_key", raise_exception=False)
-		self.context_tokens = cint(settings.troubleshoot_context_tokens) or DEFAULT_CONTEXT_TOKENS
+		self.context_tokens = context_window()
 		if not (self.base_url and self.model and self.api_key):
 			frappe.throw(
 				"Troubleshoot's model isn't set up. Fill in the Troubleshoot section of Press Settings."
@@ -58,6 +58,12 @@ class ChatModel:
 		if not response.ok:
 			frappe.throw(f"The model's endpoint returned {response.status_code}: {response.text[:300]}")
 		return response.json()
+
+
+def context_window() -> int:
+	"""The model's context window in tokens, from Press Settings."""
+	tokens = frappe.get_cached_value("Press Settings", None, "troubleshoot_context_tokens")
+	return cint(tokens) or DEFAULT_CONTEXT_TOKENS
 
 
 def is_context_error(text: str) -> bool:
