@@ -49,7 +49,10 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 	LOST_RUN_SECONDS,
 	LOST_WAIT_ERROR,
 	LOST_WAIT_SECONDS,
+	SERVER_FETCH_AFTER_SECONDS,
+	SERVER_FETCH_UNTIL_SECONDS,
 	TroubleshootConversation,
+	fetch_for_left_waits,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import configure_settings
 
@@ -316,6 +319,57 @@ class TestTroubleshootReply(FrappeTestCase):
 		status, round_ = frappe.db.get_value("Troubleshoot Conversation", name, ["status", "current_round"])
 		self.assertEqual((status, round_), ("Running", 4))
 		self.assertEqual(enqueue_doc.call_count, 2)
+
+	def wait_since(self, name: str, seconds: int):
+		began = add_to_date(now_datetime(), seconds=-seconds)
+		frappe.db.set_value("Troubleshoot Conversation", name, "modified", began, update_modified=False)
+
+	def fetch_on_the_server(self, body: str = "app_name = 'myapp'"):
+		"""Run the scheduled job, with GitHub answering each fetch with the body."""
+		with (
+			patch("press.mcp.server_fetch.app_token", return_value="app-token"),
+			patch(
+				"press.mcp.server_fetch.fetch",
+				side_effect=lambda fetch, token: {"url": fetch["url"], "status": 200, "body": body},
+			) as server,
+		):
+			fetch_for_left_waits()
+		return server
+
+	def test_press_fetches_for_a_wait_whose_page_left_and_the_answer_goes_on(self, enqueue_doc):
+		url = "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py"
+		name = reply(message=QUESTION)["conversation"]
+		frappe.db.set_value("Troubleshoot Conversation", name, "current_round", 4)
+		self.wait_for_the_browser(name, url)
+		self.wait_since(name, SERVER_FETCH_AFTER_SECONDS + 1)
+
+		self.fetch_on_the_server()
+
+		frappe.flags.troubleshoot_conversation = name
+		self.assertEqual(fetched(url, "file"), {"status": 200, "body": "app_name = 'myapp'"})
+		frappe.flags.troubleshoot_conversation = None
+		status, round_ = frappe.db.get_value("Troubleshoot Conversation", name, ["status", "current_round"])
+		self.assertEqual((status, round_), ("Running", 4))
+		self.assertEqual(enqueue_doc.call_count, 2)
+
+	def test_press_leaves_a_fresh_wait_to_the_page(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.wait_for_the_browser(name, "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py")
+
+		server = self.fetch_on_the_server()
+
+		server.assert_not_called()
+		self.assertEqual(get_conversation(name)["status"], "Waiting")
+
+	def test_press_leaves_a_wait_older_than_a_day(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.wait_for_the_browser(name, "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py")
+		self.wait_since(name, SERVER_FETCH_UNTIL_SECONDS + 60)
+
+		server = self.fetch_on_the_server()
+
+		server.assert_not_called()
+		self.assertEqual(enqueue_doc.call_count, 1)
 
 	def test_what_the_browser_fetched_is_kept_and_the_answer_goes_on_in_the_same_round(self, enqueue_doc):
 		url = "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py"
