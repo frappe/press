@@ -147,7 +147,11 @@ def make_increase_disk_size_job(resized: bool) -> IncreaseDiskSizeJob:
 			"arguments": json.dumps({"labels": {"mountpoint": "/"}}),
 		}
 	)
-	job._server_doc = Mock(provider="AWS EC2", calculated_increase_disk_size=Mock(return_value=resized))
+	job._server_doc = Mock(
+		provider="AWS EC2",
+		calculated_increase_disk_size=Mock(return_value=resized),
+		is_docker_volume=Mock(return_value=False),
+	)
 	return job
 
 
@@ -317,6 +321,13 @@ class TestIncreaseDiskSizeJob(FrappeTestCase):
 
 		mock_wait.assert_called_once()
 		mock_restart.assert_called_once()
+
+	def test_benches_not_restarted_after_docker_volume_increased(self, mock_wait: Mock, mock_restart: Mock):
+		job = make_increase_disk_size_job(resized=True)
+		job.server_doc.is_docker_volume.return_value = True
+		job.execute()
+
+		mock_restart.assert_not_called()
 
 
 @patch.object(IncreaseDiskSizeJob, "defer_current_task")
