@@ -34,7 +34,7 @@ from press.press.doctype.troubleshoot_support_ticket.troubleshoot_support_ticket
 
 # The keys an OpenAI assistant message may carry when it is sent back
 OPENAI_ASSISTANT_KEYS = ("role", "content", "refusal", "tool_calls")
-MAX_ROUNDS = 10
+MAX_ROUNDS = 20
 # Tool calls against slow endpoints add up; the job must outlive the model's own timeout
 JOB_TIMEOUT_SECONDS = 15 * 60
 # The job stops itself at its timeout, so a run older than this lost its job, such as on a worker restart
@@ -52,7 +52,7 @@ LOST_WAIT_ERROR = (
 )
 DRAFT_TOOL = "draft_support_ticket"
 # A run wraps up once a round would fill this share of the model's context window
-WINDOW_SHARE = 0.7
+WINDOW_SHARE = 0.95
 # A question is taken only while its first request fills less than this, leaving rounds to investigate
 QUESTION_SHARE = 0.4
 SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
