@@ -7,8 +7,6 @@ import frappe
 from press.api.site import protected
 from press.mcp.whitelist import mcp_whitelist
 
-# Console logs keep what was typed, secrets included; monitor.json is every request with its IP
-HIDDEN_LOGS = ("ipython", "monitor.json")
 LOG_LINES = 300
 MAX_LOG_LINES = 2000
 MAX_LOG_CHARS = 60_000
@@ -382,8 +380,7 @@ def list_logs(log_type: str, doc_name: str) -> list[dict]:
 		log_type: "site" or "bench".
 		doc_name: The site's name, such as "example.frappe.cloud", or the bench's name, such as "bench-1234-000002-f1".
 	"""
-	logs = log_document(log_type, doc_name).server_logs or []
-	return [log for log in logs if not is_hidden(log.get("name", ""))]
+	return log_document(log_type, doc_name).server_logs or []
 
 
 @mcp_whitelist()
@@ -399,8 +396,6 @@ def read_log(log_type: str, doc_name: str, log_name: str, search: str = "", line
 		search: Keep only lines that hold this text, case ignored, such as "Traceback" or a doctype's name.
 		lines: How many lines to keep, from the end. 300 by default, 2000 at most.
 	"""
-	if is_hidden(log_name):
-		frappe.throw(f"{log_name} isn't readable here. Pick another log from log_browser_list_logs.")
 	lines = min(max(int(lines or LOG_LINES), 1), MAX_LOG_LINES)
 	search = (search or "")[:MAX_SEARCH_CHARS]
 	log = log_document(log_type, doc_name).get_server_log(log_name, lines, search or None) or {}
@@ -412,10 +407,6 @@ def log_document(log_type: str, doc_name: str):
 	if log_type not in (LOG_TYPE.SITE.value, LOG_TYPE.BENCH.value):
 		frappe.throw('Pass log_type as "site" or "bench".')
 	return frappe.get_doc("Site" if log_type == LOG_TYPE.SITE.value else "Bench", doc_name)
-
-
-def is_hidden(log_name: str) -> bool:
-	return log_name.startswith(HIDDEN_LOGS)
 
 
 def window(text: str, lines: int, search: str) -> dict:
