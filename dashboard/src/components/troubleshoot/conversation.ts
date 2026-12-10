@@ -146,6 +146,27 @@ export class Conversation {
 			this.loaded = false
 			throw error
 		}
+		this.apply(conversation)
+	}
+
+	// Another tab may have asked or answered since; this tab's own wait already polls
+	async refresh() {
+		if (!this.name || !this.loaded || this.isReplying) return
+		const conversation = await call('press.api.troubleshoot.get_conversation', {
+			name: this.name,
+		})
+		this.context = conversation.context
+		// Redrawing would drop edits to an open ticket draft, so an unchanged chat stays as it is
+		const shown = this.messages.filter((m) => m.status !== 'error').length
+		if (
+			conversation.status === 'Idle' &&
+			conversation.messages.length === shown
+		)
+			return
+		this.apply(conversation)
+	}
+
+	private apply(conversation: any) {
 		this.messages = conversation.messages.map(createMessage)
 		this.allowDatabase = Boolean(conversation.allow_database_queries)
 		this.context = conversation.context
