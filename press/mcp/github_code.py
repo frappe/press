@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 import frappe
 
-from press.mcp import READ_ONLY, dashboard_mcp
+from press.mcp import READ_ONLY, troubleshoot_mcp
 from press.mcp.browser_fetch import fetched
 from press.mcp.guardrails.redaction import redact
 
@@ -29,7 +29,7 @@ RATE_LIMITED = (403, 429)
 ROW_TYPES = {"blob": "file", "tree": "dir", "commit": "submodule"}
 
 
-@dashboard_mcp.tool(annotations=READ_ONLY)
+@troubleshoot_mcp.tool(annotations=READ_ONLY)
 def read_github_code(
 	repository: str = "",
 	path: str = "",
@@ -55,7 +55,7 @@ def read_github_code(
 	return PublicRepository.pick(repository, ref, app_release).read(path, start_line, end_line)
 
 
-@dashboard_mcp.tool(annotations=READ_ONLY)
+@troubleshoot_mcp.tool(annotations=READ_ONLY)
 def find_github_files(text: str, repository: str = "", ref: str = "", app_release: str = "") -> dict:
 	"""Find the files in a public GitHub repository whose path contains a text, such as hooks.py or sales_invoice.
 

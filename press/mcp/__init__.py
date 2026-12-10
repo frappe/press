@@ -23,6 +23,8 @@ class MCPNotInstalled:
 
 
 dashboard_mcp = frappe_mcp.MCP("press") if frappe_mcp else MCPNotInstalled()
+# Tools only Troubleshoot's chat runs, as they need the user's browser; /mcp never serves them
+troubleshoot_mcp = frappe_mcp.MCP("press-troubleshoot") if frappe_mcp else MCPNotInstalled()
 # MCP clients treat a tool without annotations as one that may write
 READ_ONLY = {"readOnlyHint": True}
 
@@ -35,7 +37,6 @@ def handler():
 
 	import press.mcp.bench_code
 	import press.mcp.dashboard
-	import press.mcp.github_code
 	import press.mcp.site_database
 	import press.mcp.support_ticket
 	import press.mcp.whitelisted_tools
@@ -43,7 +44,6 @@ def handler():
 	_ = (
 		press.mcp.bench_code,
 		press.mcp.dashboard,
-		press.mcp.github_code,
 		press.mcp.site_database,
 		press.mcp.support_ticket,
 		press.mcp.whitelisted_tools,

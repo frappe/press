@@ -1,13 +1,14 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
+import unittest
 from datetime import datetime, timezone
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from press.api.tests.test_troubleshoot import sign_in
-from press.mcp import browser_fetch
+from press.mcp import browser_fetch, dashboard_mcp, frappe_mcp, runner
 from press.mcp.browser_fetch import CACHE_SECONDS, FAILURE_SECONDS, NeedsBrowser, kept_for
 from press.mcp.github_code import API, RAW, find_github_files, read_github_code
 from press.mcp.test_bench_code import create_bench_record, create_group_record
@@ -198,3 +199,13 @@ class TestGithubCode(FrappeTestCase):
 		# A network error or a used-up limit may pass, so a later call asks the browser again
 		self.assertEqual(kept_for({"status": 0, "body": "Failed to fetch"}), FAILURE_SECONDS)
 		self.assertEqual(kept_for({"status": 403, "body": "rate limit exceeded"}), FAILURE_SECONDS)
+
+
+@unittest.skipUnless(frappe_mcp, "the tool registries need frappe-mcp")
+class TestGithubToolsStayInTroubleshoot(unittest.TestCase):
+	def test_the_github_tools_run_in_troubleshoot_but_arent_served_on_the_mcp_endpoint(self):
+		github_tools = {"read_github_code", "find_github_files"}
+
+		self.assertLessEqual(github_tools, set(runner.registry()))
+		# They need the user's browser, which an external MCP client doesn't have
+		self.assertFalse(github_tools & set(dashboard_mcp._tool_registry))  # type: ignore[union-attr]
