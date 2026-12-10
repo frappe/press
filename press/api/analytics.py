@@ -21,6 +21,7 @@ from frappe.utils import (
 	convert_utc_to_timezone,
 	flt,
 	get_datetime,
+	get_system_timezone,
 )
 from frappe.utils.caching import redis_cache
 from frappe.utils.password import get_decrypted_password
@@ -211,6 +212,10 @@ def get_rate_interval(timegrain: int, scrape_interval: int = PROMETHEUS_SCRAPE_I
 	if timegrain <= 0:
 		return scrape_interval * 4
 	return max(timegrain + scrape_interval, scrape_interval * 4)
+
+
+SLOW_QUERY_LINES = 1000
+DEADLOCK_LOGS = 500
 
 
 def parse_iso_datetime(value: str | datetime) -> datetime:
@@ -968,11 +973,21 @@ def get_average_request_duration_by_path(
 	}
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Site")
 def get_request_count_by_ip(
 	name: str, timezone: str, start: str, end: str, max_no_of_paths: int = MAX_NO_OF_PATHS
 ):
+	"""Site: the client IPs that sent the most requests, over time. Use it to find a bot or scraper behind a load spike.
+
+	Args:
+		name: The site's name, such as "example.frappe.cloud".
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+		max_no_of_paths: How many IPs to return.
+	"""
 	start_dt = parse_iso_datetime(start)
 	end_dt = parse_iso_datetime(end)
 	timespan, timegrain = auto_timespan_timegrain(start_dt, end_dt)
@@ -983,11 +998,21 @@ def get_request_count_by_ip(
 	}
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Site")
 def get_background_job_count_by_method(
 	name: str, timezone: str, start: str, end: str, max_no_of_paths: int = MAX_NO_OF_PATHS
 ):
+	"""Site: the background job methods that ran most often, over time.
+
+	Args:
+		name: The site's name, such as "example.frappe.cloud".
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+		max_no_of_paths: How many methods to return.
+	"""
 	start_dt = parse_iso_datetime(start)
 	end_dt = parse_iso_datetime(end)
 	timespan, timegrain = auto_timespan_timegrain(start_dt, end_dt)
@@ -1058,9 +1083,18 @@ def get_average_background_job_duration_by_method(
 	}
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Site")
 def get_background_job_usage(name: str, timezone: str, start: str, end: str):
+	"""Site: how many background jobs ran, and the CPU time they used, over time.
+
+	Args:
+		name: The site's name, such as "example.frappe.cloud".
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+	"""
 	start_dt = parse_iso_datetime(start)
 	end_dt = parse_iso_datetime(end)
 	_, timegrain = auto_timespan_timegrain(start_dt, end_dt)
@@ -1071,10 +1105,19 @@ def get_background_job_usage(name: str, timezone: str, start: str, end: str):
 	}
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Site")
 @redis_cache(ttl=15 * 60)
 def daily_usage(name: str, timezone: str):
+	"""Site: the CPU time its requests used each day for the last 7 days, and the daily limit of its plan.
+
+	Use it when requests fail with 429, or the site is slow because it reached its plan's limit.
+
+	Args:
+		name: The site's name, such as "example.frappe.cloud".
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+	"""
 	timespan = 7 * 24 * 60 * 60
 	timegrain = 24 * 60 * 60
 
@@ -1866,6 +1909,73 @@ def deadlock_report(site: str, start_datetime: datetime, stop_datetime: datetime
 	)
 	_, data = execute(filters=meta)
 	return data
+
+
+@mcp_whitelist()
+@frappe.whitelist()
+@protected("Site")
+@site.feature("monitor_access", site_key="name")
+def slow_queries(name: str, start: str, end: str, max_queries: int = 30) -> list[dict]:
+	"""Site: its database's slow queries in a window, with rows examined and sent, the values replaced by ?. Needs monitor access on the plan.
+
+	Use it to find a query that needs an index: many rows examined for few rows sent.
+
+	Args:
+		name: The site's name, such as "example.frappe.cloud".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+		max_queries: How many queries to return, slowest in total first. 100 at most.
+	"""
+	result = mariadb_slow_queries(
+		site=name,
+		start_datetime=system_time(start),
+		stop_datetime=system_time(end),
+		max_lines=SLOW_QUERY_LINES,
+		normalize_queries=True,
+	)
+	rows = sorted(result["data"], key=lambda row: row["duration"], reverse=True)
+	# The example is a raw query, and its values are the site's data
+	return [
+		{key: value for key, value in row.items() if key != "example"}
+		for row in rows[: min(max(int(max_queries), 1), 100)]
+	]
+
+
+@mcp_whitelist()
+@frappe.whitelist()
+@protected("Site")
+@site.feature("monitor_access", site_key="name")
+def deadlocks(name: str, start: str, end: str) -> list[dict]:
+	"""Site: its database's deadlocks in a window. Each has the query that waited, the query holding the lock, and their tables, with the values replaced by ?. Needs monitor access on the plan.
+
+	Args:
+		name: The site's name, such as "example.frappe.cloud".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+	"""
+	rows = deadlock_report(
+		site=name,
+		start_datetime=parse_iso_datetime(start),
+		stop_datetime=parse_iso_datetime(end),
+		max_log_size=DEADLOCK_LOGS,
+	)
+	# The report gives each deadlock as the waiting row, the holding row and a blank row
+	return [
+		{"time": waiting["timestamp"], "waiting": deadlock_side(waiting), "holding": deadlock_side(holding)}
+		for waiting, holding in zip(rows[0::3], rows[1::3], strict=False)
+	]
+
+
+def deadlock_side(row: dict) -> dict:
+	return {"table": row["table"], "query": normalize_query(row["query"] or "")}
+
+
+def system_time(value: str) -> datetime:
+	"""An ISO 8601 time as the system time zone's wall clock, which the slow query report reads."""
+	moment = parse_iso_datetime(value)
+	if moment.tzinfo is None:
+		return moment
+	return moment.astimezone(pytz_timezone(get_system_timezone())).replace(tzinfo=None)
 
 
 # MARKETPLACE - Plausible
