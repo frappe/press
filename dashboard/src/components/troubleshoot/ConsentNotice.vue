@@ -19,7 +19,8 @@
 				v-html="html"
 			/>
 
-			<div v-if="!consent.error" class="flex justify-end gap-2">
+			<div v-if="!consent.error" class="flex items-center gap-2">
+				<span class="mr-auto text-sm text-ink-gray-5">{{ updated }}</span>
 				<Button @click="router.push('/')">Not now</Button>
 				<Button variant="solid" :loading="agreeing" @click="agree">
 					I agree
@@ -34,12 +35,13 @@ import { Button } from 'frappe-ui'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { agreeToConsent, consent, loadConsent } from './consent'
+import { agreeToConsent, consent, loadConsent, noticeUpdated } from './consent'
 import { renderMarkdown } from './markdown'
 
 const router = useRouter()
 const agreeing = ref(false)
 const html = computed(() => renderMarkdown(consent.notice))
+const updated = computed(() => noticeUpdated(consent.updated))
 
 async function agree() {
 	agreeing.value = true

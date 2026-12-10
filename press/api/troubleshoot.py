@@ -168,7 +168,13 @@ def get_consent() -> dict:
 	"""The notice about how Troubleshoot uses data, and whether the user agreed to it in this team."""
 	start_team_context()
 	notice, version = consent.current_notice()
-	return {"notice": notice, "version": version, "agreed": consent.has_agreed(version)}
+	updated = frappe.db.get_single_value("Troubleshoot Settings", "consent_updated")
+	return {
+		"notice": notice,
+		"version": version,
+		"updated": str(updated) if updated else None,
+		"agreed": consent.has_agreed(version),
+	}
 
 
 @frappe.whitelist(methods=["POST"])

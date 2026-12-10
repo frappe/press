@@ -31,6 +31,7 @@ class TroubleshootSettings(Document):
 
 		cached_input_token_price: DF.Float
 		consent_notice: DF.LongText
+		consent_updated: DF.Datetime | None
 		consent_version: DF.Int
 		final_round_prompt: DF.LongText
 		input_token_price: DF.Float
@@ -47,6 +48,7 @@ class TroubleshootSettings(Document):
 		# Consent is to a version of the notice; a changed notice asks everyone again
 		if self.has_value_changed("consent_notice"):
 			self.consent_version = (self.consent_version or 0) + 1
+			self.consent_updated = frappe.utils.now_datetime()
 
 
 def check_settings():

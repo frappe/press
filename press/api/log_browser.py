@@ -5,6 +5,12 @@ from enum import Enum
 import frappe
 
 from press.api.site import protected
+from press.mcp.whitelist import mcp_whitelist
+
+LOG_LINES = 300
+MAX_LOG_LINES = 2000
+MAX_LOG_CHARS = 60_000
+MAX_SEARCH_CHARS = 200
 
 
 class LOG_TYPE(Enum):
@@ -360,3 +366,57 @@ def get_log_key(log_name: str) -> str:
 		log_name = log_name.rsplit(".", 1)[0]
 
 	return log_name.rsplit(".", 1)[0]
+
+
+@mcp_whitelist()
+@frappe.whitelist()
+@protected(["Site", "Bench"])
+def list_logs(log_type: str, doc_name: str) -> list[dict]:
+	"""Site or bench: its log files, newest first, with their size in KB and when they last changed. Read one with log_browser_read_log.
+
+	A site has its own logs, such as frappe.log and database.log. A bench has the logs that its sites share, such as web.error.log, worker.error.log and scheduler.log.
+
+	Args:
+		log_type: "site" or "bench".
+		doc_name: The site's name, such as "example.frappe.cloud", or the bench's name, such as "bench-1234-000002-f1".
+	"""
+	return log_document(log_type, doc_name).server_logs or []
+
+
+@mcp_whitelist()
+@frappe.whitelist()
+@protected(["Site", "Bench"])
+def read_log(log_type: str, doc_name: str, log_name: str, search: str = "", lines: int = LOG_LINES) -> dict:
+	"""Site or bench: the last lines of a log file, or its last lines that hold a text. Use it for tracebacks and errors that the metrics don't explain.
+
+	Args:
+		log_type: "site" or "bench".
+		doc_name: The site's or the bench's name.
+		log_name: A log's name from log_browser_list_logs, such as "worker.error.log".
+		search: Keep only lines that hold this text, case ignored, such as "Traceback" or a doctype's name.
+		lines: How many lines to keep, from the end. 300 by default, 2000 at most.
+	"""
+	lines = min(max(int(lines or LOG_LINES), 1), MAX_LOG_LINES)
+	search = (search or "")[:MAX_SEARCH_CHARS]
+	log = log_document(log_type, doc_name).get_server_log_lines(log_name, lines, search or None) or {}
+	text = log.get(log_name) or ""
+	return {"log": log_name, **window(text, lines, search)}
+
+
+def log_document(log_type: str, doc_name: str):
+	if log_type not in (LOG_TYPE.SITE.value, LOG_TYPE.BENCH.value):
+		frappe.throw(f'"{log_type}" is not a log type. Pass log_type as "site" or "bench".')
+	return frappe.get_doc("Site" if log_type == LOG_TYPE.SITE.value else "Bench", doc_name)
+
+
+def window(text: str, lines: int, search: str) -> dict:
+	"""The last lines that hold `search`, within a character limit. An older agent sends the whole log."""
+	kept = text.splitlines()
+	if search:
+		kept = [line for line in kept if search.lower() in line.lower()]
+	kept = kept[-lines:]
+	cut = False
+	while kept and sum(len(line) + 1 for line in kept) > MAX_LOG_CHARS:
+		kept = kept[len(kept) // 4 or 1 :]
+		cut = True
+	return {"lines": len(kept), "cut_to_fit": cut, "text": "\n".join(kept)}
