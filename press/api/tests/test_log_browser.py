@@ -34,7 +34,7 @@ class TestLogTools(FrappeTestCase):
 	def test_the_list_has_every_log_including_console_and_request_logs(self, agent):
 		agent.return_value.get.return_value = LOGS
 
-		logs = list_logs("bench", self.bench)
+		logs = list_logs(log_type="bench", doc_name=self.bench)
 
 		self.assertEqual([log["name"] for log in logs], ["worker.error.log", "ipython.log", "monitor.json.1"])
 
@@ -42,7 +42,9 @@ class TestLogTools(FrappeTestCase):
 	def test_a_read_asks_the_agent_for_the_last_lines_only(self, agent):
 		agent.return_value.get.return_value = {"worker.error.log": "a\nb\n"}
 
-		result = read_log("bench", self.bench, "worker.error.log", search="Traceback", lines=50)
+		result = read_log(
+			log_type="bench", doc_name=self.bench, log_name="worker.error.log", search="Traceback", lines=50
+		)
 
 		agent.return_value.get.assert_called_once_with(
 			f"benches/{self.bench}/logs/worker.error.log?lines=50&search=Traceback"
@@ -54,7 +56,9 @@ class TestLogTools(FrappeTestCase):
 		text = "".join(f"line {i}\n" if i % 2 else f"Traceback {i}\n" for i in range(1000))
 		agent.return_value.get.return_value = {"worker.error.log": text}
 
-		result = read_log("bench", self.bench, "worker.error.log", search="traceback", lines=2)
+		result = read_log(
+			log_type="bench", doc_name=self.bench, log_name="worker.error.log", search="traceback", lines=2
+		)
 
 		self.assertEqual(result["text"], "Traceback 996\nTraceback 998")
 
@@ -62,7 +66,7 @@ class TestLogTools(FrappeTestCase):
 	def test_a_long_log_is_cut_to_fit(self, agent):
 		agent.return_value.get.return_value = {"worker.error.log": ("x" * 999 + "\n") * 2000}
 
-		result = read_log("bench", self.bench, "worker.error.log", lines=2000)
+		result = read_log(log_type="bench", doc_name=self.bench, log_name="worker.error.log", lines=2000)
 
 		self.assertTrue(result["cut_to_fit"])
 		self.assertLessEqual(len(result["text"]), log_browser.MAX_LOG_CHARS)
@@ -81,9 +85,9 @@ class TestLogTools(FrappeTestCase):
 		other = create_bench_record(create_test_team().name, "elsewhere")
 
 		with self.assertRaises(frappe.PermissionError):
-			read_log("bench", other, "worker.error.log")
+			read_log(log_type="bench", doc_name=other, log_name="worker.error.log")
 		with self.assertRaises(frappe.PermissionError):
-			list_logs("bench", other)
+			list_logs(log_type="bench", doc_name=other)
 		agent.assert_not_called()
 
 	def test_without_lines_or_search_the_agent_path_is_unchanged(self):
