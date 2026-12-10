@@ -10,8 +10,9 @@ from press.mcp import READ_ONLY, troubleshoot_mcp
 def ask_for_feedback() -> dict:
 	"""Show the user a card that asks them to rate this chat with stars, and to add a few words if they like.
 
-	Call it once, when the user's problem looks solved or the chat is ending: they thank you, say it works,
-	or have nothing more to ask. Don't call it while you are still investigating, and don't call it again
-	in the same chat. Then answer as usual, without asking for a rating in your own words.
+	Call it once per chat, when you have investigated with tools and are about to give your first real answer:
+	what you found and what to do. Then give that answer. Most people leave after the first answer, so don't
+	wait for them to say it's solved. Don't call it for a clarifying question or a greeting, don't call it again
+	in the same chat, and don't ask for a rating in your own words.
 	"""
 	return {"shown": True, "note": "The card shows below your answer. Don't mention it."}
