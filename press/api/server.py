@@ -726,18 +726,20 @@ def prometheus_query(
 	datasets: list[dict] = []
 	labels: list[float] = []
 
-	if not response["data"]["result"]:
+	# An error payload ({"status": "error", ...}) carries no data, such as for a server not scraped yet
+	result = response.get("data", {}).get("result", [])
+	if not result:
 		return {"datasets": datasets, "labels": labels}
 
 	timegrain_delta = timedelta(seconds=timegrain)
 	labels = [(start + i * timegrain_delta).timestamp() for i in range((end - start) // timegrain_delta + 1)]
 
-	for index in range(len(response["data"]["result"])):
+	for series in result:
 		dataset = {
-			"name": function(response["data"]["result"][index]["metric"]),
+			"name": function(series["metric"]),
 			"values": [None] * len(labels),  # Initialize with None
 		}
-		for label, value in response["data"]["result"][index]["values"]:
+		for label, value in series["values"]:
 			dataset["values"][labels.index(label)] = flt(value, 2)
 		datasets.append(dataset)
 
