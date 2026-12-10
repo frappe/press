@@ -48,6 +48,9 @@ if TYPE_CHECKING:
 	from press.press.doctype.account_request.account_request import AccountRequest
 	from press.press.doctype.user_2fa_recovery_code import User2FARecoveryCode
 
+# Product trials whose India signups go to Cloud v2.
+V2_SIGNUP_PRODUCTS = ("erpnext", "hrms")
+
 
 @frappe.whitelist(allow_guest=True)
 @rate_limit(limit=5, seconds=60 * 60)
@@ -273,10 +276,7 @@ def setup_account(  # noqa: C901
 	account_request.country = country
 	account_request.save()
 
-	is_v2_redirectable_signup = (
-		account_request.product_trial == "erpnext" and country == "India" and not is_invitation
-	)
-	if is_v2_redirectable_signup and (
+	if _signs_up_on_v2(account_request.product_trial, country, is_invitation) and (
 		login_url := _get_v2_login_url(account_request, first_name, last_name, phone)
 	):
 		account_request.db_set("request_key", None)
@@ -325,6 +325,11 @@ def setup_account(  # noqa: C901
 	if login_route:
 		return {"redirect_url": login_route}
 	return account_request.name
+
+
+def _signs_up_on_v2(product_trial: str | None, country: str | None, is_invitation: bool) -> bool:
+	"""India signups for these products move to Cloud v2. An invitation joins a v1 team, so it stays."""
+	return product_trial in V2_SIGNUP_PRODUCTS and country == "India" and not is_invitation
 
 
 def _get_v2_login_url(account_request: AccountRequest, first_name, last_name, phone) -> str | None:
