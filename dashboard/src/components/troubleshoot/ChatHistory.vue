@@ -50,10 +50,10 @@
 				/>
 			</button>
 		</div>
-		<!-- As tall as the fade over the usage bar, so the last chat can scroll clear of it -->
+		<!-- Lets the last chat scroll up into the lighter part of the fade over the usage bar -->
 		<div
 			v-if="history.conversations.length"
-			class="h-[20vh] shrink-0"
+			class="h-[8vh] shrink-0"
 			aria-hidden="true"
 		/>
 
