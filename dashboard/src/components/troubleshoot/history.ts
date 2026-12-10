@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import dayjs from '@/utils/dayjs'
+import dayjs, { dayjsLocal } from '@/utils/dayjs'
 import { call } from './call'
 import { Conversation, type PastConversation } from './conversation'
 
@@ -65,14 +65,18 @@ class ConversationHistory {
 		return this.loading
 	}
 
-	// The user's past conversations from the server, after the ones of this visit
+	// The user's past conversations from the server, after the ones of this visit.
+	// A listed one takes the server's last change, as another tab may have moved it on.
 	private async fetch() {
 		const rows: PastConversation[] = await call(
 			'press.api.troubleshoot.get_conversations',
 		)
-		const known = new Set(this.conversations.map((c) => c.name))
+		const listed = new Map(this.conversations.map((c) => [c.name, c]))
 		for (const row of rows) {
-			if (!known.has(row.name)) this.conversations.push(Conversation.past(row))
+			const conversation = listed.get(row.name)
+			if (conversation)
+				conversation.updatedAt = dayjsLocal(row.modified).toDate()
+			else this.conversations.push(Conversation.past(row))
 		}
 	}
 
