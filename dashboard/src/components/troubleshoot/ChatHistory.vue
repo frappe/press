@@ -50,6 +50,12 @@
 				/>
 			</button>
 		</div>
+		<!-- As tall as the fade over the usage bar, so the last chat can scroll clear of it -->
+		<div
+			v-if="history.conversations.length"
+			class="h-10 shrink-0"
+			aria-hidden="true"
+		/>
 
 		<UsageBar />
 	</aside>
