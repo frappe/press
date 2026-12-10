@@ -1147,3 +1147,42 @@ class TestArchiveObsoleteBenches(FrappeTestCase):
 				)
 
 			self.assertEqual(len(started_bench_execution), 5 + (i * 5))
+
+
+class TestServerLogName(FrappeTestCase):
+	@patch("press.press.doctype.site.site.Agent")
+	@patch("press.press.doctype.bench.bench.Agent")
+	def test_a_log_name_that_is_not_a_file_name_is_refused(self, bench_agent, site_agent):
+		from press.press.doctype.site.site import Site
+
+		doc = frappe._dict(server="f1.example.com", bench="bench-0001", name="a.example.com")
+		methods = (
+			Site.get_server_log,
+			Site.get_server_log_for_log_browser,
+			Bench.get_server_log,
+			Bench.get_server_log_for_log_browser,
+		)
+		names = ("../../b.example.com/x.log", "..", "a/b.log", "..%2fx.log", ".hidden", "", None, "x.log?y=1")
+		for method in methods:
+			for name in names:
+				with (
+					self.subTest(method=method.__qualname__, name=name),
+					self.assertRaises(frappe.ValidationError),
+				):
+					method(doc, name)
+		bench_agent.assert_not_called()
+		site_agent.assert_not_called()
+
+	@patch("press.press.doctype.site.site.Agent")
+	@patch("press.press.doctype.bench.bench.Agent")
+	def test_a_log_file_name_still_reaches_the_agent(self, bench_agent, site_agent):
+		from press.press.doctype.site.site import Site
+
+		doc = frappe._dict(server="f1.example.com", bench="bench-0001", name="a.example.com")
+		for name in ("frappe.log", "worker.error.log.1", "monitor.json", "redis-cache.log"):
+			Site.get_server_log(doc, name)
+			Bench.get_server_log(doc, name)
+		site_agent.return_value.get.assert_called_with(
+			"benches/bench-0001/sites/a.example.com/logs/redis-cache.log"
+		)
+		bench_agent.return_value.get.assert_called_with("benches/a.example.com/logs/redis-cache.log")
