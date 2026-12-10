@@ -10,7 +10,7 @@
 			class="w-full rounded-xl sm:w-80 border border-outline-gray-2 bg-surface-white p-4 shadow-2xl"
 			aria-label="Rate this chat"
 		>
-			<div class="flex items-start gap-3">
+			<div class="flex items-center gap-3">
 				<div
 					class="flex size-8 shrink-0 items-center justify-center rounded-full"
 					:class="stage === 'thanks' ? 'bg-surface-green-2' : 'bg-surface-amber-1'"
@@ -23,7 +23,9 @@
 				</div>
 				<div class="min-w-0 flex-1">
 					<p class="text-base font-medium text-ink-gray-9">{{ heading }}</p>
-					<p class="mt-0.5 text-p-sm text-ink-gray-5">{{ subheading }}</p>
+					<p v-if="subheading" class="mt-0.5 text-p-sm text-ink-gray-5">
+						{{ subheading }}
+					</p>
 				</div>
 				<button
 					type="button"
@@ -121,8 +123,8 @@ const subheading = computed(() =>
 	stage.value === 'thanks'
 		? 'It helps us make Troubleshoot better.'
 		: stage.value === 'more'
-			? 'Saved. Tell us more if you like.'
-			: 'Pick a rating. It saves at once.',
+			? 'Tell us more if you like.'
+			: '',
 )
 
 watch(
