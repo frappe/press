@@ -93,6 +93,7 @@
 							v-model:resource="conversation.resource"
 							resource-locked
 							:allow-database="conversation.allowDatabase"
+							:context="conversation.context"
 							@update:allow-database="setAllowDatabase"
 							placeholder="Ask a follow-up"
 							:busy="conversation.isReplying || limitReached"

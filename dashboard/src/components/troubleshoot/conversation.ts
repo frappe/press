@@ -64,6 +64,12 @@ export interface PastConversation {
 	modified: string
 }
 
+// Tokens the chat fills of the model's context window, as of the last reply
+export interface ContextUsage {
+	used: number
+	window: number
+}
+
 interface Answer {
 	content: string
 	steps: Step[]
@@ -84,6 +90,7 @@ export class Conversation {
 	resource: Resource | undefined = undefined
 	// The user let Troubleshoot run read-only queries on the picked site's database
 	allowDatabase = false
+	context: ContextUsage | undefined = undefined
 	updatedAt: Date
 	// A past conversation shows its title until its messages are fetched
 	storedTitle: string | undefined = undefined
@@ -137,6 +144,7 @@ export class Conversation {
 		}
 		this.messages = conversation.messages.map(createMessage)
 		this.allowDatabase = Boolean(conversation.allow_database_queries)
+		this.context = conversation.context
 		if (['Running', 'Waiting'].includes(conversation.status)) {
 			this.resume()
 		} else if (conversation.status === 'Failed') {
@@ -195,7 +203,7 @@ export class Conversation {
 	private async resume() {
 		const reply = this.pending()
 		try {
-			const answer = await waitForAnswer(this.name!)
+			const answer = await waitForAnswer(this.name!, (c) => this.track(c))
 			Object.assign(reply, { ...answer, status: 'done' })
 		} catch (error: any) {
 			reply.status = 'error'
@@ -216,7 +224,7 @@ export class Conversation {
 				time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			})
 			this.name = conversation
-			const answer = await waitForAnswer(conversation)
+			const answer = await waitForAnswer(conversation, (c) => this.track(c))
 			Object.assign(reply, { ...answer, status: 'done' })
 		} catch (error: any) {
 			reply.status = 'error'
@@ -228,19 +236,29 @@ export class Conversation {
 		}
 	}
 
+	// Each poll brings the context used so far, so the meter moves while Troubleshoot works.
+	// A method, not an arrow field: called on the reactive proxy, its update reaches the page.
+	private track(conversation: { context?: ContextUsage }) {
+		this.context = conversation.context
+	}
+
 	private lastQuestion() {
 		return this.messages.filter((message) => message.role === 'user').at(-1)
 			?.content
 	}
 }
 
-async function waitForAnswer(name: string): Promise<Answer> {
+async function waitForAnswer(
+	name: string,
+	onPoll: (conversation: { context?: ContextUsage }) => void,
+): Promise<Answer> {
 	const deadline = Date.now() + POLL_LIMIT_MS
 	while (Date.now() < deadline) {
 		await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
 		const conversation = await call('press.api.troubleshoot.get_conversation', {
 			name,
 		})
+		onPoll(conversation)
 		if (conversation.status === 'Failed') {
 			throw new Error(conversation.error || 'Troubleshoot could not answer')
 		}

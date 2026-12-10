@@ -345,3 +345,12 @@ class TestTroubleshootRun(FrappeTestCase):
 			{"role": "tool", "tool_call_id": "call-read_github_code", "content": STOPPED_CALL},
 		)
 		self.assertEqual(self.conversation.unanswered_calls(), [])
+
+	def test_the_context_used_is_the_last_replys_input_and_output_tokens_of_the_window(self):
+		configure_model(troubleshoot_context_tokens=64_000)
+		usage = {"prompt_tokens": 12_000, "completion_tokens": 400}
+		reply = http(body=openai_response({"role": "assistant", "content": "Fine."}, "stop", usage))
+		with patch(POST, side_effect=[reply]):
+			self.conversation.run()
+
+		self.assertEqual(self.conversation.context_usage(), {"used": 12_400, "window": 64_000})

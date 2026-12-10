@@ -16,6 +16,7 @@ from press.press.doctype.troubleshoot_conversation import ticket_form
 from press.press.doctype.troubleshoot_conversation.chat_model import (
 	ChatModel,
 	ContextTooLong,
+	context_window,
 	cut_off,
 	estimate_tokens,
 	tool_calls,
@@ -296,6 +297,18 @@ class TroubleshootConversation(Document):
 		if not (self.resource_type == "Site" and self.allow_database_queries):
 			tools = [tool for tool in tools if tool["name"] != DATABASE_TOOL]
 		return tool_definitions(tools)
+
+	def context_usage(self) -> dict:
+		"""How much of the model's context window the chat fills: the last reply's input and output tokens."""
+		last = frappe.get_all(
+			"Troubleshoot Message",
+			filters={"conversation": self.name, "role": "assistant", "discarded": 0},
+			fields=["input_tokens", "output_tokens"],
+			order_by="creation desc",
+			limit=1,
+		)
+		used = (last[0].input_tokens or 0) + (last[0].output_tokens or 0) if last else 0
+		return {"used": used, "window": context_window()}
 
 	def check_room(self, model, question: str):
 		"""Refuse a question whose first request would leave too little of the context window to investigate."""
