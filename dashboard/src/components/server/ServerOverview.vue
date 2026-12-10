@@ -266,11 +266,7 @@ export default {
 			startedScaleDown: false,
 			autoscaleDiscount: null,
 			planTypes: {},
-<<<<<<< HEAD
-=======
-			storageRefreshTimers: [],
 			storageView: 'Disk',
->>>>>>> 3913f85 (feat(dashboard): Show Docker volume use on the server overview)
 		}
 	},
 	async mounted() {
