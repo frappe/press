@@ -62,6 +62,7 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import configure_settings
 
 QUESTION = "My site is slow since 11am"
+ARGUMENTS = '{"name": "a.example.com"}'
 
 
 def configure_model(**settings):
@@ -571,6 +572,57 @@ class TestTroubleshootReply(FrappeTestCase):
 		)
 		# The card is the ask, so the call isn't listed as a step
 		self.assertEqual(conversation["messages"][-1]["steps"], [])
+
+	def call_tools(self, name: str, calls: dict[str, str], answered: list[str]):
+		"""Store a reply that calls the tools, by call id, and the results of the answered calls."""
+		conversation = TroubleshootConversation("Troubleshoot Conversation", name)
+		tool_calls = [
+			{"id": call_id, "type": "function", "function": {"name": tool, "arguments": ARGUMENTS}}
+			for call_id, tool in calls.items()
+		]
+		conversation.add_message({"role": "assistant", "content": None, "tool_calls": tool_calls})
+		for call_id in answered:
+			conversation.add_message({"role": "tool", "tool_call_id": call_id, "content": "[]"})
+
+	def test_progress_lists_the_calls_since_the_last_answer_as_done_or_running(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		conversation = TroubleshootConversation("Troubleshoot Conversation", name)
+		self.call_tools(name, {"call-old": "bench_get_processes"}, answered=["call-old"])
+		conversation.add_message({"role": "assistant", "content": "The workers are busy."})
+		conversation.add_message({"role": "user", "content": "Since when?"})
+		self.call_tools(name, {"call-cpu": "analytics_get_cpu_usage"}, answered=["call-cpu"])
+		self.call_tools(
+			name, {"call-logs": "nginx_logs_get", FEEDBACK_TOOL: FEEDBACK_TOOL}, answered=[FEEDBACK_TOOL]
+		)
+
+		progress = get_conversation(name)["progress"]
+		self.assertEqual(
+			progress["steps"],
+			[
+				{"label": "analytics_get_cpu_usage", "detail": ARGUMENTS, "state": "done"},
+				{"label": "nginx_logs_get", "detail": ARGUMENTS, "state": "running"},
+			],
+		)
+		started = frappe.db.get_value("Troubleshoot Conversation", name, "run_started")
+		self.assertEqual(progress["run_started"], started)
+
+	def test_progress_shows_the_call_a_waiting_answer_paused_on_as_running(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.call_tools(name, {"call-code": "read_github_code"}, answered=[])
+		self.wait_for_the_browser(name, "https://raw.githubusercontent.com/acme/myapp/HEAD/hooks.py")
+
+		steps = get_conversation(name)["progress"]["steps"]
+		self.assertEqual([(s["label"], s["state"]) for s in steps], [("read_github_code", "running")])
+
+	def test_progress_is_null_once_the_answer_is_in_or_the_run_failed(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		self.call_tools(name, {"call-cpu": "analytics_get_cpu_usage"}, answered=["call-cpu"])
+		frappe.db.set_value("Troubleshoot Conversation", name, "status", "Idle")
+		self.assertIsNone(get_conversation(name)["progress"])
+
+		frappe.db.set_value("Troubleshoot Conversation", name, "status", "Running")
+		self.lose_the_run(name)
+		self.assertIsNone(get_conversation(name)["progress"])
 
 	def test_stars_save_as_a_share_of_five_and_a_later_rating_replaces_them(self, enqueue_doc):
 		name = reply(message=QUESTION)["conversation"]

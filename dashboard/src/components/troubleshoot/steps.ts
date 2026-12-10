@@ -21,3 +21,79 @@ function callArguments(detail?: string): string {
 		return detail
 	}
 }
+
+type Arguments = Record<string, unknown>
+type Phrase = string | ((args: Arguments) => string | undefined)
+
+// What the live list says each tool is doing; a function names the thing it reads when it can
+const PROGRESS_LABELS: Record<string, Phrase> = {
+	read_bench_code: (args) =>
+		['grep', 'find'].includes(String(args.tool))
+			? "Searching the bench's code"
+			: readingPath(args.args),
+	list_doctypes: 'Listing what it can look up',
+	list_documents: (args) =>
+		args.doctype ? `Looking up ${args.doctype} records` : undefined,
+	get_document: (args) =>
+		args.doctype ? `Reading the ${args.doctype} record` : undefined,
+	run_read_only_query: "Querying the site's database",
+	get_support_ticket_form: 'Reading the support ticket form',
+	draft_support_ticket: 'Drafting a support ticket',
+	analytics_get: "Checking the site's analytics",
+	analytics_get_cpu_usage: 'Checking CPU usage',
+	analytics_get_memory_usage: 'Checking memory usage',
+	analytics_get_average_request_duration_by_path:
+		'Finding the slowest requests',
+	analytics_get_background_job_duration_by_method:
+		'Finding the slowest background jobs',
+	analytics_get_slow_logs_by_query: 'Checking slow queries',
+	analytics_get_request_count_by_ip: 'Counting requests by IP address',
+	analytics_get_background_job_count_by_method: 'Counting background jobs',
+	analytics_get_background_job_usage: 'Checking background job usage',
+	analytics_daily_usage: 'Checking daily usage',
+	analytics_slow_queries: 'Checking slow queries',
+	analytics_deadlocks: 'Checking for deadlocks',
+	analytics_mariadb_processlist: 'Checking the running database queries',
+	bench_get_processes: "Checking the bench's processes",
+	log_histogram_request_logs: "Counting the site's requests over time",
+	nginx_logs_get: "Checking the site's request logs",
+	server_analytics: "Checking the server's metrics",
+	server_get_request_by_site: 'Comparing requests across the server',
+	server_get_slow_logs_by_site: 'Comparing slow queries across the server',
+	log_browser_list_logs: 'Listing the logs',
+	log_browser_read_log: (args) =>
+		args.log_name ? `Reading ${args.log_name}` : undefined,
+	read_github_code: (args) =>
+		args.path ? `Reading ${args.path} on GitHub` : 'Reading code on GitHub',
+	find_github_files: 'Searching code on GitHub',
+}
+
+// A short phrase for a tool call in the live list, without its raw arguments
+export function progressLabel(name: string, detail?: string): string {
+	const phrase = PROGRESS_LABELS[name]
+	if (typeof phrase === 'string') return phrase
+	return phrase?.(parseArguments(detail)) || readableName(name)
+}
+
+// bench_get_processes → "Get processes": the first word names the doctype or module
+function readableName(name: string): string {
+	const words = name.split('_')
+	const text = (words.length > 2 ? words.slice(1) : words).join(' ')
+	return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+function readingPath(args: unknown): string {
+	const path = Array.isArray(args)
+		? args.filter((arg) => !String(arg).startsWith('-')).at(-1)
+		: undefined
+	return path ? `Reading ${path}` : "Reading the bench's code"
+}
+
+function parseArguments(detail?: string): Arguments {
+	try {
+		const args = JSON.parse(detail || '{}')
+		return args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+	} catch {
+		return {}
+	}
+}
