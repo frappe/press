@@ -629,7 +629,7 @@
 						v-if="serverProvider === 'Hetzner'"
 						class="ml-6 text-sm text-ink-gray-6"
 					>
-						Adds a 500 GB temporary volume for Docker on the app server.
+						Adds a 250 GB temporary volume for Docker on the app server.
 					</p>
 				</div>
 
