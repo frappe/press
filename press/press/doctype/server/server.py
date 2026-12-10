@@ -1264,7 +1264,7 @@ class BaseServer(Document, TagHelpers):
 		return frappe.get_doc("NFS Server", nfs_server_name)
 
 	def extend_ec2_volume(self, device=None, log: str | None = None):
-		if self.provider not in ("AWS EC2", "OCI"):
+		if self.provider not in ("AWS EC2", "OCI", "Hetzner"):
 			return
 		# Restart MariaDB if MariaDB disk is full
 		mountpoint = self.guess_data_disk_mountpoint()
@@ -1366,15 +1366,15 @@ class BaseServer(Document, TagHelpers):
 
 	@frappe.whitelist()
 	def increase_disk_size(self, increment=50, mountpoint=None, log: str | None = None):
-		if self.provider not in DISK_RESIZE_PROVIDERS:
+		if not mountpoint:
+			mountpoint = self.guess_data_disk_mountpoint()
+		if self.provider not in DISK_RESIZE_PROVIDERS and not self.is_docker_volume(mountpoint):
 			return
 		if self.provider == "AWS EC2" and self.time_to_wait_before_updating_volume:
 			frappe.throw(
 				f"Please wait {fmt_timedelta(self.time_to_wait_before_updating_volume)} before resizing volume",
 				VolumeResizeLimitError,
 			)
-		if not mountpoint:
-			mountpoint = self.guess_data_disk_mountpoint()
 
 		volume = self.find_mountpoint_volume(mountpoint)
 		assert volume is not None, f"Volume not found for mountpoint {mountpoint}"
@@ -1383,7 +1383,8 @@ class BaseServer(Document, TagHelpers):
 		assert volume.volume_id is not None, "Volume ID not found"
 		virtual_machine: "VirtualMachine" = frappe.get_doc("Virtual Machine", volume.parent)
 		virtual_machine.increase_disk_size(volume.volume_id, increment)
-		if self.provider == "AWS EC2":
+		# Hetzner volumes have no partition, so resize2fs in extend_ec2_volume.yml grows them as is
+		if self.provider in ("AWS EC2", "Hetzner"):
 			device = self.get_device_from_volume_id(volume.volume_id)
 			self.enqueue_extend_ec2_volume(device, log)
 		elif self.provider == "OCI":
@@ -2728,9 +2729,14 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 
 	def can_auto_increase_storage(self, mountpoint: str | None) -> bool:
 		"""Whether a disk alert on this mountpoint should resize it without asking the team"""
+		if self.is_docker_volume(mountpoint):
+			return True
 		if self.provider not in DISK_RESIZE_PROVIDERS:
 			return False
 		return bool(self.auto_increase_storage or (self.has_data_volume and mountpoint == "/"))
+
+	def is_docker_volume(self, mountpoint: str | None) -> bool:
+		return bool(getattr(self, "has_docker_volume", False)) and mountpoint == DOCKER_DATA_MNT_POINT
 
 	def disk_increase_skip_reason(self) -> str:
 		if self.provider not in DISK_RESIZE_PROVIDERS:
