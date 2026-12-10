@@ -67,7 +67,7 @@
 							/>
 						</template>
 					</div>
-					<p v-if="missing.length" class="text-p-sm text-ink-gray-6">
+					<p v-if="missing.length" class="text-p-sm text-ink-amber-3">
 						Fill in {{ missing.join(', ') }} to file it.
 					</p>
 					<p v-if="fileError" role="alert" class="text-p-sm text-ink-red-4">
