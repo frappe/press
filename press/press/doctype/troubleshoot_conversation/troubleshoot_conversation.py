@@ -23,6 +23,7 @@ from press.press.doctype.troubleshoot_conversation.chat_model import (
 	tool_result,
 )
 from press.press.doctype.troubleshoot_conversation.helpdesk import Helpdesk
+from press.press.doctype.troubleshoot_conversation.retention import delete_records_of
 from press.press.doctype.troubleshoot_conversation.ticket_form import ticket
 from press.press.doctype.troubleshoot_message.troubleshoot_message import TroubleshootMessage
 from press.press.doctype.troubleshoot_settings.troubleshoot_settings import get_prompt, token_cost
@@ -400,8 +401,7 @@ class TroubleshootConversation(Document):
 		return record.ticket
 
 	def on_trash(self):
-		frappe.db.delete("Troubleshoot Message", {"conversation": self.name})
-		frappe.db.delete("Troubleshoot Support Ticket", {"conversation": self.name})
+		delete_records_of([self.name])
 
 
 def anthropic_response(response: dict) -> tuple[dict, dict]:
