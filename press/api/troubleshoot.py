@@ -90,6 +90,8 @@ def get_conversation(name: str) -> dict:
 		"allow_database_queries": doc.allow_database_queries,
 		"messages": doc.chat_view(transcript),
 		"feedback": doc.feedback_view(transcript),
+		# The steps of the answer in the works, which the page shows until the answer is in
+		"progress": doc.progress_view(transcript) if status in ("Running", "Waiting") else None,
 		"context": doc.context_usage(),
 		# What the browser must fetch from GitHub before the answer goes on
 		"browser_fetches": json.loads(doc.browser_fetches or "[]") if status == "Waiting" else [],
