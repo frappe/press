@@ -110,7 +110,7 @@
 
 <script setup lang="ts">
 import { Badge, Breadcrumbs, Button } from 'frappe-ui'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import Header from '@/components/Header.vue'
@@ -182,6 +182,17 @@ watch(
 	() => [conversation.value.id, conversation.value.messages.length],
 	scrollToBottom,
 	{ flush: 'post' },
+)
+
+// Back on this tab, show what other tabs asked and answered meanwhile
+function onVisible() {
+	if (document.visibilityState !== 'visible') return
+	history.load().catch(() => {})
+	conversation.value.refresh().catch(() => {})
+}
+onMounted(() => document.addEventListener('visibilitychange', onVisible))
+onBeforeUnmount(() =>
+	document.removeEventListener('visibilitychange', onVisible),
 )
 
 async function startOver() {
