@@ -43,15 +43,18 @@
 				</label>
 			</Tooltip>
 			<span v-if="resource?.doctype === 'Site'" class="flex-1" />
-			<Button
-				variant="solid"
-				class="!rounded-full"
-				aria-label="Send"
-				:disabled="!canSend"
-				@click="submit"
-			>
-				<template #icon><LucideArrowUp class="size-4" /></template>
-			</Button>
+			<div class="flex shrink-0 items-center gap-2">
+				<ContextMeter v-if="context?.used" :context="context" />
+				<Button
+					variant="solid"
+					class="!rounded-full"
+					aria-label="Send"
+					:disabled="!canSend"
+					@click="submit"
+				>
+					<template #icon><LucideArrowUp class="size-4" /></template>
+				</Button>
+			</div>
 		</div>
 	</div>
 </template>
@@ -59,7 +62,8 @@
 <script setup lang="ts">
 import { Button, Tooltip } from 'frappe-ui'
 import { computed, nextTick, ref, watch } from 'vue'
-import { type Resource, resourceLabel } from './conversation'
+import ContextMeter from './ContextMeter.vue'
+import { type ContextUsage, type Resource, resourceLabel } from './conversation'
 import ResourcePicker from './ResourcePicker.vue'
 
 const props = defineProps<{
@@ -68,6 +72,8 @@ const props = defineProps<{
 	// The server reads the resource only with the first question
 	resourceLocked?: boolean
 	allowDatabase?: boolean
+	// Shown once the chat has an answer, next to Send
+	context?: ContextUsage
 }>()
 const emit = defineEmits<{
 	send: [text: string]

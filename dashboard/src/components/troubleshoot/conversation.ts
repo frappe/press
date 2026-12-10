@@ -1,4 +1,5 @@
 import { dayjsLocal } from '@/utils/dayjs'
+import { fetchAll } from './browserFetch'
 import { call } from './call'
 import { isConsentError, loadConsent } from './consent'
 import { loadUsage } from './usage'
@@ -60,7 +61,14 @@ export interface PastConversation {
 	resource_type: Resource['doctype'] | null
 	resource: string | null
 	resource_title: string | null
+	creation: string
 	modified: string
+}
+
+// Tokens the chat fills of the model's context window, as of the last reply
+export interface ContextUsage {
+	used: number
+	window: number
 }
 
 interface Answer {
@@ -83,7 +91,10 @@ export class Conversation {
 	resource: Resource | undefined = undefined
 	// The user let Troubleshoot run read-only queries on the picked site's database
 	allowDatabase = false
+	context: ContextUsage | undefined = undefined
 	updatedAt: Date
+	// When the first question was asked, in the browser's time zone
+	startedAt = new Date()
 	// A past conversation shows its title until its messages are fetched
 	storedTitle: string | undefined = undefined
 	loaded = true
@@ -110,6 +121,7 @@ export class Conversation {
 		const conversation = new Conversation([], dayjsLocal(row.modified).toDate())
 		conversation.name = row.name
 		conversation.storedTitle = row.title
+		conversation.startedAt = dayjsLocal(row.creation).toDate()
 		conversation.loaded = false
 		if (row.resource_type && row.resource) {
 			conversation.resource = {
@@ -134,9 +146,31 @@ export class Conversation {
 			this.loaded = false
 			throw error
 		}
+		this.apply(conversation)
+	}
+
+	// Another tab may have asked or answered since; this tab's own wait already polls
+	async refresh() {
+		if (!this.name || !this.loaded || this.isReplying) return
+		const conversation = await call('press.api.troubleshoot.get_conversation', {
+			name: this.name,
+		})
+		this.context = conversation.context
+		// Redrawing would drop edits to an open ticket draft, so an unchanged chat stays as it is
+		const shown = this.messages.filter((m) => m.status !== 'error').length
+		if (
+			conversation.status === 'Idle' &&
+			conversation.messages.length === shown
+		)
+			return
+		this.apply(conversation)
+	}
+
+	private apply(conversation: any) {
 		this.messages = conversation.messages.map(createMessage)
 		this.allowDatabase = Boolean(conversation.allow_database_queries)
-		if (conversation.status === 'Running') {
+		this.context = conversation.context
+		if (['Running', 'Waiting'].includes(conversation.status)) {
 			this.resume()
 		} else if (conversation.status === 'Failed') {
 			// The server kept the question, so Retry asks for its answer again
@@ -194,7 +228,7 @@ export class Conversation {
 	private async resume() {
 		const reply = this.pending()
 		try {
-			const answer = await waitForAnswer(this.name!)
+			const answer = await waitForAnswer(this.name!, (c) => this.track(c))
 			Object.assign(reply, { ...answer, status: 'done' })
 		} catch (error: any) {
 			reply.status = 'error'
@@ -215,7 +249,7 @@ export class Conversation {
 				time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			})
 			this.name = conversation
-			const answer = await waitForAnswer(conversation)
+			const answer = await waitForAnswer(conversation, (c) => this.track(c))
 			Object.assign(reply, { ...answer, status: 'done' })
 		} catch (error: any) {
 			reply.status = 'error'
@@ -227,23 +261,39 @@ export class Conversation {
 		}
 	}
 
+	// Each poll brings the context used so far, so the meter moves while Troubleshoot works.
+	// A method, not an arrow field: called on the reactive proxy, its update reaches the page.
+	private track(conversation: { context?: ContextUsage }) {
+		this.context = conversation.context
+	}
+
 	private lastQuestion() {
 		return this.messages.filter((message) => message.role === 'user').at(-1)
 			?.content
 	}
 }
 
-async function waitForAnswer(name: string): Promise<Answer> {
+async function waitForAnswer(
+	name: string,
+	onPoll: (conversation: { context?: ContextUsage }) => void,
+): Promise<Answer> {
 	const deadline = Date.now() + POLL_LIMIT_MS
 	while (Date.now() < deadline) {
 		await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
 		const conversation = await call('press.api.troubleshoot.get_conversation', {
 			name,
 		})
+		onPoll(conversation)
 		if (conversation.status === 'Failed') {
 			throw new Error(conversation.error || 'Troubleshoot could not answer')
 		}
-		if (conversation.status !== 'Running') {
+		if (conversation.status === 'Waiting') {
+			// The answer waits for this browser to read GitHub for it
+			await call('press.api.troubleshoot.submit_browser_fetches', {
+				conversation: name,
+				results: await fetchAll(conversation.browser_fetches),
+			})
+		} else if (conversation.status !== 'Running') {
 			return conversation.messages.at(-1)
 		}
 	}

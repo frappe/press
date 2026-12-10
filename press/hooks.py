@@ -223,6 +223,8 @@ scheduler_events = {
 		"press.press.doctype.team.team.check_budget_alerts",
 		"press.press.doctype.site.site.archive_creation_failed_sites",
 		"press.press.doctype.server.server.process_running_benches_on_server",
+		# TODO: turn on once Troubleshoot's spend history no longer lives only on the deleted messages
+		# "press.press.doctype.troubleshoot_conversation.retention.delete_old_conversations",
 	],
 	"daily_long": [
 		"press.press.doctype.site_adoption_snapshot.site_adoption_snapshot.record_daily_snapshot",

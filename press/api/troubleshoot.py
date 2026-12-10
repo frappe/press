@@ -3,6 +3,8 @@
 
 """The Troubleshoot chat: ask a question, then poll the conversation until the answer is in."""
 
+import json
+
 import frappe
 
 from press.access import ownership
@@ -50,12 +52,16 @@ def reply(
 		else start_conversation(message, resource_type, resource, allow_database_queries)
 	)
 	status, _ = doc.current_status()
-	if status == "Running":
+	if status == "Running" or (status == "Waiting" and message):
 		frappe.throw(
 			"Troubleshoot is still answering the last question. Wait for its answer, then send yours."
 		)
+	if status == "Waiting":
+		# A retry: the browser fetches what the answer waits on while it polls, and the answer goes on
+		return {"conversation": doc.name}
 	if message:
 		doc.check_room(model, message)
+		doc.close_paused_calls()
 		doc.add_message({"role": "user", "content": message})
 	elif status != "Failed":
 		frappe.throw("Send a question: there is no failed answer to retry")
@@ -80,7 +86,20 @@ def get_conversation(name: str) -> dict:
 		"resource": doc.resource,
 		"allow_database_queries": doc.allow_database_queries,
 		"messages": doc.chat_view(),
+		"context": doc.context_usage(),
+		# What the browser must fetch from GitHub before the answer goes on
+		"browser_fetches": json.loads(doc.browser_fetches or "[]") if status == "Waiting" else [],
 	}
+
+
+@frappe.whitelist(methods=["POST"])
+def submit_browser_fetches(conversation: str, results: list | str) -> dict:
+	"""What the browser got for the fetches an answer waits on, as {url, status, body, reset} each."""
+	start_team_context()
+	results = frappe.parse_json(results) if isinstance(results, str) else results
+	doc = own_conversation(conversation, for_update=True)
+	doc.resume_with(results if isinstance(results, list) else [])
+	return {"conversation": doc.name}
 
 
 @frappe.whitelist()
@@ -90,7 +109,7 @@ def get_conversations() -> list[dict]:
 	rows = frappe.get_all(
 		"Troubleshoot Conversation",
 		filters={"user": frappe.session.user, "team": frappe.local.team().name},
-		fields=["name", "title", "resource_type", "resource", "modified"],
+		fields=["name", "title", "resource_type", "resource", "creation", "modified"],
 		order_by="modified desc",
 		limit=PAST_CONVERSATION_LIMIT,
 	)

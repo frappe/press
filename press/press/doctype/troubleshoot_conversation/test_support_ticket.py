@@ -13,8 +13,8 @@ from frappe.utils.password import set_encrypted_password
 from press.api.tests.test_troubleshoot import sign_in
 from press.mcp import frappe_mcp
 from press.press.doctype.team.test_team import create_test_team
-from press.press.doctype.troubleshoot_conversation import helpdesk
-from press.press.doctype.troubleshoot_conversation.test_ticket_form import SITE_CREATION, TicketFormTestCase
+from press.press.doctype.troubleshoot_conversation import helpdesk, ticket_form
+from press.press.doctype.troubleshoot_conversation.test_ticket_form import TicketFormTestCase
 from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversation import (
 	QUESTION,
 	openai_response,
@@ -36,6 +36,8 @@ class TestSupportTicket(TicketFormTestCase):
 				"team": self.team.name,
 				"user": self.team.user,
 				"provider": "OpenAI",
+				"resource_type": "Site",
+				"resource": self.site,
 			}
 		).insert(ignore_permissions=True)
 		self.conversation.add_message(QUESTION)
@@ -64,7 +66,7 @@ class TestSupportTicket(TicketFormTestCase):
 
 	def file(self, draft: str, subject: str = "Site is slow") -> str:
 		return self.conversation.file_support_ticket(
-			draft, subject, "Edited by the user.", {"custom_app": "Frappe Cloud", **SITE_CREATION}
+			draft, subject, "Edited by the user.", {"ticket_type": "Bug"}
 		)
 
 	def test_chat_view_shows_the_draft_under_the_answer_that_made_it(self):
@@ -89,9 +91,10 @@ class TestSupportTicket(TicketFormTestCase):
 		self.helpdesk.file_ticket.assert_called_once_with(
 			{
 				"subject": "Site is slow since 11am",
-				"description": "Edited by the user.",
+				"description": "Edited by the user." + ticket_form.resource_line("Site", self.site),
 				"custom_app": "Frappe Cloud",
-				**SITE_CREATION,
+				"custom_reference_module": "Custom",
+				"ticket_type": "Bug",
 			}
 		)
 		self.assertEqual(self.conversation.chat_view()[-1]["ticket"]["filed"], url)

@@ -10,6 +10,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.api.tests.test_troubleshoot import configure_model, enable_troubleshoot, sign_in
 from press.mcp import frappe_mcp
+from press.mcp.test_github_code import TREE, tree_url
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversation import (
@@ -22,6 +23,7 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 	CUT_OFF_SUFFIX,
 	DATABASE_TOOL,
 	SHORTENED_RESULT,
+	STOPPED_CALL,
 	TroubleshootConversation,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import TEST_PROMPTS
@@ -31,6 +33,7 @@ WRAP_UP_PROMPT = TEST_PROMPTS["wrap_up_prompt"]
 
 POST = "press.press.doctype.troubleshoot_conversation.chat_model.requests.post"
 MAX_ROUNDS = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.MAX_ROUNDS"
+ENQUEUE = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.frappe.enqueue_doc"
 
 
 def http(status: int = 200, body: dict | None = None, text: str = "") -> MagicMock:
@@ -306,3 +309,48 @@ class TestTroubleshootRun(FrappeTestCase):
 		self.assertRegex(
 			note, r"^The time is \d{4}-\d\d-\d\dT.* \(UTC\), which is .* Asia/Kolkata \(UTC\+05:30\)"
 		)
+
+	def test_a_round_that_reads_github_waits_for_the_browser_then_goes_on_from_that_round(self):
+		reads = calls("read_github_code", '{"repository": "acme/myapp"}')
+		with patch(POST, side_effect=[reads]):
+			self.conversation.run()
+
+		self.assertEqual(self.status(), ("Waiting", None))
+		self.assertEqual(json.loads(self.conversation.browser_fetches), [{"url": tree_url(), "kind": "tree"}])
+		# The call has no result until the browser sends the tree
+		self.assertEqual([m["role"] for m in self.conversation.transcript()], ["user", "assistant"])
+
+		with patch(ENQUEUE) as enqueue:
+			self.conversation.resume_with([{"url": tree_url(), "status": 200, "body": TREE}])
+		enqueue.assert_called_once()
+		with patch(POST, side_effect=[answers("Your app has one folder.")]) as post:
+			self.conversation.run()
+
+		transcript = self.conversation.transcript()
+		self.assertEqual([m["role"] for m in transcript], ["user", "assistant", "tool", "assistant"])
+		self.assertIn("README.md", transcript[2]["content"])
+		self.assertEqual(post.call_count, 1)
+		self.assertEqual(self.status(), ("Idle", None))
+		self.assertEqual(self.conversation.current_round, 2)
+
+	def test_a_new_question_after_a_stopped_pause_closes_the_calls_left_without_a_result(self):
+		reads = calls("read_github_code", '{"repository": "acme/myapp"}')
+		with patch(POST, side_effect=[reads]):
+			self.conversation.run()
+
+		self.conversation.close_paused_calls()
+
+		self.assertEqual(
+			self.conversation.transcript()[-1],
+			{"role": "tool", "tool_call_id": "call-read_github_code", "content": STOPPED_CALL},
+		)
+		self.assertEqual(self.conversation.unanswered_calls(), [])
+
+	def test_the_context_used_is_the_last_replys_input_and_output_tokens_of_the_window(self):
+		configure_model(troubleshoot_context_tokens=64_000)
+		usage = {"prompt_tokens": 12_000, "completion_tokens": 400}
+		reply = http(body=openai_response({"role": "assistant", "content": "Fine."}, "stop", usage))
+		with patch(POST, side_effect=[reply]):
+			self.conversation.run()
+
+		self.assertEqual(self.conversation.context_usage(), {"used": 12_400, "window": 64_000})
