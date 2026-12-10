@@ -3,6 +3,11 @@
 		v-if="usage.loaded"
 		class="sticky bottom-0 mt-auto border-t bg-surface-white px-2 pb-1 pt-3"
 	>
+		<!-- Fades the chats scrolling under the bar -->
+		<div
+			class="pointer-events-none absolute inset-x-0 bottom-full h-10 bg-gradient-to-b from-surface-white/0 to-surface-white/90"
+			aria-hidden="true"
+		/>
 		<div class="flex items-center justify-between text-base text-ink-gray-7">
 			<span>Monthly limit</span>
 			<Tooltip
