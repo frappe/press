@@ -8,7 +8,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.api.tests.test_troubleshoot import sign_in
 from press.mcp import browser_fetch
-from press.mcp.browser_fetch import NeedsBrowser
+from press.mcp.browser_fetch import CACHE_SECONDS, FAILURE_SECONDS, NeedsBrowser, kept_for
 from press.mcp.github_code import API, RAW, find_github_files, read_github_code
 from press.mcp.test_bench_code import create_bench_record, create_group_record
 from press.press.doctype.team.test_team import create_test_team
@@ -191,3 +191,10 @@ class TestGithubCode(FrappeTestCase):
 
 		with self.assertRaisesRegex(frappe.ValidationError, "works only in Troubleshoot's chat"):
 			read_github_code("acme/myapp")
+
+	def test_githubs_answer_is_kept_for_the_chat_but_a_failed_fetch_only_briefly(self):
+		self.assertEqual(kept_for({"status": 200, "body": ""}), CACHE_SECONDS)
+		self.assertEqual(kept_for({"status": 404, "body": "Not Found"}), CACHE_SECONDS)
+		# A network error or a used-up limit may pass, so a later call asks the browser again
+		self.assertEqual(kept_for({"status": 0, "body": "Failed to fetch"}), FAILURE_SECONDS)
+		self.assertEqual(kept_for({"status": 403, "body": "rate limit exceeded"}), FAILURE_SECONDS)

@@ -13,6 +13,8 @@ import frappe
 from frappe.utils import cint
 
 CACHE_SECONDS = 60 * 60
+# Long enough for the paused call to read the failure; a later call asks the browser again
+FAILURE_SECONDS = 2 * 60
 MAX_FILE_CHARS = 2_000_000
 MAX_TREE_ROWS = 200_000
 MAX_ERROR_CHARS = 300
@@ -41,8 +43,13 @@ def fetched(url: str, kind: str) -> dict:
 
 def store(conversation: str, fetch: dict, result):
 	"""Keep what the browser sent for one fetch, for the tool that asked for it."""
-	key = cache_key(conversation, fetch["url"])
-	frappe.cache.set_value(key, cleaned(fetch["kind"], result), expires_in_sec=CACHE_SECONDS)
+	result = cleaned(fetch["kind"], result)
+	frappe.cache.set_value(cache_key(conversation, fetch["url"]), result, expires_in_sec=kept_for(result))
+
+
+def kept_for(result: dict) -> int:
+	"""Seconds to keep a result. GitHub's answer holds for the chat; a network error or a limit may pass."""
+	return CACHE_SECONDS if result["status"] in (200, 404) else FAILURE_SECONDS
 
 
 def cleaned(kind: str, result) -> dict:
