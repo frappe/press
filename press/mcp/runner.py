@@ -7,7 +7,7 @@ import json
 
 import frappe
 
-from press.mcp import dashboard_mcp, frappe_mcp
+from press.mcp import dashboard_mcp, frappe_mcp, troubleshoot_mcp
 from press.mcp.browser_fetch import NeedsBrowser
 
 # A tool result is sent to the model on every later call, so a long one costs on each of them
@@ -62,7 +62,8 @@ def registry() -> dict:
 		press.mcp.support_ticket,
 		press.mcp.whitelisted_tools,
 	)
-	return dashboard_mcp._tool_registry  # type: ignore[union-attr]  # frappe_mcp is installed past the check above
+	# frappe_mcp is installed past the check above
+	return {**dashboard_mcp._tool_registry, **troubleshoot_mcp._tool_registry}  # type: ignore[union-attr]
 
 
 def truncate(text: str) -> str:
