@@ -101,7 +101,7 @@
 							:context="conversation.context"
 							@update:allow-database="setAllowDatabase"
 							placeholder="Ask a follow-up"
-							:busy="conversation.isReplying || limitReached"
+							:busy="conversation.isBusy || limitReached"
 							@send="(text) => history.send(text)"
 						/>
 						<UsageMeter />
