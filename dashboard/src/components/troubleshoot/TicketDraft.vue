@@ -136,7 +136,7 @@ loadTicketForm()
 // The fields Helpdesk shows for the values chosen so far, with their choices and whether they're required
 const fields = computed(() =>
 	form.fields
-		.filter((field) => holds(field.shown_if, values))
+		.filter((field) => !field.fixed && holds(field.shown_if, values))
 		.map((field) => ({
 			...field,
 			choices: choicesOf(field),
@@ -148,7 +148,7 @@ const fields = computed(() =>
 const missing = computed(() =>
 	fields.value
 		.filter((field) => field.required && !values[field.fieldname])
-		.map((field) => shownLabel(field.label)),
+		.map((field) => field.label),
 )
 
 function choicesOf(field: FormField) {
@@ -175,13 +175,7 @@ watch(fields, (current) => {
 })
 
 function labelOf(field: FormField) {
-	const label = shownLabel(field.label)
-	return field.required ? `${label} *` : label
-}
-
-// The helpdesk's labels say "Reference" (as in Sub Reference Module), which means nothing to a customer
-function shownLabel(label: string) {
-	return label.replace(/\s*\bReference\b/g, '').trim() || label
+	return field.required ? `${field.label} *` : field.label
 }
 
 async function file() {
