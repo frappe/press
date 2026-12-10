@@ -257,12 +257,13 @@ class TroubleshootConversation(Document):
 
 	def resume_with(self, results: list):
 		"""Keep what the user's browser fetched for a paused answer, then go on with the answer."""
-		# Another tab may have sent them already
-		if self.status != "Waiting":
-			return
 		sent = {result.get("url"): result for result in results if isinstance(result, dict)}
-		for fetch in json.loads(self.browser_fetches or "[]"):
-			browser_fetch.store(self.name, fetch, sent.get(fetch["url"]))
+		waiting = json.loads(self.browser_fetches or "[]")
+		# A late send from another tab, or for an earlier pause; the browser always sends every URL it got
+		if self.status != "Waiting" or any(fetch["url"] not in sent for fetch in waiting):
+			return
+		for fetch in waiting:
+			browser_fetch.store(self.name, fetch, sent[fetch["url"]])
 		self.start_run(first_round=False)
 
 	def complete(self, model, messages: list[dict], tools: list[dict], choice: str) -> dict:
