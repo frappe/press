@@ -405,7 +405,7 @@ def read_log(log_type: str, doc_name: str, log_name: str, search: str = "", line
 
 def log_document(log_type: str, doc_name: str):
 	if log_type not in (LOG_TYPE.SITE.value, LOG_TYPE.BENCH.value):
-		frappe.throw('Pass log_type as "site" or "bench".')
+		frappe.throw(f'"{log_type}" is not a log type. Pass log_type as "site" or "bench".')
 	return frappe.get_doc("Site" if log_type == LOG_TYPE.SITE.value else "Bench", doc_name)
 
 

@@ -74,11 +74,18 @@ class TestAnalyticsTools(FrappeTestCase):
 
 	@patch(DEADLOCK_REPORT)
 	def test_deadlocks_pair_the_queries_with_their_values_replaced(self, report):
-		report.return_value = [
-			{"timestamp": "2026-12-07 05:10:00", "table": "tabContact", "query": RAW_QUERY},
-			{"timestamp": "", "table": "tabContact", "query": "DELETE FROM `tabContact` WHERE name = 'X'"},
-			{},
-		]
+		report.return_value = (
+			[],
+			[
+				{"timestamp": "2026-12-07 05:10:00", "table": "tabContact", "query": RAW_QUERY},
+				{
+					"timestamp": "",
+					"table": "tabContact",
+					"query": "DELETE FROM `tabContact` WHERE name = 'X'",
+				},
+				{},
+			],
+		)
 
 		found = deadlocks(name=self.site, start="2026-12-07T05:00:00Z", end="2026-12-07T06:00:00Z")
 
