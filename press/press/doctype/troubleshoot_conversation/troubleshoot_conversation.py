@@ -398,6 +398,7 @@ class TroubleshootConversation(Document):
 				"Troubleshoot didn't draft that ticket in this conversation. File it from the conversation where it was drafted."
 			)
 		submitted = ticket(subject, description, fields)
+		submitted["description"] += ticket_form.resource_line(self.resource_type, self.resource)
 		if filed := self.filed_tickets().get(draft):
 			return filed
 		try:

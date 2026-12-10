@@ -84,13 +84,16 @@ TEMPLATE = {
 			"label": "Ticket Type",
 			"fieldtype": "Link",
 			"options": "HD Ticket Type",
+			"required": 1,
 		},
 		{"fieldname": "custom_plan", "label": "Plan", "fieldtype": "Data"},
 		{"fieldname": "custom_subsite", "label": "Subsite", "fieldtype": "Select", "options": "a\nb"},
 	],
 	"description_template": "What happened?",
 	"_form_script": [
-		generated_script("custom_app", "custom_reference_module", {"Frappe Cloud": ["Site", "Bench"]}),
+		generated_script(
+			"custom_app", "custom_reference_module", {"Frappe Cloud": ["Site", "Bench", "Custom"]}
+		),
 		generated_script(
 			"custom_reference_module",
 			"custom_sub_reference_module",
@@ -107,9 +110,6 @@ ROWS = [
 		if field["fieldname"] not in ("custom_plan", "ticket_type")
 	],
 ]
-
-
-SITE_CREATION = {"custom_reference_module": "Site", "custom_sub_reference_module": "Creation"}
 
 
 def fake_helpdesk() -> MagicMock:
@@ -156,7 +156,7 @@ class TestTicketForm(TicketFormTestCase):
 		self.assertEqual(
 			helpdesk.dependencies(TEMPLATE["_form_script"]),
 			{
-				"custom_reference_module": ("custom_app", {"Frappe Cloud": ["Site", "Bench"]}),
+				"custom_reference_module": ("custom_app", {"Frappe Cloud": ["Site", "Bench", "Custom"]}),
 				"custom_sub_reference_module": (
 					"custom_reference_module",
 					{"Site": ["Performance", "Backup", "Creation"]},
@@ -183,6 +183,14 @@ class TestTicketForm(TicketFormTestCase):
 		)
 		self.assertTrue(self.field("custom_allow_database_access")["user_only"])
 
+	def test_the_product_and_module_are_fixed_so_the_draft_hides_them(self):
+		self.assertEqual(
+			(self.field("custom_app")["default"], self.field("custom_reference_module")["default"]),
+			("Frappe Cloud", "Custom"),
+		)
+		self.assertTrue(self.field("custom_app")["fixed"] and self.field("custom_reference_module")["fixed"])
+		self.assertNotIn("fixed", self.field("ticket_type"))
+
 	def test_draft_drops_what_the_form_refuses_and_what_only_the_user_answers(self):
 		draft = ticket_form.draft(
 			"Site is slow",
@@ -195,14 +203,14 @@ class TestTicketForm(TicketFormTestCase):
 			},
 		)
 
-		self.assertEqual(draft["fields"], {"custom_app": "Frappe Cloud", "custom_reference_module": "Site"})
+		self.assertEqual(draft["fields"], {"custom_app": "Frappe Cloud", "custom_reference_module": "Custom"})
 		self.assertEqual(
 			sorted(draft["dropped"]),
 			["custom_allow_database_access", "custom_sub_reference_module", "made_up"],
 		)
 
 	def test_ticket_takes_the_users_answer_to_a_user_only_field(self):
-		values = {"custom_allow_database_access": "Yes", **SITE_CREATION}
+		values = {"custom_allow_database_access": "Yes", "ticket_type": "Bug"}
 		ticket = ticket_form.ticket("Site is slow", "Details", values)
 
 		self.assertEqual(ticket["custom_allow_database_access"], "Yes")
@@ -214,8 +222,8 @@ class TestTicketForm(TicketFormTestCase):
 			ticket_form.ticket("Site is slow", "Details", {"custom_site_name": "elsewhere.example.com"})
 
 	def test_ticket_names_a_required_field_left_empty(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "Fill in Product"):
-			ticket_form.ticket("Site is slow", "Details", {"custom_app": ""})
+		with self.assertRaisesRegex(frappe.ValidationError, "Fill in Ticket Type"):
+			ticket_form.ticket("Site is slow", "Details", {})
 
 	def test_template_is_read_from_helpdesk_once_and_then_cached(self):
 		ticket_form.get_form()
@@ -223,30 +231,25 @@ class TestTicketForm(TicketFormTestCase):
 
 		self.helpdesk.template.assert_called_once()
 
-	def test_a_site_ticket_requires_the_site_unless_it_asks_for_a_new_one(self):
-		values = {"custom_reference_module": "Site", "custom_sub_reference_module": "Performance"}
-		with self.assertRaisesRegex(frappe.ValidationError, "Fill in Site"):
-			ticket_form.ticket("Site is slow", "Details", values)
+	def test_every_ticket_is_frappe_cloud_and_custom_whatever_it_was_given(self):
+		values = {"custom_app": "ERPNext", "custom_reference_module": "Site", "ticket_type": "Bug"}
 
-		ticket = ticket_form.ticket("New site fails", "Details", SITE_CREATION)
-		self.assertNotIn("custom_site_name", ticket)
+		ticket = ticket_form.ticket("Site is slow", "Details", values)
 
-	def test_a_field_helpdesk_hides_for_the_chosen_module_is_not_sent(self):
-		values = {"custom_bench_name": "bench-1", **SITE_CREATION}
+		self.assertEqual(
+			(ticket["custom_app"], ticket["custom_reference_module"]), ("Frappe Cloud", "Custom")
+		)
+		self.assertNotIn("custom_sub_reference_module", ticket)
+
+	def test_a_field_helpdesk_hides_under_the_custom_module_is_not_sent(self):
+		values = {"custom_bench_name": "bench-1", "ticket_type": "Bug"}
 
 		self.assertNotIn("custom_bench_name", ticket_form.ticket("New site fails", "Details", values))
 		self.assertIn("custom_bench_name", ticket_form.draft("New site fails", "Details", values)["dropped"])
 
 	def test_draft_names_the_required_fields_still_empty(self):
-		draft = ticket_form.draft("New site fails", "Details", SITE_CREATION)
-
-		self.assertEqual(draft["missing"], [])
-		draft = ticket_form.draft(
-			"Site is slow",
-			"Details",
-			{"custom_reference_module": "Site", "custom_sub_reference_module": "Backup"},
-		)
-		self.assertEqual(draft["missing"], ["Site"])
+		self.assertEqual(ticket_form.draft("Site is slow", "Details", {})["missing"], ["Ticket Type"])
+		self.assertEqual(ticket_form.draft("Site is slow", "Details", {"ticket_type": "Bug"})["missing"], [])
 
 
 class TestDraftFromPickedResource(TicketFormTestCase):
@@ -264,12 +267,11 @@ class TestDraftFromPickedResource(TicketFormTestCase):
 		frappe.flags.troubleshoot_conversation = conversation.name
 		self.addCleanup(frappe.flags.pop, "troubleshoot_conversation", None)
 
-	def test_a_draft_takes_the_module_and_the_site_from_the_picked_site(self):
+	def test_a_draft_takes_the_site_from_the_picked_site(self):
 		self.pick("Site", self.site)
 
-		draft = ticket_form.draft("Site is slow", "Details", {"custom_sub_reference_module": "Performance"})
+		draft = ticket_form.draft("Site is slow", "Details", {"ticket_type": "Bug"})
 
-		self.assertEqual(draft["fields"]["custom_reference_module"], "Site")
 		self.assertEqual(draft["fields"]["custom_site_name"], self.site)
 		self.assertEqual(draft["missing"], [])
 
@@ -282,21 +284,24 @@ class TestDraftFromPickedResource(TicketFormTestCase):
 		self.assertNotIn("custom_site_name", draft["dropped"])
 
 	def test_a_draft_lists_the_values_each_empty_required_field_takes(self):
-		draft = ticket_form.draft(
-			"Site is slow",
-			"Details",
-			{"custom_reference_module": "Site", "custom_sub_reference_module": "Backup"},
-		)
+		draft = ticket_form.draft("Site is slow", "Details", {})
 
-		self.assertEqual(draft["choices"], {"custom_site_name": [self.site]})
+		self.assertEqual(draft["choices"], {"ticket_type": ["Question", "Bug"]})
 
 	def test_the_draft_hint_names_what_is_filled_and_the_choices_left(self):
 		hint = ticket_form.draft_hint()
 
-		self.assertIn('custom_app = "Frappe Cloud"', hint)
-		self.assertIn('- custom_reference_module (Module): one of ["Site", "Bench"]', hint)
+		self.assertIn('custom_reference_module = "Custom"', hint)
+		self.assertIn('- ticket_type (Ticket Type): one of ["Question", "Bug"]', hint)
 
-	def test_no_hint_when_the_picked_resource_fills_every_required_field(self):
+	def test_the_draft_hint_names_the_picked_site(self):
 		self.pick("Site", self.site)
 
-		self.assertIsNone(ticket_form.draft_hint())
+		self.assertIn(f'custom_site_name = "{self.site}"', ticket_form.draft_hint())
+
+	def test_the_description_ends_with_the_picked_resources_dashboard_and_desk_pages(self):
+		line = ticket_form.resource_line("Site", self.site)
+
+		self.assertTrue(line.startswith(f"\n\nSite: {self.site} ([dashboard]("))
+		self.assertIn(f"/dashboard/sites/{self.site})) ([desk](", line)
+		self.assertEqual(ticket_form.resource_line(None, None), "")
