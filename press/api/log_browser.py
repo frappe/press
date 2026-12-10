@@ -398,7 +398,7 @@ def read_log(log_type: str, doc_name: str, log_name: str, search: str = "", line
 	"""
 	lines = min(max(int(lines or LOG_LINES), 1), MAX_LOG_LINES)
 	search = (search or "")[:MAX_SEARCH_CHARS]
-	log = log_document(log_type, doc_name).get_server_log(log_name, lines, search or None) or {}
+	log = log_document(log_type, doc_name).get_server_log_lines(log_name, lines, search or None) or {}
 	text = log.get(log_name) or ""
 	return {"log": log_name, **window(text, lines, search)}
 
