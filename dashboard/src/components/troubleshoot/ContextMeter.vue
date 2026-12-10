@@ -45,15 +45,16 @@ const props = defineProps<{ context: ContextUsage }>()
 
 const RADIUS = 8
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS
-// Troubleshoot starts to wrap up at 70% of the window, as WINDOW_SHARE says on the server
-const WRAP_UP = 70
+// Troubleshoot starts to wrap up at 95% of the window, as WINDOW_SHARE says on the server
+const WRAP_UP = 95
+const FULL = 99
 
 const percent = computed(() =>
 	Math.min(100, Math.round((props.context.used / props.context.window) * 100)),
 )
 const filled = computed(() => (percent.value / 100) * CIRCUMFERENCE)
 const tone = computed(() =>
-	percent.value >= 90
+	percent.value >= FULL
 		? 'text-ink-red-3'
 		: percent.value >= WRAP_UP
 			? 'text-ink-amber-2'
