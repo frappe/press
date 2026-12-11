@@ -25,6 +25,12 @@ def create_version(doctype: str, name: str, changed: list) -> str:
 
 
 @patch("frappe.db.commit", new=Mock())
+def create_mail(doctype: str, name: str) -> str:
+	mail = {"doctype": "Communication", "communication_type": "Automated Message", "subject": "Invoice"}
+	mail |= {"reference_doctype": doctype, "reference_name": name, "content": "Hello Jane"}
+	return frappe.get_doc(mail).insert(ignore_permissions=True).name
+
+
 class TestTeamRedaction(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
@@ -40,6 +46,66 @@ class TestTeamRedaction(FrappeTestCase):
 
 		values = frappe.db.get_value("Team", self.team.name, ["billing_name", "phone_number"])
 		self.assertEqual(values, (None, None))
+
+	def test_redaction_removes_every_member_from_the_team(self):
+		other = create_test_team()
+		kept = other.user
+		for team in (self.team, other):
+			team.append("team_members", {"user": kept})
+			team.save()
+
+		TeamRedaction(self.team, [self.user]).redact()
+
+		self.assertFalse(frappe.db.exists("Team Member", {"parent": self.team.name}))
+		self.assertTrue(frappe.db.exists("Team Member", {"user": kept}))
+
+	def test_redaction_deletes_the_team_addresses_named_by_the_billing_name(self):
+		address = frappe.get_doc(
+			{
+				"doctype": "Address",
+				"address_title": "Jane Corp",
+				"address_line1": "12 Baker Street",
+				"city": "Berlin",
+				"country": "Germany",
+				"links": [{"link_doctype": "Team", "link_name": self.team.name}],
+			}
+		).insert(ignore_permissions=True)
+		self.team.db_set("billing_address", address.name)
+
+		TeamRedaction(self.team, [self.user]).redact()
+
+		self.assertFalse(frappe.db.exists("Address", address.name))
+		self.assertFalse(frappe.db.exists("Dynamic Link", {"parent": address.name}))
+		self.assertIsNone(frappe.db.get_value("Team", self.team.name, "billing_address"))
+
+	def test_redaction_keeps_an_address_that_another_team_links_to(self):
+		other = create_test_team()
+		links = [{"link_doctype": "Team", "link_name": name} for name in (self.team.name, other.name)]
+		address = {"doctype": "Address", "address_title": "Shared", "address_line1": "1 Road"}
+		address = frappe.get_doc({**address, "city": "Berlin", "country": "Germany", "links": links})
+		address.insert(ignore_permissions=True)
+
+		TeamRedaction(self.team, [self.user]).redact()
+
+		remaining = frappe.get_all("Dynamic Link", {"parent": address.name}, pluck="link_name")
+		self.assertEqual(remaining, [other.name])
+
+	def test_redaction_deletes_mails_about_the_team_documents_only(self):
+		own, other = create_paid_invoice(self.team), create_paid_invoice(create_test_team())
+		mails = {
+			key: create_mail(doctype, name)
+			for key, doctype, name in (
+				("team", "Team", self.team.name),
+				("own", "Invoice", own.name),
+				("other", "Invoice", other.name),
+			)
+		}
+
+		TeamRedaction(self.team, [self.user]).redact()
+
+		self.assertFalse(frappe.db.exists("Communication", mails["team"]))
+		self.assertFalse(frappe.db.exists("Communication", mails["own"]))
+		self.assertTrue(frappe.db.exists("Communication", mails["other"]))
 
 	def test_redaction_keeps_invoice_amounts_and_redacts_the_customer(self):
 		create_paid_invoice(self.team)

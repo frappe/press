@@ -58,6 +58,37 @@ class TestUserErasure(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Invoice", own.name, "owner"), DELETED_USER)
 		self.assertEqual(frappe.db.get_value("Invoice", other.name, "owner"), self.user)
 
+	def test_erasure_leaves_no_copy_of_the_notification_settings_named_by_the_email(self):
+		# Frappe sets `user` to whoever creates the settings, not to the user they belong to
+		if not frappe.db.exists("Notification Settings", self.user):
+			frappe.get_doc({"doctype": "Notification Settings", "name": self.user}).insert()
+		invitee = create_test_team().user
+		frappe.db.set_value("Notification Settings", invitee, "user", self.user)
+
+		UserErasure(self.row, str(self.team.name)).erase()
+
+		self.assertFalse(frappe.db.exists("Notification Settings", self.user))
+		self.assertTrue(frappe.db.exists("Notification Settings", invitee))
+		self.assertFalse(frappe.db.exists("Deleted Document", {"deleted_name": self.user}))
+
+	def test_erasure_deletes_records_about_the_user_and_the_logs_of_its_deletion(self):
+		comment = {"doctype": "Comment", "comment_type": "Info", "content": "hi"}
+		comment |= {"reference_doctype": "User", "reference_name": self.user}
+		frappe.get_doc(comment).insert(ignore_permissions=True)
+		frappe.defaults.set_user_default("e2e_key", "1", user=self.user)
+		group = frappe.get_doc({"doctype": "Email Group", "title": frappe.generate_hash()}).insert()
+		frappe.get_doc(
+			{"doctype": "Email Group Member", "email_group": group.name, "email": self.user}
+		).insert()
+
+		UserErasure(self.row, str(self.team.name)).erase()
+
+		self.assertFalse(frappe.db.exists("Comment", {"reference_name": self.user}))
+		self.assertFalse(frappe.db.exists("Comment", {"subject": ("like", f"%{self.user}%")}))
+		self.assertFalse(frappe.db.exists("DefaultValue", {"parent": self.user}))
+		self.assertFalse(frappe.db.exists("Permission Log", {"for_document": self.user}))
+		self.assertFalse(frappe.db.exists("Email Group Member", {"email": self.user}))
+
 	def test_erasure_deletes_team_membership_instead_of_reassigning_it(self):
 		UserErasure(self.row, str(self.team.name)).erase()
 

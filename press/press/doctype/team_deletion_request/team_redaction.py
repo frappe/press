@@ -13,7 +13,7 @@ import frappe
 from frappe.query_builder import CustomFunction
 from frappe.utils import create_batch, get_fullname
 
-from press.press.doctype.team_deletion_request.user_erasure import BATCH_SIZE
+from press.press.doctype.team_deletion_request.user_erasure import BATCH_SIZE, delete_permanently
 from press.utils.deleted_user import DELETED_USER, REDACTED
 
 if TYPE_CHECKING:
@@ -41,19 +41,20 @@ TEAM_FIELDS = (
 	"website_link",
 )
 
-ADDRESS_VALUES = {
-	"address_title": REDACTED,
-	"address_line1": REDACTED,
-	"address_line2": None,
-	"city": REDACTED,
-	"county": None,
-	"state": None,
-	"pincode": None,
-	"phone": None,
-	"fax": None,
-	"email_id": None,
-	"gstin": None,
-}
+# Read before the addresses are deleted, to redact them in the change history of other documents
+ADDRESS_FIELDS = (
+	"address_title",
+	"address_line1",
+	"address_line2",
+	"city",
+	"county",
+	"state",
+	"pincode",
+	"phone",
+	"fax",
+	"email_id",
+	"gstin",
+)
 
 ACCOUNT_REQUEST_VALUES = {
 	"email": DELETED_USER,
@@ -88,15 +89,17 @@ class TeamRedaction:
 	def __init__(self, team: Team, users: list[str]):
 		self.team = team
 		self.users = users
-		self.addresses = get_team_addresses(team)
+		self.payment_methods = frappe.get_all("Stripe Payment Method", {"team": team.name}, pluck="name")
+		self.addresses = get_team_addresses(team, self.payment_methods)
 		self.account_requests = get_account_requests(team, users)
 
 	def redact(self):
 		self.redact_versions()
 		self.redact_team()
-		self.redact_addresses()
+		self.delete_addresses()
 		self.redact_account_requests()
 		self.redact_team_records()
+		self.delete_team_mails()
 
 	def redact_versions(self):
 		"""Change history keeps old values. Records that are only personal data lose all of it."""
@@ -125,18 +128,26 @@ class TeamRedaction:
 		return pairs + [pair for pair in escaped if pair not in pairs]
 
 	def redact_team(self):
-		values = dict.fromkeys(TEAM_FIELDS)
+		# The comment cache holds the email and the text of each comment
+		values = dict.fromkeys([*TEAM_FIELDS, "billing_address", "_comments"])
 		frappe.db.set_value("Team", self.team.name, values, update_modified=False)
+		# The Team title is the owner's email, and links copy it
+		frappe.db.set_value(
+			"Dynamic Link", {"link_doctype": "Team", "link_name": self.team.name}, "link_title", None
+		)
 		frappe.db.delete("Communication Info", {"parenttype": "Team", "parent": self.team.name})
+		# Also members who keep their account, so the deleted team leaves their team list
+		frappe.db.delete("Team Member", {"parenttype": "Team", "parent": self.team.name})
 
-	def redact_addresses(self):
-		values = {
-			field: value
-			for field, value in ADDRESS_VALUES.items()
-			if frappe.get_meta("Address").has_field(field)
-		}
+	def delete_addresses(self):
+		"""The name holds the address title, so delete instead of redact. Keep addresses others link to."""
+		own_links = [str(self.team.name), *self.payment_methods]
 		for address in self.addresses:
-			frappe.db.set_value("Address", address, values, update_modified=False)
+			links = {"parenttype": "Address", "parent": address}
+			if frappe.db.exists("Dynamic Link", {**links, "link_name": ("not in", own_links)}):
+				frappe.db.delete("Dynamic Link", {**links, "link_name": ("in", own_links)})
+			else:
+				delete_permanently("Address", address)
 
 	def redact_account_requests(self):
 		for request in self.account_requests:
@@ -148,6 +159,40 @@ class TeamRedaction:
 		if self.users:
 			filters = {"email": ("in", self.users)}
 			frappe.db.set_value("Payment Dispute", filters, "email", DELETED_USER, update_modified=False)
+
+	def delete_team_mails(self):
+		"""Mails about the team's documents, such as invoices and site alerts, hold the email and the name."""
+		filters = {"reference_doctype": "Team", "reference_name": self.team.name}
+		mails = frappe.get_all("Communication", filters, pluck="name")
+		for doctype in get_mailed_team_doctypes():
+			mails += get_mails(doctype, str(self.team.name))
+		for names in create_batch(mails, BATCH_SIZE):
+			frappe.db.delete("Communication Link", {"parent": ("in", names)})
+			frappe.db.delete("Communication", {"name": ("in", names)})
+			frappe.db.commit()  # nosemgrep
+
+
+@frappe.read_only()
+def get_mails(doctype: str, team: str) -> list[str]:
+	"""Start from the reference index of Communication, as many team doctypes have no index on team."""
+	communication, document = frappe.qb.DocType("Communication"), frappe.qb.DocType(doctype)
+	return (
+		frappe.qb.from_(communication)
+		.join(document)
+		.on(document.name == communication.reference_name)
+		.select(communication.name)
+		.where(communication.reference_doctype == doctype)
+		.where(document.team == team)
+		.run(pluck=True)
+	)
+
+
+@frappe.read_only()
+def get_mailed_team_doctypes() -> list[str]:
+	"""Doctypes with a team that Communication refers to. The reference index makes this cheap."""
+	communication = frappe.qb.DocType("Communication")
+	mailed = frappe.qb.from_(communication).select(communication.reference_doctype).distinct().run(pluck=True)
+	return [doctype for doctype in get_team_doctypes() if doctype in mailed]
 
 
 def get_account_requests(team: Team, users: list[str]) -> list[str]:
@@ -179,8 +224,7 @@ def redact_versions(doctype: str, names: list[str], secrets: list[tuple[str, str
 	query.where(version.ref_doctype == doctype).where(version.docname.isin(names)).run()
 
 
-def get_team_addresses(team: Team) -> list[str]:
-	payment_methods = frappe.get_all("Stripe Payment Method", {"team": team.name}, pluck="name")
+def get_team_addresses(team: Team, payment_methods: list[str]) -> list[str]:
 	linked = frappe.get_all(
 		"Dynamic Link",
 		filters={
@@ -194,17 +238,21 @@ def get_team_addresses(team: Team) -> list[str]:
 
 
 def address_values(address: str) -> list:
-	fields = [field for field in ADDRESS_VALUES if frappe.get_meta("Address").has_field(field)]
+	fields = [field for field in ADDRESS_FIELDS if frappe.get_meta("Address").has_field(field)]
 	return list(frappe.db.get_value("Address", address, fields) or [])
 
 
 def get_tracked_team_doctypes() -> list[str]:
+	return get_team_doctypes(track_changes=1)
+
+
+def get_team_doctypes(**filters) -> list[str]:
 	with_team = frappe.get_all(
 		"DocField",
 		{"fieldname": "team", "fieldtype": "Link", "options": "Team", "parenttype": "DocType"},
 		pluck="parent",
 	)
-	filters = {"name": ("in", with_team), "track_changes": 1, "istable": 0, "issingle": 0, "is_virtual": 0}
+	filters |= {"name": ("in", with_team), "istable": 0, "issingle": 0, "is_virtual": 0}
 	return frappe.get_all("DocType", filters, pluck="name")
 
 

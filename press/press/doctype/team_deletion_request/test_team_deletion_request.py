@@ -86,6 +86,15 @@ class TestTeamDeletionFlow(FrappeTestCase):
 		self.assertEqual(mail["recipients"], self.user)
 		self.assertIn("press.api.account.delete_team", mail["args"]["link"])
 
+	def test_request_created_like_the_rest_api_gets_the_owner_email(self, get_stripe: Mock):
+		frappe.delete_doc(self.request.doctype, self.request.name, force=True)
+
+		with patch("frappe.sendmail") as sendmail:
+			request = frappe.new_doc("Team Deletion Request", team=self.team.name).insert()
+
+		self.assertTrue(request.name.startswith("deleted-user-"))
+		self.assertEqual(sendmail.call_args.kwargs["recipients"], self.user)
+
 	def test_request_lists_only_members_that_belong_to_no_other_team(self, get_stripe: Mock):
 		self.assertEqual(self.request.pending_users, [self.user])
 
@@ -100,6 +109,7 @@ class TestTeamDeletionFlow(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Team", self.team.name, ["user", "enabled"]), (DELETED_USER, 0))
 
 	def test_deletion_retry_skips_the_steps_that_are_already_done(self, get_stripe: Mock):
+		self.team.db_set("stripe_customer_id", "cus_test")
 		for flag, method in DELETION_STEPS:
 			if method != "erase_users":
 				self.request.db_set(flag, True)
@@ -151,6 +161,12 @@ class TestTeamDeletionFlow(FrappeTestCase):
 		self.assertEqual(self.request.users_anonymized[0].deletion_status, "Skipped")
 		self.assertTrue(frappe.db.get_value("User", self.user, "enabled"))
 
+	def test_team_without_stripe_records_does_not_need_stripe(self, get_stripe: Mock):
+		self.request.delete_team_data()
+
+		get_stripe.assert_not_called()
+		self.assertTrue(self.request.stripe_data_deleted)
+
 	def test_stripe_customers_come_from_press_records_and_never_from_an_email_search(self, get_stripe: Mock):
 		self.team.db_set("stripe_customer_id", "cus_team")
 		frappe.get_doc(
@@ -180,9 +196,7 @@ class TestTeamDeletionFlow(FrappeTestCase):
 
 		self.request.reload()
 		self.assertEqual((self.request.status, self.request.failed_attempts), ("Failed", MAX_FAILED_ATTEMPTS))
-		with patch.object(TeamDeletionRequest, "enqueue_deletion") as enqueue_deletion:
-			process_team_deletion_requests()
-		enqueue_deletion.assert_not_called()
+		self.assertNotIn(self.request.name, enqueued_requests())
 
 	@patch.object(TeamDeletionRequest, "enqueue_deletion")
 	def test_retry_puts_a_failed_request_back_in_the_queue(self, enqueue_deletion: Mock, get_stripe: Mock):
@@ -201,10 +215,12 @@ class TestTeamDeletionFlow(FrappeTestCase):
 
 		self.assertEqual(frappe.db.get_value(self.request.doctype, self.request.name, "failed_attempts"), 0)
 
-	@patch.object(TeamDeletionRequest, "enqueue_deletion")
-	def test_scheduler_enqueues_verified_requests_one_job_each(
-		self, enqueue_deletion: Mock, get_stripe: Mock
-	):
-		process_team_deletion_requests()
+	def test_scheduler_enqueues_verified_requests_one_job_each(self, get_stripe: Mock):
+		self.assertEqual(enqueued_requests().count(self.request.name), 1)
 
-		enqueue_deletion.assert_called_once()
+
+def enqueued_requests() -> list[str]:
+	"""Names of the requests that the scheduler enqueues. Other requests on the site can be in the list."""
+	with patch.object(TeamDeletionRequest, "enqueue_deletion", autospec=True) as enqueue_deletion:
+		process_team_deletion_requests()
+	return [call.args[0].name for call in enqueue_deletion.call_args_list]

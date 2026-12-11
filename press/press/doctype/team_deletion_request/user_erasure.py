@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import frappe
+from frappe import _
 from frappe.model.rename_doc import get_link_fields
 from frappe.query_builder import Table
 from frappe.utils import create_batch
@@ -27,8 +28,13 @@ if TYPE_CHECKING:
 
 BATCH_SIZE = 500
 
-# A full scan of a table this small takes well under a second
+# A full scan of a table this small takes well under a second. Audit columns are on almost every table.
 SMALL_TABLE_ROWS = 100_000
+# Few tables have Dynamic Links, so a larger full scan is fine for each of them
+SMALL_DOCUMENT_TABLE_ROWS = 1_000_000
+
+# Named by the email. Rows that point to these by a Dynamic Link, such as comments and shares, are about the user.
+EMAIL_NAMED_DOCTYPES = ("User", "Notification Settings")
 
 # Rows that exist only for the user: membership, credentials, settings and login history
 OWN_ROW_DOCTYPES = frozenset(
@@ -69,6 +75,8 @@ class UserErasure:
 				self.mark_erased(column.key)
 		self.reassign_singles()
 		self.delete_contacts()
+		self.delete_notification_settings()
+		self.delete_email_group_memberships()
 		self.delete_user()
 
 	def mark_erased(self, key: str):
@@ -90,9 +98,25 @@ class UserErasure:
 		for contact in set(by_email + by_user):
 			delete_permanently("Contact", contact)
 
+	def delete_notification_settings(self):
+		"""Named by the email. Its `user` field holds whoever created it, so match by name.
+
+		Frappe would delete it with the User and keep a copy in Deleted Document.
+		"""
+		frappe.db.delete("Notification Subscribed Document", {"parent": self.user})
+		frappe.db.delete("Notification Settings", {"name": self.user})
+
+	def delete_email_group_memberships(self):
+		"""Through the unique index on (email_group, email). Email Group is a small table."""
+		groups = frappe.get_all("Email Group", pluck="name")
+		if groups:
+			frappe.db.delete("Email Group Member", {"email_group": ("in", groups), "email": self.user})
+
 	def delete_user(self):
 		if frappe.db.exists("User", self.user):
 			delete_permanently("User", self.user)
+		# Frappe logs the removal of the roles while it deletes the User, after the column pass
+		frappe.db.delete("Permission Log", {"for_doctype": "User", "for_document": self.user})
 
 
 @dataclass(frozen=True)
@@ -104,6 +128,8 @@ class Column:
 	values: tuple[tuple[str, str], ...] = ()
 	# Limits the rows to one team, so an index on `team` replaces a full scan
 	team: str | None = None
+	# The Dynamic Link type column. Limits the rows to the documents named by the email.
+	doctype_column: str | None = None
 
 	@property
 	def key(self) -> str:
@@ -121,7 +147,7 @@ class Column:
 	def matching_rows(self, user: str) -> list[str]:
 		table = Table(self.table)
 		query = frappe.qb.from_(table).select(table.name).where(table[self.name] == user)
-		return self.in_team(query, table).run(pluck=True)
+		return self.scope(query, table).run(pluck=True)
 
 	def erase_rows(self, names: list[str], user: str):
 		table = Table(self.table)
@@ -132,15 +158,19 @@ class Column:
 			for column, value in self.values:
 				query = query.set(table[column], value)
 		query = query.where(table.name.isin(names)).where(table[self.name] == user)
-		self.in_team(query, table).run()
+		self.scope(query, table).run()
 
-	def in_team(self, query, table: Table):
-		return query.where(table.team == self.team) if self.team else query
+	def scope(self, query, table: Table):
+		if self.team:
+			query = query.where(table.team == self.team)
+		if self.doctype_column:
+			query = query.where(table[self.doctype_column].isin(EMAIL_NAMED_DOCTYPES))
+		return query
 
 
 def get_columns(team: str) -> list[Column]:
 	"""Deletions first, so that fewer rows are left to reassign."""
-	columns = get_link_columns() + list(EMAIL_COLUMNS) + get_audit_columns(team)
+	columns = get_link_columns() + list(EMAIL_COLUMNS) + get_own_document_columns() + get_audit_columns(team)
 	return sorted(columns, key=lambda column: not column.delete)
 
 
@@ -148,6 +178,8 @@ def get_columns(team: str) -> list[Column]:
 EMAIL_COLUMNS = (
 	Column("tabComment", "comment_email", values=(("comment_by", "Deleted User"),)),
 	Column("tabEmail Queue Recipient", "recipient", delete=True),
+	# User defaults, such as the last team and the dashboard settings
+	Column("tabDefaultValue", "parent", delete=True),
 )
 
 
@@ -165,6 +197,37 @@ def deletes_row(doctype: str, fieldname: str) -> bool:
 	"""Unique links cannot all point to one placeholder, so those rows go too."""
 	field = frappe.get_meta(doctype).get_field(fieldname)
 	return doctype in OWN_ROW_DOCTYPES or bool(field and field.unique)
+
+
+def get_own_document_columns() -> list[Column]:
+	"""Comments, shares, history and permission logs of the User. Only where the lookup is cheap."""
+	indexed, sizes = get_indexed_columns(), get_table_sizes()
+	columns = []
+	for doctype, fieldname, doctype_column in get_dynamic_link_fields():
+		table = f"tab{doctype}"
+		lookups = {(table, fieldname), (table, doctype_column)}
+		cheap = bool(lookups & indexed) or sizes.get(table, 0) < SMALL_DOCUMENT_TABLE_ROWS
+		if table in sizes and cheap and has_columns(doctype, fieldname, doctype_column):
+			columns.append(Column(table, fieldname, delete=True, doctype_column=doctype_column))
+	return columns
+
+
+def has_columns(doctype: str, *columns: str) -> bool:
+	"""Without its type column a Dynamic Link would match rows of every doctype."""
+	return all(column and frappe.db.has_column(doctype, column) for column in columns)
+
+
+def get_dynamic_link_fields() -> list[tuple[str, str, str]]:
+	fields = frappe.get_all(
+		"DocField",
+		{"fieldtype": "Dynamic Link", "parenttype": "DocType"},
+		["parent", "fieldname", "options"],
+		as_list=True,
+	)
+	custom = frappe.get_all(
+		"Custom Field", {"fieldtype": "Dynamic Link"}, ["dt", "fieldname", "options"], as_list=True
+	)
+	return [tuple(field) for field in (*fields, *custom)]
 
 
 def get_audit_columns(team: str) -> list[Column]:
@@ -205,12 +268,28 @@ def get_indexed_columns() -> set[tuple[str, str]]:
 		.select(statistics.TABLE_NAME, statistics.COLUMN_NAME)
 		.where(frappe.db.cur_db_name == statistics.TABLE_SCHEMA)
 		.where(statistics.SEQ_IN_INDEX == 1)
-		.where(statistics.COLUMN_NAME.isin(["owner", "modified_by", "team"]))
 		.run()
 	)
 	return {(table, column) for table, column in rows}
 
 
+def get_table_sizes() -> dict[str, int]:
+	tables = Table("TABLES", schema="information_schema")
+	rows = (
+		frappe.qb.from_(tables)
+		.select(tables.TABLE_NAME, tables.TABLE_ROWS)
+		.where(frappe.db.cur_db_name == tables.TABLE_SCHEMA)
+		.where(tables.ENGINE == "InnoDB")
+		.run()
+	)
+	return {table: size or 0 for table, size in rows}
+
+
 def delete_permanently(doctype: str, name: str):
 	"""Skip the link check, a scan of every table, and keep no copy in Deleted Document."""
 	frappe.delete_doc(doctype, name, force=True, ignore_permissions=True, delete_permanently=True)
+	# Frappe logs each deletion as a comment with the name, which is the email or the full name
+	subjects = [f"{doctype} {name}", f"{_(doctype)} {name}"]
+	frappe.db.delete(
+		"Comment", {"comment_type": "Deleted", "reference_doctype": doctype, "subject": ("in", subjects)}
+	)

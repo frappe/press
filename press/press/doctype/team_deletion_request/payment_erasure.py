@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 import frappe
@@ -29,7 +30,11 @@ class StripeErasure:
 	def __init__(self, team: Team):
 		self.team = team.name
 		self.customer = team.stripe_customer_id
-		self.stripe = get_stripe()
+
+	@cached_property
+	def stripe(self):
+		"""Only teams with Stripe records need it, so a site without Stripe can still delete the rest."""
+		return get_stripe()
 
 	def erase(self):
 		for payment_method in self.payment_methods():

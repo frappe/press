@@ -69,6 +69,8 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 		self.email = frappe.db.get_value("Team", self.team, "user")
 
 	def before_insert(self):
+		# REST and new_doc set the team after __init__. Naming and the mail need the email.
+		self.email = frappe.db.get_value("Team", self.team, "user")
 		self.validate_team_owner()
 		self.validate_duplicate_request()
 		self.set_users_anonymized()
