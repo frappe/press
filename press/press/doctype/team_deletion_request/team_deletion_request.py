@@ -2,11 +2,32 @@
 # For license information, please see license.txt
 
 import frappe
-from frappe.core.utils import find
+from frappe.sessions import clear_sessions
 from frappe.utils.verified_command import get_signed_params
 from frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request import (
 	PersonalDataDeletionRequest,
 )
+
+from press.press.doctype.team.team import Team
+from press.press.doctype.team_deletion_request.payment_erasure import StripeErasure, erase_razorpay_data
+from press.press.doctype.team_deletion_request.team_redaction import TeamRedaction
+from press.press.doctype.team_deletion_request.user_erasure import UserErasure
+from press.utils.deleted_user import DELETED_USER
+
+# Each step sets its flag when it is done, so a retry continues where the last run stopped.
+# Payment providers go before local redaction, which removes their customer ids.
+DELETION_STEPS = (
+	("team_disabled", "disable_team"),
+	("frappeio_data_deleted", "delete_data_on_frappeio"),
+	("stripe_data_deleted", "delete_stripe_data"),
+	("razorpay_data_deleted", "delete_razorpay_data"),
+	("local_data_redacted", "redact_team_data"),
+	("data_anonymized", "erase_users"),
+	("team_renamed", "rename_legacy_team"),
+)
+
+# A run that stops at the timeout continues from its last committed batch at the next run
+DELETION_TIMEOUT = 4 * 60 * 60
 
 
 def handle_exception(self):
@@ -14,16 +35,6 @@ def handle_exception(self):
 	traceback = f"<br><br><pre><code>{frappe.get_traceback()}</pre></code>"
 	self.add_comment(text=f"Failure occurred during Data Deletion:{traceback}")
 	frappe.db.commit()
-
-
-def handle_exc(method):
-	def after_execute(self):
-		try:
-			method(self)
-		except Exception:
-			handle_exception(self)
-
-	return after_execute
 
 
 class TeamDeletionRequest(PersonalDataDeletionRequest):
@@ -45,43 +56,42 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 		data_anonymized: DF.Check
 		deletion_steps: DF.Table[PersonalDataDeletionStep]
 		frappeio_data_deleted: DF.Check
+		local_data_redacted: DF.Check
+		razorpay_data_deleted: DF.Check
 		status: DF.Literal["Pending Verification", "Deletion Verified", "Processing Deletion", "Deleted"]
 		stripe_data_deleted: DF.Check
 		team: DF.Link
 		team_disabled: DF.Check
+		team_renamed: DF.Check
 		users_anonymized: DF.Table[TeamMemberDeletionRequest]
 	# end: auto-generated types
 
 	def __init__(self, *args, **kwargs):
 		super().__init__(*args, **kwargs)
 		self.email = frappe.db.get_value("Team", self.team, "user")
-		# turn off data deletions in partial content for the sake of sanity
-		self.full_match_privacy_docs += self.partial_privacy_docs
-		self.partial_privacy_docs = []
 
 	def before_insert(self):
 		self.validate_team_owner()
 		self.validate_duplicate_request()
-
-	def after_insert(self):
-		self.add_deletion_steps()
 		self.set_users_anonymized()
 
-	def validate(self):
-		self.validate_sites_states()
-		self.finalize_pending_invoices()
-		self.validate_outstanding_invoices()
+	def after_insert(self):
+		"""Staff raise these requests from desk, so Frappe's confirmation mail is not sent."""
 
-	def on_update(self):
-		self.finish_up()
+	def validate(self):
+		# The deletion steps write with db_set, so these run only before the deletion starts
+		if self.status in ("Pending Verification", "Deletion Verified"):
+			self.validate_sites_states()
+			self.finalize_pending_invoices()
+			self.validate_outstanding_invoices()
 
 	@property
-	def team_doc(self):
-		return frappe.get_cached_doc("Team", self.team)
+	def team_doc(self) -> Team:
+		return Team("Team", self.team)
 
-	def rename_team_on_data_deletion(self):
-		if self.status == "Deleted" and self.name != self.team and frappe.db.exists("Team", self.team):
-			frappe.rename_doc("Team", self.team, self.name)
+	@property
+	def pending_users(self) -> list[str]:
+		return [str(row.team_member) for row in self.users_anonymized if row.deletion_status == "Pending"]
 
 	def validate_team_owner(self):
 		staff_roles = {"System Manager", "Press Support L1", "Press Support Engineer"}
@@ -94,32 +104,6 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 		if frappe.db.exists(self.doctype, {"team": self.team}):
 			frappe.throw(f"{self.doctype} for {self.team} already exists!", exc=frappe.DuplicateEntryError)
 
-	def delete_team_data(self):
-		self.db_set("status", "Processing Deletion")
-		if not self.team_disabled:
-			self.disable_team()
-		if not self.frappeio_data_deleted:
-			self.delete_data_on_frappeio()
-		if not self.stripe_data_deleted:
-			self.delete_stripe_customer()
-		if (
-			self.team_disabled and self.frappeio_data_deleted and self.stripe_data_deleted
-		) and not self.data_anonymized:
-			self.delete_data_on_press()
-		self.finish_up()
-
-	def finish_up(self):
-		if (
-			self.team_disabled
-			and self.frappeio_data_deleted
-			and self.stripe_data_deleted
-			and self.data_anonymized
-		):
-			self.db_set("status", "Deleted")
-			self.rename_team_on_data_deletion()
-			frappe.db.commit()
-			self.reload()
-
 	def generate_url_for_confirmation(self):
 		params = get_signed_params({"team": self.team})
 		api = frappe.utils.get_url("/api/method/press.api.account.delete_team")
@@ -130,38 +114,52 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 
 		return url
 
-	@handle_exc
+	def enqueue_deletion(self):
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"delete_team_data",
+			queue="long",
+			timeout=DELETION_TIMEOUT,
+			job_id=f"team_deletion||{self.name}",
+			deduplicate=True,
+		)
+
+	def delete_team_data(self):
+		self.db_set("status", "Processing Deletion", commit=True)
+		try:
+			self.skip_users_that_must_stay()
+			self.run_pending_steps()
+		except Exception:
+			handle_exception(self)
+			raise
+		self.db_set("status", "Deleted", commit=True)
+
+	def skip_users_that_must_stay(self):
+		"""Membership can change between the request and the deletion, so check again."""
+		for row in self.users_anonymized:
+			if row.deletion_status == "Pending" and not is_erasable(str(row.team_member), self.team):
+				row.db_set("deletion_status", "Skipped", commit=True)
+
+	def run_pending_steps(self):
+		for flag, method in DELETION_STEPS:
+			if not self.get(flag):
+				getattr(self, method)()
+				self.db_set(flag, True, commit=True)
+
 	def disable_team(self):
 		team = self.team_doc
 		team.enabled = False
 		team.save()
-		self.db_set("team_disabled", True, commit=True)
-		self.reload()
+		for user in self.pending_users:
+			frappe.db.set_value("User", user, "enabled", 0)
+			clear_sessions(user, force=True)
 
-	@handle_exc
-	def delete_stripe_customer(self):
-		from press.api.billing import get_stripe
-
-		stripe = get_stripe()
-		team = self.team_doc
-
-		try:
-			stripe.Customer.delete(team.stripe_customer_id)
-		except stripe.error.InvalidRequestError as e:
-			if "No such customer" not in str(e):
-				raise e
-
-		team.db_set("stripe_customer_id", False)
-		self.db_set("stripe_data_deleted", True, commit=True)
-		self.reload()
-
-	@handle_exc
 	def delete_data_on_frappeio(self):
 		"""Anonymize data on frappe.io"""
 		from press.utils.billing import get_frappe_io_connection, is_frappe_auth_disabled
 
 		if is_frappe_auth_disabled():
-			self.db_set("frappeio_data_deleted", True, commit=True)
 			return
 
 		client = get_frappe_io_connection()
@@ -170,78 +168,38 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 			data={"team": self.team},
 			headers=client.headers,
 		)
-		if not response.ok:
-			response.raise_for_status()
+		response.raise_for_status()
 
-		self.db_set("frappeio_data_deleted", True, commit=True)
-		self.reload()
+	def delete_stripe_data(self):
+		StripeErasure(self.team_doc).erase()
+
+	def delete_razorpay_data(self):
+		erase_razorpay_data(self.team_doc)
+
+	def redact_team_data(self):
+		TeamRedaction(self.team_doc, self.pending_users).redact()
+
+	def erase_users(self):
+		for row in self.users_anonymized:
+			if row.deletion_status == "Pending":
+				UserErasure(row).erase()
+				values = {"team_member": DELETED_USER, "deletion_status": "Deleted", "erased_columns": None}
+				frappe.db.set_value(row.doctype, row.name, values, update_modified=False)
+				# Each erased user stays erased if a later user fails
+				frappe.db.commit()  # nosemgrep
+
+	def rename_legacy_team(self):
+		"""Teams from before hash names carry the owner's email as their name."""
+		if "@" in self.team and self.team != self.name:
+			frappe.rename_doc("Team", self.team, self.name, force=True)
+			self.reload()
 
 	def set_users_anonymized(self):
-		def numerate_email(x, i):
-			user_email, domain = x.split("@")
-			return f"{user_email}-{i + 1}@{domain}"
-
-		team_members = [row.user for row in self.team_doc.team_members]
-		members_only_in_this_team = [
-			user
-			for user in team_members
-			if not frappe.db.exists("Team Member", {"user": user, "parent": ("!=", self.team_doc.name)})
-		]
-
-		renamed_dict = {x: numerate_email(self.name, i) for i, x in enumerate(members_only_in_this_team)}
-
-		for now, then in renamed_dict.items():
-			self.append(
-				"users_anonymized",
-				{"team_member": now, "anon_team_member": then, "deletion_status": "Pending"},
-			)
-
-		self.db_update()
-		self.update_children()
-		frappe.db.commit()
-		self.reload()
-
-	@handle_exc
-	def delete_data_on_press(self):
-		if not self.users_anonymized:
-			self.set_users_anonymized()
-
-		def is_deletion_pending(email):
-			return find(
-				self.users_anonymized,
-				lambda x: x.get("team_member") == email and x.get("deletion_status") == "Pending",
-			)
-
-		for user in self.users_anonymized:
-			now = user.get("team_member")
-			then = user.get("anon_team_member")
-
-			if now == then and is_deletion_pending(now):
-				# user has been anonymized. set status as deleted
-				pass
-			elif is_deletion_pending(now):
-				self._anonymize_data(now, then, commit=True)
-			else:
-				continue
-
-			try:
-				self.users_anonymized = filter(
-					lambda x: (x.get("team_member") != now) and (x.get("anon_team_member") != then),
-					self.users_anonymized,
-				)
-				self.append(
-					"users_anonymized",
-					{"team_member": then, "anon_team_member": then, "deletion_status": "Deleted"},
-				)
-				self.db_update()
-				self.update_children()
-			except Exception:
-				handle_exception(self)
-
-			frappe.db.commit()
-
-		self.db_set("data_anonymized", True, commit=True)
-		self.reload()
+		team = self.team_doc
+		# The owner is not always a member row on older teams
+		for user in dict.fromkeys([team.user, *team.get_user_list()]):
+			if user and is_erasable(user, self.team):
+				self.append("users_anonymized", {"team_member": user, "deletion_status": "Pending"})
 
 	def validate_sites_states(self):
 		non_archived_sites = frappe.get_all(
@@ -268,19 +226,21 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 			frappe.throw("You have Unpaid Invoices. Clear them to delete your account")
 
 
+def is_erasable(user: str, team: str) -> bool:
+	"""Members and owners of other teams keep their accounts. Staff accounts are never erased."""
+	in_other_team = frappe.db.exists("Team Member", {"user": user, "parent": ("!=", team)})
+	owns_other_team = frappe.db.exists("Team", {"user": user, "name": ("!=", team)})
+	is_staff = frappe.db.get_value("User", user, "user_type") == "System User"
+	return not (in_other_team or owns_other_team or is_staff)
+
+
 def process_team_deletion_requests():
-	# order in desc since deleting press data takes the most time
+	"""Each request runs in its own job, so one slow or failed request does not hold up the others."""
 	doctype = "Team Deletion Request"
 	deletion_requests = frappe.get_all(
 		doctype,
 		filters={"status": ("in", ["Deletion Verified", "Processing Deletion"])},
 		pluck="name",
-		order_by="creation desc",
 	)
 	for name in deletion_requests:
-		try:
-			tdr = frappe.get_doc(doctype, name)
-			tdr.delete_team_data()
-			frappe.db.commit()
-		except Exception:
-			continue
+		frappe.get_doc(doctype, name).enqueue_deletion()

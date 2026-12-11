@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # Copyright (c) 2021, Frappe and contributors
 # For license information, please see license.txt
 
@@ -17,7 +16,8 @@ class TeamMemberDeletionRequest(Document):
 		from frappe.types import DF
 
 		anon_team_member: DF.Data | None
-		deletion_status: DF.Literal["Pending", "Deleted"]
+		deletion_status: DF.Literal["Pending", "Deleted", "Skipped"]
+		erased_columns: DF.LongText | None
 		parent: DF.Data
 		parentfield: DF.Data
 		parenttype: DF.Data
