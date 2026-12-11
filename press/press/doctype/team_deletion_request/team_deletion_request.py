@@ -7,6 +7,7 @@ from frappe.utils.verified_command import get_signed_params
 from frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request import (
 	PersonalDataDeletionRequest,
 )
+from rq.timeouts import JobTimeoutException
 
 from press.press.doctype.team.team import Team
 from press.press.doctype.team_deletion_request.payment_erasure import StripeErasure, erase_razorpay_data
@@ -29,12 +30,8 @@ DELETION_STEPS = (
 # A run that stops at the timeout continues from its last committed batch at the next run
 DELETION_TIMEOUT = 4 * 60 * 60
 
-
-def handle_exception(self):
-	frappe.db.rollback()
-	traceback = f"<br><br><pre><code>{frappe.get_traceback()}</pre></code>"
-	self.add_comment(text=f"Failure occurred during Data Deletion:{traceback}")
-	frappe.db.commit()
+# The scheduler runs twice a day. A request that fails this often in a row needs a person.
+MAX_FAILED_ATTEMPTS = 3
 
 
 class TeamDeletionRequest(PersonalDataDeletionRequest):
@@ -55,10 +52,13 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 
 		data_anonymized: DF.Check
 		deletion_steps: DF.Table[PersonalDataDeletionStep]
+		failed_attempts: DF.Int
 		frappeio_data_deleted: DF.Check
 		local_data_redacted: DF.Check
 		razorpay_data_deleted: DF.Check
-		status: DF.Literal["Pending Verification", "Deletion Verified", "Processing Deletion", "Deleted"]
+		status: DF.Literal[
+			"Pending Verification", "Deletion Verified", "Processing Deletion", "Deleted", "Failed"
+		]
 		stripe_data_deleted: DF.Check
 		team: DF.Link
 		team_disabled: DF.Check
@@ -130,10 +130,29 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 		try:
 			self.skip_users_that_must_stay()
 			self.run_pending_steps()
+		except JobTimeoutException:
+			# Each batch commits, so a timeout still makes progress
+			raise
 		except Exception:
-			handle_exception(self)
+			self.record_failure()
 			raise
 		self.db_set("status", "Deleted", commit=True)
+
+	@frappe.whitelist()
+	def retry_deletion(self):
+		"""For staff, after they fix the cause of a failed request."""
+		self.check_permission("write")
+		self.db_set({"status": "Processing Deletion", "failed_attempts": 0})
+		self.enqueue_deletion()
+
+	def record_failure(self):
+		frappe.db.rollback()
+		attempts = self.failed_attempts + 1
+		status = "Failed" if attempts >= MAX_FAILED_ATTEMPTS else self.status
+		self.db_set({"failed_attempts": attempts, "status": status})
+		traceback = f"<br><br><pre><code>{frappe.get_traceback()}</pre></code>"
+		self.add_comment(text=f"Attempt {attempts} of the deletion failed:{traceback}")
+		frappe.db.commit()  # nosemgrep
 
 	def skip_users_that_must_stay(self):
 		"""Membership can change between the request and the deletion, so check again."""

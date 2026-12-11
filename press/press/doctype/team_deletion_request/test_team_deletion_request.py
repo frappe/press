@@ -6,10 +6,12 @@ from unittest.mock import Mock, patch
 import frappe
 import stripe
 from frappe.tests.utils import FrappeTestCase
+from rq.timeouts import JobTimeoutException
 
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.team_deletion_request.team_deletion_request import (
 	DELETION_STEPS,
+	MAX_FAILED_ATTEMPTS,
 	TeamDeletionRequest,
 	process_team_deletion_requests,
 )
@@ -154,6 +156,39 @@ class TestTeamDeletionFlow(FrappeTestCase):
 		deleted = {call.args[0] for call in get_stripe.return_value.Customer.delete.call_args_list}
 		self.assertEqual(deleted, {"cus_team", "cus_card"})
 		get_stripe.return_value.Customer.list.assert_not_called()
+
+	@patch("frappe.db.rollback", new=Mock())
+	def test_request_stops_after_the_last_allowed_failed_attempt(self, get_stripe: Mock):
+		self.team.db_set("stripe_customer_id", "cus_test")
+		get_stripe.return_value.error.InvalidRequestError = stripe.error.InvalidRequestError
+		get_stripe.return_value.Customer.delete.side_effect = RuntimeError("stripe is down")
+
+		for _ in range(MAX_FAILED_ATTEMPTS):
+			with self.assertRaises(RuntimeError):
+				self.request.delete_team_data()
+
+		self.request.reload()
+		self.assertEqual((self.request.status, self.request.failed_attempts), ("Failed", MAX_FAILED_ATTEMPTS))
+		with patch.object(TeamDeletionRequest, "enqueue_deletion") as enqueue_deletion:
+			process_team_deletion_requests()
+		enqueue_deletion.assert_not_called()
+
+	@patch.object(TeamDeletionRequest, "enqueue_deletion")
+	def test_retry_puts_a_failed_request_back_in_the_queue(self, enqueue_deletion: Mock, get_stripe: Mock):
+		self.request.db_set({"status": "Failed", "failed_attempts": MAX_FAILED_ATTEMPTS})
+
+		self.request.retry_deletion()
+
+		self.request.reload()
+		self.assertEqual((self.request.status, self.request.failed_attempts), ("Processing Deletion", 0))
+		enqueue_deletion.assert_called_once()
+
+	@patch.object(TeamDeletionRequest, "disable_team", new=Mock(side_effect=JobTimeoutException))
+	def test_timeout_is_not_counted_as_a_failed_attempt(self, get_stripe: Mock):
+		with self.assertRaises(JobTimeoutException):
+			self.request.delete_team_data()
+
+		self.assertEqual(frappe.db.get_value(self.request.doctype, self.request.name, "failed_attempts"), 0)
 
 	@patch.object(TeamDeletionRequest, "enqueue_deletion")
 	def test_scheduler_enqueues_verified_requests_one_job_each(

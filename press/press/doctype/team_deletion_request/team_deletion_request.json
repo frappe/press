@@ -9,6 +9,7 @@
 		"team",
 		"column_break_2",
 		"status",
+		"failed_attempts",
 		"section_break_4",
 		"team_disabled",
 		"stripe_data_deleted",
@@ -35,10 +36,20 @@
 			"fieldtype": "Select",
 			"in_list_view": 1,
 			"label": "Status",
-			"options": "Pending Verification\nDeletion Verified\nProcessing Deletion\nDeleted",
+			"options": "Pending Verification\nDeletion Verified\nProcessing Deletion\nDeleted\nFailed",
 			"read_only": 1
 		},
-		{ "fieldname": "column_break_2", "fieldtype": "Column Break" },
+		{
+			"default": "0",
+			"fieldname": "failed_attempts",
+			"fieldtype": "Int",
+			"label": "Failed Attempts",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_2",
+			"fieldtype": "Column Break"
+		},
 		{
 			"fieldname": "section_break_4",
 			"fieldtype": "Section Break",
