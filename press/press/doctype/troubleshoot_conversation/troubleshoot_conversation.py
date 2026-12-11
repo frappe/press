@@ -265,13 +265,12 @@ class TroubleshootConversation(Document):
 
 	def run_calls(self, calls: list[dict], allowed: set[str] | None) -> list[dict]:
 		"""Run tool calls and save their results. The fetches that the calls without a result wait on."""
-		fetches = []
+		fetches: list[dict] = []
 		for call in calls:
 			try:
 				self.add_message(tool_result(call, run_allowed(call, allowed)))
 			except NeedsBrowser as need:
-				if need.fetch not in fetches:
-					fetches.append(need.fetch)
+				fetches.extend(fetch for fetch in need.fetches if fetch not in fetches)
 		commit()
 		return fetches
 

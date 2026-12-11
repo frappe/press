@@ -31,6 +31,18 @@ only what the caller sees in the dashboard.
   the conversation's site, through the Agent's read-only mode. It works only
   when the user allowed database queries in that conversation and the plan
   has Database Access, and each query goes into SQL Playground Log.
+- `browser_fetch.py`: fetches the tools leave to the user's browser, so GitHub
+  counts them against the user. A tool that needs one pauses the answer until the
+  browser sends it. `server_fetch.py` fetches instead when the chat page has left.
+- `github_code.py`: `read_github_code` and `find_github_files` read public
+  GitHub code through the user's browser. Troubleshoot's chat only.
+- `troubleshoot_kb.py`: `search_troubleshoot_kb` and `read_troubleshoot_kb`
+  search and read the support knowledge base (a public GitHub repository of
+  common problems by product, built from support tickets), through the user's
+  browser. Troubleshoot's chat only.
+- `frappe_docs.py`: `search_frappe_docs` and `read_frappe_docs` search and
+  read docs.frappe.io. Press fetches them, because docs.frappe.io doesn't allow
+  calls from other sites' pages.
 - `guardrails/redaction.py`: removes secrets from every result.
 - `tools/telemetry/clients.py`: the Prometheus and Elasticsearch clients. The
   support agent and Request Abuse Daily use them. They are not tools.
