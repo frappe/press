@@ -352,6 +352,7 @@ def _get_v2_login_url(account_request: AccountRequest, first_name, last_name, ph
 		product=account_request.product_trial,
 		phone=phone,
 		anonymous_id=account_request.pulse_anonymous_id,
+		agreed_to_partner_consent=bool(account_request.agreed_to_partner_consent),
 	)
 
 
