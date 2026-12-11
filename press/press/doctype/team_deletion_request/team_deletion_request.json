@@ -9,11 +9,14 @@
 		"team",
 		"column_break_2",
 		"status",
+		"failed_attempts",
 		"section_break_4",
 		"team_disabled",
 		"stripe_data_deleted",
-		"frappeio_data_deleted",
+		"razorpay_data_deleted",
+		"local_data_redacted",
 		"data_anonymized",
+		"team_renamed",
 		"deletion_steps",
 		"users_anonymized"
 	],
@@ -32,10 +35,20 @@
 			"fieldtype": "Select",
 			"in_list_view": 1,
 			"label": "Status",
-			"options": "Pending Verification\nDeletion Verified\nProcessing Deletion\nDeleted",
+			"options": "Pending Verification\nDeletion Verified\nProcessing Deletion\nDeleted\nFailed",
 			"read_only": 1
 		},
-		{ "fieldname": "column_break_2", "fieldtype": "Column Break" },
+		{
+			"default": "0",
+			"fieldname": "failed_attempts",
+			"fieldtype": "Int",
+			"label": "Failed Attempts",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_2",
+			"fieldtype": "Column Break"
+		},
 		{
 			"fieldname": "section_break_4",
 			"fieldtype": "Section Break",
@@ -57,9 +70,16 @@
 		},
 		{
 			"default": "0",
-			"fieldname": "frappeio_data_deleted",
+			"fieldname": "razorpay_data_deleted",
 			"fieldtype": "Check",
-			"label": "Frappe.io Data Deleted",
+			"label": "Razorpay Data Deleted",
+			"read_only": 1
+		},
+		{
+			"default": "0",
+			"fieldname": "local_data_redacted",
+			"fieldtype": "Check",
+			"label": "Local Data Redacted",
 			"read_only": 1
 		},
 		{
@@ -67,6 +87,13 @@
 			"fieldname": "data_anonymized",
 			"fieldtype": "Check",
 			"label": "Data Anonymized",
+			"read_only": 1
+		},
+		{
+			"default": "0",
+			"fieldname": "team_renamed",
+			"fieldtype": "Check",
+			"label": "Team Renamed",
 			"read_only": 1
 		},
 		{
@@ -84,7 +111,7 @@
 	],
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-11-06 21:00:00.000000",
+	"modified": "2026-12-11 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Team Deletion Request",

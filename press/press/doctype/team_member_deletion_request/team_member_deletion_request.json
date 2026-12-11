@@ -4,7 +4,12 @@
 	"doctype": "DocType",
 	"editable_grid": 1,
 	"engine": "InnoDB",
-	"field_order": ["team_member", "anon_team_member", "deletion_status"],
+	"field_order": [
+		"team_member",
+		"anon_team_member",
+		"deletion_status",
+		"erased_columns"
+	],
 	"fields": [
 		{
 			"fieldname": "team_member",
@@ -18,19 +23,27 @@
 			"fieldtype": "Select",
 			"in_list_view": 1,
 			"label": "Deletion Status",
-			"options": "Pending\nDeleted"
+			"options": "Pending\nDeleted\nSkipped"
 		},
 		{
 			"fieldname": "anon_team_member",
 			"fieldtype": "Data",
 			"in_list_view": 1,
 			"label": "Anonymized Link"
+		},
+		{
+			"description": "Columns already erased, so a retry skips them",
+			"fieldname": "erased_columns",
+			"fieldtype": "Long Text",
+			"hidden": 1,
+			"label": "Erased Columns",
+			"read_only": 1
 		}
 	],
 	"index_web_pages_for_search": 1,
 	"istable": 1,
 	"links": [],
-	"modified": "2021-04-26 16:08:26.691639",
+	"modified": "2026-12-11 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Team Member Deletion Request",
