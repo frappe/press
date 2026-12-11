@@ -1268,6 +1268,8 @@ class BaseServer(Document, TagHelpers):
 				frappe.db.commit()
 		except Exception:
 			log_error("EC2 Volume Extend Exception", server=server.as_dict())
+			return
+		restore_configs_after_extend(server, play)
 
 	def enqueue_extend_ec2_volume(self, device, log):
 		frappe.enqueue_doc(
@@ -1304,9 +1306,11 @@ class BaseServer(Document, TagHelpers):
 				port=self._ssh_port(),
 				variables={"restart_mariadb": restart_mariadb, "device": device},
 			)
-			ansible.run()
+			play = ansible.run()
 		except Exception:
 			log_error("Frappe Compute Volume Extend Exception", server=self.as_dict())
+			return
+		restore_configs_after_extend(self, play)
 
 	def enqueue_extend_frappe_compute_volume(self, device, log):
 		frappe.enqueue_doc(
@@ -5447,3 +5451,9 @@ def _create_capacity_incident_for_cluster(
 			server=server,
 			exception=exc,
 		)
+
+
+def restore_configs_after_extend(server: BaseServer, play: AnsiblePlay):
+	# A dashboard disk increase runs no press job, so nothing else restores what a full disk truncated
+	if play.status == "Success" and server.doctype == "Server":
+		server.restore_truncated_configs()
