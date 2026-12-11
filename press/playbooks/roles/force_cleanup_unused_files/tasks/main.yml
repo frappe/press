@@ -1,0 +1,20 @@
+---
+# Same cleanup as the agent's forced "Cleanup Unused Files" job, for when a full disk keeps that job pending
+- name: Remove archived benches
+  shell: find /home/frappe/archived -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  args:
+    removes: /home/frappe/archived
+
+- name: Remove archived sites
+  shell: find /home/frappe/benches -mindepth 3 -maxdepth 3 -type d -path '*/sites/archived' -exec rm -rf {} +
+
+- name: Remove temporary files
+  shell: >
+    find /tmp -mindepth 1 -maxdepth 1
+    \( -name '*frappe-pdf*' -o -name '*snyk-patch*' -o -name '*yarn-*' -o -name '*agent-upload*' \)
+    -exec rm -rf {} +
+
+- name: Prune unused docker artefacts
+  command: docker system prune -af
+  async: 7200
+  poll: 30
