@@ -4,10 +4,11 @@
 		enter-from-class="translate-y-2 opacity-0"
 		leave-active-class="transition duration-150 ease-in"
 		leave-to-class="translate-y-2 opacity-0"
+		@after-enter="emit('grow')"
 	>
 		<section
 			v-if="visible"
-			class="w-full rounded-xl sm:w-80 border border-outline-gray-2 bg-surface-white p-4 shadow-2xl"
+			class="rounded-lg border border-outline-gray-2 p-4"
 			aria-label="Rate this chat"
 		>
 			<div class="flex items-center gap-3">
@@ -86,11 +87,13 @@
 
 <script setup lang="ts">
 import { Button, FormControl } from 'frappe-ui'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import type { Conversation } from './conversation'
 
 const props = defineProps<{ conversation: Conversation }>()
+// The card and its note box open below the fold when the card ends the chat
+const emit = defineEmits<{ grow: [] }>()
 
 const LABELS = ['', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent']
 const THANKS_MS = 2500
@@ -138,6 +141,7 @@ watch(
 
 async function rate(stars: number) {
 	stage.value = 'more'
+	nextTick(() => emit('grow'))
 	try {
 		await props.conversation.rate(stars)
 	} catch (error: any) {
