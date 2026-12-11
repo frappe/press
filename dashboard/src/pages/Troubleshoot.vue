@@ -4,9 +4,12 @@
 
 		<div class="flex min-w-0 flex-1 flex-col">
 			<Header class="sticky top-0 z-10 bg-surface-white">
-				<Breadcrumbs
-					:items="[{ label: 'Troubleshoot', route: '/troubleshoot' }]"
-				/>
+				<div class="flex items-center gap-2">
+					<Breadcrumbs
+						:items="[{ label: 'Troubleshoot', route: '/troubleshoot' }]"
+					/>
+					<Badge label="Beta" theme="blue" />
+				</div>
 				<Button
 					v-if="!conversation.isEmpty"
 					class="md:hidden"
@@ -23,12 +26,9 @@
 			>
 				<LucideInfo class="size-4 shrink-0 text-ink-blue-3" />
 				<span>
-					You're in the team
-					<template v-if="teamContext.title">
-						<span class="font-medium">{{ teamContext.title }}</span>,
-					</template>
-					owned by <span class="font-medium">{{ teamContext.owner }}</span>.
-					Troubleshoot sees and acts on this team's data only.
+					You're in the team owned by
+					<span class="font-medium">{{ teamContext.owner }}</span>. Troubleshoot
+					sees and acts on this team's data only.
 				</span>
 			</div>
 
@@ -43,7 +43,7 @@
 						<h1 class="text-2xl font-semibold text-ink-gray-9">
 							What's going wrong?
 						</h1>
-						<p class="text-base text-ink-gray-6">
+						<p class="text-base leading-[1.6] text-ink-gray-6">
 							Describe the problem, and pick the site, bench or server it's on.
 							Troubleshoot checks its metrics, logs and recent changes.
 						</p>
@@ -73,28 +73,32 @@
 			</div>
 
 			<template v-else>
-				<div
-					class="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-8 px-4 py-8"
-				>
-					<ChatMessage
-						v-for="message in conversation.messages"
-						:key="message.id"
-						:conversation="conversation.name"
-						:message
-						@retry="conversation.retry()"
-					/>
+				<!-- Same column as the composer below, so both share their edges -->
+				<div class="flex-1 px-4 py-8">
+					<div class="mx-auto flex w-full max-w-2xl flex-col gap-8">
+						<ChatMessage
+							v-for="message in conversation.messages"
+							:key="message.id"
+							:conversation="conversation.name"
+							:message
+							@retry="conversation.retry()"
+						/>
+						<!-- After the last answer, so it never covers what the user reads -->
+						<FeedbackCard :conversation="conversation" @grow="scrollToBottom" />
+					</div>
 				</div>
 
 				<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
-					<div class="mx-auto flex w-full max-w-2xl flex-col gap-2">
+					<div class="mx-auto flex w-full max-w-2xl flex-col gap-3">
 						<ChatComposer
 							ref="composer"
 							v-model:resource="conversation.resource"
 							resource-locked
 							:allow-database="conversation.allowDatabase"
+							:context="conversation.context"
 							@update:allow-database="setAllowDatabase"
 							placeholder="Ask a follow-up"
-							:busy="conversation.isReplying || limitReached"
+							:busy="conversation.isBusy || limitReached"
 							@send="(text) => history.send(text)"
 						/>
 						<UsageMeter />
@@ -107,8 +111,9 @@
 </template>
 
 <script setup lang="ts">
-import { Breadcrumbs, Button } from 'frappe-ui'
-import { computed, nextTick, ref, watch } from 'vue'
+import { Badge, Breadcrumbs, Button } from 'frappe-ui'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import Header from '@/components/Header.vue'
 import ChatComposer from '@/components/troubleshoot/ChatComposer.vue'
@@ -118,7 +123,9 @@ import ConsentNotice from '@/components/troubleshoot/ConsentNotice.vue'
 import { consent, loadConsent } from '@/components/troubleshoot/consent'
 import type { Conversation } from '@/components/troubleshoot/conversation'
 import DataNotice from '@/components/troubleshoot/DataNotice.vue'
+import FeedbackCard from '@/components/troubleshoot/FeedbackCard.vue'
 import { history } from '@/components/troubleshoot/history'
+import { pickSuggestions } from '@/components/troubleshoot/suggestions'
 import UsageMeter from '@/components/troubleshoot/UsageMeter.vue'
 import { limitReached, loadUsage } from '@/components/troubleshoot/usage'
 import { getTeam } from '@/data/team'
@@ -127,12 +134,8 @@ loadConsent()
 loadUsage()
 // Troubleshoot may be off for the team; the page says so through the consent notice
 history.load().catch(() => {})
-const suggestions = [
-	'My site has been slow since this morning',
-	'Pages fail with 504 Gateway Timeout',
-	'The site shows 502 Bad Gateway',
-	'Background jobs are stuck in the queue',
-]
+// Each new chat gets a fresh pick, so the page shows more of what Troubleshoot can do
+const suggestions = computed(() => history.active && pickSuggestions())
 
 const conversation = computed(() => history.active)
 // Staff can switch into any team, so name the one Troubleshoot works in
@@ -140,18 +143,65 @@ const teamContext = computed(() => {
 	const team = getTeam()?.doc
 	if (!team?.is_desk_user) return null
 	// A team's name is a random ID; its owner's email says whose data this is
-	return { title: team.team_title, owner: team.user || team.name }
+	return { owner: team.user || team.name }
 })
 const composer = ref<InstanceType<typeof ChatComposer>>()
+const route = useRoute()
+const router = useRouter()
+const routed = computed(() => route.params.conversation as string | undefined)
+
+// The URL says which chat is open; without a conversation it's a new chat
+watch(
+	routed,
+	async (name) => {
+		if (!name) {
+			if (history.active.name) history.start()
+			return
+		}
+		try {
+			await history.openByName(name)
+		} catch (error: any) {
+			toast.error(error?.messages?.join('\n') || error?.message)
+			router.replace({ name: 'Troubleshoot' })
+		}
+	},
+	{ immediate: true },
+)
+
+// A new chat gets its id with its first question, and the URL follows without a new history entry
+watch(
+	() => conversation.value.name,
+	(name) => {
+		if (name && name !== routed.value) {
+			router.replace({ name: 'Troubleshoot', params: { conversation: name } })
+		}
+	},
+)
 
 watch(
-	() => [conversation.value.id, conversation.value.messages.length],
+	() => [
+		conversation.value.id,
+		conversation.value.messages.length,
+		conversation.value.feedback.requested,
+	],
 	scrollToBottom,
 	{ flush: 'post' },
 )
 
-function startOver() {
-	history.start()
+// Back on this tab, show what other tabs asked and answered meanwhile
+function onVisible() {
+	if (document.visibilityState !== 'visible') return
+	history.load().catch(() => {})
+	conversation.value.refresh().catch(() => {})
+}
+onMounted(() => document.addEventListener('visibilitychange', onVisible))
+onBeforeUnmount(() =>
+	document.removeEventListener('visibilitychange', onVisible),
+)
+
+async function startOver() {
+	if (routed.value) await router.push({ name: 'Troubleshoot' })
+	else history.start()
 	nextTick(() => composer.value?.focus())
 }
 
@@ -163,12 +213,10 @@ async function setAllowDatabase(allow: boolean) {
 	}
 }
 
-async function open(past: Conversation) {
-	try {
-		await history.open(past)
-	} catch (error: any) {
-		toast.error(error?.messages?.join('\n') || error?.message)
-	}
+function open(past: Conversation) {
+	// A chat of this visit has no id until the server answers its first question
+	if (!past.name) return history.open(past)
+	router.push({ name: 'Troubleshoot', params: { conversation: past.name } })
 }
 
 function scrollToBottom() {

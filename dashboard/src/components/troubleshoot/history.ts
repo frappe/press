@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import dayjs from '@/utils/dayjs'
+import dayjs, { dayjsLocal } from '@/utils/dayjs'
 import { call } from './call'
 import { Conversation, type PastConversation } from './conversation'
 
@@ -11,6 +11,7 @@ interface Group {
 class ConversationHistory {
 	conversations: Conversation[] = []
 	active = new Conversation()
+	private loading: Promise<void> | undefined
 
 	get groups(): Group[] {
 		const groups: Group[] = []
@@ -24,9 +25,11 @@ class ConversationHistory {
 	}
 
 	send(text: string) {
-		this.active.send(text)
-		if (!this.conversations.includes(this.active))
+		if (!this.conversations.includes(this.active)) {
+			this.active.startedAt = new Date()
 			this.conversations.push(this.active)
+		}
+		this.active.send(text)
 	}
 
 	start() {
@@ -38,14 +41,42 @@ class ConversationHistory {
 		return conversation.load()
 	}
 
-	// The user's past conversations from the server, after the ones of this visit
-	async load() {
+	// A chat named in the URL, which may be older than the listed ones
+	async openByName(name: string) {
+		if (this.active.name === name) return
+		await this.loading?.catch(() => {})
+		const listed = this.conversations.find((c) => c.name === name)
+		const conversation =
+			listed ??
+			Conversation.past({
+				name,
+				title: '',
+				resource_type: null,
+				resource: null,
+				resource_title: null,
+				creation: new Date().toISOString(),
+				modified: new Date().toISOString(),
+			})
+		return this.open(conversation)
+	}
+
+	load() {
+		this.loading = this.fetch()
+		return this.loading
+	}
+
+	// The user's past conversations from the server, after the ones of this visit.
+	// A listed one takes the server's last change, as another tab may have moved it on.
+	private async fetch() {
 		const rows: PastConversation[] = await call(
 			'press.api.troubleshoot.get_conversations',
 		)
-		const known = new Set(this.conversations.map((c) => c.name))
+		const listed = new Map(this.conversations.map((c) => [c.name, c]))
 		for (const row of rows) {
-			if (!known.has(row.name)) this.conversations.push(Conversation.past(row))
+			const conversation = listed.get(row.name)
+			if (conversation)
+				conversation.updatedAt = dayjsLocal(row.modified).toDate()
+			else this.conversations.push(Conversation.past(row))
 		}
 	}
 

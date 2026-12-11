@@ -55,7 +55,7 @@ DESCRIPTIONS = {
 	"Release Group Variable": "An environment variable of a Release Group (rows).",
 	"Release Pipeline": "A deploy of a Release Group through its build steps.",
 	"Resource Tag": "A tag on a site, bench or server (rows).",
-	"S3 Storage Plan": "A plan for offsite storage.",
+	"S3 Storage Plan": "A per-GB price for stored data, such as a database server's audit logs. Not backups or site files.",
 	"SQL Playground Log": "A query run from the dashboard's SQL playground.",
 	"Server": "An app server, where benches run.",
 	"Server Activity": "What a user did on a server and when.",

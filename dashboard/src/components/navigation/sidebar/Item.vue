@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Tooltip } from 'frappe-ui'
-import type { NavItemProps } from './types'
+import { Badge, Tooltip } from 'frappe-ui'
 import { inject } from 'vue'
+import type { NavItemProps } from './types'
 
 const collapsed = inject('collapsed')
 const collapsedCss = inject('collapsedCss')
@@ -37,7 +37,11 @@ const props = withDefaults(defineProps<NavItemProps>(), {
 
 			<span class="text-sm flex-1" :class="collapsedCss">{{ name }}</span>
 			<slot name="suffix">
-				<span v-if="suffix" :class="collapsedCss" class="text-xs text-ink-gray-6"
+				<Badge v-if="badge" :class="collapsedCss" :label="badge" theme="blue" />
+				<span
+					v-if="suffix"
+					:class="collapsedCss"
+					class="text-xs text-ink-gray-6"
 					>{{ suffix }}
 				</span>
 			</slot>

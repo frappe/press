@@ -530,7 +530,8 @@ let router = createRouter({
 			meta: { title: 'Reply to Review' },
 		},
 		{
-			path: '/troubleshoot',
+			// The conversation's id, once it has one, so a chat can be reloaded, bookmarked and shared with support
+			path: '/troubleshoot/:conversation?',
 			name: 'Troubleshoot',
 			component: () => import('./pages/Troubleshoot.vue'),
 			meta: { title: 'Troubleshoot' },

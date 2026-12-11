@@ -3,6 +3,8 @@
 
 import frappe
 
+from press.guards import role_guard
+
 try:
 	import frappe_mcp
 except ImportError:
@@ -21,6 +23,8 @@ class MCPNotInstalled:
 
 
 dashboard_mcp = frappe_mcp.MCP("press") if frappe_mcp else MCPNotInstalled()
+# Tools only Troubleshoot's chat runs, as they need the user's browser; /mcp never serves them
+troubleshoot_mcp = frappe_mcp.MCP("press-troubleshoot") if frappe_mcp else MCPNotInstalled()
 # MCP clients treat a tool without annotations as one that may write
 READ_ONLY = {"readOnlyHint": True}
 
@@ -33,7 +37,6 @@ def handler():
 
 	import press.mcp.bench_code
 	import press.mcp.dashboard
-	import press.mcp.github_code
 	import press.mcp.site_database
 	import press.mcp.support_ticket
 	import press.mcp.whitelisted_tools
@@ -41,7 +44,6 @@ def handler():
 	_ = (
 		press.mcp.bench_code,
 		press.mcp.dashboard,
-		press.mcp.github_code,
 		press.mcp.site_database,
 		press.mcp.support_ticket,
 		press.mcp.whitelisted_tools,
@@ -55,3 +57,8 @@ def check_troubleshoot_enabled():
 		frappe.throw("Troubleshoot is not enabled for this team", frappe.PermissionError)
 	if not team.has_paid_subscription():
 		frappe.throw("Troubleshoot is for teams with a paid site or server", frappe.PermissionError)
+	if not role_guard.allows("allow_troubleshoot"):
+		frappe.throw(
+			"Your role in this team doesn't include Troubleshoot. Ask the team owner to turn on Troubleshoot in your role.",
+			frappe.PermissionError,
+		)

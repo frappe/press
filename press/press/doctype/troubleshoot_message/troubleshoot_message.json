@@ -17,7 +17,10 @@
 		"output_tokens",
 		"cache_creation_input_tokens",
 		"cache_read_input_tokens",
-		"cost"
+		"cost",
+		"section_break_raw",
+		"discarded",
+		"raw_response"
 	],
 	"fields": [
 		{
@@ -97,12 +100,31 @@
 			"fieldtype": "Float",
 			"label": "Cost (USD)",
 			"precision": "6"
+		},
+		{
+			"collapsible": 1,
+			"fieldname": "section_break_raw",
+			"fieldtype": "Section Break",
+			"label": "Raw Response"
+		},
+		{
+			"default": "0",
+			"description": "A reply that was cut off and asked for again. It counts for cost, but the chat leaves it out.",
+			"fieldname": "discarded",
+			"fieldtype": "Check",
+			"label": "Discarded"
+		},
+		{
+			"description": "The provider's whole response, to look into odd replies",
+			"fieldname": "raw_response",
+			"fieldtype": "JSON",
+			"label": "Raw Response"
 		}
 	],
 	"in_create": 1,
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-12-09 10:00:00.000000",
+	"modified": "2026-12-09 20:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Message",
@@ -120,11 +142,6 @@
 			"read": 1,
 			"report": 1,
 			"role": "Press Support Engineer"
-		},
-		{
-			"read": 1,
-			"report": 1,
-			"role": "Press Support L1"
 		}
 	],
 	"row_format": "Dynamic",

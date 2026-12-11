@@ -45,6 +45,14 @@ MINIMUM_RESTORE_TIMEOUT = 4 * 3600
 # The agent's MAX_TIMEOUT. The agent ignores a longer timeout and uses its 4 hour default.
 # fail_old_jobs fails a job after STUCK_JOB_DAYS (2 days), so the limit stays under it.
 MAXIMUM_AGENT_JOB_TIMEOUT = 47 * 3600
+# A log is a file name only: it goes into an agent path
+LOG_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*")
+
+
+def check_log_name(log: str) -> str:
+	if not LOG_NAME.fullmatch(log or "") or ".." in log:
+		frappe.throw("This is not a log file name. Pick a log from the list.", frappe.ValidationError)
+	return log
 
 
 class Agent:
@@ -2127,3 +2135,12 @@ class AgentCallbackException(Exception):
 
 class AgentRequestSkippedException(Exception):
 	pass
+
+
+def log_window(path: str, lines: int | None, search: str | None) -> str:
+	"""A log's agent path asking for only its last lines, or its lines that hold `search`.
+
+	An agent without these arguments ignores them and sends the whole log.
+	"""
+	query = urlencode({key: value for key, value in {"lines": lines, "search": search}.items() if value})
+	return f"{path}?{query}" if query else path

@@ -6,6 +6,8 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	FEEDBACK_PROMPT,
+	TOOL_OUTPUT_IS_DATA,
 	TroubleshootConversation,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import (
@@ -138,29 +140,19 @@ class TestTroubleshootConversation(FrappeTestCase):
 		# OpenAI's 1200 prompt tokens include the 1000 cached, so only 200 are at the full price
 		self.assertAlmostEqual(message.cost, 0.00154)
 
-	def test_the_model_gets_only_the_answers_of_earlier_questions(self):
+	def test_the_model_gets_the_tool_results_of_earlier_questions(self):
 		conversation = self.create_conversation("OpenAI")
 		earlier_call = {"role": "assistant", "content": None, "tool_calls": [TOOL_CALL]}
 		earlier_answer = {"role": "assistant", "content": "The site is active."}
-		follow_up = {"role": "user", "content": "And the database?"}
-		current_call = {"role": "assistant", "content": None, "tool_calls": [{**TOOL_CALL, "id": "call_02"}]}
-		current_result = {**TOOL_MESSAGE, "tool_call_id": "call_02"}
-		for message in (
-			QUESTION,
-			earlier_call,
-			TOOL_MESSAGE,
-			earlier_answer,
-			follow_up,
-			current_call,
-			current_result,
-		):
+		follow_up = {"role": "user", "content": "Yes, draft a ticket."}
+		for message in (QUESTION, earlier_call, TOOL_MESSAGE, earlier_answer, follow_up):
 			conversation.add_message(message)
+		configure_settings()
 
-		self.assertEqual(
-			conversation.model_transcript(),
-			[QUESTION, earlier_answer, follow_up, current_call, current_result],
-		)
-		self.assertEqual(len(conversation.transcript()), 7)
+		sent = conversation.request_messages([])
+
+		# A follow-up such as "yes" needs what the earlier tools found, not only the answer
+		self.assertEqual(sent[1:-1], [QUESTION, earlier_call, TOOL_MESSAGE, earlier_answer, follow_up])
 
 	def test_provider_cannot_change_once_the_conversation_exists(self):
 		conversation = self.create_conversation("Anthropic")
@@ -184,7 +176,7 @@ class TestTroubleshootConversation(FrappeTestCase):
 
 		self.assertFalse(frappe.db.exists("Troubleshoot Message", {"conversation": conversation.name}))
 
-	def test_system_message_joins_the_system_map_and_ticket_prompts(self):
+	def test_system_message_joins_the_prompts_and_the_tool_output_rule(self):
 		configure_settings()
 		content = self.create_conversation("OpenAI").system_message()["content"]
 
@@ -192,5 +184,6 @@ class TestTroubleshootConversation(FrappeTestCase):
 		self.assertEqual(
 			content,
 			f"Help the team {team}. The user hasn't picked a site, bench or server.\n\n"
-			f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}",
+			f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}\n\n{TOOL_OUTPUT_IS_DATA}"
+			f"\n\n{FEEDBACK_PROMPT}",
 		)

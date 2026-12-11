@@ -7,5 +7,8 @@
     "no-new-privileges": true,
     "userland-proxy": false,
     "max-concurrent-downloads": 5,
+{% if docker_data_root | default("") %}
+    "data-root": "{{ docker_data_root }}",
+{% endif %}
     "mtu": {{ 1450 if cloud_provider | default("") == "Hetzner" else 1500 }}
 }

@@ -3,12 +3,18 @@
 
 """Helpdesk's new ticket form as a member of this team sees it, for Troubleshoot's ticket drafts."""
 
+import json
+from urllib.parse import quote
+
 import frappe
+from frappe.utils import get_url, get_url_to_form
 
 from press.api import client
 from press.press.doctype.troubleshoot_conversation import field_conditions, helpdesk
 
-PRODUCT = ("custom_app", "Frappe Cloud")
+# Every ticket is a Frappe Cloud one, under the Custom module, which needs no sub module: the customer
+# never picks them, and the description names the site, bench or server instead
+FIXED = {"custom_app": "Frappe Cloud", "custom_reference_module": "Custom"}
 SUBJECT_LENGTH = 140
 CACHE_KEY = "troubleshoot_ticket_form"
 CACHE_SECONDS = 10 * 60
@@ -24,6 +30,12 @@ TEAM_RECORDS = {
 	"custom_site_name": ("Site", "name"),
 	"custom_bench_name": ("Release Group", "title"),
 	"custom_server_name": ("Server", "title"),
+}
+# What the description calls a picked resource, and its folder in the dashboard's URLs
+RESOURCE_PAGES = {
+	"Site": ("Site", "sites"),
+	"Release Group": ("Bench", "groups"),
+	"Server": ("Server", "servers"),
 }
 
 
@@ -60,8 +72,8 @@ def form_field(desk: helpdesk.Helpdesk, field: dict, rules: dict) -> dict:
 		out["options"] = [option for option in (field.get("options") or "").split("\n") if option]
 	elif fieldtype == "Link" and not field.get("url_method"):
 		out["options"] = desk.names(field["options"])
-	if fieldname == PRODUCT[0]:
-		out["default"] = PRODUCT[1]
+	if fieldname in FIXED:
+		out |= {"default": FIXED[fieldname], "fixed": True}
 	out["shown_if"] = field_conditions.parse_or(field.get("depends_on"), None)
 	# No requirement condition means never required, not always
 	out["required_if"] = field_conditions.parse_or(field.get("mandatory_depends_on"), NEVER) or NEVER
@@ -77,17 +89,77 @@ def with_team_records(field: dict) -> dict:
 
 
 def draft(subject: str, description: str, values: dict) -> dict:
-	"""The model's draft: values the form doesn't accept are dropped, and named so it can tell the user."""
+	"""The model's draft: values the form doesn't accept are dropped, and named so it can tell the user.
+
+	A picked site fills the site's name; a value the model sends wins, unless the form refuses it.
+	"""
 	subject, description = check_text(subject, description)
 	form = get_form()
-	fields, dropped = clean(form, values, by_user=False)
+	known = resource_values()
+	fields, dropped = clean(form, {**known, **values}, by_user=False)
+	if refused := {key: value for key, value in known.items() if key in dropped and values.get(key) != value}:
+		fields, dropped = clean(form, {**known, **values, **refused}, by_user=False)
 	return {
 		"subject": subject,
 		"description": description,
 		"fields": fields,
 		"dropped": dropped,
-		"missing": missing(form, fields),
+		"missing": [field["label"] for field in missing_fields(form, fields)],
+		"choices": choices(form, fields),
 	}
+
+
+def resource_values() -> dict:
+	"""The ticket values that the conversation's picked site gives. Helpdesk hides bench and server names
+	under the Custom module, so the description names those."""
+	conversation = frappe.flags.get("troubleshoot_conversation")
+	if not conversation:
+		return {}
+	resource_type, resource = frappe.db.get_value(
+		"Troubleshoot Conversation", conversation, ["resource_type", "resource"]
+	)
+	if resource_type != "Site" or not resource:
+		return {}
+	return {"custom_site_name": resource}
+
+
+def resource_line(resource_type: str | None, resource: str | None) -> str:
+	"""The description's closing line: the picked site, bench or server, with its dashboard and desk pages."""
+	if not resource or resource_type not in RESOURCE_PAGES:
+		return ""
+	noun, folder = RESOURCE_PAGES[resource_type]
+	title = resource if resource_type == "Site" else frappe.db.get_value(resource_type, resource, "title")
+	dashboard = f"{get_url()}/dashboard/{folder}/{quote(resource, safe='')}"
+	desk = get_url_to_form(resource_type, resource)
+	return f"\n\n{noun}: {title or resource} ([dashboard]({dashboard})) ([desk]({desk}))"
+
+
+def choices(form: dict, fields: dict) -> dict:
+	"""The values each empty required field takes, by fieldname, for the fields the model may fill."""
+	return {
+		field["fieldname"]: allowed
+		for field in missing_fields(form, fields)
+		if not field["user_only"] and (allowed := allowed_options(field, fields)) is not None
+	}
+
+
+def draft_hint() -> str | None:
+	"""For the draft round: what the picked resource fills, and the choices still needed."""
+	form = get_form()
+	fields, _ = clean(form, resource_values(), by_user=False)
+	needed = choices(form, fields)
+	if not needed:
+		return None
+	labels = {field["fieldname"]: field["label"] for field in form["fields"]}
+	filled = ", ".join(f"{name} = {json.dumps(value)}" for name, value in fields.items())
+	lines = [f"- {name} ({labels[name]}): one of {json.dumps(options)}" for name, options in needed.items()]
+	return "\n".join(
+		[
+			f"The ticket form, filled from the picked resource: {filled}.",
+			"Send these too in draft_support_ticket's fields, picking the value that fits best:",
+			*lines,
+		]
+	)
 
 
 def ticket(subject: str, description: str, values: dict) -> dict:
@@ -97,15 +169,15 @@ def ticket(subject: str, description: str, values: dict) -> dict:
 	fields, dropped = clean(form, values, by_user=True)
 	if dropped:
 		frappe.throw(f"These fields have values the form doesn't accept: {', '.join(dropped)}")
-	if empty := missing(form, fields):
-		frappe.throw(f"Fill in {', '.join(empty)}")
+	if empty := missing_fields(form, fields):
+		frappe.throw(f"Fill in {', '.join(field['label'] for field in empty)}")
 	return {"subject": subject, "description": description, **fields}
 
 
-def missing(form: dict, fields: dict) -> list[str]:
-	"""The labels of fields the form requires, given the values chosen, that are still empty."""
+def missing_fields(form: dict, fields: dict) -> list[dict]:
+	"""The fields the form requires, given the values chosen, that are still empty."""
 	return [
-		field["label"]
+		field
 		for field in form["fields"]
 		if field_conditions.holds(field.get("shown_if"), fields)
 		and (field["required"] or field_conditions.holds(field.get("required_if", NEVER), fields))
@@ -125,7 +197,7 @@ def clean(form: dict, values: dict, by_user: bool) -> tuple[dict, list[str]]:
 	fields: dict = {}
 	dropped = [name for name in values if name not in {field["fieldname"] for field in form["fields"]}]
 	for field in form["fields"]:
-		value = values.get(field["fieldname"], field.get("default"))
+		value = FIXED.get(field["fieldname"]) or values.get(field["fieldname"], field.get("default"))
 		if value in (None, ""):
 			continue
 		# Helpdesk hides this field for the values chosen so far, so its value isn't sent

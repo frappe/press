@@ -3,6 +3,8 @@
 
 """The Troubleshoot chat: ask a question, then poll the conversation until the answer is in."""
 
+import json
+
 import frappe
 
 from press.access import ownership
@@ -15,6 +17,7 @@ from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	RESOURCE_TYPES,
 	TroubleshootConversation,
+	known_time_zone,
 )
 from press.press.doctype.troubleshoot_settings.troubleshoot_settings import check_settings
 
@@ -22,6 +25,7 @@ from press.press.doctype.troubleshoot_settings.troubleshoot_settings import chec
 RESOURCE_LIMIT = 500
 # The sidebar lists the most recent ones
 PAST_CONVERSATION_LIMIT = 50
+MAX_FEEDBACK_CHARS = 2000
 
 
 @frappe.whitelist(methods=["POST"])
@@ -31,10 +35,14 @@ def reply(
 	resource_type: str | None = None,
 	resource: str | None = None,
 	allow_database_queries: bool = False,
+	time_zone: str | None = None,
 ) -> dict:
-	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed."""
+	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed.
+
+	`time_zone` is the browser's, such as "Asia/Kolkata", so the model reads the user's times in it.
+	"""
 	start_team_context()
-	ChatModel()  # Refuses now, not in the job, when the model isn't set up
+	model = ChatModel()  # Refuses now, not in the job, when the model isn't set up
 	check_settings()
 	consent.check_consent()
 	usage_limit.check_limit(frappe.local.team().name)
@@ -45,16 +53,24 @@ def reply(
 		else start_conversation(message, resource_type, resource, allow_database_queries)
 	)
 	status, _ = doc.current_status()
-	if status == "Running":
+	if status == "Running" or (status == "Waiting" and message):
 		frappe.throw(
 			"Troubleshoot is still answering the last question. Wait for its answer, then send yours."
 		)
+	if status == "Waiting":
+		# A retry: the browser fetches what the answer waits on while it polls, and the answer goes on
+		return {"conversation": doc.name}
 	if message:
+		doc.check_room(model, message)
+		doc.close_paused_calls()
 		doc.add_message({"role": "user", "content": message})
 	elif status != "Failed":
 		frappe.throw("Send a question: there is no failed answer to retry")
 
-	doc.start_run()
+	if (zone := known_time_zone(time_zone)) and zone != doc.time_zone:
+		doc.db_set("time_zone", zone)
+	# A retry after a lost wait goes on with the round that paused, which asks the page again
+	doc.start_run(first_round=bool(message) or doc.status != "Waiting")
 	return {"conversation": doc.name}
 
 
@@ -64,6 +80,7 @@ def get_conversation(name: str) -> dict:
 	start_team_context()
 	doc = own_conversation(name)
 	status, error = doc.current_status()
+	transcript = doc.transcript()
 	return {
 		"name": doc.name,
 		"status": status,
@@ -71,8 +88,55 @@ def get_conversation(name: str) -> dict:
 		"resource_type": doc.resource_type,
 		"resource": doc.resource,
 		"allow_database_queries": doc.allow_database_queries,
-		"messages": doc.chat_view(),
+		"messages": doc.chat_view(transcript),
+		"feedback": doc.feedback_view(transcript),
+		# The steps of the answer in the works, which the page shows until the answer is in
+		"progress": doc.progress_view(transcript) if status in ("Running", "Waiting") else None,
+		"context": doc.context_usage(),
+		# What the browser must fetch from GitHub before the answer goes on
+		"browser_fetches": json.loads(doc.browser_fetches or "[]") if status == "Waiting" else [],
 	}
+
+
+@frappe.whitelist(methods=["POST"])
+def rate_conversation(name: str, rating: int) -> dict:
+	"""Save the user's stars for a chat, from 1 to 5. A later rating replaces it."""
+	start_team_context()
+	stars = int(rating)
+	if not 1 <= stars <= 5:
+		frappe.throw("Pick from 1 to 5 stars")
+	doc = own_conversation(name)
+	# Not modified: the chat list and the lost-wait check read it as the chat's last activity
+	doc.db_set({"rating": stars / 5, "feedback_dismissed": 0}, update_modified=False)
+	return doc.feedback_view()
+
+
+@frappe.whitelist(methods=["POST"])
+def save_feedback(name: str, feedback: str) -> dict:
+	"""Save what the user wrote with their rating."""
+	start_team_context()
+	doc = own_conversation(name)
+	doc.db_set("feedback", (feedback or "").strip()[:MAX_FEEDBACK_CHARS], update_modified=False)
+	return doc.feedback_view()
+
+
+@frappe.whitelist(methods=["POST"])
+def dismiss_feedback(name: str) -> dict:
+	"""Close the rating card for a chat, so it doesn't come back."""
+	start_team_context()
+	doc = own_conversation(name)
+	doc.db_set("feedback_dismissed", 1, update_modified=False)
+	return doc.feedback_view()
+
+
+@frappe.whitelist(methods=["POST"])
+def submit_browser_fetches(conversation: str, results: list | str) -> dict:
+	"""What the browser got for the fetches an answer waits on, as {url, status, body, reset} each."""
+	start_team_context()
+	results = frappe.parse_json(results) if isinstance(results, str) else results
+	doc = own_conversation(conversation, for_update=True)
+	doc.resume_with(results if isinstance(results, list) else [])
+	return {"conversation": doc.name}
 
 
 @frappe.whitelist()
@@ -82,7 +146,7 @@ def get_conversations() -> list[dict]:
 	rows = frappe.get_all(
 		"Troubleshoot Conversation",
 		filters={"user": frappe.session.user, "team": frappe.local.team().name},
-		fields=["name", "title", "resource_type", "resource", "modified"],
+		fields=["name", "title", "resource_type", "resource", "creation", "modified"],
 		order_by="modified desc",
 		limit=PAST_CONVERSATION_LIMIT,
 	)
@@ -104,7 +168,13 @@ def get_consent() -> dict:
 	"""The notice about how Troubleshoot uses data, and whether the user agreed to it in this team."""
 	start_team_context()
 	notice, version = consent.current_notice()
-	return {"notice": notice, "version": version, "agreed": consent.has_agreed(version)}
+	updated = frappe.db.get_single_value("Troubleshoot Settings", "consent_updated")
+	return {
+		"notice": notice,
+		"version": version,
+		"updated": str(updated) if updated else None,
+		"agreed": consent.has_agreed(version),
+	}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -200,10 +270,11 @@ def start_conversation(
 
 
 def check_resource(resource_type: str | None, resource: str):
-	if resource_type not in RESOURCE_TYPES:
+	if not resource_type or resource_type not in RESOURCE_TYPES:
 		frappe.throw(
 			"Pick a site, bench or server from the list. The one sent isn't a kind that Troubleshoot reads."
 		)
+		return
 	# The same rule as the picker: the team owns it and the user's Press Roles allow it
 	if not (
 		ownership.has_document_access(resource_type, resource) and role_guard.permits(resource_type, resource)

@@ -10,12 +10,20 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.api.tests.test_troubleshoot import configure_model, enable_troubleshoot, sign_in
 from press.mcp import frappe_mcp
+from press.mcp.test_github_code import TREE, tree_url
 from press.press.doctype.team.test_team import create_test_team
+from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversation import (
 	QUESTION,
 	openai_response,
 )
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	CHAT_TOO_LONG,
+	CUT_OFF_NOTE,
+	CUT_OFF_SUFFIX,
+	DATABASE_TOOL,
+	SHORTENED_RESULT,
+	STOPPED_CALL,
 	TroubleshootConversation,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import TEST_PROMPTS
@@ -25,6 +33,7 @@ WRAP_UP_PROMPT = TEST_PROMPTS["wrap_up_prompt"]
 
 POST = "press.press.doctype.troubleshoot_conversation.chat_model.requests.post"
 MAX_ROUNDS = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.MAX_ROUNDS"
+ENQUEUE = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.frappe.enqueue_doc"
 
 
 def http(status: int = 200, body: dict | None = None, text: str = "") -> MagicMock:
@@ -39,6 +48,14 @@ def calls(name: str, arguments: str = "{}") -> MagicMock:
 
 def answers(text: str) -> MagicMock:
 	return http(body=openai_response({"role": "assistant", "content": text}, "stop"))
+
+
+def cut(text: str) -> MagicMock:
+	return http(body=openai_response({"role": "assistant", "content": text}, "length"))
+
+
+def too_long() -> MagicMock:
+	return http(400, text="This model's maximum context length is 128000 tokens. Please reduce the length.")
 
 
 @unittest.skipUnless(frappe_mcp, "the assistant's tools need frappe-mcp")
@@ -175,3 +192,165 @@ class TestTroubleshootRun(FrappeTestCase):
 			refused, "Error: list_doctypes can't be used now. Only draft_support_ticket is left."
 		)
 		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_a_run_near_the_context_window_skips_to_the_draft_and_the_answer(self):
+		configure_model(troubleshoot_context_tokens=1000)
+		with patch(POST, side_effect=[answers("Here is what I found so far.")]) as post:
+			self.conversation.run()
+
+		# The system prompt alone fills most of a 1,000-token window, so the first round wraps up
+		request = post.call_args.kwargs["json"]
+		self.assertEqual(request["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
+		self.assertEqual([tool["function"]["name"] for tool in request["tools"]], ["draft_support_ticket"])
+		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_a_request_too_long_for_the_model_is_answered_without_this_questions_tool_results(self):
+		with patch(
+			POST, side_effect=[calls("list_doctypes"), too_long(), answers("Your sites look fine.")]
+		) as post:
+			self.conversation.run()
+
+		retry = post.call_args_list[-1].kwargs["json"]
+		self.assertEqual(retry["tool_choice"], "none")
+		self.assertEqual(retry["messages"][-1], {"role": "system", "content": FINAL_ROUND_PROMPT})
+		tool_results = [m["content"] for m in retry["messages"] if m["role"] == "tool"]
+		self.assertEqual(tool_results, [SHORTENED_RESULT])
+		# The stored transcript keeps the whole result
+		self.assertIn('"Site"', self.conversation.transcript()[2]["content"])
+		self.assertEqual(self.conversation.transcript()[-1]["content"], "Your sites look fine.")
+		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_a_chat_still_too_long_after_shortening_fails_with_a_clear_message(self):
+		with (
+			patch(POST, side_effect=[too_long(), too_long()]),
+			self.assertRaisesRegex(frappe.ValidationError, "Start a new chat"),
+		):
+			self.conversation.run()
+
+		self.assertEqual(self.status(), ("Failed", CHAT_TOO_LONG))
+
+	def test_a_cut_off_answer_is_asked_for_again_and_only_the_second_is_shown(self):
+		with patch(
+			POST, side_effect=[cut("Your site is **Active**. Its latest job is an Up"), answers("Short.")]
+		) as post:
+			self.conversation.run()
+
+		again = post.call_args_list[-1].kwargs["json"]["messages"]
+		self.assertEqual(again[-1], {"role": "system", "content": CUT_OFF_NOTE})
+		self.assertEqual(self.conversation.chat_view()[-1]["content"], "Short.")
+		stored = frappe.get_all(
+			"Troubleshoot Message",
+			filters={"conversation": self.conversation.name, "role": "assistant"},
+			fields=["discarded", "stop_reason"],
+			order_by="creation asc",
+		)
+		self.assertEqual([(m.discarded, m.stop_reason) for m in stored], [(1, "length"), (0, "stop")])
+
+	def test_an_answer_cut_off_twice_says_so(self):
+		with patch(POST, side_effect=[cut("First try"), cut("Second try")]):
+			self.conversation.run()
+
+		self.assertEqual(self.conversation.chat_view()[-1]["content"], "Second try" + CUT_OFF_SUFFIX)
+		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_each_reply_keeps_the_providers_whole_response(self):
+		with patch(POST, side_effect=[answers("Your site looks fine.")]):
+			self.conversation.run()
+
+		raw = frappe.db.get_value(
+			"Troubleshoot Message",
+			{"conversation": self.conversation.name, "role": "assistant"},
+			"raw_response",
+		)
+		self.assertEqual(json.loads(raw)["choices"][0]["finish_reason"], "stop")
+
+	def test_a_chat_whose_questions_and_answers_fill_the_window_takes_no_more_questions(self):
+		# About 100k estimated tokens, past 40% of the default 128k window
+		self.conversation.add_message({"role": "assistant", "content": "A long answer. " * 20_000})
+
+		with self.assertRaisesRegex(frappe.ValidationError, "Start a new chat"):
+			self.conversation.check_room(ChatModel(), "And now?")
+
+	def test_a_window_too_small_for_the_prompts_and_tools_takes_no_questions(self):
+		configure_model(troubleshoot_context_tokens=1000)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "can't take questions right now"):
+			self.conversation.check_room(ChatModel(), "Is my site up?")
+
+	def test_a_short_chat_takes_a_question(self):
+		self.conversation.check_room(ChatModel(), "Is my site up?")
+
+	def test_the_database_query_is_offered_only_for_a_site_with_site_database_access(self):
+		def offered() -> bool:
+			return DATABASE_TOOL in [tool["function"]["name"] for tool in self.conversation.chat_tools()]
+
+		self.assertFalse(offered())
+		self.conversation.update({"resource_type": "Site", "resource": "a.example.com"})
+		self.assertFalse(offered())
+		self.conversation.allow_database_queries = 1
+		self.assertTrue(offered())
+		self.conversation.update({"resource_type": "Server", "resource": "f1.example.com"})
+		self.assertFalse(offered())
+
+	def test_a_run_without_site_database_access_doesnt_send_the_database_query(self):
+		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		names = [tool["function"]["name"] for tool in post.call_args.kwargs["json"]["tools"]]
+		self.assertNotIn(DATABASE_TOOL, names)
+		self.assertIn("list_doctypes", names)
+
+	def test_the_time_note_gives_the_time_in_the_users_time_zone(self):
+		self.conversation.db_set("time_zone", "Asia/Kolkata")
+		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		note = post.call_args.kwargs["json"]["messages"][-1]["content"]
+		self.assertRegex(
+			note, r"^The time is \d{4}-\d\d-\d\dT.* \(UTC\), which is .* Asia/Kolkata \(UTC\+05:30\)"
+		)
+
+	def test_a_round_that_reads_github_waits_for_the_browser_then_goes_on_from_that_round(self):
+		reads = calls("read_github_code", '{"repository": "acme/myapp"}')
+		with patch(POST, side_effect=[reads]):
+			self.conversation.run()
+
+		self.assertEqual(self.status(), ("Waiting", None))
+		self.assertEqual(json.loads(self.conversation.browser_fetches), [{"url": tree_url(), "kind": "tree"}])
+		# The call has no result until the browser sends the tree
+		self.assertEqual([m["role"] for m in self.conversation.transcript()], ["user", "assistant"])
+
+		with patch(ENQUEUE) as enqueue:
+			self.conversation.resume_with([{"url": tree_url(), "status": 200, "body": TREE}])
+		enqueue.assert_called_once()
+		with patch(POST, side_effect=[answers("Your app has one folder.")]) as post:
+			self.conversation.run()
+
+		transcript = self.conversation.transcript()
+		self.assertEqual([m["role"] for m in transcript], ["user", "assistant", "tool", "assistant"])
+		self.assertIn("README.md", transcript[2]["content"])
+		self.assertEqual(post.call_count, 1)
+		self.assertEqual(self.status(), ("Idle", None))
+		self.assertEqual(self.conversation.current_round, 2)
+
+	def test_a_new_question_after_a_stopped_pause_closes_the_calls_left_without_a_result(self):
+		reads = calls("read_github_code", '{"repository": "acme/myapp"}')
+		with patch(POST, side_effect=[reads]):
+			self.conversation.run()
+
+		self.conversation.close_paused_calls()
+
+		self.assertEqual(
+			self.conversation.transcript()[-1],
+			{"role": "tool", "tool_call_id": "call-read_github_code", "content": STOPPED_CALL},
+		)
+		self.assertEqual(self.conversation.unanswered_calls(), [])
+
+	def test_the_context_used_is_the_last_replys_input_and_output_tokens_of_the_window(self):
+		configure_model(troubleshoot_context_tokens=64_000)
+		usage = {"prompt_tokens": 12_000, "completion_tokens": 400}
+		reply = http(body=openai_response({"role": "assistant", "content": "Fine."}, "stop", usage))
+		with patch(POST, side_effect=[reply]):
+			self.conversation.run()
+
+		self.assertEqual(self.conversation.context_usage(), {"used": 12_400, "window": 64_000})

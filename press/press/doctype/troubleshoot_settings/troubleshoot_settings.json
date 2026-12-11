@@ -15,6 +15,7 @@
 		"consent_section",
 		"consent_notice",
 		"consent_version",
+		"consent_updated",
 		"usage_section",
 		"monthly_limit_percent",
 		"column_break_prices",
@@ -99,6 +100,13 @@
 			"read_only": 1
 		},
 		{
+			"description": "When the notice last changed, shown to users with the notice",
+			"fieldname": "consent_updated",
+			"fieldtype": "Datetime",
+			"label": "Consent Updated",
+			"read_only": 1
+		},
+		{
 			"description": "Each team may spend a share of its paid plans' monthly price on the model. A question is refused once the team has used all of it, until the next month.",
 			"fieldname": "usage_section",
 			"fieldtype": "Section Break",
@@ -142,7 +150,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-08 19:00:00.000000",
+	"modified": "2026-12-11 05:30:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Settings",
@@ -159,5 +167,6 @@
 	"row_format": "Dynamic",
 	"sort_field": "modified",
 	"sort_order": "DESC",
-	"states": []
+	"states": [],
+	"track_changes": 1
 }

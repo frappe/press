@@ -1,6 +1,6 @@
 <template>
 	<div
-		class="flex flex-col gap-1 rounded-2xl border border-outline-gray-2 bg-surface-white p-2 shadow-sm transition focus-within:border-outline-gray-4"
+		class="flex flex-col gap-1 rounded-2xl border border-outline-gray-2 bg-surface-white p-2 transition focus-within:border-outline-gray-4"
 	>
 		<textarea
 			ref="textarea"
@@ -21,31 +21,49 @@
 				{{ resourceLabel(resource) }}
 			</span>
 			<span v-else />
-			<FormControl
+			<Tooltip
 				v-if="resource?.doctype === 'Site'"
-				class="mr-auto"
-				type="checkbox"
-				label="Let Troubleshoot query this site's database"
-				:model-value="allowDatabase"
-				@update:model-value="$emit('update:allowDatabase', Boolean($event))"
-			/>
-			<Button
-				variant="solid"
-				class="!rounded-full"
-				aria-label="Send"
-				:disabled="!canSend"
-				@click="submit"
+				:text="
+					allowDatabase
+						? 'Troubleshoot may run read-only queries on this site\'s database'
+						: 'Let Troubleshoot run read-only queries on this site\'s database'
+				"
 			>
-				<template #icon><LucideArrowUp class="size-4" /></template>
-			</Button>
+				<label
+					class="inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-2 rounded-full border border-outline-gray-2 px-2.5 text-sm transition-colors duration-100 hover:bg-surface-gray-2 active:bg-surface-gray-3 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-outline-gray-3"
+					:class="allowDatabase ? 'text-ink-gray-8' : 'text-ink-gray-6'"
+				>
+					<input
+						type="checkbox"
+						class="size-3.5 rounded-sm border-outline-gray-4 bg-surface-white text-ink-gray-9 focus:ring-0 focus:ring-offset-0"
+						:checked="allowDatabase"
+						@change="$emit('update:allowDatabase', ($event.target as HTMLInputElement).checked)"
+					/>
+					Site Database Access
+				</label>
+			</Tooltip>
+			<span v-if="resource?.doctype === 'Site'" class="flex-1" />
+			<div class="flex shrink-0 items-center gap-2">
+				<ContextMeter v-if="context?.used" :context="context" />
+				<Button
+					variant="solid"
+					class="!rounded-full"
+					aria-label="Send"
+					:disabled="!canSend"
+					@click="submit"
+				>
+					<template #icon><LucideArrowUp class="size-4" /></template>
+				</Button>
+			</div>
 		</div>
 	</div>
 </template>
 
 <script setup lang="ts">
-import { Button, FormControl } from 'frappe-ui'
+import { Button, Tooltip } from 'frappe-ui'
 import { computed, nextTick, ref, watch } from 'vue'
-import { type Resource, resourceLabel } from './conversation'
+import ContextMeter from './ContextMeter.vue'
+import { type ContextUsage, type Resource, resourceLabel } from './conversation'
 import ResourcePicker from './ResourcePicker.vue'
 
 const props = defineProps<{
@@ -54,6 +72,8 @@ const props = defineProps<{
 	// The server reads the resource only with the first question
 	resourceLocked?: boolean
 	allowDatabase?: boolean
+	// Shown once the chat has an answer, next to Send
+	context?: ContextUsage
 }>()
 const emit = defineEmits<{
 	send: [text: string]

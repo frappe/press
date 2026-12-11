@@ -7,7 +7,8 @@ import json
 
 import frappe
 
-from press.mcp import dashboard_mcp, frappe_mcp
+from press.mcp import dashboard_mcp, frappe_mcp, troubleshoot_mcp
+from press.mcp.browser_fetch import NeedsBrowser
 
 # A tool result is sent to the model on every later call, so a long one costs on each of them
 MAX_RESULT_CHARS = 20_000
@@ -31,6 +32,9 @@ def call_tool(name: str, arguments: str) -> str:
 
 	try:
 		result = run_tool(tool, json.loads(arguments or "{}"))
+	except NeedsBrowser:
+		# Not an error: the answer pauses until the user's browser fetches what the tool needs
+		raise
 	except Exception as error:
 		# The model reads the error and can fix its arguments or try another tool
 		return f"Error: {error}"
@@ -45,6 +49,7 @@ def registry() -> dict:
 
 	import press.mcp.bench_code
 	import press.mcp.dashboard
+	import press.mcp.feedback
 	import press.mcp.github_code
 	import press.mcp.site_database
 	import press.mcp.support_ticket
@@ -53,12 +58,14 @@ def registry() -> dict:
 	_ = (
 		press.mcp.bench_code,
 		press.mcp.dashboard,
+		press.mcp.feedback,
 		press.mcp.github_code,
 		press.mcp.site_database,
 		press.mcp.support_ticket,
 		press.mcp.whitelisted_tools,
 	)
-	return dashboard_mcp._tool_registry  # type: ignore[union-attr]  # frappe_mcp is installed past the check above
+	# frappe_mcp is installed past the check above
+	return {**dashboard_mcp._tool_registry, **troubleshoot_mcp._tool_registry}  # type: ignore[union-attr]
 
 
 def truncate(text: str) -> str:

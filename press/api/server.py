@@ -27,6 +27,7 @@ from press.exceptions import MonitorServerDown
 from press.mcp.whitelist import mcp_whitelist
 from press.press.doctype.auto_scale_record.auto_scale_record import validate_scaling_schedule
 from press.press.doctype.cloud_provider.cloud_provider import get_cloud_providers
+from press.press.doctype.server.server import DOCKER_DATA_MNT_POINT
 from press.press.doctype.server_plan_type.server_plan_type import get_server_plan_types
 from press.press.doctype.site_plan.plan import Plan, filter_by_roles
 from press.press.doctype.team.team import get_child_team_members
@@ -256,6 +257,9 @@ def new(server):
 	server_plan_platform = frappe.get_value("Server Plan", server["app_plan"], "platform")
 	cluster_has_arm_support = frappe.get_value("Cluster", server["cluster"], "has_arm_support")
 	auto_increase_storage = server.get("auto_increase_storage", False)
+	public = bool(server.get("public"))
+	if public:
+		frappe.only_for("System Manager")
 
 	if server_plan_platform == "arm64" and not cluster_has_arm_support:
 		frappe.throw(f"ARM Instances are currently unavailable in the {server['cluster']} region")
@@ -307,7 +311,12 @@ def new(server):
 		)
 
 	app_server, job = cluster.create_server(
-		"Server", server["title"], app_plan, team=team.name, auto_increase_storage=auto_increase_storage
+		"Server",
+		server["title"],
+		app_plan,
+		team=team.name,
+		auto_increase_storage=auto_increase_storage,
+		public=public,
 	)
 
 	return {"server": app_server.name, "job": job.name}
@@ -375,6 +384,12 @@ def usage(name):
 		"memory": f"""(node_memory_MemTotal_bytes{{instance="{name}",job="node"}} - node_memory_MemFree_bytes{{instance="{name}",job="node"}} - (node_memory_Cached_bytes{{instance="{name}",job="node"}} + node_memory_Buffers_bytes{{instance="{name}",job="node"}})) / (1024 * 1024)""",
 		"free_memory": f"""avg_over_time(node_memory_MemAvailable_bytes{{instance="{name}", job="node"}}[10m])""",
 	}
+	if frappe.db.get_value("Server", name, "has_docker_volume"):
+		docker = f'instance="{name}", job="node", mountpoint="{DOCKER_DATA_MNT_POINT}"'
+		query_map["docker_disk"] = (
+			f"(node_filesystem_size_bytes{{{docker}}} - node_filesystem_avail_bytes{{{docker}}}) / 1024^3"
+		)
+		query_map["docker_disk_size"] = f"node_filesystem_size_bytes{{{docker}}} / 1024^3"
 
 	result = {}
 	for usage_type, query in query_map.items():
@@ -703,18 +718,20 @@ def prometheus_query(
 	datasets: list[dict] = []
 	labels: list[float] = []
 
-	if not response["data"]["result"]:
+	# An error payload ({"status": "error", ...}) carries no data, such as for a server not scraped yet
+	result = response.get("data", {}).get("result", [])
+	if not result:
 		return {"datasets": datasets, "labels": labels}
 
 	timegrain_delta = timedelta(seconds=timegrain)
 	labels = [(start + i * timegrain_delta).timestamp() for i in range((end - start) // timegrain_delta + 1)]
 
-	for index in range(len(response["data"]["result"])):
+	for series in result:
 		dataset = {
-			"name": function(response["data"]["result"][index]["metric"]),
+			"name": function(series["metric"]),
 			"values": [None] * len(labels),  # Initialize with None
 		}
-		for label, value in response["data"]["result"][index]["values"]:
+		for label, value in series["values"]:
 			dataset["values"][labels.index(label)] = flt(value, 2)
 		datasets.append(dataset)
 
