@@ -331,6 +331,23 @@ class PressSettings(Document):
 		if self.minimum_rebuild_memory < 2:
 			frappe.throw("Please set the minimum rebuild memory to 2 GB or more.")
 
+		self.validate_build_scheduler_settings()
+
+	def validate_build_scheduler_settings(self):
+		"""The scheduler divides by each threshold, and a cap of 0 would leave every build waiting"""
+		if not self.use_live_load_build_scheduler:
+			return
+
+		fields = (
+			"build_io_threshold",
+			"build_cpu_threshold",
+			"build_memory_threshold",
+			"build_max_per_server",
+		)
+		for field in fields:
+			if (self.get(field) or 0) <= 0:
+				frappe.throw(f"Please set {self.meta.get_label(field)} to more than 0.")
+
 	def validate_production_server_ips(self):
 		for ip in (self.production_server_ip or "").split():
 			try:

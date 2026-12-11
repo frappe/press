@@ -1577,9 +1577,12 @@ def fail_or_retry_stuck_builds(
 			dcb.schedule_build_retry()
 
 
-def can_retry_build(name: str, group: str, build_start: datetime):
+def can_retry_build(name: str, group: str, build_start: datetime | None):
 	# Can retry only if build was started today and
 	# if no builds were started after the current build.
+	if not build_start:
+		return False  # Never started: it waited for the build scheduler until the stuck check failed it
+
 	if build_start.date().isoformat() != frappe.utils.today():
 		return False
 

@@ -23,7 +23,10 @@ from press.press.doctype.deploy_candidate.build_scheduler import (
 )
 from press.press.doctype.deploy_candidate.test_build_server_selection import open_cleanup_job
 from press.press.doctype.deploy_candidate.test_deploy_candidate import create_test_deploy_candidate
-from press.press.doctype.deploy_candidate_build.deploy_candidate_build import DeployCandidateBuild
+from press.press.doctype.deploy_candidate_build.deploy_candidate_build import (
+	DeployCandidateBuild,
+	can_retry_build,
+)
 from press.press.doctype.release_group.test_release_group import create_test_release_group
 from press.press.doctype.server.test_server import create_test_server
 from press.press.doctype.team.test_team import create_test_press_admin_team
@@ -105,6 +108,13 @@ class TestSchedulerSettings(FrappeTestCase):
 		self.assertEqual(settings.thresholds, {"io": 0.80, "cpu": 0.85, "memory": 0.85})
 		self.assertEqual((settings.max_per_server, settings.ramp_window), (4, 2))
 
+	def test_cleared_threshold_is_rejected_when_the_scheduler_is_on(self):
+		set_build_scheduler_defaults.execute()
+		settings = frappe.get_doc("Press Settings")
+		settings.use_live_load_build_scheduler = 1
+		settings.build_io_threshold = 0
+		self.assertRaises(frappe.ValidationError, settings.validate_build_scheduler_settings)
+
 	def test_patch_keeps_values_already_set(self):
 		set_build_scheduler_defaults.execute()
 		frappe.db.set_single_value("Press Settings", "build_io_threshold", 0.6)
@@ -115,6 +125,11 @@ class TestSchedulerSettings(FrappeTestCase):
 
 		self.assertEqual(settings.thresholds["io"], 0.6)
 		self.assertEqual(settings.max_per_server, 2)
+
+
+class TestStuckBuildRetry(FrappeTestCase):
+	def test_build_that_never_started_is_not_retried(self):
+		self.assertFalse(can_retry_build("build", "group", None))
 
 
 class TestCapacity(FrappeTestCase):
@@ -343,13 +358,41 @@ class TestDispatchPendingBuilds(BuildServersTestCase):
 		self.assertIsNone(self.server_of(build))
 		enqueue_doc.assert_not_called()
 
-	def test_falls_back_to_the_build_count_picker_when_prometheus_cannot_answer(self, enqueue_doc):
+	def busy(self, server, running_builds):
+		for _ in range(running_builds):
+			insert_build(status="Running", build_server=server)
+
+	def test_falls_back_to_the_server_with_fewest_builds_when_prometheus_cannot_answer(self, enqueue_doc):
+		self.busy(self.a, 2)
+		self.busy(self.b, 1)
 		older = insert_build(pending_start=now_datetime() - timedelta(minutes=1))
 		newer = insert_build(pending_start=now_datetime())
 		self.dispatch(None)
-		# The picker does not count Pending builds, so a second pick would land on the same server
-		self.assertIn(self.server_of(older), [self.a, self.b, self.c])
-		self.assertIsNone(self.server_of(newer))
+		self.assertEqual((self.server_of(older), self.server_of(newer)), (self.c, self.b))
+
+	def test_fallback_leaves_out_a_server_at_its_build_cap(self, enqueue_doc):
+		frappe.db.set_single_value("Press Settings", "build_max_per_server", 2)
+		self.busy(self.a, 2)
+		self.busy(self.b, 2)
+		self.busy(self.c, 2)
+		build = insert_build()
+		self.dispatch(None)
+		self.assertIsNone(self.server_of(build))
+
+	def test_fallback_counts_a_build_given_a_server_but_not_started(self, enqueue_doc):
+		self.busy(self.a, 1)
+		insert_build(status="Pending", build_server=self.b)
+		insert_build(status="Pending", build_server=self.b)
+		build = insert_build()
+		self.dispatch(None, agent={self.a: capacity(), self.b: capacity()})
+		self.assertEqual(self.server_of(build), self.a)
+
+	def test_fallback_offers_the_build_to_the_next_server_when_one_declines(self, enqueue_doc):
+		self.busy(self.a, 2)
+		self.busy(self.b, 1)
+		build = insert_build()
+		self.dispatch(None, agent={self.a: capacity(), self.b: capacity()})
+		self.assertEqual(self.server_of(build), self.b)
 
 	def test_does_nothing_when_the_scheduler_is_off(self, enqueue_doc):
 		frappe.db.set_single_value("Press Settings", "use_live_load_build_scheduler", 0)

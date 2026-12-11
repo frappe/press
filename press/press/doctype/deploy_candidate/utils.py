@@ -228,11 +228,12 @@ def is_build_server_in_cleanup(platform: str) -> bool:
 
 
 def get_active_build_count_by_build_server():
+	# Pending counts too: the build scheduler sets a server on a Pending build before its worker starts it
 	build_servers = frappe.get_all(
 		"Deploy Candidate Build",
 		fields=["build_server"],
 		filters={
-			"status": ["in", ["Running", "Preparing"]],
+			"status": ["in", ["Pending", "Running", "Preparing"]],
 			"modified": [">", frappe.utils.now_datetime() - timedelta(hours=4)],
 		},
 		pluck="build_server",

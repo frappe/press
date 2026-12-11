@@ -16,7 +16,7 @@ from frappe.utils import now_datetime
 
 from press.agent import Agent
 from press.press.doctype.deploy_candidate.utils import (
-	get_build_server_with_least_active_builds,
+	get_active_build_count_by_build_server,
 	get_build_servers_in_cleanup,
 )
 from press.press.doctype.server.server_monitoring import (
@@ -165,6 +165,23 @@ def get_active_builds(server: str) -> list[frappe._dict]:
 	)
 
 
+def rank_servers_by_build_count(platform: str, max_per_server: int) -> list[str]:
+	"""Fallback when Prometheus is down: fewest active builds first, below the build cap"""
+	servers = frappe.get_all(
+		"Server",
+		{
+			"use_for_build": True,
+			"status": "Active",
+			"platform": platform,
+			"name": ("not in", get_build_servers_in_cleanup()),
+		},
+		pluck="name",
+	)
+	build_count = get_active_build_count_by_build_server()
+	servers = [server for server in servers if build_count[server] < max_per_server]
+	return sorted(servers, key=lambda server: build_count[server])
+
+
 def dispatch_pending_builds():
 	"""Runs every 5 seconds: give each waiting build a server, oldest first"""
 	if not frappe.db.get_single_value("Press Settings", "use_live_load_build_scheduler"):
@@ -181,9 +198,8 @@ def dispatch_pending_builds():
 		builds = [build.name for build in waiting if build.platform == platform]
 		servers = rank_servers(platform, settings)
 		if servers is None:
-			# Prometheus is down. The build count picker does not count Pending builds,
-			# so only the oldest build goes out this run, or they would all land on one server.
-			servers = [server] if (server := get_build_server_with_least_active_builds(platform)) else []
+			# Prometheus is down: rank by build count instead of load
+			servers = rank_servers_by_build_count(platform, settings.max_per_server)
 
 		# One build per server per run: a server's load only shows a build once it is running
 		for server in servers:
