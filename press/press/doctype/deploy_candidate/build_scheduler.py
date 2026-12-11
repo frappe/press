@@ -287,6 +287,9 @@ def get_stuck_builds() -> frappe._dict:
 
 
 def has_stuck_builds() -> bool:
+	if is_suspended():
+		return False  # Builds wait on purpose while suspended
+
 	stuck = get_stuck_builds()
 	return bool(stuck.waiting or stuck.not_started)
 
@@ -295,6 +298,9 @@ def open_incident_for_stuck_builds():
 	"""Runs every 5 minutes: open an incident when builds stop moving. It resolves once they move again."""
 	if not frappe.db.get_single_value("Press Settings", "use_live_load_build_scheduler"):
 		return
+
+	if is_suspended():
+		return  # Builds wait on purpose while suspended
 
 	stuck = get_stuck_builds()
 	if not (stuck.waiting or stuck.not_started):
