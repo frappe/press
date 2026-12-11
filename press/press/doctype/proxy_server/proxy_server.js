@@ -92,6 +92,13 @@ frappe.ui.form.on('Proxy Server', {
 				__('Setup'),
 			],
 			[
+				__('Renew SSH Host Certificate'),
+				'renew_ssh_host_certificate',
+				true,
+				frm.doc.ssh_certificate_authority && frm.doc.is_ssh_proxy_setup,
+				__('Setup'),
+			],
+			[
 				__('Setup ProxySQL'),
 				'setup_proxysql',
 				true,
