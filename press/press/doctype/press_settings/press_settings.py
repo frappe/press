@@ -58,7 +58,6 @@ class PressSettings(Document):
 		build_cpu_threshold: DF.Float
 		build_directory: DF.Data | None
 		build_io_threshold: DF.Float
-		build_max_per_server: DF.Int
 		build_memory_threshold: DF.Float
 		build_ramp_window: DF.Int
 		build_server: DF.Link | None
@@ -334,7 +333,7 @@ class PressSettings(Document):
 		self.validate_build_scheduler_settings()
 
 	def validate_build_scheduler_settings(self):
-		"""The scheduler divides by each threshold, and a cap of 0 would leave every build waiting"""
+		"""The scheduler divides by each threshold"""
 		if not self.use_live_load_build_scheduler:
 			return
 
@@ -342,7 +341,6 @@ class PressSettings(Document):
 			"build_io_threshold",
 			"build_cpu_threshold",
 			"build_memory_threshold",
-			"build_max_per_server",
 		)
 		for field in fields:
 			if (self.get(field) or 0) <= 0:

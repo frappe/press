@@ -36,7 +36,6 @@ def get_scheduler_settings() -> frappe._dict:
 			"cpu": settings.build_cpu_threshold,
 			"memory": settings.build_memory_threshold,
 		},
-		max_per_server=settings.build_max_per_server,
 		ramp_window=settings.build_ramp_window,
 	)
 
@@ -127,11 +126,7 @@ def rank_servers(platform: str, settings: frappe._dict) -> list[str] | None:
 		if load[server] >= 1:
 			continue  # Full
 
-		builds = get_active_builds(server)
-		if len(builds) >= settings.max_per_server:
-			continue  # At its build cap
-
-		if has_ramping_build(builds, ramp_start):
+		if has_ramping_build(get_active_builds(server), ramp_start):
 			ramping.append(server)
 		else:
 			not_ramping.append(server)
@@ -165,8 +160,8 @@ def get_active_builds(server: str) -> list[frappe._dict]:
 	)
 
 
-def rank_servers_by_build_count(platform: str, max_per_server: int) -> list[str]:
-	"""Fallback when Prometheus is down: fewest active builds first, below the build cap"""
+def rank_servers_by_build_count(platform: str) -> list[str]:
+	"""Fallback when Prometheus is down: fewest active builds first"""
 	servers = frappe.get_all(
 		"Server",
 		{
@@ -178,7 +173,6 @@ def rank_servers_by_build_count(platform: str, max_per_server: int) -> list[str]
 		pluck="name",
 	)
 	build_count = get_active_build_count_by_build_server()
-	servers = [server for server in servers if build_count[server] < max_per_server]
 	return sorted(servers, key=lambda server: build_count[server])
 
 
@@ -199,7 +193,7 @@ def dispatch_pending_builds():
 		servers = rank_servers(platform, settings)
 		if servers is None:
 			# Prometheus is down: rank by build count instead of load
-			servers = rank_servers_by_build_count(platform, settings.max_per_server)
+			servers = rank_servers_by_build_count(platform)
 
 		# One build per server per run: a server's load only shows a build once it is running
 		for server in servers:

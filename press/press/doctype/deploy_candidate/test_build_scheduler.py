@@ -89,7 +89,6 @@ SETTINGS_FIELDS = (
 	"build_io_threshold",
 	"build_cpu_threshold",
 	"build_memory_threshold",
-	"build_max_per_server",
 	"build_ramp_window",
 )
 
@@ -106,7 +105,7 @@ class TestSchedulerSettings(FrappeTestCase):
 		settings = get_scheduler_settings()
 
 		self.assertEqual(settings.thresholds, {"io": 0.80, "cpu": 0.85, "memory": 0.85})
-		self.assertEqual((settings.max_per_server, settings.ramp_window), (4, 2))
+		self.assertEqual(settings.ramp_window, 2)
 
 	def test_cleared_threshold_is_rejected_when_the_scheduler_is_on(self):
 		set_build_scheduler_defaults.execute()
@@ -118,13 +117,13 @@ class TestSchedulerSettings(FrappeTestCase):
 	def test_patch_keeps_values_already_set(self):
 		set_build_scheduler_defaults.execute()
 		frappe.db.set_single_value("Press Settings", "build_io_threshold", 0.6)
-		frappe.db.set_single_value("Press Settings", "build_max_per_server", 2)
+		frappe.db.set_single_value("Press Settings", "build_ramp_window", 5)
 
 		set_build_scheduler_defaults.execute()
 		settings = get_scheduler_settings()
 
 		self.assertEqual(settings.thresholds["io"], 0.6)
-		self.assertEqual(settings.max_per_server, 2)
+		self.assertEqual(settings.ramp_window, 5)
 
 
 class TestStuckBuildRetry(FrappeTestCase):
@@ -218,11 +217,6 @@ class TestRankServers(BuildServersTestCase):
 
 	def test_none_when_prometheus_cannot_answer(self):
 		self.assertIsNone(self.rank(None))
-
-	def test_server_at_its_build_cap_is_left_out(self):
-		for _ in range(4):
-			insert_build("Running", self.a, started_minutes_ago=30)
-		self.assertEqual(self.rank({self.a: capacity(), self.b: capacity(cpu=0.5)}), [self.b])
 
 	def test_server_in_cleanup_is_left_out(self):
 		open_cleanup_job(self.a)
@@ -369,15 +363,6 @@ class TestDispatchPendingBuilds(BuildServersTestCase):
 		newer = insert_build(pending_start=now_datetime())
 		self.dispatch(None)
 		self.assertEqual((self.server_of(older), self.server_of(newer)), (self.c, self.b))
-
-	def test_fallback_leaves_out_a_server_at_its_build_cap(self, enqueue_doc):
-		frappe.db.set_single_value("Press Settings", "build_max_per_server", 2)
-		self.busy(self.a, 2)
-		self.busy(self.b, 2)
-		self.busy(self.c, 2)
-		build = insert_build()
-		self.dispatch(None)
-		self.assertIsNone(self.server_of(build))
 
 	def test_fallback_counts_a_build_given_a_server_but_not_started(self, enqueue_doc):
 		self.busy(self.a, 1)
