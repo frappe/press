@@ -97,5 +97,7 @@ def clean_query(query: str) -> str:
 def clean_route(route: str) -> str:
 	route = (route or "").strip().split("#")[0].removeprefix(DOCS).strip("/").removesuffix(".md")
 	if not ROUTE.match(route) or any(part in ("", ".", "..") for part in route.split("/")):
-		frappe.throw("Send a docs.frappe.io route, such as cloud/sites/backups, or the page's URL")
+		frappe.throw(
+			"The docs route is invalid. Search docs.frappe.io first, then pass the result's route or URL."
+		)
 	return route

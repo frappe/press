@@ -94,7 +94,9 @@ def fetch_files(paths: list[str]) -> dict[str, str]:
 	results = fetched_all(list(urls.values()), "file")
 	for result in results.values():
 		if result["status"] == 404:
-			frappe.throw(f"The knowledge base at {REPOSITORY} isn't public, or has moved")
+			frappe.throw(
+				f"The knowledge base at {REPOSITORY} isn't public, or has moved. Ask an administrator to check its access and URL."
+			)
 	return {path: github_body(results[url]) for path, url in urls.items()}
 
 
