@@ -116,7 +116,6 @@
 		"build_io_threshold",
 		"build_cpu_threshold",
 		"build_memory_threshold",
-		"build_max_per_server",
 		"build_ramp_window",
 		"minimum_rebuild_memory",
 		"new_bench_concurrency_limit",
@@ -1409,12 +1408,6 @@
 			"label": "Build Memory Threshold"
 		},
 		{
-			"default": "4",
-			"fieldname": "build_max_per_server",
-			"fieldtype": "Int",
-			"label": "Max Builds Per Server"
-		},
-		{
 			"default": "2",
 			"description": "A build started within this many minutes is still uploading its context, so its server looks less busy than it is",
 			"fieldname": "build_ramp_window",
@@ -2125,7 +2118,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-09 20:00:00.000000",
+	"modified": "2026-12-11 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",

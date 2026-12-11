@@ -8,7 +8,6 @@ def execute():
 		"build_io_threshold": 0.8,
 		"build_cpu_threshold": 0.85,
 		"build_memory_threshold": 0.85,
-		"build_max_per_server": 4,
 		"build_ramp_window": 2,
 	}
 	for field, value in defaults.items():
