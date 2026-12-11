@@ -5,6 +5,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import tempfile
 
 import docker  # type: ignore[import-untyped]
 import frappe
@@ -83,6 +84,18 @@ class SSHCertificateAuthority(Document):
 			f" {duration} {public_key_path}",
 			directory=self.directory,
 		)
+
+	def sign_host_key(self, public_key: str) -> str:
+		"""Return a new host certificate for an existing host public key."""
+		with tempfile.TemporaryDirectory() as directory:
+			key_path = os.path.join(directory, "host_key.pub")
+			with open(key_path, "w") as f:
+				f.write(public_key)
+			domain = frappe.db.get_value("Press Settings", None, "domain")
+			# ponytail: serial 0, as in bench host certs. Nothing revokes by serial.
+			self.sign(domain, None, "+52w", key_path, 0, host_key=True)
+			with open(os.path.join(directory, "host_key-cert.pub")) as f:
+				return f.read()
 
 	@property
 	def private_key_file(self):
