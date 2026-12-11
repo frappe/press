@@ -248,7 +248,7 @@
 							<div class="flex-grow">Object Storage</div>
 
 							<Tooltip
-								text="Includes private and public file uploads and backups"
+								text="Includes private and public file uploads. Backups are not counted"
 							>
 								<LucideHelpCircle class="inline size-4 ml-2" />
 							</Tooltip>
