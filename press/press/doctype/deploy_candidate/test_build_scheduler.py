@@ -331,11 +331,20 @@ class TestDispatchPendingBuilds(BuildServersTestCase):
 		self.assertEqual((self.server_of(older), self.server_of(newer)), (self.b, self.a))
 		self.assertEqual(self.started(enqueue_doc), [older, newer])
 
-	def test_one_build_per_server_per_run(self, enqueue_doc):
+	def test_every_waiting_build_goes_out_in_one_run(self, enqueue_doc):
 		first = insert_build(pending_start=now_datetime() - timedelta(minutes=1))
 		second = insert_build(pending_start=now_datetime())
 		self.dispatch({self.a: capacity()})
-		self.assertEqual((self.server_of(first), self.server_of(second)), (self.a, None))
+		self.assertEqual((self.server_of(first), self.server_of(second)), (self.a, self.a))
+		self.assertEqual(self.started(enqueue_doc), [first, second])
+
+	def test_freer_server_gets_more_builds(self, enqueue_doc):
+		builds = [insert_build(pending_start=now_datetime() - timedelta(minutes=10 - i)) for i in range(10)]
+		roomy = capacity(io_busy=0.08, cpu=0.085, memory=0.085)  # load 0.1, 0.9 free
+		busy = capacity(io_busy=0.64, cpu=0.68, memory=0.68)  # load 0.8, 0.2 free
+		self.dispatch({self.a: capacity(), self.b: capacity(cpu=0.5)}, agent={self.a: roomy, self.b: busy})
+		# Oldest first to the freest: shares of 10 builds by 0.9 : 0.2, plus the one rounding leaves over
+		self.assertEqual([self.server_of(build) for build in builds], [self.a] * 9 + [self.b])
 
 	def test_builds_wait_when_every_server_is_full(self, enqueue_doc):
 		build = insert_build()
