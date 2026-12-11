@@ -108,6 +108,14 @@
 								>Allow my details to be shared with a local partner</label
 							>
 						</div>
+
+						<Checkbox
+							v-if="!isInvitation"
+							class="mt-4"
+							label="Send me product updates and offers by email"
+							v-model="promotionalEmailsConsent"
+						/>
+
 						<ErrorMessage
 							class="mt-4"
 							:message="$resources.acceptInvite.error"
@@ -153,6 +161,7 @@
 </template>
 
 <script>
+import { Checkbox } from 'frappe-ui';
 import LoginBox from '../components/auth/LoginBox.vue';
 import Link from '@/components/Link.vue';
 import Form from '@/components/Form.vue';
@@ -171,6 +180,7 @@ const detailsSharedProducts = [
 export default {
 	name: 'SetupAccount',
 	components: {
+		Checkbox,
 		LoginBox,
 		Link,
 		Form,
@@ -197,6 +207,7 @@ export default {
 			signupValues: {},
 			detailsSharedProducts,
 			shareDetailsConsent: false,
+			promotionalEmailsConsent: false,
 			phoneNumber: '',
 		};
 	},
@@ -252,6 +263,8 @@ export default {
 					oauth_domain: this.oauthDomain,
 					share_details_consent:
 						this.showLeadsConsentCheckbox && this.shareDetailsConsent,
+					promotional_emails_consent:
+						!this.isInvitation && this.promotionalEmailsConsent,
 				},
 				onSuccess(data) {
 					if (data?.redirect_url) {

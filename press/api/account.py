@@ -247,6 +247,7 @@ def setup_account(  # noqa: C901
 	oauth_domain=False,
 	site_domain=None,
 	share_details_consent=False,
+	promotional_emails_consent=False,
 ):
 	account_request: AccountRequest = get_account_request_from_key(key)
 	if not account_request:
@@ -270,6 +271,7 @@ def setup_account(  # noqa: C901
 
 	# pass lead to local partner if consent given
 	account_request.agreed_to_partner_consent = share_details_consent
+	account_request.unsubscribed_from_drip_emails = not promotional_emails_consent
 	account_request.country = country
 	account_request.save()
 
