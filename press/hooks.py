@@ -379,6 +379,7 @@ scheduler_events = {
 			"press.press.doctype.site.site.archive_suspended_sites",
 		],
 		"*/5 * * * *": [
+			"press.press.doctype.deploy_candidate.build_scheduler.open_incident_for_stuck_builds",
 			"press.saas.doctype.grove_trial_key.grove_trial_key.refill_trial_keys",
 			"press.press.doctype.virtual_disk_snapshot.virtual_disk_snapshot.enqueue_delete_orphaned_dedicated_snapshots",
 			"press.press.doctype.version_upgrade.version_upgrade.update_from_site_update",

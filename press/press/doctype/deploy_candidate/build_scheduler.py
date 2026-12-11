@@ -211,3 +211,79 @@ def dispatch_pending_builds():
 				queue="long",
 				enqueue_after_commit=True,
 			)
+
+
+STUCK_BUILDS_SUBJECT = "Builds stuck in Pending"
+
+
+def get_stuck_builds() -> frappe._dict:
+	"""Builds no server took for 15 minutes, and builds given a server that no worker started in 5.
+
+	Only within the last 4 hours: the hourly stuck build check fails older ones.
+	"""
+	now = now_datetime()
+	window_start = now - timedelta(hours=4)
+	return frappe._dict(
+		waiting=frappe.get_all(
+			"Deploy Candidate Build",
+			{
+				"status": "Pending",
+				"build_server": ("is", "not set"),
+				"pending_start": ("between", [window_start, now - timedelta(minutes=15)]),
+			},
+			pluck="name",
+		),
+		# The dispatcher's set_value sets modified, so modified is when the build got its server
+		not_started=frappe.get_all(
+			"Deploy Candidate Build",
+			{
+				"status": "Pending",
+				"build_server": ("is", "set"),
+				"modified": ("between", [window_start, now - timedelta(minutes=5)]),
+			},
+			pluck="name",
+		),
+	)
+
+
+def has_stuck_builds() -> bool:
+	stuck = get_stuck_builds()
+	return bool(stuck.waiting or stuck.not_started)
+
+
+def open_incident_for_stuck_builds():
+	"""Runs every 5 minutes: open an incident when builds stop moving. It resolves once they move again."""
+	if not frappe.db.get_single_value("Press Settings", "use_live_load_build_scheduler"):
+		return
+
+	stuck = get_stuck_builds()
+	if not (stuck.waiting or stuck.not_started):
+		return
+
+	open_incident = frappe.db.exists(
+		"Incident",
+		{
+			"subject": STUCK_BUILDS_SUBJECT,
+			"status": ("not in", ["Resolved", "Auto-Resolved", "Press-Resolved"]),
+		},
+	)
+	if open_incident:
+		return
+
+	running = frappe.db.count(
+		"Deploy Candidate Build",
+		{
+			"status": ("in", ["Preparing", "Running"]),
+			"modified": (">", now_datetime() - timedelta(hours=4)),
+		},
+	)
+	description = [
+		f"{len(stuck.waiting)} builds got no build server for 15 minutes or more.",
+		f"{len(stuck.not_started)} builds got a build server but did not start for 5 minutes or more.",
+		f"{running} builds are running.",
+		"",
+		"Check that the build servers are up and accept builds, and that the long queue workers run.",
+	]
+	frappe.get_doc(
+		{"doctype": "Incident", "subject": STUCK_BUILDS_SUBJECT, "description": "\n".join(description)}
+	).insert(ignore_permissions=True)
