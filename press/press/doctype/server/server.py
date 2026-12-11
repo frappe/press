@@ -624,6 +624,10 @@ class BaseServer(Document, TagHelpers):
 
 		self.validate_mounts()
 
+	def set_public_storage_minimum(self):
+		if self.public:
+			self.auto_add_storage_min = max(self.auto_add_storage_min, PUBLIC_SERVER_AUTO_ADD_STORAGE_MIN)
+
 	def _set_hostname_abbreviation(self):
 		self.hostname_abbreviation = get_hostname_abbreviation(self.hostname)
 
@@ -3457,6 +3461,10 @@ class Server(BaseServer):
 		self.set_db_healthcheck_token()
 		self.validate_managed_database_service()
 		self.validate_malware_scan_ram()
+		self.set_public_storage_minimum()
+		self.set_bench_memory_limits_if_needed(save=False)
+		if self.public and self.exclude_for_scheduling:
+			self.use_for_new_benches = self.use_for_new_sites = 0
 
 	def set_db_healthcheck_token(self):
 		if not self.db_healthcheck_token:
@@ -3496,12 +3504,6 @@ class Server(BaseServer):
 			self.update_subscription()
 			self.update_db_server()
 
-		if self.public:
-			self.auto_add_storage_min = max(self.auto_add_storage_min, PUBLIC_SERVER_AUTO_ADD_STORAGE_MIN)
-			if self.exclude_for_scheduling:
-				self.use_for_new_benches = self.use_for_new_sites = 0
-
-		self.set_bench_memory_limits_if_needed(save=False)
 		self.validate_public_server_exists_for_site_or_bench_placement()
 
 		if (
