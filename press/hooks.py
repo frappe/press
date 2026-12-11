@@ -345,6 +345,8 @@ scheduler_events = {
 		],
 		"* * * * * 0/5": [
 			"press.press.doctype.agent_job.agent_job.poll_pending_jobs",
+			"press.press.doctype.deploy_candidate.build_scheduler.dispatch_pending_builds",
+			"press.press.doctype.deploy_candidate.build_scheduler.send_waiting_builds_when_scheduler_is_off",
 			"press.press.doctype.press_webhook_log.press_webhook_log.process",
 			"press.press.doctype.telegram_message.telegram_message.send_telegram_message",
 			"press.press.doctype.agent_update.agent_update.process_bulk_agent_update",
@@ -378,6 +380,7 @@ scheduler_events = {
 			"press.press.doctype.site.site.archive_suspended_sites",
 		],
 		"*/5 * * * *": [
+			"press.press.doctype.deploy_candidate.build_scheduler.open_incident_for_stuck_builds",
 			"press.saas.doctype.grove_trial_key.grove_trial_key.refill_trial_keys",
 			"press.press.doctype.virtual_disk_snapshot.virtual_disk_snapshot.enqueue_delete_orphaned_dedicated_snapshots",
 			"press.press.doctype.version_upgrade.version_upgrade.update_from_site_update",
