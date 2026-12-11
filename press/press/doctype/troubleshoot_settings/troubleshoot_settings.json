@@ -150,7 +150,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-10 20:00:45.510422",
+	"modified": "2026-12-11 05:30:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Settings",
@@ -167,5 +167,6 @@
 	"row_format": "Dynamic",
 	"sort_field": "modified",
 	"sort_order": "DESC",
-	"states": []
+	"states": [],
+	"track_changes": 1
 }
