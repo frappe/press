@@ -1343,6 +1343,10 @@ Response: {reason or getattr(result, "text", "Unknown")}
 	def ping(self):
 		return self.raw_request("GET", "ping", raises=True, timeout=(2, 5))["message"]
 
+	def get_build_capacity(self, thresholds: dict) -> dict:
+		# raw_request: a slow check must not count as a failure that blocks this server's agent jobs
+		return self.raw_request("POST", "builder/capacity", thresholds, raises=True, timeout=(2, 2))
+
 	def fetch_monitor_data(self, bench):
 		return self.post(f"benches/{bench}/monitor")["data"]
 
