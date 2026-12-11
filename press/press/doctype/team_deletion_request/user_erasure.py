@@ -27,6 +27,9 @@ if TYPE_CHECKING:
 
 BATCH_SIZE = 500
 
+# A full scan of a table this small takes well under a second
+SMALL_TABLE_ROWS = 100_000
+
 # Rows that exist only for the user: membership, credentials, settings and login history
 OWN_ROW_DOCTYPES = frozenset(
 	{
@@ -53,13 +56,14 @@ SKIPPED_DOCTYPES = frozenset({"Contact", "Team Member Deletion Request"})
 
 
 class UserErasure:
-	def __init__(self, row: TeamMemberDeletionRequest):
+	def __init__(self, row: TeamMemberDeletionRequest, team: str):
 		self.row = row
+		self.team = team
 		self.user = str(row.team_member)
 		self.erased = set(json.loads(row.erased_columns or "[]"))
 
 	def erase(self):
-		for column in get_columns():
+		for column in get_columns(self.team):
 			if column.key not in self.erased:
 				column.erase(self.user)
 				self.mark_erased(column.key)
@@ -98,6 +102,8 @@ class Column:
 	delete: bool = False
 	# Other columns of the same rows to overwrite, as (column, value)
 	values: tuple[tuple[str, str], ...] = ()
+	# Limits the rows to one team, so an index on `team` replaces a full scan
+	team: str | None = None
 
 	@property
 	def key(self) -> str:
@@ -114,7 +120,8 @@ class Column:
 	@frappe.read_only()
 	def matching_rows(self, user: str) -> list[str]:
 		table = Table(self.table)
-		return frappe.qb.from_(table).select(table.name).where(table[self.name] == user).run(pluck=True)
+		query = frappe.qb.from_(table).select(table.name).where(table[self.name] == user)
+		return self.in_team(query, table).run(pluck=True)
 
 	def erase_rows(self, names: list[str], user: str):
 		table = Table(self.table)
@@ -124,12 +131,16 @@ class Column:
 			query = frappe.qb.update(table).set(table[self.name], DELETED_USER)
 			for column, value in self.values:
 				query = query.set(table[column], value)
-		query.where(table.name.isin(names)).where(table[self.name] == user).run()
+		query = query.where(table.name.isin(names)).where(table[self.name] == user)
+		self.in_team(query, table).run()
+
+	def in_team(self, query, table: Table):
+		return query.where(table.team == self.team) if self.team else query
 
 
-def get_columns() -> list[Column]:
+def get_columns(team: str) -> list[Column]:
 	"""Deletions first, so that fewer rows are left to reassign."""
-	columns = get_link_columns() + list(EMAIL_COLUMNS) + get_audit_columns()
+	columns = get_link_columns() + list(EMAIL_COLUMNS) + get_audit_columns(team)
 	return sorted(columns, key=lambda column: not column.delete)
 
 
@@ -156,20 +167,48 @@ def deletes_row(doctype: str, fieldname: str) -> bool:
 	return doctype in OWN_ROW_DOCTYPES or bool(field and field.unique)
 
 
-def get_audit_columns() -> list[Column]:
+def get_audit_columns(team: str) -> list[Column]:
+	indexed = get_indexed_columns()
+	columns = [audit_column(*row, indexed, team) for row in get_audit_column_sizes()]
+	return [column for column in columns if column]
+
+
+def audit_column(table: str, name: str, rows: int, indexed: set, team: str) -> Column | None:
+	"""Large tables without an index cost a full scan for each user, so they are left out."""
+	if (table, name) in indexed or rows < SMALL_TABLE_ROWS:
+		return Column(table, name)
+	if (table, "team") in indexed:
+		return Column(table, name, team=team)
+	return None
+
+
+def get_audit_column_sizes() -> list[tuple[str, str, int]]:
 	columns = Table("COLUMNS", schema="information_schema")
 	tables = Table("TABLES", schema="information_schema")
-	rows = (
+	return (
 		frappe.qb.from_(columns)
 		.join(tables)
 		.on((columns.TABLE_SCHEMA == tables.TABLE_SCHEMA) & (columns.TABLE_NAME == tables.TABLE_NAME))
-		.select(columns.TABLE_NAME, columns.COLUMN_NAME)
+		.select(columns.TABLE_NAME, columns.COLUMN_NAME, tables.TABLE_ROWS)
 		.where(frappe.db.cur_db_name == columns.TABLE_SCHEMA)
 		.where(tables.ENGINE == "InnoDB")
 		.where(columns.COLUMN_NAME.isin(["owner", "modified_by"]))
 		.run()
 	)
-	return [Column(table, column) for table, column in rows]
+
+
+def get_indexed_columns() -> set[tuple[str, str]]:
+	"""Columns that lead an index, so a lookup on them is cheap."""
+	statistics = Table("STATISTICS", schema="information_schema")
+	rows = (
+		frappe.qb.from_(statistics)
+		.select(statistics.TABLE_NAME, statistics.COLUMN_NAME)
+		.where(frappe.db.cur_db_name == statistics.TABLE_SCHEMA)
+		.where(statistics.SEQ_IN_INDEX == 1)
+		.where(statistics.COLUMN_NAME.isin(["owner", "modified_by", "team"]))
+		.run()
+	)
+	return {(table, column) for table, column in rows}
 
 
 def delete_permanently(doctype: str, name: str):

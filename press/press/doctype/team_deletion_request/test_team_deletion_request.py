@@ -19,6 +19,7 @@ from press.utils.deleted_user import DELETED_USER, create_deleted_user
 from press.utils.test import request_locally_with_host_rewrite
 
 
+@patch("frappe.sendmail", new=Mock())
 class TestTeamDeletionRequest(FrappeTestCase):
 	def setUp(self) -> None:
 		super().setUp()
@@ -59,7 +60,6 @@ class TestTeamDeletionRequest(FrappeTestCase):
 
 
 @patch("frappe.db.commit", new=Mock())
-@patch("press.utils.billing.is_frappe_auth_disabled", new=Mock(return_value=True))
 @patch("press.press.doctype.team_deletion_request.payment_erasure.get_stripe")
 class TestTeamDeletionFlow(FrappeTestCase):
 	def setUp(self):
@@ -69,11 +69,22 @@ class TestTeamDeletionFlow(FrappeTestCase):
 		self.user = str(self.team.user)
 		# Test users get every role, and staff accounts are never erased
 		frappe.db.set_value("User", self.user, "user_type", "Website User")
-		self.request: TeamDeletionRequest = self.team.delete(workflow=True)  # type: ignore[assignment]
+		with patch("frappe.sendmail"):
+			self.request: TeamDeletionRequest = self.team.delete(workflow=True)  # type: ignore[assignment]
 		self.request.db_set("status", "Deletion Verified")
 
 	def tearDown(self):
 		frappe.db.rollback()
+
+	def test_request_mails_the_confirmation_link_to_the_team_owner(self, get_stripe: Mock):
+		frappe.delete_doc(self.request.doctype, self.request.name, force=True)
+
+		with patch("frappe.sendmail") as sendmail:
+			self.team.delete(workflow=True)
+
+		mail = sendmail.call_args.kwargs
+		self.assertEqual(mail["recipients"], self.user)
+		self.assertIn("press.api.account.delete_team", mail["args"]["link"])
 
 	def test_request_lists_only_members_that_belong_to_no_other_team(self, get_stripe: Mock):
 		self.assertEqual(self.request.pending_users, [self.user])

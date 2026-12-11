@@ -13,7 +13,6 @@
 		"section_break_4",
 		"team_disabled",
 		"stripe_data_deleted",
-		"frappeio_data_deleted",
 		"razorpay_data_deleted",
 		"local_data_redacted",
 		"data_anonymized",
@@ -67,13 +66,6 @@
 			"fieldname": "stripe_data_deleted",
 			"fieldtype": "Check",
 			"label": "Stripe Data Deleted",
-			"read_only": 1
-		},
-		{
-			"default": "0",
-			"fieldname": "frappeio_data_deleted",
-			"fieldtype": "Check",
-			"label": "Frappe.io Data Deleted",
 			"read_only": 1
 		},
 		{

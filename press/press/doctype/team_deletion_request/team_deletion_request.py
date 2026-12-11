@@ -19,7 +19,6 @@ from press.utils.deleted_user import DELETED_USER
 # Payment providers go before local redaction, which removes their customer ids.
 DELETION_STEPS = (
 	("team_disabled", "disable_team"),
-	("frappeio_data_deleted", "delete_data_on_frappeio"),
 	("stripe_data_deleted", "delete_stripe_data"),
 	("razorpay_data_deleted", "delete_razorpay_data"),
 	("local_data_redacted", "redact_team_data"),
@@ -53,7 +52,6 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 		data_anonymized: DF.Check
 		deletion_steps: DF.Table[PersonalDataDeletionStep]
 		failed_attempts: DF.Int
-		frappeio_data_deleted: DF.Check
 		local_data_redacted: DF.Check
 		razorpay_data_deleted: DF.Check
 		status: DF.Literal[
@@ -74,9 +72,6 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 		self.validate_team_owner()
 		self.validate_duplicate_request()
 		self.set_users_anonymized()
-
-	def after_insert(self):
-		"""Staff raise these requests from desk, so Frappe's confirmation mail is not sent."""
 
 	def validate(self):
 		# The deletion steps write with db_set, so these run only before the deletion starts
@@ -174,21 +169,6 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 			frappe.db.set_value("User", user, "enabled", 0)
 			clear_sessions(user, force=True)
 
-	def delete_data_on_frappeio(self):
-		"""Anonymize data on frappe.io"""
-		from press.utils.billing import get_frappe_io_connection, is_frappe_auth_disabled
-
-		if is_frappe_auth_disabled():
-			return
-
-		client = get_frappe_io_connection()
-		response = client.session.delete(
-			f"{client.url}/api/method/delete-fc-team",
-			data={"team": self.team},
-			headers=client.headers,
-		)
-		response.raise_for_status()
-
 	def delete_stripe_data(self):
 		StripeErasure(self.team_doc).erase()
 
@@ -201,7 +181,7 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 	def erase_users(self):
 		for row in self.users_anonymized:
 			if row.deletion_status == "Pending":
-				UserErasure(row).erase()
+				UserErasure(row, self.team).erase()
 				values = {"team_member": DELETED_USER, "deletion_status": "Deleted", "erased_columns": None}
 				frappe.db.set_value(row.doctype, row.name, values, update_modified=False)
 				# Each erased user stays erased if a later user fails
