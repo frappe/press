@@ -17,6 +17,7 @@ class TeamMemberDeletionRequest(Document):
 
 		anon_team_member: DF.Data | None
 		deletion_status: DF.Literal["Pending", "Deleted", "Skipped"]
+		disabled_by_deletion: DF.Check
 		erased_columns: DF.LongText | None
 		parent: DF.Data
 		parentfield: DF.Data

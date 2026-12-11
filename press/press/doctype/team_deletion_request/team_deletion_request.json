@@ -28,6 +28,7 @@
 			"label": "Team",
 			"options": "Team",
 			"reqd": 1,
+			"search_index": 1,
 			"set_only_once": 1
 		},
 		{

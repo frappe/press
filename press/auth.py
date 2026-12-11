@@ -87,6 +87,8 @@ ALLOWED_OPTIONS_ENDPOINTS = [
 
 
 def hook():  # noqa: C901
+	reject_disabled_user()
+
 	if frappe.form_dict.cmd:
 		path = f"/api/method/{frappe.form_dict.cmd}"
 	else:
@@ -119,6 +121,17 @@ def hook():  # noqa: C901
 			frappe.throw("Access not allowed for this URL", frappe.AuthenticationError)
 
 	return
+
+
+def reject_disabled_user():
+	"""Reject a disabled or deleted user, whether a session, a token or OAuth authenticated them."""
+	user = frappe.session.user
+	if not user or user in ("Guest", "Administrator"):
+		return
+
+	# Read the database, not the document cache: a concurrent request can refill the cache with a stale row
+	if not frappe.db.get_value("User", user, "enabled"):
+		frappe.throw(frappe._("Your account is disabled"), frappe.AuthenticationError)
 
 
 def log(path, user_type):

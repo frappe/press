@@ -8,6 +8,7 @@
 		"team_member",
 		"anon_team_member",
 		"deletion_status",
+		"disabled_by_deletion",
 		"erased_columns"
 	],
 	"fields": [
@@ -30,6 +31,13 @@
 			"fieldtype": "Data",
 			"in_list_view": 1,
 			"label": "Anonymized Link"
+		},
+		{
+			"default": "0",
+			"fieldname": "disabled_by_deletion",
+			"fieldtype": "Check",
+			"hidden": 1,
+			"read_only": 1
 		},
 		{
 			"description": "Columns already erased, so a retry skips them",

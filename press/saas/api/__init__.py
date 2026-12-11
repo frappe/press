@@ -5,6 +5,8 @@ from contextlib import suppress
 
 import frappe
 
+from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+
 
 def whitelist_saas_api(func):  # noqa: C901
 	def whitelist_wrapper(fn):
@@ -66,6 +68,8 @@ def whitelist_saas_api(func):  # noqa: C901
 		if site_record.is_standby is None and site_record.standby_for_product is None:
 			frappe.throw("Sorry, this is not a SaaS site", frappe.AuthenticationError)
 
+		validate_team_access(site_record.team)
+
 		# set site and team name in context
 		frappe.local.site_name = site_record.name
 		frappe.local.team_name = site_record.team
@@ -84,3 +88,8 @@ def whitelist_saas_api(func):  # noqa: C901
 		return func(*args, **kwargsCopy)
 
 	return whitelist_wrapper(auth_wrapper)
+
+
+def validate_team_access(team: str):
+	if is_team_marked_for_deletion(team):
+		frappe.throw(frappe._("Team is marked for deletion"), frappe.AuthenticationError)

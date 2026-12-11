@@ -6,6 +6,9 @@ from unittest.mock import Mock, patch
 import frappe
 import stripe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_to_date, now_datetime, set_request
+from frappe.utils.background_jobs import get_job
+from frappe.utils.verified_command import get_signed_params
 from rq.timeouts import JobTimeoutException
 
 from press.press.doctype.team.test_team import create_test_team
@@ -26,9 +29,16 @@ class TestTeamDeletionRequest(FrappeTestCase):
 		self.team = create_test_team()
 
 	def tearDown(self) -> None:
-		super().tearDown()
+		requests = frappe.get_all("Team Deletion Request", {"team": self.team.name}, pluck="name")
+		if requests:
+			for name in requests:
+				if job := get_job(f"team_deletion||{name}"):
+					job.cancel()
+					job.delete()
+			frappe.db.delete("Team Member Deletion Request", {"parent": ("in", requests)})
+			frappe.db.delete("Team Deletion Request", {"name": ("in", requests)})
 		frappe.db.delete("Team", {"name": self.team.name})
-		frappe.db.truncate("Team Deletion Request")
+		super().tearDown()
 
 	@property
 	def team_deletion_request(self) -> TeamDeletionRequest:
@@ -53,10 +63,13 @@ class TestTeamDeletionRequest(FrappeTestCase):
 		)
 
 	def test_team_deletion_api(self):
-		# TODO: Test if the API flow actually sets the status
 		deletion_url = self.team_deletion_request.generate_url_for_confirmation()
 		res = request_locally_with_host_rewrite(deletion_url, allow_redirects=True)
 		self.assertTrue(res.ok)
+		self.assertIn("Confirm deletion", res.text)
+		self.team_deletion_request.reload()
+		self.assertEqual(self.team_deletion_request.status, "Pending Verification")
+		self.assertTrue(frappe.db.get_value("Team", self.team.name, "enabled"))
 
 
 @patch("frappe.db.commit", new=Mock())
@@ -74,6 +87,9 @@ class TestTeamDeletionFlow(FrappeTestCase):
 		self.request.db_set("status", "Deletion Verified")
 
 	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.local.request = None
+		frappe.local.session_obj = None
 		frappe.db.rollback()
 
 	def test_request_mails_the_confirmation_link_to_the_team_owner(self, get_stripe: Mock):
@@ -97,6 +113,286 @@ class TestTeamDeletionFlow(FrappeTestCase):
 
 	def test_request_lists_only_members_that_belong_to_no_other_team(self, get_stripe: Mock):
 		self.assertEqual(self.request.pending_users, [self.user])
+
+	def test_confirmation_enqueues_after_committing_the_access_lock(self, get_stripe: Mock):
+		from press.api.account import confirm_team_deletion
+
+		self.request.db_set("status", "Pending Verification")
+		set_confirmation_request(str(self.team.name))
+		commit_before_enqueue = []
+		with (
+			patch("frappe.db.commit") as commit,
+			patch("frappe.respond_as_web_page"),
+			patch.object(TeamDeletionRequest, "clear_user_sessions"),
+			patch.object(TeamDeletionRequest, "enqueue_deletion") as enqueue,
+		):
+			enqueue.side_effect = lambda: commit_before_enqueue.append(commit.called)
+			confirm_team_deletion(str(self.team.name))
+
+		enqueue.assert_called_once()
+		self.assertEqual(commit_before_enqueue, [True])
+		self.assertFalse(frappe.db.get_value("User", self.user, "enabled"))
+		self.assertEqual(
+			frappe.db.get_value(self.request.doctype, self.request.name, "status"), "Deletion Verified"
+		)
+
+	def test_confirmation_keeps_the_lock_when_enqueue_fails(self, get_stripe: Mock):
+		from press.api.account import confirm_team_deletion
+
+		self.request.db_set("status", "Pending Verification")
+		set_confirmation_request(str(self.team.name))
+		with (
+			patch("frappe.db.commit"),
+			patch("frappe.respond_as_web_page"),
+			patch("frappe.log_error") as log_error,
+			patch.object(TeamDeletionRequest, "clear_user_sessions"),
+			patch.object(
+				TeamDeletionRequest, "enqueue_deletion", side_effect=ConnectionError("queue unavailable")
+			),
+		):
+			confirm_team_deletion(str(self.team.name))
+
+		log_error.assert_called_once()
+		self.assertFalse(frappe.db.get_value("User", self.user, "enabled"))
+		self.assertEqual(
+			frappe.db.get_value(self.request.doctype, self.request.name, "status"), "Deletion Verified"
+		)
+		self.assertIn(self.request.name, enqueued_requests())
+
+	def test_forged_confirmation_does_not_lock_or_enqueue(self, get_stripe: Mock):
+		from press.api.account import confirm_team_deletion
+
+		self.request.db_set("status", "Pending Verification")
+		set_request(
+			method="POST",
+			path=f"/api/method/press.api.account.confirm_team_deletion?team={self.team.name}&_signature=forged",
+		)
+		with (
+			patch("frappe.respond_as_web_page"),
+			patch.object(TeamDeletionRequest, "enqueue_deletion") as enqueue,
+		):
+			confirm_team_deletion(str(self.team.name))
+
+		enqueue.assert_not_called()
+		self.assertTrue(frappe.db.get_value("User", self.user, "enabled"))
+		self.assertEqual(
+			frappe.db.get_value(self.request.doctype, self.request.name, "status"), "Pending Verification"
+		)
+
+	def test_confirmation_preserves_the_shared_users_session(self, get_stripe: Mock):
+		from press.api.account import confirm_team_deletion
+
+		self.request.db_set("status", "Pending Verification")
+		other = create_test_team()
+		other.append("team_members", {"user": self.user})
+		other.save()
+		frappe.set_user(self.user)
+		frappe.session.sid = "shared-session"
+		frappe.session.data = frappe._dict({"marker": "unchanged"})
+		session = frappe.session.copy()
+		session_obj = frappe.local.session_obj = object()
+		set_confirmation_request(str(self.team.name))
+		with (
+			patch("frappe.respond_as_web_page"),
+			patch.object(TeamDeletionRequest, "clear_user_sessions"),
+			patch.object(TeamDeletionRequest, "enqueue_deletion"),
+		):
+			confirm_team_deletion(str(self.team.name))
+
+		self.assertEqual(frappe.session, session)
+		self.assertIs(frappe.local.session_obj, session_obj)
+		self.assertTrue(frappe.db.get_value("User", self.user, "enabled"))
+
+	def test_confirmation_does_not_restore_the_disabled_callers_session(self, get_stripe: Mock):
+		from press.api.account import confirm_team_deletion
+
+		self.request.db_set("status", "Pending Verification")
+		frappe.set_user(self.user)
+		frappe.local.session_obj = object()
+		set_confirmation_request(str(self.team.name))
+		with (
+			patch("frappe.respond_as_web_page"),
+			patch("frappe.local.login_manager", create=True) as login_manager,
+			patch.object(TeamDeletionRequest, "clear_user_sessions"),
+			patch.object(TeamDeletionRequest, "enqueue_deletion"),
+		):
+			confirm_team_deletion(str(self.team.name))
+
+		self.assertIsNone(frappe.local.session_obj)
+		login_manager.clear_cookies.assert_called_once()
+		self.assertFalse(frappe.db.get_value("User", self.user, "enabled"))
+
+	def test_confirmation_preserves_the_guest_session(self, get_stripe: Mock):
+		from press.api.account import confirm_team_deletion
+
+		self.request.db_set("status", "Pending Verification")
+		frappe.set_user("Guest")
+		frappe.session.data = frappe._dict({"marker": "unchanged"})
+		session = frappe.session.copy()
+		session_obj = frappe.local.session_obj = object()
+		set_confirmation_request(str(self.team.name))
+		with (
+			patch("frappe.respond_as_web_page"),
+			patch.object(TeamDeletionRequest, "clear_user_sessions"),
+			patch.object(TeamDeletionRequest, "enqueue_deletion"),
+		):
+			confirm_team_deletion(str(self.team.name))
+
+		self.assertEqual(frappe.session, session)
+		self.assertIs(frappe.local.session_obj, session_obj)
+
+	def test_confirmation_replay_does_not_enqueue_twice(self, get_stripe: Mock):
+		from press.api.account import confirm_team_deletion
+
+		self.request.db_set("status", "Pending Verification")
+		set_confirmation_request(str(self.team.name))
+		with (
+			patch("frappe.respond_as_web_page") as response,
+			patch.object(TeamDeletionRequest, "clear_user_sessions"),
+			patch.object(TeamDeletionRequest, "enqueue_deletion") as enqueue,
+		):
+			confirm_team_deletion(str(self.team.name))
+			confirm_team_deletion(str(self.team.name))
+
+		enqueue.assert_called_once()
+		self.assertEqual(response.call_args.args[0], "Link Expired")
+
+	def test_confirmation_uses_the_latest_request_if_legacy_duplicates_exist(self, get_stripe: Mock):
+		from press.api.account import confirm_team_deletion
+
+		self.request.db_set("status", "Pending Verification")
+		other = create_test_team()
+		with patch("frappe.sendmail"):
+			newer = other.delete(workflow=True)
+		assert isinstance(newer, TeamDeletionRequest)
+		newer.db_set(
+			{"team": self.team.name, "status": "Deleted", "creation": add_to_date(now_datetime(), minutes=1)}
+		)
+		set_confirmation_request(str(self.team.name))
+		with (
+			patch("frappe.respond_as_web_page") as response,
+			patch.object(TeamDeletionRequest, "enqueue_deletion") as enqueue,
+		):
+			confirm_team_deletion(str(self.team.name))
+
+		enqueue.assert_not_called()
+		self.assertEqual(response.call_args.args[0], "Link Expired")
+		self.assertTrue(frappe.db.get_value("User", self.user, "enabled"))
+
+	def test_confirmation_shows_validation_error_without_locking(self, get_stripe: Mock):
+		from press.api.account import confirm_team_deletion
+
+		self.request.db_set("status", "Pending Verification")
+		frappe.set_user(self.user)
+		frappe.session.data = frappe._dict({"marker": "unchanged"})
+		session = frappe.session.copy()
+		session_obj = frappe.local.session_obj = object()
+		set_confirmation_request(str(self.team.name))
+		with (
+			patch("frappe.db.rollback") as rollback,
+			patch("frappe.respond_as_web_page") as response,
+			patch.object(
+				TeamDeletionRequest, "confirm_deletion", side_effect=frappe.ValidationError("<invalid>")
+			),
+			patch.object(TeamDeletionRequest, "enqueue_deletion") as enqueue,
+		):
+			confirm_team_deletion(str(self.team.name))
+
+		rollback.assert_called_once()
+		enqueue.assert_not_called()
+		self.assertEqual(response.call_args.kwargs["http_status_code"], 417)
+		self.assertEqual(str(response.call_args.args[1]), "&lt;invalid&gt;")
+		self.assertEqual(frappe.session, session)
+		self.assertIs(frappe.local.session_obj, session_obj)
+
+	def test_confirmation_disables_access_and_revokes_oauth_before_the_job(self, get_stripe: Mock):
+		self.request.db_set("status", "Pending Verification")
+		token = create_oauth_record("OAuth Bearer Token", self.user, "access_token")
+		code = create_oauth_record("OAuth Authorization Code", self.user, "authorization_code")
+
+		self.request.confirm_deletion()
+
+		self.assertEqual(self.request.status, "Deletion Verified")
+		self.assertTrue(self.request.team_disabled)
+		self.assertFalse(frappe.db.get_value("Team", self.team.name, "enabled"))
+		self.assertFalse(frappe.db.get_value("User", self.user, "enabled"))
+		self.assertFalse(frappe.db.exists("OAuth Bearer Token", token))
+		self.assertFalse(frappe.db.exists("OAuth Authorization Code", code))
+
+	def test_confirmation_refreshes_members_and_keeps_shared_users_enabled(self, get_stripe: Mock):
+		self.request.db_set("status", "Pending Verification")
+		late_member = f"{frappe.generate_hash(length=10)}@example.com"
+		frappe.get_doc(
+			{"doctype": "User", "email": late_member, "first_name": "Member", "send_welcome_email": 0}
+		).insert()
+		frappe.db.set_value("User", late_member, "user_type", "Website User")
+		shared_team = create_test_team()
+		shared_user = str(shared_team.user)
+		for user in (late_member, shared_user):
+			self.team.append("team_members", {"user": user})
+		self.team.save()
+
+		self.request.confirm_deletion()
+
+		self.assertIn(late_member, self.request.pending_users)
+		self.assertFalse(frappe.db.get_value("User", late_member, "enabled"))
+		self.assertNotIn(shared_user, self.request.pending_users)
+		self.assertTrue(frappe.db.get_value("User", shared_user, "enabled"))
+
+	def test_a_confirmed_team_cannot_be_reactivated(self, get_stripe: Mock):
+		self.request.confirm_deletion()
+		self.team.reload()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "marked for deletion"):
+			self.team.enable_account()
+		self.team.enabled = 1
+		with self.assertRaisesRegex(frappe.ValidationError, "marked for deletion"):
+			self.team.save()
+
+	def test_confirmation_clears_sessions_in_all_batches(self, get_stripe: Mock):
+		with (
+			patch(
+				"press.press.doctype.team_deletion_request.team_deletion_request.get_sessions_to_clear",
+				side_effect=[["first", "second"], ["third"], []],
+			),
+			patch("press.press.doctype.team_deletion_request.team_deletion_request.delete_session") as delete,
+		):
+			self.request.clear_user_sessions()
+
+		self.assertEqual([call.args[0] for call in delete.call_args_list], ["first", "second", "third"])
+
+	def test_user_joining_another_team_after_confirmation_is_reenabled_and_skipped(self, get_stripe: Mock):
+		self.request.confirm_deletion()
+		other = create_test_team()
+		other.append("team_members", {"user": self.user})
+		other.save()
+
+		self.request.skip_users_that_must_stay()
+
+		self.assertEqual(self.request.users_anonymized[0].deletion_status, "Skipped")
+		self.assertTrue(frappe.db.get_value("User", self.user, "enabled"))
+
+	def test_user_who_joins_another_team_during_erasure_needs_manual_review(self, get_stripe: Mock):
+		self.request.confirm_deletion()
+		self.request.users_anonymized[0].db_set("erased_columns", '["tabTeam.owner"]')
+		other = create_test_team()
+		other.append("team_members", {"user": self.user})
+		other.save()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "manual review is required"):
+			self.request.skip_users_that_must_stay()
+		self.assertFalse(frappe.db.get_value("User", self.user, "enabled"))
+
+	def test_previously_disabled_user_is_not_reenabled_when_skipped(self, get_stripe: Mock):
+		frappe.db.set_value("User", self.user, "enabled", 0)
+		self.request.confirm_deletion()
+		other = create_test_team()
+		other.append("team_members", {"user": self.user})
+		other.save()
+
+		self.request.skip_users_that_must_stay()
+
+		self.assertFalse(frappe.db.get_value("User", self.user, "enabled"))
 
 	def test_deletion_runs_every_step_erases_the_owner_and_keeps_the_team_record(self, get_stripe: Mock):
 		self.request.delete_team_data()
@@ -206,7 +502,15 @@ class TestTeamDeletionFlow(FrappeTestCase):
 
 		self.request.reload()
 		self.assertEqual((self.request.status, self.request.failed_attempts), ("Processing Deletion", 0))
-		enqueue_deletion.assert_called_once()
+		enqueue_deletion.assert_called_once_with(enqueue_after_commit=True)
+
+	def test_unconfirmed_request_cannot_be_retried_or_processed(self, get_stripe: Mock):
+		self.request.db_set("status", "Pending Verification")
+		with self.assertRaisesRegex(frappe.ValidationError, "Only a failed deletion request"):
+			self.request.retry_deletion()
+		with self.assertRaisesRegex(frappe.ValidationError, "Only a confirmed deletion request"):
+			self.request.delete_team_data()
+		self.assertTrue(frappe.db.get_value("User", self.user, "enabled"))
 
 	@patch.object(TeamDeletionRequest, "disable_team", new=Mock(side_effect=JobTimeoutException))
 	def test_timeout_is_not_counted_as_a_failed_attempt(self, get_stripe: Mock):
@@ -217,6 +521,17 @@ class TestTeamDeletionFlow(FrappeTestCase):
 
 	def test_scheduler_enqueues_verified_requests_one_job_each(self, get_stripe: Mock):
 		self.assertEqual(enqueued_requests().count(self.request.name), 1)
+
+
+def set_confirmation_request(team: str):
+	query = get_signed_params({"team": team})
+	set_request(method="POST", path=f"/api/method/press.api.account.confirm_team_deletion?{query}")
+
+
+def create_oauth_record(doctype: str, user: str, token_field: str) -> str:
+	token = frappe.generate_hash(length=24)
+	frappe.get_doc({"doctype": doctype, "user": user, token_field: token}).db_insert()
+	return token
 
 
 def enqueued_requests() -> list[str]:

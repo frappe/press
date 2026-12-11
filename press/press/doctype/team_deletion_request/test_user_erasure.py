@@ -89,6 +89,21 @@ class TestUserErasure(FrappeTestCase):
 		self.assertFalse(frappe.db.exists("Permission Log", {"for_document": self.user}))
 		self.assertFalse(frappe.db.exists("Email Group Member", {"email": self.user}))
 
+	def test_erasure_deletes_oauth_credentials_instead_of_giving_them_to_the_placeholder(self):
+		token = frappe.generate_hash(length=24)
+		code = frappe.generate_hash(length=24)
+		frappe.get_doc(
+			{"doctype": "OAuth Bearer Token", "user": self.user, "access_token": token}
+		).db_insert()
+		frappe.get_doc(
+			{"doctype": "OAuth Authorization Code", "user": self.user, "authorization_code": code}
+		).db_insert()
+
+		UserErasure(self.row, str(self.team.name)).erase()
+
+		self.assertFalse(frappe.db.exists("OAuth Bearer Token", token))
+		self.assertFalse(frappe.db.exists("OAuth Authorization Code", code))
+
 	def test_erasure_deletes_team_membership_instead_of_reassigning_it(self):
 		UserErasure(self.row, str(self.team.name)).erase()
 

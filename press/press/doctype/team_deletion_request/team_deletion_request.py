@@ -2,7 +2,8 @@
 # For license information, please see license.txt
 
 import frappe
-from frappe.sessions import clear_sessions
+from frappe import _
+from frappe.sessions import delete_session, get_sessions_to_clear
 from frappe.utils.verified_command import get_signed_params
 from frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request import (
 	PersonalDataDeletionRequest,
@@ -111,7 +112,24 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 
 		return url
 
-	def enqueue_deletion(self):
+	def confirm_deletion(self):
+		"""Lock access in the confirmation transaction, before the worker can start."""
+		self.set("users_anonymized", [])
+		self.set_users_anonymized()
+		self.status = "Deletion Verified"
+		self.save()
+		self.disable_team()
+		self.db_set("team_disabled", True)
+
+	def clear_user_sessions(self):
+		for user in self.pending_users:
+			while sessions := get_sessions_to_clear(user, force=True):
+				if frappe.flags.read_only:
+					frappe.throw(_("Cannot clear sessions in read-only mode"))
+				for session in sessions:
+					delete_session(session, reason="Account deletion confirmed")
+
+	def enqueue_deletion(self, enqueue_after_commit: bool = False):
 		frappe.enqueue_doc(
 			self.doctype,
 			self.name,
@@ -120,9 +138,12 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 			timeout=DELETION_TIMEOUT,
 			job_id=f"team_deletion||{self.name}",
 			deduplicate=True,
+			enqueue_after_commit=enqueue_after_commit,
 		)
 
 	def delete_team_data(self):
+		if self.status not in ("Deletion Verified", "Processing Deletion"):
+			frappe.throw(_("Only a confirmed deletion request can be processed"))
 		self.db_set("status", "Processing Deletion", commit=True)
 		try:
 			self.skip_users_that_must_stay()
@@ -139,8 +160,10 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 	def retry_deletion(self):
 		"""For staff, after they fix the cause of a failed request."""
 		self.check_permission("write")
+		if self.status != "Failed":
+			frappe.throw(_("Only a failed deletion request can be retried"))
 		self.db_set({"status": "Processing Deletion", "failed_attempts": 0})
-		self.enqueue_deletion()
+		self.enqueue_deletion(enqueue_after_commit=True)
 
 	def record_failure(self):
 		frappe.db.rollback()
@@ -152,10 +175,18 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 		frappe.db.commit()  # nosemgrep
 
 	def skip_users_that_must_stay(self):
-		"""Membership can change between the request and the deletion, so check again."""
+		"""Membership can change between confirmation and erasure."""
 		for row in self.users_anonymized:
-			if row.deletion_status == "Pending" and not is_erasable(str(row.team_member), self.team):
-				row.db_set("deletion_status", "Skipped", commit=True)
+			self.skip_user_that_must_stay(row)
+
+	def skip_user_that_must_stay(self, row):
+		if row.deletion_status != "Pending" or is_erasable(str(row.team_member), self.team):
+			return
+		if row.erased_columns:
+			frappe.throw(_("A user joined another team after erasure started; manual review is required"))
+		if row.disabled_by_deletion:
+			frappe.db.set_value("User", str(row.team_member), "enabled", 1)
+		row.db_set("deletion_status", "Skipped", commit=True)
 
 	def run_pending_steps(self):
 		for flag, method in DELETION_STEPS:
@@ -167,9 +198,15 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 		team = self.team_doc
 		team.enabled = False
 		team.save()
-		for user in self.pending_users:
+		for row in self.users_anonymized:
+			if row.deletion_status != "Pending":
+				continue
+			user = str(row.team_member)
+			if frappe.db.get_value("User", user, "enabled"):
+				row.db_set("disabled_by_deletion", True)
 			frappe.db.set_value("User", user, "enabled", 0)
-			clear_sessions(user, force=True)
+			frappe.db.delete("OAuth Bearer Token", {"user": user})
+			frappe.db.delete("OAuth Authorization Code", {"user": user})
 
 	def delete_stripe_data(self):
 		StripeErasure(self.team_doc).erase()
@@ -182,10 +219,11 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 
 	def erase_users(self):
 		for row in self.users_anonymized:
+			self.skip_user_that_must_stay(row)
 			if row.deletion_status == "Pending":
 				UserErasure(row, self.team).erase()
 				values = {"team_member": DELETED_USER, "deletion_status": "Deleted", "erased_columns": None}
-				frappe.db.set_value(row.doctype, row.name, values, update_modified=False)
+				row.db_set(values, update_modified=False)
 				# Each erased user stays erased if a later user fails
 				frappe.db.commit()  # nosemgrep
 

@@ -45,6 +45,8 @@ OWN_ROW_DOCTYPES = frozenset(
 		"Incident Settings Night Shift",
 		"Incident Settings Self Hosted User",
 		"Incident Settings User",
+		"OAuth Authorization Code",
+		"OAuth Bearer Token",
 		"Press Role User",
 		"Route History",
 		"SSH Certificate",
