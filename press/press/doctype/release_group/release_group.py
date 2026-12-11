@@ -25,7 +25,7 @@ from press.access.decorators import action_guard
 from press.access.staff_roles import safe_for_readers
 from press.agent import Agent
 from press.api.client import dashboard_whitelist
-from press.api.github import fetch_frappe_branch_major_version
+from press.api.github import fetch_frappe_branch_major_version, get_apt_dependencies_from_commit
 from press.exceptions import ImageNotFoundInRegistry, InsufficientSpaceOnServer, VolumeResizeLimitError
 from press.guards import role_guard, team_guard
 from press.overrides import get_permission_query_conditions_for_doctype
@@ -2537,7 +2537,70 @@ def _has_active_benches(previous_candidate: "DeployCandidate") -> bool:
 	return True
 
 
-def can_run_patch_build(release_group: str) -> bool:
+def _normalize_packages(packages) -> list[tuple[str, str, str, str]]:
+	return [
+		(
+			(package.package_manager or "").strip(),
+			(package.package or "").strip(),
+			(package.package_prerequisites or "").strip(),
+			(package.after_install or "").strip(),
+		)
+		for package in packages
+	]
+
+
+def _get_app_commit_hash(app) -> str | None:
+	if commit := (app.pullable_hash or app.hash):
+		return commit
+	if release := (app.pullable_release or app.release):
+		return frappe.db.get_value("App Release", release, "hash")
+	return None
+
+
+def _patch_state_matches(
+	previous_candidate: "DeployCandidate", target: "ReleaseGroup | DeployCandidate"
+) -> bool:
+	return (
+		[app.app for app in previous_candidate.apps] == [app.app for app in target.apps]
+		and {app.app: app.source for app in previous_candidate.apps}
+		== {app.app: app.source for app in target.apps}
+		and {dependency.dependency: dependency.version for dependency in previous_candidate.dependencies}
+		== {dependency.dependency: dependency.version for dependency in target.dependencies}
+		and _normalize_packages(previous_candidate.packages) == _normalize_packages(target.packages)
+		and {variable.key: variable.value for variable in previous_candidate.environment_variables}
+		== {variable.key: variable.value for variable in target.environment_variables}
+	)
+
+
+def _app_apt_dependencies_unchanged(
+	previous_candidate: "DeployCandidate", candidate: "DeployCandidate"
+) -> bool:
+	previous_apps = {app.app: app for app in previous_candidate.apps}
+	for app in candidate.apps:
+		previous_app = previous_apps.get(app.app)
+		if not previous_app:
+			return False
+
+		previous_hash = _get_app_commit_hash(previous_app)
+		current_hash = _get_app_commit_hash(app)
+		if not previous_hash or not current_hash:
+			return False
+		if previous_hash == current_hash:
+			continue
+
+		try:
+			previous_apt = get_apt_dependencies_from_commit(previous_app.source, previous_hash)
+			current_apt = get_apt_dependencies_from_commit(app.source, current_hash)
+		except frappe.ValidationError:
+			return False
+
+		if set(previous_apt) != set(current_apt):
+			return False
+
+	return True
+
+
+def can_run_patch_build(release_group: str, candidate: "DeployCandidate | None" = None) -> bool:
 	if not frappe.db.get_single_value("Press Settings", "allow_patch_builds"):
 		return False
 
@@ -2548,23 +2611,14 @@ def can_run_patch_build(release_group: str) -> bool:
 	if frappe.db.get_value("Release Group", release_group, "public"):
 		return False
 
-	rg: ReleaseGroup = frappe.get_doc("Release Group", release_group)
-	pc = previous_candidate
+	release_group_doc = ReleaseGroup("Release Group", release_group)
+	if not _patch_state_matches(previous_candidate, release_group_doc):
+		return False
 
-	state_unchanged = (
-		# same apps in same order
-		[app.app for app in pc.apps] == [app.app for app in rg.apps]
-		# same source/branch per app
-		and {app.app: app.source for app in pc.apps} == {app.app: app.source for app in rg.apps}
-		# same system dependencies (e.g. Python, Node versions)
-		and {d.dependency: d.version for d in pc.dependencies}
-		== {d.dependency: d.version for d in rg.dependencies}
-		# same apt/pip packages
-		and {p.package_manager: p.package for p in pc.packages}
-		== {p.package_manager: p.package for p in rg.packages}
-		# same environment variables
-		and {ev.key: ev.value for ev in pc.environment_variables}
-		== {ev.key: ev.value for ev in rg.environment_variables}
-	)
+	if candidate is not None:
+		if not _patch_state_matches(previous_candidate, candidate):
+			return False
+		if not _app_apt_dependencies_unchanged(previous_candidate, candidate):
+			return False
 
-	return state_unchanged and _has_active_benches(pc)
+	return _has_active_benches(previous_candidate)

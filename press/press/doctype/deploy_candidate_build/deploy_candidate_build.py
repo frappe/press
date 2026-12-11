@@ -1212,7 +1212,7 @@ class DeployCandidateBuild(Document):
 			can_run_patch_build,
 		)
 
-		if not can_run_patch_build(self.group):
+		if not can_run_patch_build(self.group, candidate=self.candidate):
 			frappe.throw("This patch build can't be run. Please trigger a regular build instead.")
 
 		previous_candidate = _get_previous_candidate(self.group)
