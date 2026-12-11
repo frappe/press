@@ -17,6 +17,7 @@ from frappe.utils import now_datetime
 from press.agent import Agent
 from press.press.doctype.deploy_candidate.utils import (
 	get_active_build_count_by_build_server,
+	get_build_server_with_least_active_builds,
 	get_build_servers_in_cleanup,
 )
 from press.press.doctype.server.server_monitoring import (
@@ -219,6 +220,39 @@ def dispatch_pending_builds():
 				queue="long",
 				enqueue_after_commit=True,
 			)
+
+
+def send_waiting_builds_when_scheduler_is_off():
+	"""Runs every 5 seconds: once the scheduler is turned off, builds it left waiting go to the old picker"""
+	if frappe.db.get_single_value("Press Settings", "use_live_load_build_scheduler"):
+		return
+
+	waiting = frappe.get_all(
+		"Deploy Candidate Build",
+		{
+			"status": "Pending",
+			"build_server": ("is", "not set"),
+			"no_build": False,
+			# Older ones are leftovers the stuck build check no longer looks at: do not start them now
+			"modified": (">", now_datetime() - timedelta(hours=4)),
+		},
+		["name", "platform"],
+		order_by="pending_start asc",
+	)
+	for build in waiting:
+		# The picker counts the builds given a server before this one, so they spread out
+		server = get_build_server_with_least_active_builds(build.platform)
+		if not server:
+			continue
+
+		frappe.db.set_value("Deploy Candidate Build", build.name, "build_server", server)
+		frappe.enqueue_doc(
+			"Deploy Candidate Build",
+			build.name,
+			"start_build",
+			queue="long",
+			enqueue_after_commit=True,
+		)
 
 
 STUCK_BUILDS_SUBJECT = "Builds stuck in Pending"
