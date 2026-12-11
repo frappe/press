@@ -1811,3 +1811,38 @@ class TestAWSStaticIP(FrappeTestCase):
 		self.assertEqual(Ansible.call_args.kwargs["playbook"], "remove_nat_iptables.yml")
 		sync.assert_called_once()
 		self.assertIsNone(frappe.db.get_value("Server", self.server.name, "nat_server"))
+
+
+@patch.object(BaseServer, "after_insert", new=Mock())
+class TestPublicServerDefaults(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def stored(self, doctype: str, name: str, *fields: str) -> dict:
+		return frappe.db.get_value(doctype, name, fields, as_dict=True)
+
+	def test_public_server_stores_bench_memory_limits_and_50_gb_storage_minimum(self):
+		server = create_test_server(public=True)
+		stored = self.stored("Server", server.name, "set_bench_memory_limits", "auto_add_storage_min")
+		self.assertEqual(stored, {"set_bench_memory_limits": 1, "auto_add_storage_min": 50})
+
+	def test_private_server_stores_no_bench_memory_limits_and_keeps_25_gb_storage_minimum(self):
+		server = create_test_server(public=False)
+		stored = self.stored("Server", server.name, "set_bench_memory_limits", "auto_add_storage_min")
+		self.assertEqual(stored, {"set_bench_memory_limits": 0, "auto_add_storage_min": 25})
+
+	def test_public_server_excluded_from_scheduling_stores_new_bench_and_site_placement_off(self):
+		create_test_server(public=True)  # keeps a public server in the cluster for placement
+		server = create_test_server(public=True)
+		server.exclude_for_scheduling = 1
+		server.save()
+		stored = self.stored("Server", server.name, "use_for_new_benches", "use_for_new_sites")
+		self.assertEqual(stored, {"use_for_new_benches": 0, "use_for_new_sites": 0})
+
+	def test_public_database_server_stores_50_gb_storage_minimum(self):
+		database_server = create_test_database_server()
+		database_server.public = 1
+		database_server.save()
+		self.assertEqual(
+			frappe.db.get_value("Database Server", database_server.name, "auto_add_storage_min"), 50
+		)
