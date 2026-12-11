@@ -50,18 +50,22 @@ def registry() -> dict:
 	import press.mcp.bench_code
 	import press.mcp.dashboard
 	import press.mcp.feedback
+	import press.mcp.frappe_docs
 	import press.mcp.github_code
 	import press.mcp.site_database
 	import press.mcp.support_ticket
+	import press.mcp.troubleshoot_kb
 	import press.mcp.whitelisted_tools
 
 	_ = (
 		press.mcp.bench_code,
 		press.mcp.dashboard,
 		press.mcp.feedback,
+		press.mcp.frappe_docs,
 		press.mcp.github_code,
 		press.mcp.site_database,
 		press.mcp.support_ticket,
+		press.mcp.troubleshoot_kb,
 		press.mcp.whitelisted_tools,
 	)
 	# frappe_mcp is installed past the check above
