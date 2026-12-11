@@ -24,6 +24,7 @@ from press.press.doctype.server.server_monitoring import (
 	_get_public_server_pool_prometheus_connection,
 	_query_prometheus_vector,
 )
+from press.utils import servers_using_alternative_port_for_communication
 
 
 def get_scheduler_settings() -> frappe._dict:
@@ -50,7 +51,13 @@ def get_prometheus_metrics(servers: list[str]) -> dict[str, dict] | None:
 	if not connection:
 		return None
 
-	instances = "|".join(_escape_prometheus_regex_literal(server) for server in servers)
+	# Prometheus scrapes a server on port 8443 as server:8443, as get_clusters in api/monitoring.py sets it
+	alternative_port = servers_using_alternative_port_for_communication()
+	server_by_instance = {
+		f"{server}:8443" if server in alternative_port else server: server for server in servers
+	}
+
+	instances = "|".join(_escape_prometheus_regex_literal(instance) for instance in server_by_instance)
 	selector = f'instance=~"^({instances})$", job="node"'
 	queries = {
 		"io_busy": f'max by (instance) (rate(node_disk_io_time_seconds_total{{{selector}, device=~"{WHOLE_DISK}"}}[5m]))',
@@ -63,7 +70,8 @@ def get_prometheus_metrics(servers: list[str]) -> dict[str, dict] | None:
 		if results is None:
 			return None
 		for result in results:
-			metrics.setdefault(result["metric"]["instance"], {})[signal] = float(result["value"][1])
+			server = server_by_instance[result["metric"]["instance"]]
+			metrics.setdefault(server, {})[signal] = float(result["value"][1])
 
 	# A server missing a signal has no recent scrape, so its load is unknown
 	return {server: values for server, values in metrics.items() if len(values) == len(queries)}
