@@ -83,16 +83,13 @@
 							:message
 							@retry="conversation.retry()"
 						/>
+						<!-- After the last answer, so it never covers what the user reads -->
+						<FeedbackCard :conversation="conversation" @grow="scrollToBottom" />
 					</div>
 				</div>
 
 				<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
-					<div class="relative mx-auto flex w-full max-w-2xl flex-col gap-3">
-						<!-- From sm up it floats over the last answer; on a phone it would hide it, so it sits above the composer -->
-						<FeedbackCard
-							:conversation="conversation"
-							class="sm:absolute sm:bottom-full sm:right-0 sm:z-20 sm:mb-3"
-						/>
+					<div class="mx-auto flex w-full max-w-2xl flex-col gap-3">
 						<ChatComposer
 							ref="composer"
 							v-model:resource="conversation.resource"
@@ -182,7 +179,11 @@ watch(
 )
 
 watch(
-	() => [conversation.value.id, conversation.value.messages.length],
+	() => [
+		conversation.value.id,
+		conversation.value.messages.length,
+		conversation.value.feedback.requested,
+	],
 	scrollToBottom,
 	{ flush: 'post' },
 )
