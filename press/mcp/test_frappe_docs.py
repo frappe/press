@@ -77,7 +77,7 @@ class TestFrappeDocs(FrappeTestCase):
 	def test_a_route_that_leaves_the_docs_is_refused_without_a_request(self):
 		for route in ("../private", "cloud//sites", "https://example.com/cloud", ""):
 			with patch(GET) as get, self.subTest(route=route):
-				with self.assertRaisesRegex(frappe.ValidationError, "Send a docs.frappe.io route"):
+				with self.assertRaisesRegex(frappe.ValidationError, "The docs route is invalid"):
 					read_frappe_docs(route)
 				get.assert_not_called()
 
