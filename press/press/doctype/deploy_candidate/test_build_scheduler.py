@@ -20,6 +20,7 @@ from press.press.doctype.deploy_candidate.build_scheduler import (
 	get_prometheus_metrics,
 	get_scheduler_settings,
 	rank_servers,
+	send_waiting_builds_when_scheduler_is_off,
 )
 from press.press.doctype.deploy_candidate.test_build_server_selection import open_cleanup_job
 from press.press.doctype.deploy_candidate.test_deploy_candidate import create_test_deploy_candidate
@@ -392,6 +393,40 @@ class TestDispatchPendingBuilds(BuildServersTestCase):
 		build = insert_build()
 		self.dispatch(None, agent={self.a: capacity(), self.b: capacity()})
 		self.assertEqual(self.server_of(build), self.b)
+
+	def test_waiting_builds_go_to_the_old_picker_once_the_scheduler_is_off(self, enqueue_doc):
+		frappe.db.set_single_value("Press Settings", "use_live_load_build_scheduler", 0)
+		self.busy(self.a, 2)
+		self.busy(self.b, 2)
+		older = insert_build(pending_start=now_datetime() - timedelta(minutes=1))
+		newer = insert_build(pending_start=now_datetime())
+
+		send_waiting_builds_when_scheduler_is_off()
+
+		self.assertEqual(self.server_of(older), self.c)
+		self.assertIsNotNone(self.server_of(newer))
+		self.assertEqual(self.started(enqueue_doc), [older, newer])
+
+	def test_old_picker_leaves_leftover_and_no_build_builds_alone(self, enqueue_doc):
+		frappe.db.set_single_value("Press Settings", "use_live_load_build_scheduler", 0)
+		leftover = insert_build()
+		frappe.db.set_value(
+			"Deploy Candidate Build",
+			leftover,
+			"modified",
+			now_datetime() - timedelta(hours=5),
+			update_modified=False,
+		)
+		no_build = insert_build(no_build=1)
+
+		send_waiting_builds_when_scheduler_is_off()
+
+		self.assertEqual((self.server_of(leftover), self.server_of(no_build)), (None, None))
+
+	def test_old_picker_does_nothing_while_the_scheduler_is_on(self, enqueue_doc):
+		build = insert_build()
+		send_waiting_builds_when_scheduler_is_off()
+		self.assertIsNone(self.server_of(build))
 
 	def test_does_nothing_when_the_scheduler_is_off(self, enqueue_doc):
 		frappe.db.set_single_value("Press Settings", "use_live_load_build_scheduler", 0)
