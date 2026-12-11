@@ -155,6 +155,9 @@ def prometheus_result(*values: tuple[str, float]) -> list[dict]:
 
 
 class TestLiveMetrics(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
 	def live_metrics(
 		self, io, cpu, memory, connection=("https://monitor/prometheus/api/v1/query", ("frappe", "pw"))
 	):
@@ -182,6 +185,17 @@ class TestLiveMetrics(FrappeTestCase):
 				"f2.frappe.cloud": {"io_busy": 0.9, "cpu": 0.2, "memory": 0.3},
 			},
 		)
+
+	def test_server_on_the_alternative_port_is_matched_by_its_scrape_address(self):
+		frappe.db.set_single_value(
+			"Press Settings", "servers_using_alternative_http_port_for_communication", "f2.frappe.cloud"
+		)
+		metrics = self.live_metrics(
+			io=prometheus_result(("f1.frappe.cloud", 0.4), ("f2.frappe.cloud:8443", 0.9)),
+			cpu=prometheus_result(("f1.frappe.cloud", 0.5), ("f2.frappe.cloud:8443", 0.2)),
+			memory=prometheus_result(("f1.frappe.cloud", 0.6), ("f2.frappe.cloud:8443", 0.3)),
+		)
+		self.assertEqual(metrics["f2.frappe.cloud"], {"io_busy": 0.9, "cpu": 0.2, "memory": 0.3})
 
 	def test_server_missing_a_signal_is_left_out(self):
 		metrics = self.live_metrics(
