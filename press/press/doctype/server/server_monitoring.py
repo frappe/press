@@ -56,6 +56,7 @@ DEPLOY_FAILURE_MINIMUM_COUNT = 20
 # Deploys almost never fail after the build (under 1% an hour), a broken registry fails all of them
 REGISTRY_DEPLOY_FAILURE_RATIO_THRESHOLD = 0.5
 REGISTRY_DEPLOY_FAILURE_MINIMUM_COUNT = 5
+DEPLOY_FAILURE_SUBJECT_PREFIX = "High failure rate: "
 
 
 class PublicServerHealthMetrics(TypedDict):
@@ -824,7 +825,15 @@ def _describe_signup_failure_rate(rate: FailureRate) -> str:
 
 
 def alert_on_failing_deploys() -> None:
-	"""Alert when a large share of the deploys that ended in the last hour failed.
+	"""Alert, and open an incident for each rate, when a large share of recent deploys failed"""
+	breached = failing_deploy_rates()
+	if breached:
+		_send_deploy_failure_alert(breached)
+		_create_deploy_failure_incidents(breached)
+
+
+def failing_deploy_rates() -> list[FailureRate]:
+	"""Rates where a large share of the deploys that ended in the last hour failed.
 
 	A deploy is a Release Pipeline: what the customer sees on the Deploys tab. It fails
 	at any step, from the pre-release checks to the build to the bench on the server.
@@ -833,9 +842,27 @@ def alert_on_failing_deploys() -> None:
 	"""
 	statuses = _get_ended_deploy_statuses()
 	rates = _get_deploy_failure_rates(statuses, _get_deploys_by_registry(list(statuses)))
-	breached = [rate for rate in rates if _breaches_failure_threshold(rate)]
-	if breached:
-		_send_deploy_failure_alert(breached)
+	return [rate for rate in rates if _breaches_failure_threshold(rate)]
+
+
+def deploy_failure_subject(rate: FailureRate) -> str:
+	return f"{DEPLOY_FAILURE_SUBJECT_PREFIX}{rate['label']}"
+
+
+def _create_deploy_failure_incidents(rates: list[FailureRate]) -> None:
+	for rate in rates:
+		subject = deploy_failure_subject(rate)
+		if _open_public_server_pool_incident_exists(subject):
+			continue
+		_insert_public_server_pool_incident(
+			{
+				"doctype": "Incident",
+				"subject": subject,
+				"description": "\n".join(_describe_deploy_failure_rate(rate)),
+			},
+			"Failed to create deploy failure incident",
+			label=rate["label"],
+		)
 
 
 def _get_ended_deploy_statuses() -> dict[str, str]:
@@ -933,16 +960,20 @@ def _get_deploy_failure_rate(
 def _send_deploy_failure_alert(rates: list[FailureRate]) -> None:
 	lines = [f"**Deploy Failure Alerts** - {len(rates)}", ""]
 	for rate in rates:
-		failure_ratio = rate["failed"] / rate["total"] * 100
-		lines.append(
-			f"[{rate['label']}]({rate['link']}): {rate['failed']} of {rate['total']} "
-			f"({failure_ratio:.2f}%) in the last {DEPLOY_ALERT_WINDOW_HOURS}h, "
-			f"threshold {rate['ratio_threshold'] * 100:.0f}%"
-		)
-		lines.extend(f"- {status}: {count}" for status, count in sorted(rate["breakdown"].items()))
+		lines.extend(_describe_deploy_failure_rate(rate))
 		lines.append("")
 
 	send_raven_message("\n".join(lines).strip(), RAVEN_SERVER_ALERTS_CHANNEL)
+
+
+def _describe_deploy_failure_rate(rate: FailureRate) -> list[str]:
+	failure_ratio = rate["failed"] / rate["total"] * 100
+	summary = (
+		f"[{rate['label']}]({rate['link']}): {rate['failed']} of {rate['total']} "
+		f"({failure_ratio:.2f}%) in the last {DEPLOY_ALERT_WINDOW_HOURS}h, "
+		f"threshold {rate['ratio_threshold'] * 100:.0f}%"
+	)
+	return [summary, *(f"- {status}: {count}" for status, count in sorted(rate["breakdown"].items()))]
 
 
 def alert_on_servers_with_stuck_agent_jobs() -> None:

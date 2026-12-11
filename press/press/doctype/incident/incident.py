@@ -30,6 +30,11 @@ from press.press.doctype.communication_info.communication_info import get_commun
 from press.press.doctype.database_server.database_server import DatabaseServer
 from press.press.doctype.deploy_candidate.build_scheduler import STUCK_BUILDS_SUBJECT, has_stuck_builds
 from press.press.doctype.server.server import MARIADB_DATA_MNT_POINT
+from press.press.doctype.server.server_monitoring import (
+	DEPLOY_FAILURE_SUBJECT_PREFIX,
+	deploy_failure_subject,
+	failing_deploy_rates,
+)
 from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.utils import log_error
 from press.utils.raven import send_raven_message
@@ -55,6 +60,7 @@ if TYPE_CHECKING:
 
 
 INCIDENT_ALERT = "Sites Down"  # TODO: make it a field or child table somewhere #
+DISK_FULL_ALERT = "Disk Full"
 INCIDENT_SCOPE = (
 	"server"  # can be bench, cluster, server, etc. Not site, minor code changes required for that
 )
@@ -136,8 +142,6 @@ class Incident(WebsiteGenerator):
 		if not hasattr(self, "phone_call") and self.global_phone_call_enabled:
 			self.phone_call = True
 
-<<<<<<< HEAD
-=======
 	def before_insert(self):
 		if self.is_disk_full:
 			self.subtype = "Disk full"
@@ -160,7 +164,6 @@ class Incident(WebsiteGenerator):
 		"""Needs no diagnosis, and affects no one customer"""
 		return self.is_disk_full or self.is_deploy_failure or self.is_stuck_builds
 
->>>>>>> 2784f49 (feat: Add incident opening for stuck or pending builds)
 	@property
 	def global_phone_call_enabled(self) -> bool:
 		return bool(frappe.db.get_single_value("Incident Settings", "phone_call_alerts", cache=True))
@@ -184,10 +187,12 @@ class Incident(WebsiteGenerator):
 		Start investigating the incident since we have already waited 5m before creating it
 		send sms and email notifications, also add a dashboard banner in case of insert taking users to the status page
 		"""
-		self.create_investigation_if_possible()
+		if not self.has_known_cause:
+			self.create_investigation_if_possible()
 		self.send_sms_via_twilio()
 		self.send_email_notification()
-		self.identify_affected_resource()
+		if not self.has_known_cause:
+			self.identify_affected_resource()
 
 	def on_update(self):
 		if self.has_value_changed("status"):
@@ -200,7 +205,7 @@ class Incident(WebsiteGenerator):
 			elif self.status == "Confirmed" and not self.confirmed_at:
 				self.db_set("confirmed_at", current_datetime)
 				self.create_log_for_server()
-				if not self.called_customer:
+				if not (self.called_customer or self.has_known_cause):
 					self.call_customers()
 
 	def vcpu(self, server_type, server_name):
@@ -263,12 +268,16 @@ class Incident(WebsiteGenerator):
 
 	def confirm(self):
 		self.status = "Confirmed"
+		if not self.has_known_cause:
+			self.diagnose_sites_down()
+		self.save()
+
+	def diagnose_sites_down(self):
 		self.identify_affected_resource()  # assume 1 resource; Occam's razor
 		self.identify_problem()
 		self.take_grafana_screenshots()
 		if self.down_bench:
 			self.comment_bench_web_err_log(self.down_bench)
-		self.save()
 
 	def get_last_n_lines_of_log(self, log: str, n: int = 100) -> str:
 		# get last n lines of log
@@ -718,13 +727,14 @@ class Incident(WebsiteGenerator):
 	def _call_humans(self):
 		if self.ignored or not self.phone_call or not self.global_phone_call_enabled:
 			return
-		if self.subtype == "Disk full":  # The customer adds storage, and the disk full mail tells them how
+		# The customer adds storage, and the disk full mail tells them how. Public servers are ours to fix
+		if self.subtype == "Disk full" and not frappe.db.get_value("Server", self.server, "public"):
 			return
 		if (
 			ignore_till := frappe.db.get_value("Server", self.server, "ignore_incidents_till")
 		) and ignore_till > frappe.utils.now_datetime():
 			return
-		if not self.monitor_server.get_sites_down_for_server(str(self.server)):
+		if not self.is_ongoing:
 			self.resolve()
 			return
 		for human in self.get_humans():
@@ -746,7 +756,7 @@ class Incident(WebsiteGenerator):
 			return
 		domain = frappe.db.get_value("Press Settings", None, "domain")
 		incident_link = f"https://{domain}{self.get_url()}"
-		message = f"Incident on server: {self.server}\n\nURL: {incident_link}\n\nID: {self.name}"
+		message = f"{self.subject or f'Incident on server: {self.server}'}\n\nURL: {incident_link}\n\nID: {self.name}"
 		for human in self.get_humans():
 			self.twilio_client.messages.create(to=human.phone, from_=self.twilio_phone_number, body=message)
 		self.reload()  # In case the phone call status is modified by the investigator before the sms is sent
@@ -791,7 +801,7 @@ class Incident(WebsiteGenerator):
 		if not self.global_email_alerts_enabled:
 			return
 
-		if self.status == "Investigating":
+		if self.status == "Investigating" or self.has_known_cause:  # the messages are about sites being down
 			return
 
 		if self.subtype == "Disk full":  # The disk full mail is enough. No engineer works on it
@@ -923,8 +933,6 @@ class Incident(WebsiteGenerator):
 			{"status": "Active", INCIDENT_SCOPE: self.incident_scope},
 		)
 
-<<<<<<< HEAD
-=======
 	@property
 	def is_ongoing(self) -> bool:
 		from press.press.doctype.alertmanager_webhook_log.alertmanager_webhook_log import disk_full_servers
@@ -937,8 +945,11 @@ class Incident(WebsiteGenerator):
 			return has_stuck_builds()
 		return bool(self.monitor_server.get_sites_down_for_server(str(self.server)))
 
->>>>>>> 2784f49 (feat: Add incident opening for stuck or pending builds)
 	def check_resolved(self):
+		if self.has_known_cause:
+			if not self.is_ongoing:
+				self.resolve()
+			return
 		try:
 			last_resolved: AlertmanagerWebhookLog = frappe.get_last_doc(
 				"Alertmanager Webhook Log",
