@@ -29,6 +29,7 @@ class Central:
 		product: str,
 		phone: str | None,
 		anonymous_id: str | None,
+		agreed_to_partner_consent: bool = False,
 	) -> str:
 		"""Make the user and team on v2. Return a one-time login URL that expires after 2 minutes."""
 		response = requests.post(
@@ -42,6 +43,7 @@ class Central:
 				"product": product,
 				"phone": phone,
 				"aid": anonymous_id,
+				"agreed_to_partner_consent": agreed_to_partner_consent,
 			},
 			timeout=TIMEOUT_SECONDS,
 		)
