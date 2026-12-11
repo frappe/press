@@ -26,6 +26,10 @@ ACTION_DF_MAP = {
 }
 
 
+AI_ASSISTANT_ROLE = "Press AI Assistant"
+# What a request can let the AI assistant read
+AI_ASSISTANT_DOCTYPES = ("Site", "Release Group", "Server", "Database Server")
+
 # Rules that an open incident does not open. They still need the consent of the team.
 CONSENT_ONLY_RULES = {SiteActions.LoginAsAdmin.value}
 
@@ -103,7 +107,12 @@ def has_support_access(doctype: str, docname: str) -> bool:
 
 
 def has_grant(doctype: str, docname: str, rule: str | None) -> bool:
-	"""Whether an accepted Support Access lets an employee or support agent use `rule`."""
+	"""Whether an accepted Support Access lets an employee, support agent or the AI assistant use `rule`."""
+	if is_ai_assistant():
+		# Reads only: the auth hook keeps the assistant to `press.api.ai_assistant`
+		return rule is None and any(
+			has_ai_assistant_grant(*covering) for covering in resources_covering(doctype, docname)
+		)
 	if not (press_utils._system_user() or press_utils.has_role("Press Employee")):
 		return False
 
@@ -142,3 +151,26 @@ def is_granted(doctype: str, docname: str, action: str | None) -> bool:
 			return True
 
 	return False
+
+
+def is_ai_assistant(user: str | None = None) -> bool:
+	"""A Website User with the AI assistant role. Administrator holds every role, so the role alone is not enough."""
+	user = user or frappe.session.user
+	user_type = frappe.get_cached_value("User", user, "user_type")
+	return user_type == "Website User" and AI_ASSISTANT_ROLE in frappe.get_roles(user)
+
+
+def has_ai_assistant_grant(doctype: str, docname: str) -> bool:
+	"""Whether the document's team accepted a request for it that lets the AI assistant in too."""
+	if doctype not in AI_ASSISTANT_DOCTYPES:
+		return False
+	filters = [
+		["status", "=", "Accepted"],
+		["access_allowed_till", ">", frappe.utils.now_datetime()],
+		["ai_assistant", "=", 1],
+		# A document moved to another team needs that team's consent
+		["target_team", "=", frappe.db.get_value(doctype, docname, "team")],
+		["Support Access Resource", "document_type", "=", doctype],
+		["Support Access Resource", "document_name", "=", docname],
+	]
+	return bool(frappe.get_all("Support Access", filters=filters, limit=1))

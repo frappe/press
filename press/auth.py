@@ -7,6 +7,8 @@ import traceback
 
 import frappe
 
+from press.access.support_access import is_ai_assistant
+
 PRESS_AUTH_KEY = "press-auth-logs"
 PRESS_AUTH_MAX_ENTRIES = 1000000
 
@@ -81,6 +83,9 @@ DENIED_WILDCARD_PATHS = [
 	"/api/",
 ]
 
+# The AI assistant reads through these methods only, so a grant never lets it write
+AI_ASSISTANT_METHODS = "press.api.ai_assistant."
+
 ALLOWED_OPTIONS_ENDPOINTS = [
 	"/api/method/press.mcp.handler",
 ]
@@ -103,6 +108,10 @@ def hook():  # noqa: C901
 	if user_type == "System User":
 		return
 
+	if is_ai_assistant() and not is_ai_assistant_call():
+		log(path, user_type)
+		frappe.throw("The AI assistant can call press.api.ai_assistant only", frappe.AuthenticationError)
+
 	if path in DENIED_PATHS:
 		log(path, user_type)
 		frappe.throw("Access not allowed for this URL", frappe.AuthenticationError)
@@ -119,6 +128,13 @@ def hook():  # noqa: C901
 			frappe.throw("Access not allowed for this URL", frappe.AuthenticationError)
 
 	return
+
+
+def is_ai_assistant_call() -> bool:
+	"""Frappe runs `cmd` when the body has one, else the method in the path, so both must be the assistant's."""
+	cmd = frappe.form_dict.cmd
+	in_path = frappe.request.path.startswith(f"/api/method/{AI_ASSISTANT_METHODS}")
+	return in_path and (not cmd or cmd.startswith(AI_ASSISTANT_METHODS))
 
 
 def log(path, user_type):
