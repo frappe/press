@@ -13,6 +13,7 @@ from frappe.utils import add_days, rounded, today
 
 from press.agent import Agent
 from press.press.doctype.server.server import Server
+from press.press.doctype.site.expired_trials import sites_active_a_day_after_trial
 from press.press.doctype.site.site import TRANSITORY_STATES
 from press.press.doctype.subscription.subscription import (
 	created_usage_records,
@@ -367,7 +368,7 @@ class BillingAudit(Audit):
 		audits = {
 			"Subscriptions with no usage records created": self.subscriptions_without_usage_record,
 			"Disabled teams with active sites": self.disabled_teams_with_active_sites,
-			"Sites active after trial": self.free_sites_after_trial,
+			"Sites active after trial": self.sites_active_after_trial,
 			"Prepaid Unpaid Invoices with Stripe Invoice ID set": self.prepaid_unpaid_invoices_with_stripe_invoice_id_set,
 			"Subscriptions with duplicate usage records created": self.subscriptions_with_duplicate_usage_records,
 			"Teams with active sites and unpaid Invoices": self.teams_with_active_sites_and_unpaid_invoices,
@@ -428,24 +429,8 @@ class BillingAudit(Audit):
 			pluck="name",
 		)
 
-	def free_sites_after_trial(self):
-		yesterday = add_days(today(), days=-1)
-		free_teams = frappe.get_all("Team", {"free_account": 1}, pluck="name")
-
-		filters = {
-			"trial_end_date": ["is", "set"],
-			"is_standby": 0,
-			"plan": ["like", "%Trial%"],
-			"status": ("in", ["Active", "Broken"]),
-			"team": ("not in", free_teams),
-		}
-
-		sites = frappe.db.get_all("Site", filters=filters, fields=["name", "team"], pluck="name")
-
-		# Flake doesn't allow use of duplicate keys in same dictionary
-		return frappe.get_all(
-			"Site", {"trial_end_date": ["<", yesterday], "name": ("in", sites)}, pluck="name"
-		)
+	def sites_active_after_trial(self):
+		return sites_active_a_day_after_trial()
 
 	def teams_with_active_sites_and_unpaid_invoices(self):
 		today = frappe.utils.getdate()

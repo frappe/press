@@ -270,6 +270,7 @@ scheduler_events = {
 		"press.press.doctype.support_access.support_access.expire_pending_requests",
 		"press.overrides.cleanup_ansible_tmp_files",
 		"press.press.doctype.site.site.archive_suspended_sites",
+		"press.press.doctype.site.expired_trials.suspend_expired_trial_sites",
 		"press.press.doctype.site.site.send_warning_mail_regarding_sites_exceeding_disk_usage",
 		"press.press.doctype.site.site_usages.notify_sites_nearing_daily_compute_limit",
 		"press.press.doctype.add_on_storage_log.add_on_storage_log.send_disk_extention_notification",
