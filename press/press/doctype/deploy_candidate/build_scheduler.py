@@ -222,6 +222,9 @@ def send_waiting_builds_when_scheduler_is_off():
 	if frappe.db.get_single_value("Press Settings", "use_live_load_build_scheduler"):
 		return
 
+	if is_suspended():
+		return
+
 	waiting = frappe.get_all(
 		"Deploy Candidate Build",
 		{
