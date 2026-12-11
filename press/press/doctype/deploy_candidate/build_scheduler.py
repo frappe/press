@@ -1,12 +1,3 @@
-"""Send each build to the build server with the most free compute.
-
-Prometheus ranks the servers. It scrapes once a minute, so a spike can go unseen for a few
-minutes: the chosen server's agent makes a final live check before it gets the build.
-
-See the "Build server scheduler plan" doc. Off unless Press Settings has
-`use_live_load_build_scheduler` set; the build count picker in utils.py stays the fallback.
-"""
-
 from __future__ import annotations
 
 from datetime import timedelta
@@ -19,6 +10,7 @@ from press.press.doctype.deploy_candidate.utils import (
 	get_active_build_count_by_build_server,
 	get_build_server_with_least_active_builds,
 	get_build_servers_in_cleanup,
+	is_suspended,
 )
 from press.press.doctype.server.server_monitoring import (
 	_escape_prometheus_regex_literal,
@@ -186,8 +178,11 @@ def rank_servers_by_build_count(platform: str) -> list[str]:
 
 
 def dispatch_pending_builds():
-	"""Runs every 5 seconds: give each waiting build a server, oldest first"""
+	"""Runs every 5 seconds: give each waiting build a server, oldest first stops running in case of suspended builds"""
 	if not frappe.db.get_single_value("Press Settings", "use_live_load_build_scheduler"):
+		return
+
+	if is_suspended():
 		return
 
 	settings = get_scheduler_settings()
