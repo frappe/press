@@ -55,7 +55,11 @@ class PressSettings(Document):
 		backup_rotation_scheme: DF.Literal["FIFO", "Grandfather-father-son"]
 		bench_configuration: DF.Code
 		branch: DF.Data | None
+		build_cpu_threshold: DF.Float
 		build_directory: DF.Data | None
+		build_io_threshold: DF.Float
+		build_memory_threshold: DF.Float
+		build_ramp_window: DF.Int
 		build_server: DF.Link | None
 		central_migration_server: DF.Link | None
 		certbot_directory: DF.Data
@@ -152,7 +156,6 @@ class PressSettings(Document):
 		enable_chat: DF.Check
 		enable_email_pre_verification: DF.Check
 		enable_google_oauth: DF.Check
-		enable_mcp: DF.Check
 		enable_server_snapshot_recovery: DF.Check
 		enable_site_pooling: DF.Check
 		enable_spam_check: DF.Check
@@ -182,6 +185,9 @@ class PressSettings(Document):
 		github_pat_token: DF.Data | None
 		github_webhook_secret: DF.Data | None
 		gst_percentage: DF.Float
+		helpdesk_api_key: DF.Data | None
+		helpdesk_api_secret: DF.Password | None
+		helpdesk_url: DF.Data | None
 		hetzner_server_limit: DF.Int
 		hetzner_vcpu_limit: DF.Int
 		hybrid_cluster: DF.Link | None
@@ -270,6 +276,11 @@ class PressSettings(Document):
 		threshold: DF.Float
 		tls_renewal_queue_size: DF.Int
 		trial_sites_count: DF.Int
+		troubleshoot_api_key: DF.Password | None
+		troubleshoot_base_url: DF.Data | None
+		troubleshoot_context_tokens: DF.Int
+		troubleshoot_model: DF.Data | None
+		troubleshoot_provider: DF.Literal["OpenAI", "Anthropic"]
 		twilio_account_sid: DF.Data | None
 		twilio_api_key_secret: DF.Password | None
 		twilio_api_key_sid: DF.Data | None
@@ -280,6 +291,7 @@ class PressSettings(Document):
 		use_app_cache: DF.Check
 		use_asset_store: DF.Check
 		use_delta_builds: DF.Check
+		use_live_load_build_scheduler: DF.Check
 		use_new_deploy_flow: DF.Check
 		use_staging_ca: DF.Check
 		verify_cards_with_micro_charge: DF.Literal["No", "Only INR", "Only USD", "Both INR and USD"]
@@ -318,6 +330,22 @@ class PressSettings(Document):
 
 		if self.minimum_rebuild_memory < 2:
 			frappe.throw("Please set the minimum rebuild memory to 2 GB or more.")
+
+		self.validate_build_scheduler_settings()
+
+	def validate_build_scheduler_settings(self):
+		"""The scheduler divides by each threshold"""
+		if not self.use_live_load_build_scheduler:
+			return
+
+		fields = (
+			"build_io_threshold",
+			"build_cpu_threshold",
+			"build_memory_threshold",
+		)
+		for field in fields:
+			if (self.get(field) or 0) <= 0:
+				frappe.throw(f"Please set {self.meta.get_label(field)} to more than 0.")
 
 	def validate_production_server_ips(self):
 		for ip in (self.production_server_ip or "").split():

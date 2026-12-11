@@ -618,6 +618,21 @@
 					</div>
 				</div>
 
+				<div class="flex flex-col space-y-2" v-if="showSharedServerOption">
+					<h2 class="text-base font-semibold">Shared Server</h2>
+					<FormControl
+						type="checkbox"
+						v-model="createSharedServer"
+						label="Create as a shared server"
+					/>
+					<p
+						v-if="serverProvider === 'Hetzner'"
+						class="ml-6 text-sm text-ink-gray-6"
+					>
+						Adds a 250 GB temporary volume for Docker on the app server.
+					</p>
+				</div>
+
 				<!-- Mobile only Summary -->
 				<div
 					class="lg:hidden rounded border-outline-gray-3 bg-surface-white text-ink-gray-9 ring-gray-200 border p-6 space-y-4"
@@ -1028,6 +1043,7 @@ export default {
 			dbServerPlanType: '',
 			serverEnabled: true,
 			enableAutoAddStorage: false,
+			createSharedServer: false,
 			agreedToRegionConsent: false,
 			unifiedServer: false,
 			avoidAutoResetPlanSelection: false,
@@ -1600,6 +1616,14 @@ export default {
 				)
 			})
 		},
+		showSharedServerOption() {
+			return (
+				this.$session.isSystemUser &&
+				this.serverType === 'dedicated' &&
+				this.serverProvider &&
+				!this.unifiedServer
+			)
+		},
 		showAutoAddStorageOption() {
 			return (
 				this.serverType === 'dedicated' &&
@@ -1744,6 +1768,7 @@ export default {
 							app_plan: this.appServerPlan?.name,
 							db_plan: this.dbServerPlan?.name,
 							auto_increase_storage: this.enableAutoAddStorage,
+							public: this.showSharedServerOption && this.createSharedServer,
 						},
 					})
 				}

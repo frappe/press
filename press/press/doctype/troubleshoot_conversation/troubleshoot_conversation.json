@@ -1,0 +1,207 @@
+{
+	"actions": [],
+	"autoname": "hash",
+	"creation": "2026-12-07 11:19:09.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"title",
+		"status",
+		"run_started",
+		"current_round",
+		"provider",
+		"column_break_main",
+		"team",
+		"user",
+		"resource_type",
+		"resource",
+		"allow_database_queries",
+		"time_zone",
+		"section_break_error",
+		"error",
+		"browser_fetches",
+		"section_break_feedback",
+		"rating",
+		"column_break_feedback",
+		"feedback",
+		"feedback_dismissed"
+	],
+	"fields": [
+		{
+			"fieldname": "title",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"label": "Title"
+		},
+		{
+			"default": "Idle",
+			"fieldname": "status",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Status",
+			"options": "Idle\nRunning\nWaiting\nFailed",
+			"reqd": 1
+		},
+		{
+			"description": "When the last answer was queued. A run older than the job timeout lost its job.",
+			"fieldname": "run_started",
+			"fieldtype": "Datetime",
+			"label": "Run Started",
+			"read_only": 1
+		},
+		{
+			"default": "1",
+			"description": "The round of tool calls the answer is in. It is kept while the answer waits for the user's browser.",
+			"fieldname": "current_round",
+			"fieldtype": "Int",
+			"label": "Current Round",
+			"read_only": 1
+		},
+		{
+			"description": "The API that wrote this chat. Its messages are stored in that API's own format.",
+			"fieldname": "provider",
+			"fieldtype": "Select",
+			"in_standard_filter": 1,
+			"label": "Provider",
+			"options": "Anthropic\nOpenAI",
+			"reqd": 1,
+			"set_only_once": 1
+		},
+		{
+			"fieldname": "column_break_main",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "team",
+			"fieldtype": "Link",
+			"in_standard_filter": 1,
+			"label": "Team",
+			"options": "Team",
+			"reqd": 1,
+			"search_index": 1
+		},
+		{
+			"fieldname": "user",
+			"fieldtype": "Link",
+			"in_standard_filter": 1,
+			"label": "User",
+			"options": "User",
+			"reqd": 1
+		},
+		{
+			"fieldname": "resource_type",
+			"fieldtype": "Select",
+			"label": "Resource Type",
+			"options": "\nSite\nRelease Group\nServer",
+			"set_only_once": 1
+		},
+		{
+			"fieldname": "resource",
+			"fieldtype": "Dynamic Link",
+			"label": "Resource",
+			"options": "resource_type",
+			"set_only_once": 1
+		},
+		{
+			"default": "0",
+			"description": "The user let Troubleshoot run read-only SQL queries on the picked site's database",
+			"fieldname": "allow_database_queries",
+			"fieldtype": "Check",
+			"label": "Allow Database Queries"
+		},
+		{
+			"description": "The user's time zone, from their browser, so the model reads times such as \"since 11am\" in it",
+			"fieldname": "time_zone",
+			"fieldtype": "Data",
+			"label": "Time Zone",
+			"read_only": 1
+		},
+		{
+			"collapsible": 1,
+			"depends_on": "eval:doc.error",
+			"fieldname": "section_break_error",
+			"fieldtype": "Section Break",
+			"label": "Error"
+		},
+		{
+			"fieldname": "error",
+			"fieldtype": "Code",
+			"label": "Error",
+			"read_only": 1
+		},
+		{
+			"description": "While Waiting: the URLs the user's browser must fetch before the answer goes on",
+			"fieldname": "browser_fetches",
+			"fieldtype": "Code",
+			"label": "Browser Fetches",
+			"options": "JSON",
+			"read_only": 1
+		},
+		{
+			"fieldname": "section_break_feedback",
+			"fieldtype": "Section Break",
+			"label": "Feedback"
+		},
+		{
+			"description": "The user's stars for this chat",
+			"fieldname": "rating",
+			"fieldtype": "Rating",
+			"label": "Rating",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_feedback",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "What the user wrote with their rating",
+			"fieldname": "feedback",
+			"fieldtype": "Small Text",
+			"label": "Feedback",
+			"read_only": 1
+		},
+		{
+			"default": "0",
+			"description": "The user closed the rating card without rating",
+			"fieldname": "feedback_dismissed",
+			"fieldtype": "Check",
+			"label": "Feedback Dismissed",
+			"read_only": 1
+		}
+	],
+	"index_web_pages_for_search": 1,
+	"links": [
+		{
+			"link_doctype": "Troubleshoot Message",
+			"link_fieldname": "conversation"
+		}
+	],
+	"modified": "2026-12-10 20:10:52.808411",
+	"modified_by": "Administrator",
+	"module": "Press",
+	"name": "Troubleshoot Conversation",
+	"naming_rule": "Random",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"create": 1,
+			"delete": 1,
+			"export": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager",
+			"write": 1
+		},
+		{
+			"read": 1,
+			"report": 1,
+			"role": "Press Support Engineer"
+		}
+	],
+	"row_format": "Dynamic",
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": [],
+	"title_field": "title"
+}

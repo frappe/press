@@ -24,8 +24,10 @@ from press.api.analytics import (
 from press.api.bench import all as all_benches
 from press.api.site import protected
 from press.exceptions import MonitorServerDown
+from press.mcp.whitelist import mcp_whitelist
 from press.press.doctype.auto_scale_record.auto_scale_record import validate_scaling_schedule
 from press.press.doctype.cloud_provider.cloud_provider import get_cloud_providers
+from press.press.doctype.server.server import DOCKER_DATA_MNT_POINT
 from press.press.doctype.server_plan_type.server_plan_type import get_server_plan_types
 from press.press.doctype.site_plan.plan import Plan, filter_by_roles
 from press.press.doctype.team.team import get_child_team_members
@@ -255,6 +257,9 @@ def new(server):
 	server_plan_platform = frappe.get_value("Server Plan", server["app_plan"], "platform")
 	cluster_has_arm_support = frappe.get_value("Cluster", server["cluster"], "has_arm_support")
 	auto_increase_storage = server.get("auto_increase_storage", False)
+	public = bool(server.get("public"))
+	if public:
+		frappe.only_for("System Manager")
 
 	if server_plan_platform == "arm64" and not cluster_has_arm_support:
 		frappe.throw(f"ARM Instances are currently unavailable in the {server['cluster']} region")
@@ -306,7 +311,12 @@ def new(server):
 		)
 
 	app_server, job = cluster.create_server(
-		"Server", server["title"], app_plan, team=team.name, auto_increase_storage=auto_increase_storage
+		"Server",
+		server["title"],
+		app_plan,
+		team=team.name,
+		auto_increase_storage=auto_increase_storage,
+		public=public,
 	)
 
 	return {"server": app_server.name, "job": job.name}
@@ -374,6 +384,12 @@ def usage(name):
 		"memory": f"""(node_memory_MemTotal_bytes{{instance="{name}",job="node"}} - node_memory_MemFree_bytes{{instance="{name}",job="node"}} - (node_memory_Cached_bytes{{instance="{name}",job="node"}} + node_memory_Buffers_bytes{{instance="{name}",job="node"}})) / (1024 * 1024)""",
 		"free_memory": f"""avg_over_time(node_memory_MemAvailable_bytes{{instance="{name}", job="node"}}[10m])""",
 	}
+	if frappe.db.get_value("Server", name, "has_docker_volume"):
+		docker = f'instance="{name}", job="node", mountpoint="{DOCKER_DATA_MNT_POINT}"'
+		query_map["docker_disk"] = (
+			f"(node_filesystem_size_bytes{{{docker}}} - node_filesystem_avail_bytes{{{docker}}}) / 1024^3"
+		)
+		query_map["docker_disk_size"] = f"node_filesystem_size_bytes{{{docker}}} / 1024^3"
 
 	result = {}
 	for usage_type, query in query_map.items():
@@ -447,10 +463,21 @@ def calculate_swap(name):
 	return result
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected(["Server", "Database Server"])
 @redis_cache(ttl=10 * 60)
 def analytics(name, query, timezone, start, end, server_type=None):
+	"""Server: one Prometheus metric of an application or database server.
+
+	Args:
+		name: The server's name, from list_documents on "Server" or "Database Server".
+		query: "cpu", "network", "iops", "space", "loadavg", "memory" or "oom_kills". A database server also has "database_uptime", "database_commands_count", "database_connections", "innodb_bp_size", "innodb_bp_size_of_total_ram", "innodb_bp_miss_percent" and "innodb_avg_row_lock_time".
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+		server_type: "Application Server", "Database Server" or "Replication Server". Leave it empty to guess from the name.
+	"""
 	# If the server type is of unified server, then just show server's metrics as application server
 	server_type = "Application Server" if server_type == "Unified Server" else server_type
 	mount_point = get_mount_point(name, server_type)
@@ -541,10 +568,20 @@ avg by (instance) (
 	)
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected(["Server", "Database Server"])
 @redis_cache(ttl=10 * 60)
 def get_request_by_site(name, query, timezone, start, end):
+	"""Server: the sites on an application server with the most requests or request time.
+
+	Args:
+		name: The server's name, from list_documents on "Server" or "Database Server".
+		query: "count" ranks by how often, "duration" by total time, "average_duration" by time per run.
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+	"""
 	from press.api.analytics import ResourceType, get_request_by_
 
 	start = datetime.fromisoformat(start.replace("Z", "+00:00"))
@@ -567,10 +604,20 @@ def get_background_job_by_site(name, query, timezone, start, end):
 	return get_background_job_by_(name, query, timezone, start, end, timespan, timegrain, ResourceType.SERVER)
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected(["Server", "Database Server"])
 @redis_cache(ttl=10 * 60)
 def get_slow_logs_by_site(name, query, timezone, start, end):
+	"""Database server: the sites with the most slow queries or slow query time.
+
+	Args:
+		name: The server's name, from list_documents on "Server" or "Database Server".
+		query: "count" ranks by how often, "duration" by total time, "average_duration" by time per run.
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+	"""
 	from press.api.analytics import ResourceType, get_slow_logs
 
 	start = datetime.fromisoformat(start.replace("Z", "+00:00"))
@@ -671,18 +718,20 @@ def prometheus_query(
 	datasets: list[dict] = []
 	labels: list[float] = []
 
-	if not response["data"]["result"]:
+	# An error payload ({"status": "error", ...}) carries no data, such as for a server not scraped yet
+	result = response.get("data", {}).get("result", [])
+	if not result:
 		return {"datasets": datasets, "labels": labels}
 
 	timegrain_delta = timedelta(seconds=timegrain)
 	labels = [(start + i * timegrain_delta).timestamp() for i in range((end - start) // timegrain_delta + 1)]
 
-	for index in range(len(response["data"]["result"])):
+	for series in result:
 		dataset = {
-			"name": function(response["data"]["result"][index]["metric"]),
+			"name": function(series["metric"]),
 			"values": [None] * len(labels),  # Initialize with None
 		}
-		for label, value in response["data"]["result"][index]["values"]:
+		for label, value in series["values"]:
 			dataset["values"][labels.index(label)] = flt(value, 2)
 		datasets.append(dataset)
 

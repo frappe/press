@@ -112,6 +112,11 @@
 		"clone_directory",
 		"build_directory",
 		"build_server",
+		"use_live_load_build_scheduler",
+		"build_io_threshold",
+		"build_cpu_threshold",
+		"build_memory_threshold",
+		"build_ramp_window",
 		"minimum_rebuild_memory",
 		"new_bench_concurrency_limit",
 		"column_break_66",
@@ -219,6 +224,18 @@
 		"cloud_v2_base_url",
 		"column_break_uwrg",
 		"cloud_v2_auth_token",
+		"troubleshoot_section",
+		"troubleshoot_provider",
+		"troubleshoot_base_url",
+		"column_break_troubleshoot",
+		"troubleshoot_model",
+		"troubleshoot_context_tokens",
+		"troubleshoot_api_key",
+		"helpdesk_section",
+		"helpdesk_url",
+		"column_break_helpdesk",
+		"helpdesk_api_key",
+		"helpdesk_api_secret",
 		"marketplace_tab",
 		"marketplace_settings_section",
 		"max_allowed_screenshots",
@@ -277,7 +294,6 @@
 		"disable_agent_job_deduplication",
 		"disable_binlog_indexer_service",
 		"disable_database_audit_service",
-		"enable_mcp",
 		"column_break_rdlr",
 		"disable_auto_retry",
 		"disallow_disposable_emails",
@@ -1367,6 +1383,38 @@
 			"options": "Server"
 		},
 		{
+			"default": "0",
+			"description": "Send builds to the build server with the most free I/O, CPU and memory, read live from its agent",
+			"fieldname": "use_live_load_build_scheduler",
+			"fieldtype": "Check",
+			"label": "Use Live Load Build Scheduler"
+		},
+		{
+			"default": "0.8",
+			"fieldname": "build_io_threshold",
+			"fieldtype": "Float",
+			"label": "Build I/O Threshold"
+		},
+		{
+			"default": "0.85",
+			"fieldname": "build_cpu_threshold",
+			"fieldtype": "Float",
+			"label": "Build CPU Threshold"
+		},
+		{
+			"default": "0.85",
+			"fieldname": "build_memory_threshold",
+			"fieldtype": "Float",
+			"label": "Build Memory Threshold"
+		},
+		{
+			"default": "2",
+			"description": "A build started within this many minutes is still uploading its context, so its server looks less busy than it is",
+			"fieldname": "build_ramp_window",
+			"fieldtype": "Int",
+			"label": "Build Ramp Window (Minutes)"
+		},
+		{
 			"default": "10",
 			"fieldname": "tls_renewal_queue_size",
 			"fieldtype": "Int",
@@ -1893,12 +1941,6 @@
 			"label": "Auto Upgrade Dependencies"
 		},
 		{
-			"default": "0",
-			"fieldname": "enable_mcp",
-			"fieldtype": "Check",
-			"label": "Enable MCP"
-		},
-		{
 			"fieldname": "pulse_section",
 			"fieldtype": "Section Break",
 			"label": "Pulse"
@@ -2005,11 +2047,78 @@
 			"fieldname": "cloud_v2_auth_token",
 			"fieldtype": "Password",
 			"label": "Authentication Token"
+		},
+		{
+			"fieldname": "troubleshoot_section",
+			"fieldtype": "Section Break",
+			"label": "Troubleshoot",
+			"description": "The model behind the Troubleshoot assistant"
+		},
+		{
+			"default": "OpenAI",
+			"fieldname": "troubleshoot_provider",
+			"fieldtype": "Select",
+			"label": "Provider",
+			"options": "OpenAI\nAnthropic",
+			"description": "The API the endpoint speaks: OpenAI Chat Completions or Anthropic Messages"
+		},
+		{
+			"fieldname": "troubleshoot_base_url",
+			"fieldtype": "Data",
+			"label": "Base URL",
+			"description": "The endpoint the provider's SDK calls, such as a Frappe Cloud v2 inference URL"
+		},
+		{
+			"fieldname": "column_break_troubleshoot",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "troubleshoot_model",
+			"fieldtype": "Data",
+			"label": "Model"
+		},
+		{
+			"default": "128000",
+			"description": "The model's context window. A chat that nears it is wrapped up, and a long chat asks the user to start a new one.",
+			"fieldname": "troubleshoot_context_tokens",
+			"fieldtype": "Int",
+			"label": "Context Window (tokens)"
+		},
+		{
+			"fieldname": "troubleshoot_api_key",
+			"fieldtype": "Password",
+			"label": "API Key"
+		},
+		{
+			"fieldname": "helpdesk_section",
+			"fieldtype": "Section Break",
+			"label": "Helpdesk",
+			"description": "Where Troubleshoot files the support tickets that users create from its drafts"
+		},
+		{
+			"default": "https://support.frappe.io",
+			"fieldname": "helpdesk_url",
+			"fieldtype": "Data",
+			"label": "URL"
+		},
+		{
+			"fieldname": "column_break_helpdesk",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "helpdesk_api_key",
+			"fieldtype": "Data",
+			"label": "API Key"
+		},
+		{
+			"fieldname": "helpdesk_api_secret",
+			"fieldtype": "Password",
+			"label": "API Secret"
 		}
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-07 12:00:00.000000",
+	"modified": "2026-12-11 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",

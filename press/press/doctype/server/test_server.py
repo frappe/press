@@ -158,6 +158,37 @@ class TestServer(FrappeTestCase):
 		self.assertEqual(server.team, server.subscription.team)
 		self.assertEqual(server.plan, server.subscription.plan)
 
+	@patch.object(BaseServer, "run_press_job")
+	def test_disk_upgrade_on_the_current_plan_resizes_without_a_plan_change(self, run_press_job):
+		create_test_press_settings()
+		server_plan = create_test_server_plan()
+		server = create_test_server(plan=server_plan.name)
+
+		server.change_plan(server_plan.name, ignore_card_setup=True, upgrade_disk=True)
+
+		self.assertFalse(frappe.db.exists("Plan Change", {"document_name": server.name, "type": "Upgrade"}))
+		self.assertTrue(run_press_job.call_args.args[1]["upgrade_disk"])
+
+	def extend_volume_playbooks(self, extend_status: str) -> list[str]:
+		server = create_test_server(provider="AWS EC2")
+		with (
+			patch("press.press.doctype.server.server.Ansible") as Ansible,
+			patch.object(BaseServer, "break_glass"),
+			patch.object(BaseServer, "get_server_from_device", return_value=server),
+		):
+			Ansible.return_value.run.return_value = Mock(status=extend_status)
+			server.extend_ec2_volume(device="/dev/nvme1n1")
+		return [call.kwargs["playbook"] for call in Ansible.call_args_list]
+
+	def test_volume_extend_restores_truncated_configs_after_the_disk_grows(self):
+		self.assertEqual(
+			self.extend_volume_playbooks("Success"),
+			["extend_ec2_volume.yml", "restore_truncated_configs.yml"],
+		)
+
+	def test_failed_volume_extend_does_not_restore_configs_on_a_still_full_disk(self):
+		self.assertEqual(self.extend_volume_playbooks("Failure"), ["extend_ec2_volume.yml"])
+
 	@mock_aws
 	@patch.object(BaseServer, "enqueue_extend_ec2_volume", new=Mock())
 	@patch("boto3.client")

@@ -110,20 +110,7 @@ def get_current_team(get_doc=False) -> Team | str:
 		frappe.throw("Not Permitted", frappe.AuthenticationError)
 
 	if not hasattr(frappe.local, "request"):
-		# if this is not a request, send the current user as default team
-		# always use parent_team for background jobs
-		return (
-			frappe.get_doc(
-				"Team",
-				{"user": frappe.session.user, "enabled": 1, "parent_team": ("is", "not set")},
-			)
-			if get_doc
-			else frappe.get_value(
-				"Team",
-				{"user": frappe.session.user, "enabled": 1, "parent_team": ("is", "not set")},
-				"name",
-			)
-		)
+		return get_job_team(get_doc)
 
 	system_user = frappe.session.data.user_type == "System User"
 
@@ -163,6 +150,15 @@ def get_current_team(get_doc=False) -> Team | str:
 	return team
 
 
+def get_job_team(get_doc=False) -> Team | str:
+	# A job that works in another team sets it, as Troubleshoot's reply job does
+	if job_team := getattr(frappe.local, "_current_team", None):
+		return job_team if get_doc else job_team.name
+	# Else the user's own team, always the parent team
+	own_team = {"user": frappe.session.user, "enabled": 1, "parent_team": ("is", "not set")}
+	return frappe.get_doc("Team", own_team) if get_doc else frappe.get_value("Team", own_team, "name")
+
+
 def _get_current_team():
 	if not getattr(frappe.local, "_current_team", None):
 		frappe.local._current_team = get_current_team(get_doc=True)
@@ -200,6 +196,9 @@ def is_admin_user(team: str) -> bool:
 
 
 def _system_user():
+	# Staff in a team's context, like Troubleshoot, see only what that team sees
+	if frappe.flags.in_team_context:
+		return False
 	return frappe.get_cached_value("User", frappe.session.user, "user_type") == "System User"
 
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import OrderedDict
 from functools import cached_property
 from itertools import groupby
@@ -13,12 +14,12 @@ import frappe
 import pytz
 from frappe.exceptions import DoesNotExistError
 from frappe.model.document import Document
-from frappe.model.naming import append_number_if_name_exists, make_autoname
+from frappe.model.naming import make_autoname
 from frappe.permissions import is_system_user
 from frappe.query_builder.functions import Sum
 from frappe.utils import get_system_timezone
 
-from press.agent import Agent
+from press.agent import Agent, check_log_name
 from press.api.client import dashboard_whitelist
 from press.api.server import usage
 from press.exceptions import ArchiveBenchError
@@ -238,7 +239,7 @@ class Bench(Document):
 		if len(bench_name) > BENCH_NAME_LEN_SOFT_LIMIT:
 			bench_name = f"bench-{candidate_name}-{server_name_abbreviation}"
 
-		ret = append_number_if_name_exists("Bench", bench_name, separator="-")
+		ret = append_number_if_bench_name_exists(bench_name)
 		assert len(ret) <= BENCH_NAME_LEN_HARD_LIMIT, (
 			f"Bench name {ret} is too long even after abbreviation. Please reduce BENCH_NAME_LEN_SOFT_LIMIT."
 		)
@@ -724,10 +725,19 @@ class Bench(Document):
 		return Agent(self.server).get(f"benches/{self.name}/logs")
 
 	def get_server_log(self, log):
+		check_log_name(log)
 		return Agent(self.server).get(f"benches/{self.name}/logs/{log}")
 
 	def get_server_log_for_log_browser(self, log):
+		check_log_name(log)
 		return Agent(self.server).get(f"benches/{self.name}/logs_v2/{log}")
+
+	def get_server_log_lines(self, log, lines: int | None = None, search: str | None = None):
+		"""The log's last lines, or its last lines that hold `search`. An older agent sends it whole."""
+		from press.agent import log_window
+
+		check_log_name(log)
+		return Agent(self.server).get(log_window(f"benches/{self.name}/logs/{log}", lines, search))
 
 	@frappe.whitelist()
 	def move_sites(self, server: str):
@@ -1384,6 +1394,16 @@ class StagingSite(Site):
 			cls(bench).insert()
 		except Exception as e:
 			log_error("Staging Site creation error", exception=e)
+
+
+def append_number_if_bench_name_exists(name: str) -> str:
+	"""Frappe's append_number_if_name_exists scans all of tabBench with REGEXP. A LIKE prefix uses the primary key."""
+	if not frappe.db.exists("Bench", name):
+		return name
+	suffix = re.compile(rf"^{re.escape(name)}-(\d+)$")
+	names = frappe.get_all("Bench", filters={"name": ("like", f"{name}-%")}, pluck="name")
+	numbers = [int(match.group(1)) for other in names if (match := suffix.match(other))]
+	return f"{name}-{max(numbers, default=0) + 1}"
 
 
 def archive_staging_sites():

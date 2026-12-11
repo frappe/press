@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+import { canUseTroubleshoot } from '@/components/troubleshoot/availability'
 import { unreadNotificationsCount } from '@/data/notifications'
 import { session } from '@/data/session'
 import { getTeam } from '@/data/team'
@@ -90,6 +91,17 @@ const list = computed(() => {
 				['New Server'].includes(routeName) ||
 				routeName.startsWith('Server') ||
 				routeName === 'Enable Servers',
+			disabled: enforce2FA,
+		},
+
+		{
+			name: 'Troubleshoot',
+			icon: LucideSparkles,
+			route: '/troubleshoot',
+			badge: 'Beta',
+			isActive: routeName === 'Troubleshoot',
+			// The team's flag is the only switch: a team still onboarding may need help most
+			condition: canUseTroubleshoot(),
 			disabled: enforce2FA,
 		},
 
