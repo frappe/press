@@ -77,7 +77,7 @@ class TestGithubCode(FrappeTestCase):
 	def assertPausesFor(self, url: str, kind: str, read):
 		with self.assertRaises(NeedsBrowser) as paused:
 			read()
-		self.assertEqual(paused.exception.fetch, {"url": url, "kind": kind})
+		self.assertEqual(paused.exception.fetches, [{"url": url, "kind": kind}])
 
 	def test_the_first_read_of_a_repository_pauses_for_the_browser_to_fetch_its_tree(self):
 		self.assertPausesFor(tree_url(), "tree", lambda: read_github_code("acme/myapp", "myapp/api.py"))
