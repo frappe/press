@@ -96,11 +96,13 @@ def get_load(capacity: dict, thresholds: dict) -> float:
 	)
 
 
-def accepts(server: str, thresholds: dict) -> bool:
-	"""Final live check by the agent, for a spike Prometheus has not scraped yet.
-	No answer counts as full."""
+def get_free_capacity(server: str, thresholds: dict) -> float:
+	"""How free the server is now, from the agent's live check, for a spike Prometheus has not scraped yet.
+	0 when the agent declines or does not answer."""
 	capacity = get_capacity(server, thresholds)
-	return bool(capacity and capacity["accept"])
+	if not (capacity and capacity["accept"]):
+		return 0
+	return max(1 - get_load(capacity, thresholds), 0)
 
 
 def rank_servers(platform: str, settings: frappe._dict) -> list[str] | None:
@@ -186,7 +188,7 @@ def rank_servers_by_build_count(platform: str) -> list[str]:
 
 
 def dispatch_pending_builds():
-	"""Runs every 5 seconds: give each waiting build a server, oldest first"""
+	"""Runs every 5 seconds: give every waiting build a server, more of them to the freer servers"""
 	if not frappe.db.get_single_value("Press Settings", "use_live_load_build_scheduler"):
 		return
 
@@ -204,22 +206,31 @@ def dispatch_pending_builds():
 			# Prometheus is down: rank by build count instead of load
 			servers = rank_servers_by_build_count(platform)
 
-		# One build per server per run: a server's load only shows a build once it is running
-		for server in servers:
-			if not builds:
-				break
-			if not accepts(server, settings.thresholds):
-				continue  # Declined or no answer: offer the same build to the next server
+		free = {server: get_free_capacity(server, settings.thresholds) for server in servers}
+		free = {server: room for server, room in free.items() if room > 0}  # Declined or no answer
+		if not free:
+			continue
 
-			build = builds.pop(0)
-			frappe.db.set_value("Deploy Candidate Build", build, "build_server", server)
-			frappe.enqueue_doc(
-				"Deploy Candidate Build",
-				build,
-				"start_build",
-				queue="long",
-				enqueue_after_commit=True,
-			)
+		# Each server's share of the waiting builds follows how free it is
+		total = sum(free.values())
+		shares = {server: int(len(builds) * room / total) for server, room in free.items()}
+		# Rounding down leaves a few builds over: one each to the freest servers
+		freest_first = sorted(free, key=lambda server: free[server], reverse=True)
+		for server in freest_first[: len(builds) - sum(shares.values())]:
+			shares[server] += 1
+
+		# The oldest builds go to the freest server
+		for server in freest_first:
+			for build in builds[: shares[server]]:
+				frappe.db.set_value("Deploy Candidate Build", build, "build_server", server)
+				frappe.enqueue_doc(
+					"Deploy Candidate Build",
+					build,
+					"start_build",
+					queue="long",
+					enqueue_after_commit=True,
+				)
+			builds = builds[shares[server] :]
 
 
 def send_waiting_builds_when_scheduler_is_off():
