@@ -92,6 +92,21 @@ class TestTeamDeletionFlow(FrappeTestCase):
 		frappe.local.session_obj = None
 		frappe.db.rollback()
 
+	def add_member(self, *other_teams) -> str:
+		"""A member who is not the owner, also in `other_teams`, then confirm to refresh the users."""
+		member = f"{frappe.generate_hash(length=10)}@example.com"
+		user = {"doctype": "User", "email": member, "first_name": "Member", "send_welcome_email": 0}
+		frappe.get_doc(user).insert()
+		frappe.db.set_value("User", member, "user_type", "Website User")
+		for team in (self.team, *other_teams):
+			team.append("team_members", {"user": member})
+			team.save()
+		self.request.confirm_deletion()
+		return member
+
+	def row_of(self, user: str):
+		return next(row for row in self.request.users_anonymized if row.team_member == user)
+
 	def test_request_mails_the_confirmation_link_to_the_team_owner(self, get_stripe: Mock):
 		frappe.delete_doc(self.request.doctype, self.request.name, force=True)
 
@@ -182,11 +197,9 @@ class TestTeamDeletionFlow(FrappeTestCase):
 	def test_confirmation_preserves_the_shared_users_session(self, get_stripe: Mock):
 		from press.api.account import confirm_team_deletion
 
+		member = self.add_member(create_test_team())
 		self.request.db_set("status", "Pending Verification")
-		other = create_test_team()
-		other.append("team_members", {"user": self.user})
-		other.save()
-		frappe.set_user(self.user)
+		frappe.set_user(member)
 		frappe.session.sid = "shared-session"
 		frappe.session.data = frappe._dict({"marker": "unchanged"})
 		session = frappe.session.copy()
@@ -201,7 +214,7 @@ class TestTeamDeletionFlow(FrappeTestCase):
 
 		self.assertEqual(frappe.session, session)
 		self.assertIs(frappe.local.session_obj, session_obj)
-		self.assertTrue(frappe.db.get_value("User", self.user, "enabled"))
+		self.assertTrue(frappe.db.get_value("User", member, "enabled"))
 
 	def test_confirmation_does_not_restore_the_disabled_callers_session(self, get_stripe: Mock):
 		from press.api.account import confirm_team_deletion
@@ -361,38 +374,54 @@ class TestTeamDeletionFlow(FrappeTestCase):
 
 		self.assertEqual([call.args[0] for call in delete.call_args_list], ["first", "second", "third"])
 
-	def test_user_joining_another_team_after_confirmation_is_reenabled_and_skipped(self, get_stripe: Mock):
-		self.request.confirm_deletion()
+	def test_member_joining_another_team_after_confirmation_is_reenabled_and_skipped(self, get_stripe: Mock):
+		member = self.add_member()
 		other = create_test_team()
-		other.append("team_members", {"user": self.user})
+		other.append("team_members", {"user": member})
 		other.save()
 
 		self.request.skip_users_that_must_stay()
 
-		self.assertEqual(self.request.users_anonymized[0].deletion_status, "Skipped")
-		self.assertTrue(frappe.db.get_value("User", self.user, "enabled"))
+		self.assertEqual(self.row_of(member).deletion_status, "Skipped")
+		self.assertTrue(frappe.db.get_value("User", member, "enabled"))
 
-	def test_user_who_joins_another_team_during_erasure_needs_manual_review(self, get_stripe: Mock):
-		self.request.confirm_deletion()
-		self.request.users_anonymized[0].db_set("erased_columns", '["tabTeam.owner"]')
+	def test_member_who_joins_another_team_during_erasure_needs_manual_review(self, get_stripe: Mock):
+		member = self.add_member()
+		self.row_of(member).db_set("erased_columns", '["tabTeam.owner"]')
 		other = create_test_team()
-		other.append("team_members", {"user": self.user})
+		other.append("team_members", {"user": member})
 		other.save()
 
 		with self.assertRaisesRegex(frappe.ValidationError, "manual review is required"):
 			self.request.skip_users_that_must_stay()
-		self.assertFalse(frappe.db.get_value("User", self.user, "enabled"))
+		self.assertFalse(frappe.db.get_value("User", member, "enabled"))
 
-	def test_previously_disabled_user_is_not_reenabled_when_skipped(self, get_stripe: Mock):
-		frappe.db.set_value("User", self.user, "enabled", 0)
+	def test_previously_disabled_member_is_not_reenabled_when_skipped(self, get_stripe: Mock):
+		member = f"{frappe.generate_hash(length=10)}@example.com"
+		user = {"doctype": "User", "email": member, "first_name": "Member", "send_welcome_email": 0}
+		frappe.get_doc(user | {"enabled": 0}).insert()
+		frappe.db.set_value("User", member, "user_type", "Website User")
+		self.team.append("team_members", {"user": member})
+		self.team.save()
 		self.request.confirm_deletion()
 		other = create_test_team()
-		other.append("team_members", {"user": self.user})
+		other.append("team_members", {"user": member})
 		other.save()
 
 		self.request.skip_users_that_must_stay()
 
-		self.assertFalse(frappe.db.get_value("User", self.user, "enabled"))
+		self.assertFalse(frappe.db.get_value("User", member, "enabled"))
+
+	def test_owner_who_joins_another_team_after_confirmation_is_still_erased(self, get_stripe: Mock):
+		self.request.confirm_deletion()
+		other = create_test_team()
+		other.append("team_members", {"user": self.user})
+		other.save()
+		self.request.users_anonymized[0].db_set("erased_columns", '["tabTeam.owner"]')
+
+		self.request.skip_users_that_must_stay()
+
+		self.assertEqual(self.row_of(self.user).deletion_status, "Pending")
 
 	def test_deletion_runs_every_step_erases_the_owner_and_keeps_the_team_record(self, get_stripe: Mock):
 		self.request.delete_team_data()
@@ -471,16 +500,50 @@ class TestTeamDeletionFlow(FrappeTestCase):
 		self.assertFalse(frappe.db.exists("User", invitee))
 		self.assertFalse(frappe.db.exists("Team Member", {"parent": self.team.name, "user": invitee}))
 
-	def test_user_who_joined_another_team_after_the_request_is_skipped(self, get_stripe: Mock):
-		other_team = create_test_team()
-		other_team.append("team_members", {"user": self.user})
-		other_team.save()
+	def test_owner_is_still_erased_on_retry_after_the_team_owner_was_reassigned(self, get_stripe: Mock):
+		self.request.confirm_deletion()
+		row = self.row_of(self.user)
+		row.db_set("erased_columns", '["tabTeam.user"]')
+		self.team.db_set("user", DELETED_USER)
+
+		self.request.skip_users_that_must_stay()
+
+		self.assertEqual(row.deletion_status, "Pending")
+
+	def test_owner_in_another_team_leaves_it_and_is_erased(self, get_stripe: Mock):
+		other = create_test_team()
+		other.append("team_members", {"user": self.user})
+		other.save()
+		role = create_press_role(other, [self.user])
+		self.request.confirm_deletion()
+		self.assertIn(self.user, self.request.pending_users)
+		self.assertFalse(frappe.db.get_value("User", self.user, "enabled"))
 
 		self.request.delete_team_data()
 
-		self.request.reload()
-		self.assertEqual(self.request.users_anonymized[0].deletion_status, "Skipped")
-		self.assertTrue(frappe.db.get_value("User", self.user, "enabled"))
+		self.assertFalse(frappe.db.exists("User", self.user))
+		self.assertEqual(frappe.db.get_value("Team", other.name, "user"), other.user)
+		members = frappe.get_all("Team Member", {"parent": other.name}, pluck="user")
+		self.assertNotIn(self.user, members)
+		self.assertNotIn(DELETED_USER, members)
+		self.assertFalse(frappe.db.exists("Press Role User", {"parent": role}))
+
+	def test_shared_member_keeps_the_account_and_leaves_the_deleted_team(self, get_stripe: Mock):
+		other = create_test_team()
+		other.last_used_team = self.team.name
+		member = self.add_member(other)
+		self.assertNotIn(member, self.request.pending_users)
+		deleted_role = create_press_role(self.team, [member])
+		kept_role = create_press_role(other, [member])
+
+		self.request.delete_team_data()
+
+		self.assertTrue(frappe.db.get_value("User", member, "enabled"))
+		self.assertFalse(frappe.db.exists("Team Member", {"parent": self.team.name}))
+		self.assertFalse(frappe.db.exists("Press Role User", {"parent": deleted_role}))
+		self.assertTrue(frappe.db.exists("Team Member", {"parent": other.name, "user": member}))
+		self.assertTrue(frappe.db.exists("Press Role User", {"parent": kept_role, "user": member}))
+		self.assertIsNone(frappe.db.get_value("Team", other.name, "last_used_team"))
 
 	def test_team_without_stripe_records_does_not_need_stripe(self, get_stripe: Mock):
 		self.request.delete_team_data()
@@ -551,6 +614,12 @@ class TestTeamDeletionFlow(FrappeTestCase):
 def set_confirmation_request(team: str):
 	query = get_signed_params({"team": team})
 	set_request(method="POST", path=f"/api/method/press.api.account.confirm_team_deletion?{query}")
+
+
+def create_press_role(team, users: list[str]) -> str:
+	role = {"doctype": "Press Role", "title": frappe.generate_hash(length=8), "team": team.name}
+	role["users"] = [{"user": user} for user in users]
+	return frappe.get_doc(role).insert(ignore_permissions=True).name
 
 
 def create_oauth_record(doctype: str, user: str, token_field: str) -> str:
