@@ -17,6 +17,7 @@ from frappe.utils.background_jobs import enqueue
 from press.access.support_access import has_support_access
 from press.runner import constants
 from press.utils import _get_current_team, _system_user
+from press.utils.deleted_user import validate_deleted_user, validate_deleted_user_trash
 
 
 @frappe.whitelist()
@@ -235,6 +236,14 @@ class CustomUser(User):
 		allowed_users = [d.user for d in team.team_members]
 		User = frappe.qb.DocType("User")
 		return query.where(User.name.isin(allowed_users))
+
+	def validate(self):
+		super().validate()
+		validate_deleted_user(self)
+
+	def on_trash(self):
+		validate_deleted_user_trash(self)
+		super().on_trash()
 
 	def after_rename(self, old_name, new_name, merge=False):
 		"""
