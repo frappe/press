@@ -366,10 +366,7 @@ def run_doc_method(dt: str, dn: str, method: str, args: dict | None = None):
 	add_data_to_monitor(press_api_client_method="run_doc_method", press_api_client_payload=context_data)
 	sentry.set_context("press_client", {"method": "run_doc_method", "data": context_data})
 
-	check_permissions(dt)
-	if not has_support_access(dt, dn):
-		check_document_write_access(dt, dn)
-	check_dashboard_actions(dt, dn, method)
+	check_doc_method_access(dt, dn, method)
 
 	_run_doc_method(
 		dt=dt,
@@ -451,6 +448,14 @@ def check_document_write_access(doctype: str, name: str):
 	check_document_access(doctype, name)
 	if not role_guard.permits(doctype, name):
 		raise_not_permitted()
+
+
+def check_doc_method_access(doctype: str, name: str, method: str):
+	"""The checks the dashboard runs before it calls a document's method."""
+	check_permissions(doctype)
+	if not has_support_access(doctype, name):
+		check_document_write_access(doctype, name)
+	check_dashboard_actions(doctype, name, method)
 
 
 def check_dashboard_actions(doctype, name, method):

@@ -13,6 +13,7 @@ from press.api.analytics import parse_iso_datetime
 from press.api.log_histogram import histogram_aggregation, log_server_client, time_range, to_histogram
 from press.api.site import protected
 from press.guards import site
+from press.mcp.whitelist import mcp_whitelist
 
 LIMIT: Final[int] = 200
 MINIMUM_STATUS: Final[dict[str, int]] = {"All": 0, "Errors (4xx, 5xx)": 400, "Server Errors (5xx)": 500}
@@ -28,10 +29,20 @@ FIELDS: Final[list[str]] = [
 ]
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Site")
 @site.feature("monitor_access", site_key="name")
 def get(name: str, timezone: str, start: str, end: str, status: str = "All") -> dict:
+	"""Site: the latest NGINX access log lines and a status code histogram. Use it for 502 and 504 errors. Needs monitor access on the plan.
+
+	Args:
+		name: The site's name, such as "example.frappe.cloud".
+		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
+		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
+		end: End of the window, ISO 8601.
+		status: "All", "Errors (4xx, 5xx)" or "Server Errors (5xx)".
+	"""
 	start_time, end_time = parse_iso_datetime(start), parse_iso_datetime(end)
 	query = site_query(name)
 	query["bool"]["filter"] += [

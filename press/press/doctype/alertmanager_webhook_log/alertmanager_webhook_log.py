@@ -17,6 +17,7 @@ from frappe.utils.synchronization import filelock
 
 from press.exceptions import AlertRuleNotEnabled
 from press.press.doctype.incident.incident import (
+	DISK_FULL_ALERT,
 	INCIDENT_ALERT,
 	INCIDENT_SCOPE,
 	MIN_FIRING_INSTANCES,
@@ -33,7 +34,6 @@ if TYPE_CHECKING:
 	)
 
 RAVEN_ALERTS_CHANNEL = "Frappe Cloud-alerts"
-DISK_FULL_ALERT = "Disk Full"
 # Alertmanager re-sends a firing alert every repeat interval (1h for this rule), so an
 # alert we haven't heard about in this long has either resolved or stopped being reported.
 DISK_FULL_ALERT_WINDOW_HOURS = 6
@@ -115,7 +115,7 @@ class AlertmanagerWebhookLog(Document):
 		return self.parsed_group_labels.get(INCIDENT_SCOPE)
 
 	def after_insert(self):
-		if self.alert == INCIDENT_ALERT:
+		if self.alert in (INCIDENT_ALERT, DISK_FULL_ALERT):
 			enqueue_doc(
 				self.doctype,
 				self.name,
@@ -219,14 +219,22 @@ class AlertmanagerWebhookLog(Document):
 	def validate_and_create_incident(self):
 		if not frappe.db.get_single_value("Incident Settings", "enable_incident_detection"):
 			return
-		if not (self.alert == INCIDENT_ALERT and self.severity == "Critical" and self.status == "Firing"):
+		if not (self.severity == "Critical" and self.status == "Firing"):
 			return
-		cluster = frappe.get_value("Server", self.incident_scope, "cluster")
+		if self.alert == DISK_FULL_ALERT:
+			self.create_disk_full_incidents()
+		elif self.alert == INCIDENT_ALERT and not self.is_ignored_on(self.server) and self.is_enough_firing:
+			self.create_incident(self.server)
+
+	def create_disk_full_incidents(self):
+		for server in app_servers_of(instances_in_payload(self.payload)):
+			if frappe.db.get_value("Server", server, "public") and not self.is_ignored_on(server):
+				self.create_incident(server)
+
+	def is_ignored_on(self, server: str) -> bool:
+		cluster = frappe.get_value("Server", server, "cluster")
 		rule: PrometheusAlertRule = frappe.get_doc("Prometheus Alert Rule", self.alert)
-		if find(rule.ignore_on_clusters, lambda x: x.cluster == cluster):
-			return
-		if self.is_enough_firing:
-			self.create_incident()
+		return bool(find(rule.ignore_on_clusters, lambda x: x.cluster == cluster))
 
 	def get_repeat_interval(self):
 		repeat_interval = str(frappe.db.get_value("Prometheus Alert Rule", self.alert, "repeat_interval"))
@@ -310,12 +318,11 @@ class AlertmanagerWebhookLog(Document):
 	def parsed_group_labels(self) -> dict:
 		return json.loads(self.group_labels)
 
-	def ongoing_incident_exists(self) -> bool:
+	def ongoing_incident_exists(self, server: str) -> bool:
 		ongoing_incident_status = frappe.db.get_value(
 			"Incident",
 			{
-				"alert": self.alert,
-				INCIDENT_SCOPE: self.incident_scope,
+				INCIDENT_SCOPE: server,  # one incident per server, so a full disk and the sites it takes down call once
 				"status": ("in", ["Validating", "Confirmed", "Acknowledged"]),
 			},
 			"status",
@@ -323,15 +330,15 @@ class AlertmanagerWebhookLog(Document):
 		)
 		return bool(ongoing_incident_status)
 
-	def create_incident(self):
+	def create_incident(self, server: str):
 		try:
-			with filelock(f"incident_creation_{self.server}"):
-				if self.ongoing_incident_exists():
+			with filelock(f"incident_creation_{server}"):
+				if self.ongoing_incident_exists(server):
 					return
 				incident: Incident = frappe.new_doc("Incident")
 				incident.alert = self.alert
-				incident.server = self.server
-				incident.cluster = self.cluster
+				incident.server = server
+				incident.cluster = frappe.db.get_value("Server", server, "cluster")
 				incident.save()
 				frappe.db.commit()  # commit inside filelock to avoid deadlock when inserting in gap
 		except Exception:

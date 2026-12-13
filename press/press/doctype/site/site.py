@@ -84,7 +84,7 @@ from typing import TYPE_CHECKING
 from frappe.permissions import is_system_user
 from frappe.utils.password import get_decrypted_password
 
-from press.agent import Agent, AgentRequestSkippedException
+from press.agent import Agent, AgentRequestSkippedException, check_log_name
 from press.api.client import dashboard_whitelist
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.marketplace_app.marketplace_app import (
@@ -3909,6 +3909,20 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@safe_for_readers
+	def get_prunable_logs(self, reload: bool = False):
+		from press.press.doctype.site.log_pruning import get_prunable_logs
+
+		return get_prunable_logs(self, reload=bool(cint(reload)))
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Inactive", "Suspended", "Broken"])
+	def prune_logs(self, doctypes: list[str], older_than_days: int):
+		from press.press.doctype.site.log_pruning import prune_logs
+
+		return prune_logs(self, doctypes, older_than_days)
+
+	@dashboard_whitelist()
+	@safe_for_readers
 	def get_database_performance_report(self):
 		from press.press.report.mariadb_slow_queries.mariadb_slow_queries import get_data as get_slow_queries
 
@@ -4020,10 +4034,20 @@ class Site(Document, TagHelpers):
 		return Agent(self.server).get(f"benches/{self.bench}/sites/{self.name}/logs")
 
 	def get_server_log(self, log):
+		check_log_name(log)
 		return Agent(self.server).get(f"benches/{self.bench}/sites/{self.name}/logs/{log}")
 
 	def get_server_log_for_log_browser(self, log):
+		check_log_name(log)
 		return Agent(self.server).get(f"benches/{self.bench}/sites/{self.name}/logs_v2/{log}")
+
+	def get_server_log_lines(self, log, lines: int | None = None, search: str | None = None):
+		"""The log's last lines, or its last lines that hold `search`. An older agent sends it whole."""
+		from press.agent import log_window
+
+		check_log_name(log)
+		path = f"benches/{self.bench}/sites/{self.name}/logs/{log}"
+		return Agent(self.server).get(log_window(path, lines, search))
 
 	@property
 	def has_paid(self) -> bool:
@@ -4338,6 +4362,13 @@ class Site(Document, TagHelpers):
 				"description": "Restore with database, public and private files from another site",
 				"button_label": "Restore",
 				"doc_method": "restore_site_from_files",
+				"group": "Dangerous Actions",
+			},
+			{
+				"action": "Prune old logs",
+				"description": "Delete old document versions, error logs and other logs to free up database space",
+				"button_label": "Prune",
+				"doc_method": "prune_logs",
 				"group": "Dangerous Actions",
 			},
 			{

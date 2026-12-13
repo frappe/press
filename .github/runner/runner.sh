@@ -10,7 +10,7 @@ cd /home/runner
 if [ ! -f .runner ]; then
 	runuser -u runner -- ./config.sh --unattended --replace \
 		--url "$RUNNER_URL" --token "$RUNNER_TOKEN" \
-		--runnergroup "$RUNNER_GROUP" \
+		--runnergroup "$RUNNER_GROUP" --labels "$RUNNER_LABELS" \
 		--name "$RUNNER_PREFIX-$(hostname)"
 	echo "ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/bin/cleanup.sh" >>.env
 fi

@@ -20,6 +20,7 @@ from press.access.staff_roles import safe_for_readers
 from press.access.utils import is_outside_employee
 from press.api.client import dashboard_whitelist
 from press.exceptions import FrappeioServerNotSet
+from press.guards import role_guard
 from press.guards.team_guard import only_admin
 from press.partner.doctype.partner_onboarding.partner_onboarding import has_partner_onboarding
 from press.press.doctype.account_request.account_request import AccountRequest
@@ -149,6 +150,7 @@ class Team(Document):
 		team_members: DF.Table[TeamMember]
 		team_title: DF.Data | None
 		tier: DF.Link | None
+		troubleshoot_enabled: DF.Check
 		upi_autopay_enabled: DF.Check
 		user: DF.Link | None
 		via_erpnext: DF.Check
@@ -193,6 +195,7 @@ class Team(Document):
 		"hybrid_servers_enabled",
 		"relaxed_permissions",
 		"github_installations_enabled",
+		"troubleshoot_enabled",
 		"upi_autopay_enabled",
 		"default_razorpay_mandate",
 		"tier",
@@ -238,6 +241,8 @@ class Team(Document):
 		doc.user_info = user
 		doc.balance = self.get_balance()
 		doc.is_desk_user = user.user_type == "System User"
+		# The dashboard loads the team it works in, so the roles checked are this team's
+		doc.can_use_troubleshoot = self.can_use_troubleshoot() and role_guard.allows("allow_troubleshoot")
 		doc.is_support_agent = has_role("Press Employee")
 		doc.can_request_access = has_role("Press Employee")
 		doc.valid_teams = get_valid_teams_for_user(frappe.session.user)
@@ -344,6 +349,8 @@ class Team(Document):
 		self.validate_disable()
 		self.validate_billing_team()
 		self.reject_reenabling_team_for_banned_team()
+		if self.enabled and self.has_value_changed("enabled"):
+			self.validate_not_being_deleted()
 
 	def before_insert(self):
 		self.currency = "INR" if self.country == "India" else "USD"
@@ -425,7 +432,21 @@ class Team(Document):
 			mandate = frappe.get_doc("Razorpay Mandate", mandate_name)
 			mandate.cancel("Team account disabled")
 
+	def validate_not_being_deleted(self):
+		from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+
+		if is_team_marked_for_deletion(str(self.name)):
+			frappe.throw(_("Cannot enable a team marked for deletion"))
+
+	def validate_accepts_new_members(self):
+		"""An invitation sent before the deletion was confirmed must not add a member after it."""
+		from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+
+		if is_team_marked_for_deletion(str(self.name)):
+			frappe.throw(_("Cannot add members to a team marked for deletion"))
+
 	def enable_account(self):
+		self.validate_not_being_deleted()
 		self.unsuspend_sites("Account enabled")
 		self.enabled = True
 		self.save()
@@ -518,6 +539,7 @@ class Team(Document):
 		skip_validations=False,
 		role=None,
 	):
+		self.validate_accepts_new_members()
 		user = frappe.db.get_value("User", email, ["name"], as_dict=True)
 		if not user:
 			user = self.create_user(first_name, last_name, email, password)
@@ -1439,6 +1461,10 @@ class Team(Document):
 		return bool(
 			frappe.db.exists("Invoice", {"team": self.name, "amount_paid": (">", 0), "status": "Paid"})
 		)
+
+	def can_use_troubleshoot(self) -> bool:
+		"""The assistant spends LLM credits, so it's for flagged teams that pay for a site or server."""
+		return bool(self.troubleshoot_enabled) and self.has_paid_subscription()
 
 	def has_paid_subscription(self):
 		paid_plan_filters = {

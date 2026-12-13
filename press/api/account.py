@@ -2,9 +2,10 @@
 # For license information, please see license.txt
 from __future__ import annotations
 
+import hmac
 import json
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import frappe
 import frappe.utils
@@ -15,14 +16,18 @@ from frappe.core.utils import find
 from frappe.exceptions import DoesNotExistError
 from frappe.query_builder.custom import ConstantColumn
 from frappe.rate_limiter import rate_limit
+from frappe.sessions import get_csrf_token
 from frappe.utils import cint, get_url
 from frappe.utils.data import sha256_hash
 from frappe.utils.oauth import get_oauth2_authorize_url, get_oauth_keys
 from frappe.utils.password import get_decrypted_password
+from frappe.utils.verified_command import get_signed_params
 from frappe.website.utils import build_response
+from markupsafe import Markup, escape  # type: ignore[import-not-found]
 
 from press.guards import mfa
 from press.guards.role_guard import roles_enabled, skip_roles
+from press.overrides import login_after_signup
 from press.press.doctype.account_request.account_request import filter_ad_click_url_args
 from press.press.doctype.team.team import (
 	Team,
@@ -44,8 +49,14 @@ from press.utils.otp import OneTimePassword
 from press.utils.telemetry import capture
 
 if TYPE_CHECKING:
+	from datetime import datetime
+
 	from press.press.doctype.account_request.account_request import AccountRequest
+	from press.press.doctype.team_deletion_request.team_deletion_request import TeamDeletionRequest
 	from press.press.doctype.user_2fa_recovery_code import User2FARecoveryCode
+
+# Product trials whose India signups go to Cloud v2.
+V2_SIGNUP_PRODUCTS = ("erpnext", "hrms", "lending")
 
 
 @frappe.whitelist(allow_guest=True)
@@ -274,10 +285,7 @@ def setup_account(  # noqa: C901
 	account_request.country = country
 	account_request.save()
 
-	is_v2_redirectable_signup = (
-		account_request.product_trial == "erpnext" and country == "India" and not is_invitation
-	)
-	if is_v2_redirectable_signup and (
+	if _signs_up_on_v2(account_request.product_trial, country, is_invitation) and (
 		login_url := _get_v2_login_url(account_request, first_name, last_name, phone)
 	):
 		account_request.db_set("request_key", None)
@@ -321,11 +329,16 @@ def setup_account(  # noqa: C901
 		capture("created_account", "fc_product_trial", account_request.name)
 	else:
 		capture("completed_signup", "fc_signup", account_request.email)
-	frappe.local.login_manager.login_as(email)
-
+	login_route = login_after_signup(email)
 	account_request.db_set("request_key", None)
-
+	if login_route:
+		return {"redirect_url": login_route}
 	return account_request.name
+
+
+def _signs_up_on_v2(product_trial: str | None, country: str | None, is_invitation: bool) -> bool:
+	"""India signups for these products move to Cloud v2. An invitation joins a v1 team, so it stays."""
+	return product_trial in V2_SIGNUP_PRODUCTS and country == "India" and not is_invitation
 
 
 def _get_v2_login_url(account_request: AccountRequest, first_name, last_name, phone) -> str | None:
@@ -348,6 +361,7 @@ def _get_v2_login_url(account_request: AccountRequest, first_name, last_name, ph
 		product=account_request.product_trial,
 		phone=phone,
 		anonymous_id=account_request.pulse_anonymous_id,
+		agreed_to_partner_consent=bool(account_request.agreed_to_partner_consent),
 	)
 
 
@@ -508,15 +522,85 @@ def request_team_deletion():
 	return doc.name
 
 
-@frappe.whitelist(allow_guest=True)
-def delete_team(team):
+# Guest: the signed link is the only credential. This page writes nothing.
+@frappe.whitelist(allow_guest=True, methods=["GET"])  # nosemgrep: guest-whitelisted-method
+def delete_team(team: str):
 	from frappe.utils.verified_command import verify_request
 
+	if not verify_request():
+		return None
+
+	action = "/api/method/press.api.account.confirm_team_deletion?" + frappe.safe_decode(
+		frappe.request.query_string
+	)
+	form = Markup(
+		'<p>{message}</p><form method="post" action="{action}">'
+		'<input type="hidden" name="csrf_token" value="{csrf}">'
+		'<button type="submit" class="btn btn-primary btn-sm btn-block">{button}</button></form>'
+	).format(
+		message=_("Confirm that you want to delete this team. This cannot be undone."),
+		action=action,
+		csrf=get_csrf_token(),
+		button=_("Confirm deletion"),
+	)
+	return frappe.respond_as_web_page(_("Confirm team deletion"), form, primary_action="")
+
+
+# Guest: the owner may be logged out. The signed query string is checked before any change.
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep: guest-whitelisted-method
+def confirm_team_deletion(team: str):
+	query = frappe.safe_decode(frappe.request.query_string)
+	if not hmac.compare_digest(query.encode(), get_signed_params({"team": team}).encode()):
+		return respond_to_team_deletion("invalid", team)
+
+	caller = frappe.session.user
+	with user_utils.as_administrator():
+		return confirm_team_deletion_as_administrator(team, caller)
+
+
+def confirm_team_deletion_as_administrator(team: str, caller: str | None):
+	requests = cast(
+		"list[tuple[str, datetime]]",
+		frappe.db.get_values(
+			"Team Deletion Request", {"team": team}, ["name", "creation"], order_by="", for_update=True
+		),
+	)
+	if not requests:
+		return respond_to_team_deletion("invalid", team)
+	name = max(requests, key=lambda request: request[1])[0]
+	doc = cast("TeamDeletionRequest", frappe.get_doc("Team Deletion Request", name, for_update=True))
+
+	if doc.status != "Pending Verification":
+		return respond_to_team_deletion("expired", team)
+
+	try:
+		doc.confirm_deletion()
+	except frappe.ValidationError as error:
+		frappe.db.rollback()
+		return frappe.respond_as_web_page(
+			_("Could not delete team"), escape(str(error)), http_status_code=417
+		)
+	# Commit the access lock before queueing or ending sessions, which also commits.
+	frappe.db.commit()  # nosemgrep
+	# The scheduler recovers at its next run if the queue is unavailable.
+	for action in (doc.enqueue_deletion, doc.clear_user_sessions):
+		try:
+			action()
+		except Exception:
+			frappe.log_error(title="Team deletion confirmation", message=frappe.get_traceback())
+			frappe.db.commit()  # nosemgrep
+
+	if caller in doc.pending_users:
+		# Do not let Frappe's after-response hook restore a deleted session from memory.
+		frappe.local.session_obj = None
+		if login_manager := getattr(frappe.local, "login_manager", None):
+			login_manager.clear_cookies()
+	return respond_to_team_deletion("confirmed", team)
+
+
+def respond_to_team_deletion(key: str, team: str):
 	responses = {
-		"invalid": [
-			("Link Invalid", "This link is invalid or expired."),
-			{"indicator_color": "red"},
-		],
+		"invalid": [("Link Invalid", "This link is invalid or expired."), {"indicator_color": "red"}],
 		"confirmed": [
 			(
 				"Confirmed",
@@ -529,28 +613,7 @@ def delete_team(team):
 			{"indicator_color": "red"},
 		],
 	}
-
-	def respond_as_web_page(key):
-		frappe.respond_as_web_page(*responses[key][0], **responses[key][1])
-
-	if verify_request() or frappe.flags.in_test:
-		frappe.set_user("Administrator")
-	else:
-		return respond_as_web_page("invalid")
-
-	try:
-		doc = frappe.get_last_doc("Team Deletion Request", {"team": team})
-	except frappe.DoesNotExistError:
-		return respond_as_web_page("invalid")
-
-	if doc.status != "Pending Verification":
-		return respond_as_web_page("expired")
-
-	doc.status = "Deletion Verified"
-	doc.save()
-	frappe.db.commit()
-
-	return respond_as_web_page("confirmed")
+	frappe.respond_as_web_page(*responses[key][0], **responses[key][1])
 
 
 @frappe.whitelist(allow_guest=True)
@@ -1245,6 +1308,7 @@ def user_permissions():
 		"admin_access",
 		"allow_billing",
 		"allow_webhook_configuration",
+		"allow_troubleshoot",
 		"allow_apps",
 		"allow_partner",
 		"allow_dashboard",
@@ -1284,6 +1348,7 @@ def user_permissions():
 		"admin": is_admin,
 		"billing": is_admin or permissions["allow_billing"],
 		"webhook": is_admin or permissions["allow_webhook_configuration"],
+		"troubleshoot": is_admin or permissions["allow_troubleshoot"],
 		"apps": is_admin or permissions["allow_apps"],
 		"partner": is_admin or permissions["allow_partner"],
 		"partner_dashboard": is_admin or permissions["allow_dashboard"],

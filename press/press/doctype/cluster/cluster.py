@@ -2251,6 +2251,7 @@ class Cluster(Document):
 		# Server.on_update syncs the public flag to the linked Database Server.
 		if public and doctype == "Server":
 			server.public = True
+			server.has_docker_volume = self.cloud_provider == "Hetzner"
 
 		server.save()
 

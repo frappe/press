@@ -3,21 +3,40 @@
 #
 # Each container runs one runner and its own dockerd, so jobs on one VM do not
 # share port 3306, container names or /home/runner/frappe-bench.
+#
+# Two services with two images (Dockerfile). A job picks one by its label:
+#   runner: label "press", for frappe/press.
+#   pilot:  label "pilot", for frappe/pilot and frappe/atlas.
+x-runner: &runner
+  privileged: true # needed to run dockerd inside the container
+  restart: unless-stopped
+  tmpfs: [/run, /run/lock] # systemd is PID 1 (boot.sh)
+  volumes:
+    - /var/lib/docker # one anonymous volume per replica
+    # Shared by all runners on this VM. Setup Bench saves the bench for the
+    # Client and Server jobs of the same run in /cache/runs/<run id>.
+    # ponytail: works only while all runners are on one VM; with more VMs,
+    # use GitHub's cache again or a shared cache server.
+    - /opt/runner-cache:/cache
+
+x-env: &env
+  RUNNER_URL: https://github.com/frappe
+  RUNNER_GROUP: baremetal
+  RUNNER_PREFIX: ${RUNNER_PREFIX:?set RUNNER_PREFIX in .env, e.g. vm101}
+  RUNNER_TOKEN: ${RUNNER_TOKEN:-}
+
 services:
+  # The name stays "runner", so that the press runners of older VMs stay in
+  # this service.
   runner:
-    build: .
-    privileged: true # needed to run dockerd inside the container
-    restart: unless-stopped
-    tmpfs: [/run, /run/lock] # systemd is PID 1 (boot.sh)
+    <<: *runner
+    build: { context: ., target: press }
     environment:
-      RUNNER_URL: https://github.com/frappe
-      RUNNER_GROUP: baremetal
-      RUNNER_PREFIX: ${RUNNER_PREFIX:?set RUNNER_PREFIX in .env, e.g. vm101}
-      RUNNER_TOKEN: ${RUNNER_TOKEN:-}
-    volumes:
-      - /var/lib/docker # one anonymous volume per replica
-      # Shared by all runners on this VM. Setup Bench saves the bench for the
-      # Client and Server jobs of the same run in /cache/runs/<run id>.
-      # ponytail: works only while all runners are on one VM; with more VMs,
-      # use GitHub's cache again or a shared cache server.
-      - /opt/runner-cache:/cache
+      <<: *env
+      RUNNER_LABELS: press
+  pilot:
+    <<: *runner
+    build: { context: ., target: pilot }
+    environment:
+      <<: *env
+      RUNNER_LABELS: pilot

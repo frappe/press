@@ -1409,6 +1409,7 @@ class DatabaseServer(BaseServer):
 		except Exception:
 			self.stop_billing_unless_logging()
 			raise
+		self.create_log("Audit Log", "Database audit logging enabled")
 
 	def update_database_audit_log(self, capture_reads: bool, retention_days: int):
 		"""Retention is only read by the cleanup job, so only a mode change reaches MariaDB."""
@@ -1528,6 +1529,7 @@ class DatabaseServer(BaseServer):
 		except Exception:
 			self.settle_audit_log_status()
 			raise
+		self.create_log("Audit Log", "Database audit logging disabled")
 
 	def stop_billing_unless_logging(self):
 		"""Enable failed, so drop the subscription it created unless logs are stored."""
@@ -2424,6 +2426,11 @@ Latest binlog : {latest_binlog.get("name", "")} - {last_binlog_size_mb} MB {last
 				stderr=subprocess.STDOUT,
 				timeout=120,
 			)
+		except subprocess.CalledProcessError as e:
+			if e.returncode == 3:  # Nothing to purge. See force_purge_binlogs.sh
+				frappe.throw(e.output.decode().strip().splitlines()[-1])
+			log_error("Failed to purge binlogs on server", output=e.output)
+			is_failed = True
 		except Exception as e:
 			log_error("Failed to purge binlogs on server", output=getattr(e, "output", None))
 			is_failed = True

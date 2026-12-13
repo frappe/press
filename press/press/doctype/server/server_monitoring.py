@@ -44,6 +44,8 @@ FREE_MEMORY_RATIO_FOR_NEW_SITES = 0.2
 IDLE_CPU_RATIO_FOR_NEW_SITES = 0.5
 DISK_USED_RATIO_FOR_NEW_SITES = 0.85
 SERVER_DISK_USED_ALERT_THRESHOLD = 0.9
+# Alert on Hetzner servers sooner, for app and database servers alike
+HETZNER_DISK_USED_ALERT_THRESHOLD = 0.85
 # Older failures are history: the group has been rebuilt or left alone on purpose since
 PUBLIC_GROUP_BUILD_FAILURE_WINDOW_DAYS = 7
 DEPLOY_ALERT_WINDOW_HOURS = 1
@@ -54,6 +56,7 @@ DEPLOY_FAILURE_MINIMUM_COUNT = 20
 # Deploys almost never fail after the build (under 1% an hour), a broken registry fails all of them
 REGISTRY_DEPLOY_FAILURE_RATIO_THRESHOLD = 0.5
 REGISTRY_DEPLOY_FAILURE_MINIMUM_COUNT = 5
+DEPLOY_FAILURE_SUBJECT_PREFIX = "High failure rate: "
 
 
 class PublicServerHealthMetrics(TypedDict):
@@ -121,7 +124,12 @@ def monitor_server_and_refresh_new_bench_and_site_server_pool() -> None:
 		return
 
 	server_plan_prices = _get_public_server_plan_prices(server_names)
-	pool_decision = _get_public_server_pool_decision(servers_by_cluster, metrics, server_plan_prices)
+	disk_alert_thresholds = _get_disk_used_alert_thresholds(
+		"Server", server_names, SERVER_DISK_USED_ALERT_THRESHOLD
+	)
+	pool_decision = _get_public_server_pool_decision(
+		servers_by_cluster, metrics, server_plan_prices, disk_alert_thresholds
+	)
 	_apply_public_server_pool_decision(server_names, pool_decision)
 	server_issues = (
 		pool_decision["server_issues"]
@@ -168,8 +176,10 @@ def _get_public_server_pool_decision(
 	servers_by_cluster: dict[str, list[str]],
 	metrics: PublicServerHealthMetrics,
 	server_plan_prices: dict[str, float] | None = None,
+	disk_alert_thresholds: dict[str, float] | None = None,
 ) -> PublicServerPoolDecision:
 	server_plan_prices = server_plan_prices or {}
+	disk_alert_thresholds = disk_alert_thresholds or {}
 	ram_available_ratio = metrics["available_memory_ratio"]
 	cpu_idle_ratio = metrics["cpu_idle_ratio"]
 
@@ -221,7 +231,8 @@ def _get_public_server_pool_decision(
 
 	alert_servers = {server for servers in servers_by_cluster.values() for server in servers}
 	for server in alert_servers:
-		issues = _get_public_server_alert_issues(server, metrics)
+		disk_alert_threshold = disk_alert_thresholds.get(server, SERVER_DISK_USED_ALERT_THRESHOLD)
+		issues = _get_public_server_alert_issues(server, metrics, disk_alert_threshold)
 		if issues:
 			decision["server_issues"][server] = issues
 
@@ -250,7 +261,11 @@ def _get_public_server_placement_issues(server: str, metrics: PublicServerHealth
 	return issues
 
 
-def _get_public_server_alert_issues(server: str, metrics: PublicServerHealthMetrics) -> list[str]:
+def _get_public_server_alert_issues(
+	server: str,
+	metrics: PublicServerHealthMetrics,
+	disk_alert_threshold: float = SERVER_DISK_USED_ALERT_THRESHOLD,
+) -> list[str]:
 	issues = []
 	ram_available_ratio = metrics["available_memory_ratio"].get(server)
 	cpu_idle_ratio = metrics["cpu_idle_ratio"].get(server)
@@ -261,7 +276,7 @@ def _get_public_server_alert_issues(server: str, metrics: PublicServerHealthMetr
 		issues.append(f"RAM utilization: {(1 - ram_available_ratio) * 100:.2f}%")
 	if cpu_idle_ratio is not None and 1 - cpu_idle_ratio > 0.5:
 		issues.append(f"CPU utilization: {(1 - cpu_idle_ratio) * 100:.2f}%")
-	if disk_used_ratio > SERVER_DISK_USED_ALERT_THRESHOLD:
+	if disk_used_ratio > disk_alert_threshold:
 		issues.append(f"Disk utilization: {disk_used_ratio * 100:.2f}%")
 	if oom_kills > OOM_KILLS_ALERT_THRESHOLD:
 		issues.append(f"OOM kills: {max(1, round(oom_kills))}")
@@ -455,10 +470,11 @@ def _get_excluded_public_server_disk_issues() -> dict[str, list[str]]:
 
 	instance_matcher = "|".join(_escape_prometheus_regex_literal(name) for name in servers)
 	results = _query_prometheus_vector(_get_disk_used_ratio_query(instance_matcher), *prometheus_connection)
+	thresholds = _get_disk_used_alert_thresholds("Server", servers, SERVER_DISK_USED_ALERT_THRESHOLD)
 	return {
 		server: [f"Disk utilization: {ratio * 100:.2f}%"]
 		for server, ratio in _build_public_server_metric_map(servers, results).items()
-		if ratio > 0.9
+		if ratio > thresholds[server]
 	}
 
 
@@ -474,10 +490,30 @@ def _get_public_database_server_disk_issues() -> dict[str, list[str]]:
 		results = _query_prometheus_vector(query, *prometheus_connection)
 		disk_used_ratios |= _build_public_server_metric_map(server_names, results)
 
+	thresholds = _get_disk_used_alert_thresholds(
+		"Database Server", list(disk_used_ratios), DATABASE_SERVER_DISK_USED_ALERT_THRESHOLD
+	)
 	return {
 		server: [f"Disk utilization: {ratio * 100:.2f}%"]
 		for server, ratio in disk_used_ratios.items()
-		if ratio > DATABASE_SERVER_DISK_USED_ALERT_THRESHOLD
+		if ratio > thresholds[server]
+	}
+
+
+def _get_disk_used_alert_thresholds(
+	doctype: str, server_names: list[str], default: float
+) -> dict[str, float]:
+	"""Disk alert threshold of each server. Hetzner servers get a lower one."""
+	hetzner_servers = set()
+	if server_names:
+		hetzner_servers = set(
+			frappe.get_all(
+				doctype, filters={"name": ["in", server_names], "provider": "Hetzner"}, pluck="name"
+			)
+		)
+	return {
+		server: HETZNER_DISK_USED_ALERT_THRESHOLD if server in hetzner_servers else default
+		for server in server_names
 	}
 
 
@@ -563,8 +599,10 @@ def _send_public_server_pool_health_alert(server_issues: dict[str, list[str]]) -
 
 	affected_servers = sorted(server_issues)
 	thresholds = (
-		"Thresholds: RAM utilization > 90%, CPU utilization > 50%, Disk utilization > 90% "
-		f"(database servers > {DATABASE_SERVER_DISK_USED_ALERT_THRESHOLD * 100:.0f}%), "
+		"Thresholds: RAM utilization > 90%, CPU utilization > 50%, "
+		f"Disk utilization > {SERVER_DISK_USED_ALERT_THRESHOLD * 100:.0f}% "
+		f"(database servers > {DATABASE_SERVER_DISK_USED_ALERT_THRESHOLD * 100:.0f}%, "
+		f"Hetzner servers > {HETZNER_DISK_USED_ALERT_THRESHOLD * 100:.0f}%), "
 		f"OOM kills > {OOM_KILLS_ALERT_THRESHOLD}"
 	)
 	header_lines = [
@@ -787,7 +825,15 @@ def _describe_signup_failure_rate(rate: FailureRate) -> str:
 
 
 def alert_on_failing_deploys() -> None:
-	"""Alert when a large share of the deploys that ended in the last hour failed.
+	"""Alert, and open an incident for each rate, when a large share of recent deploys failed"""
+	breached = failing_deploy_rates()
+	if breached:
+		_send_deploy_failure_alert(breached)
+		_create_deploy_failure_incidents(breached)
+
+
+def failing_deploy_rates() -> list[FailureRate]:
+	"""Rates where a large share of the deploys that ended in the last hour failed.
 
 	A deploy is a Release Pipeline: what the customer sees on the Deploys tab. It fails
 	at any step, from the pre-release checks to the build to the bench on the server.
@@ -796,9 +842,27 @@ def alert_on_failing_deploys() -> None:
 	"""
 	statuses = _get_ended_deploy_statuses()
 	rates = _get_deploy_failure_rates(statuses, _get_deploys_by_registry(list(statuses)))
-	breached = [rate for rate in rates if _breaches_failure_threshold(rate)]
-	if breached:
-		_send_deploy_failure_alert(breached)
+	return [rate for rate in rates if _breaches_failure_threshold(rate)]
+
+
+def deploy_failure_subject(rate: FailureRate) -> str:
+	return f"{DEPLOY_FAILURE_SUBJECT_PREFIX}{rate['label']}"
+
+
+def _create_deploy_failure_incidents(rates: list[FailureRate]) -> None:
+	for rate in rates:
+		subject = deploy_failure_subject(rate)
+		if _open_public_server_pool_incident_exists(subject):
+			continue
+		_insert_public_server_pool_incident(
+			{
+				"doctype": "Incident",
+				"subject": subject,
+				"description": "\n".join(_describe_deploy_failure_rate(rate)),
+			},
+			"Failed to create deploy failure incident",
+			label=rate["label"],
+		)
 
 
 def _get_ended_deploy_statuses() -> dict[str, str]:
@@ -896,16 +960,20 @@ def _get_deploy_failure_rate(
 def _send_deploy_failure_alert(rates: list[FailureRate]) -> None:
 	lines = [f"**Deploy Failure Alerts** - {len(rates)}", ""]
 	for rate in rates:
-		failure_ratio = rate["failed"] / rate["total"] * 100
-		lines.append(
-			f"[{rate['label']}]({rate['link']}): {rate['failed']} of {rate['total']} "
-			f"({failure_ratio:.2f}%) in the last {DEPLOY_ALERT_WINDOW_HOURS}h, "
-			f"threshold {rate['ratio_threshold'] * 100:.0f}%"
-		)
-		lines.extend(f"- {status}: {count}" for status, count in sorted(rate["breakdown"].items()))
+		lines.extend(_describe_deploy_failure_rate(rate))
 		lines.append("")
 
 	send_raven_message("\n".join(lines).strip(), RAVEN_SERVER_ALERTS_CHANNEL)
+
+
+def _describe_deploy_failure_rate(rate: FailureRate) -> list[str]:
+	failure_ratio = rate["failed"] / rate["total"] * 100
+	summary = (
+		f"[{rate['label']}]({rate['link']}): {rate['failed']} of {rate['total']} "
+		f"({failure_ratio:.2f}%) in the last {DEPLOY_ALERT_WINDOW_HOURS}h, "
+		f"threshold {rate['ratio_threshold'] * 100:.0f}%"
+	)
+	return [summary, *(f"- {status}: {count}" for status, count in sorted(rate["breakdown"].items()))]
 
 
 def alert_on_servers_with_stuck_agent_jobs() -> None:
