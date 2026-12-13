@@ -5,6 +5,7 @@ import json
 from unittest.mock import Mock, patch
 
 import frappe
+from frappe.query_builder import Table
 from frappe.tests.utils import FrappeTestCase
 
 from press.press.doctype.team.test_team import create_paid_invoice, create_test_team
@@ -15,6 +16,7 @@ from press.press.doctype.team_deletion_request.user_erasure import (
 	audit_column,
 )
 from press.press.doctype.user_2fa.test_user_2fa import create_test_user_2fa
+from press.press.doctype.user_2fa.user_2fa import User2FA
 from press.press.doctype.user_ssh_key.test_user_ssh_key import create_test_user_ssh_key
 from press.utils.deleted_user import DELETED_USER, create_deleted_user
 
@@ -118,6 +120,22 @@ class TestUserErasure(FrappeTestCase):
 
 		self.assertFalse(frappe.db.exists("User SSH Key", {"user": ("in", [self.user, DELETED_USER])}))
 		self.assertFalse(frappe.db.exists("User 2FA", {"user": ("in", [self.user, DELETED_USER])}))
+
+	def test_erasure_deletes_the_two_factor_secret_recovery_codes_and_history(self):
+		two_factor = create_test_user_2fa(self.user)
+		for code in User2FA.generate_recovery_codes():
+			two_factor.append("recovery_codes", {"code": code})
+		two_factor.save(ignore_permissions=True)
+		codes = [str(row.name) for row in two_factor.recovery_codes]
+		auth = Table("__Auth")
+		passwords = frappe.qb.from_(auth).select(auth.name).where(auth.name.isin([self.user, *codes]))
+		self.assertTrue(passwords.run())
+
+		UserErasure(self.row, str(self.team.name)).erase()
+
+		self.assertFalse(passwords.run())
+		self.assertFalse(frappe.db.exists("User 2FA Recovery Code", {"name": ("in", codes)}))
+		self.assertFalse(frappe.db.exists("Version", {"ref_doctype": "User 2FA", "docname": self.user}))
 
 	def test_erasure_replaces_the_email_and_name_on_comments_of_the_user(self):
 		comment = self.team.add_comment("Comment", "hello", comment_email=self.user, comment_by="Jane Doe")

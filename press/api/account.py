@@ -520,7 +520,8 @@ def request_team_deletion():
 	return doc.name
 
 
-@frappe.whitelist(allow_guest=True, methods=["GET"])
+# Guest: the signed link is the only credential. This page writes nothing.
+@frappe.whitelist(allow_guest=True, methods=["GET"])  # nosemgrep: guest-whitelisted-method
 def delete_team(team: str):
 	from frappe.utils.verified_command import verify_request
 
@@ -543,7 +544,8 @@ def delete_team(team: str):
 	return frappe.respond_as_web_page(_("Confirm team deletion"), form, primary_action="")
 
 
-@frappe.whitelist(allow_guest=True, methods=["POST"])
+# Guest: the owner may be logged out. The signed query string is checked before any change.
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep: guest-whitelisted-method
 def confirm_team_deletion(team: str):
 	query = frappe.safe_decode(frappe.request.query_string)
 	if not hmac.compare_digest(query.encode(), get_signed_params({"team": team}).encode()):

@@ -58,6 +58,7 @@ ADDRESS_FIELDS = (
 
 ACCOUNT_REQUEST_VALUES = {
 	"email": DELETED_USER,
+	"invited_by": None,
 	"first_name": REDACTED,
 	"last_name": REDACTED,
 	"phone_number": None,
@@ -80,6 +81,8 @@ TEAM_RECORD_VALUES = {
 	},
 	"Stripe Payment Method": {"name_on_card": None},
 	"Stripe Payment Event": {"stripe_invoice_object": None},
+	# The full Stripe event, with the customer's email, name and address. Readers parse it as JSON.
+	"Stripe Webhook Log": {"payload": "{}"},
 	"Razorpay Mandate": {"upi_vpa": None, "contact": None},
 	"Mpesa Payment Record": {"phone_number": None},
 }
@@ -95,6 +98,7 @@ class TeamRedaction:
 
 	def redact(self):
 		self.redact_versions()
+		self.delete_team_files()
 		self.redact_team()
 		self.delete_addresses()
 		self.redact_account_requests()
@@ -127,6 +131,17 @@ class TeamRedaction:
 		escaped = [(json.dumps(secret)[1:-1], value) for secret, value in pairs]
 		return pairs + [pair for pair in escaped if pair not in pairs]
 
+	def delete_team_files(self):
+		"""Such as the public company logo, which stays at its URL until the file goes."""
+		filters = {"attached_to_doctype": "Team", "attached_to_name": self.team.name}
+		for file in frappe.get_all("File", filters, pluck="name"):
+			delete_permanently("File", file)
+		# Frappe logs each upload and removal as a comment with the file name and URL
+		comments = {"reference_doctype": "Team", "reference_name": self.team.name}
+		frappe.db.delete(
+			"Comment", {**comments, "comment_type": ("in", ["Attachment", "Attachment Removed"])}
+		)
+
 	def redact_team(self):
 		# The comment cache holds the email and the text of each comment
 		values = dict.fromkeys([*TEAM_FIELDS, "billing_address", "_comments"])
@@ -152,6 +167,10 @@ class TeamRedaction:
 	def redact_account_requests(self):
 		for request in self.account_requests:
 			frappe.db.set_value("Account Request", request, ACCOUNT_REQUEST_VALUES, update_modified=False)
+		# A signup, and an invitation to a legacy team, carry the owner's email as the team
+		if self.account_requests:
+			filters = {"name": ("in", self.account_requests), "team": ("like", "%@%")}
+			frappe.db.set_value("Account Request", filters, "team", None, update_modified=False)
 
 	def redact_team_records(self):
 		for doctype, values in TEAM_RECORD_VALUES.items():
@@ -195,10 +214,16 @@ def get_mailed_team_doctypes() -> list[str]:
 	return [doctype for doctype in get_team_doctypes() if doctype in mailed]
 
 
+@frappe.read_only()
 def get_account_requests(team: Team, users: list[str]) -> list[str]:
+	"""The signups of the members, and the team's invitations, which also hold the owner's email."""
 	return frappe.get_all(
 		"Account Request",
-		or_filters={"name": team.account_request or "", "email": ("in", users or [""])},
+		or_filters={
+			"name": team.account_request or "",
+			"email": ("in", users or [""]),
+			"team": team.name,
+		},
 		pluck="name",
 	)
 

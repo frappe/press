@@ -154,6 +154,7 @@ class Column:
 	def erase_rows(self, names: list[str], user: str):
 		table = Table(self.table)
 		if self.delete:
+			delete_dependents(self.table.removeprefix("tab"), names)
 			query = frappe.qb.from_(table).delete()
 		else:
 			query = frappe.qb.update(table).set(table[self.name], DELETED_USER)
@@ -168,6 +169,28 @@ class Column:
 		if self.doctype_column:
 			query = query.where(table[self.doctype_column].isin(EMAIL_NAMED_DOCTYPES))
 		return query
+
+
+def delete_dependents(doctype: str, names: list[str]):
+	"""A raw delete skips what Frappe deletes with a document: child rows, passwords and history."""
+	meta = frappe.get_meta(doctype)
+	if meta.istable:
+		return
+	for field in meta.get_table_fields() or []:
+		child = str(field.options)
+		children = frappe.get_all(child, {"parenttype": doctype, "parent": ("in", names)}, pluck="name")
+		if children:
+			delete_passwords(child, children)
+			frappe.db.delete(child, {"name": ("in", children)})
+	delete_passwords(doctype, names)
+	if meta.track_changes:
+		frappe.db.delete("Version", {"ref_doctype": doctype, "docname": ("in", names)})
+
+
+def delete_passwords(doctype: str, names: list[str]):
+	if frappe.get_meta(doctype).get("fields", {"fieldtype": "Password"}):
+		auth = Table("__Auth")
+		frappe.qb.from_(auth).delete().where(auth.doctype == doctype).where(auth.name.isin(names)).run()
 
 
 def get_columns(team: str) -> list[Column]:

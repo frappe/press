@@ -446,6 +446,31 @@ class TestTeamDeletionFlow(FrappeTestCase):
 			frappe.db.get_value(self.request.doctype, self.request.name, "team"), self.request.name
 		)
 
+	def test_renaming_a_legacy_team_leaves_no_comment_with_the_owner_email(self, get_stripe: Mock):
+		legacy = f"legacy-{frappe.generate_hash(length=6)}@example.com"
+		frappe.rename_doc("Team", self.team.name, legacy, force=True)
+		self.request.reload()
+
+		self.request.delete_team_data()
+
+		self.assertFalse(frappe.db.exists("Comment", {"content": ("like", f"%{legacy}%")}))
+
+	def test_invitation_accepted_after_confirmation_does_not_add_a_member(self, get_stripe: Mock):
+		from press.api.account import add_invited_member_to_team
+
+		self.request.db_set("status", "Pending Verification")
+		self.request.confirm_deletion()
+		invitee = f"{frappe.generate_hash(length=10)}@example.com"
+		invitation = frappe._dict(team=self.team.name, email=invitee, first_name="Invited", last_name=None)
+		invitation |= {"invite_press_roles": [], "invite_role_label": None}
+
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "Cannot add members to a team marked for deletion"
+		):
+			add_invited_member_to_team(invitation)
+		self.assertFalse(frappe.db.exists("User", invitee))
+		self.assertFalse(frappe.db.exists("Team Member", {"parent": self.team.name, "user": invitee}))
+
 	def test_user_who_joined_another_team_after_the_request_is_skipped(self, get_stripe: Mock):
 		other_team = create_test_team()
 		other_team.append("team_members", {"user": self.user})

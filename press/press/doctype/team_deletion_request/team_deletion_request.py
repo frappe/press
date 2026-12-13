@@ -230,7 +230,11 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 	def rename_legacy_team(self):
 		"""Teams from before hash names carry the owner's email as their name."""
 		if "@" in self.team and self.team != self.name:
-			frappe.rename_doc("Team", self.team, self.name, force=True)
+			frappe.rename_doc("Team", self.team, self.name, force=True, show_alert=False)
+			# Frappe logs each rename with the old name, which is the owner's email
+			frappe.db.delete(
+				"Comment", {"reference_doctype": "Team", "reference_name": self.name, "comment_type": "Edit"}
+			)
 			self.reload()
 
 	def set_users_anonymized(self):

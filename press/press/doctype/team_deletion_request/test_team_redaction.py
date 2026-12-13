@@ -2,6 +2,7 @@
 # See license.txt
 
 import json
+import os
 from unittest.mock import Mock, patch
 
 import frappe
@@ -119,9 +120,50 @@ class TestTeamRedaction(FrappeTestCase):
 	def test_redaction_redacts_the_account_requests_of_the_members(self):
 		self.assertTrue(frappe.db.exists("Account Request", {"email": self.user}))
 
+		frappe.db.set_value("Account Request", {"email": self.user}, "team", self.user)
+
 		TeamRedaction(self.team, [self.user]).redact()
 
 		self.assertFalse(frappe.db.exists("Account Request", {"email": self.user}))
+		self.assertFalse(frappe.db.exists("Account Request", {"team": self.user}))
+
+	def test_redaction_redacts_the_team_invitations_and_revokes_their_keys(self):
+		invitee = f"{frappe.generate_hash(length=10)}@example.com"
+		invitation = frappe.get_doc(
+			{"doctype": "Account Request", "team": self.team.name, "email": invitee, "invited_by": self.user}
+		)
+		invitation.request_key = frappe.generate_hash()
+		invitation.db_insert()
+
+		TeamRedaction(self.team, [self.user]).redact()
+
+		values = frappe.db.get_value(
+			"Account Request", invitation.name, ["email", "invited_by", "request_key"]
+		)
+		self.assertEqual(values, (DELETED_USER, None, None))
+
+	def test_redaction_clears_the_stripe_event_payloads_of_the_team(self):
+		payload = json.dumps({"data": {"object": {"email": self.user, "name": "Jane Doe"}}})
+		log = frappe.get_doc({"doctype": "Stripe Webhook Log", "team": self.team.name, "payload": payload})
+		log.name = f"evt_{frappe.generate_hash(length=10)}"
+		log.db_insert()
+
+		TeamRedaction(self.team, [self.user]).redact()
+
+		self.assertEqual(frappe.db.get_value("Stripe Webhook Log", log.name, "payload"), "{}")
+
+	def test_redaction_deletes_the_public_company_logo_file_of_the_team(self):
+		logo = {"doctype": "File", "file_name": f"{frappe.generate_hash(length=8)}.txt", "content": b"logo"}
+		logo |= {"attached_to_doctype": "Team", "attached_to_name": self.team.name, "is_private": 0}
+		file = frappe.get_doc(logo).insert(ignore_permissions=True)
+		path = file.get_full_path()
+		self.team.db_set("company_logo", file.file_url)
+
+		TeamRedaction(self.team, [self.user]).redact()
+
+		self.assertFalse(frappe.db.exists("File", file.name))
+		self.assertFalse(os.path.exists(path))
+		self.assertFalse(frappe.db.exists("Comment", {"content": ("like", f"%{file.file_name}%")}))
 
 	def test_redaction_deletes_change_history_of_the_team_record_itself(self):
 		version = create_version("Team", self.team.name, [["billing_name", "Old Name Ltd", self.user]])
