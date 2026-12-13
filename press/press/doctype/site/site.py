@@ -4568,6 +4568,12 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	def run_sql_query_in_database(self, query: str, commit: bool):
+		return self.run_logged_sql_query(query, commit)
+
+	def run_logged_sql_query(
+		self, query: str, commit: bool, max_rows: int | None = None, max_statement_time: float | None = None
+	):
+		"""Run a query through the Agent, and log it in SQL Playground Log."""
 		if not query:
 			return {"success": False, "output": "SQL Query cannot be empty"}
 		doc = frappe.get_doc(
@@ -4579,7 +4585,9 @@ class Site(Document, TagHelpers):
 				"committed": commit,
 			}
 		)
-		response = Agent(self.server).run_sql_query_in_database(self, query, commit)
+		response = Agent(self.server).run_sql_query_in_database(
+			self, query, commit, max_rows=max_rows, max_statement_time=max_statement_time
+		)
 		doc.is_successful = response.get("success", False)
 		doc.insert(ignore_permissions=True)
 		return response

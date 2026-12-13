@@ -32,15 +32,24 @@ PLAIN_NAME = re.compile(r"^(`(?:[^`]|``)*`|[\w$]+)$")
 
 def check_read_only_query(query: str):
 	"""Refuse a query that writes, or that reads data the user cannot read."""
+	if get_user_permissions():
+		refuse(_("Raw SQL cannot apply your User Permissions"))
+	for name, is_keyword in check_read_only_statement(query):
+		if name.lower().startswith("tab"):
+			check_table(name, is_keyword)
+
+
+def check_read_only_statement(query: str) -> list[tuple[str, bool]]:
+	"""Refuse anything but one plain statement that reads. Return its names, and whether each is a keyword.
+
+	It does not check the tables, so it also fits a database other than this site's.
+	"""
 	check_safe_sql_query(query)
 	if "\\" in query:
 		refuse(_("Backslashes are not allowed in the query"))
-	if get_user_permissions():
-		refuse(_("Raw SQL cannot apply your User Permissions"))
 	tokens = list(parse_one_statement(query).flatten())
 	check_first_keyword(tokens)
-	for token in tokens:
-		check_token(token)
+	return [name for token in tokens if (name := check_token(token))]
 
 
 def refuse(message: str):
@@ -64,14 +73,17 @@ def check_first_keyword(tokens):
 		refuse(_("Start the query with SELECT, WITH or EXPLAIN"))
 
 
-def check_token(token):
+def check_token(token) -> tuple[str, bool] | None:
 	# MariaDB and sqlparse read comments and `#` differently, so neither may hide a table
 	if token.ttype in T.Comment or (token.ttype not in T.String and "#" in token.value):
 		refuse(_("Remove comments from the query"))
 	if not is_plain_token(token):
 		refuse(_("Could not parse the query near {0}").format(token.value))
 	if token.ttype in T.Name or token.ttype in T.Keyword or token.ttype in T.String.Symbol:
-		check_identifier(unquote(token.value), is_keyword=token.ttype in T.Keyword)
+		name = unquote(token.value)
+		check_identifier(name)
+		return name, token.ttype in T.Keyword
+	return None
 
 
 def is_plain_token(token) -> bool:
@@ -87,7 +99,7 @@ def unquote(value: str) -> str:
 	return value
 
 
-def check_identifier(name: str, is_keyword: bool):
+def check_identifier(name: str):
 	lowered = name.lower()
 	# sqlparse joins some keywords, such as CREATE OR REPLACE, into one token
 	for word in lowered.split():
@@ -95,8 +107,6 @@ def check_identifier(name: str, is_keyword: bool):
 			refuse(_("{0} is not allowed in a read-only query").format(word.upper()))
 	if lowered in SYSTEM_SCHEMAS or lowered.startswith("__"):
 		refuse(_("You cannot read {0}").format(name))
-	if lowered.startswith("tab"):
-		check_table(name, is_keyword)
 
 
 def check_table(name: str, is_keyword: bool):

@@ -127,6 +127,11 @@ const validityOptions = [
 const permissions = computed(() =>
 	[
 		{
+			label: 'AI Assistant: read-only',
+			requested: request.doc?.ai_assistant,
+			color: 'orange',
+		},
+		{
 			label: 'Release Group',
 			requested: request.doc?.site_release_group,
 			color: 'red',
