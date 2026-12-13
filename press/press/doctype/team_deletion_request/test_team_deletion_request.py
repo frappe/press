@@ -443,6 +443,12 @@ class TestTeamDeletionFlow(FrappeTestCase):
 
 		get_stripe.assert_not_called()
 		self.assertFalse(frappe.db.exists("User", self.user))
+		self.assertEqual(step_durations(self.request.name), ["erase_users"])
+
+	def test_deletion_records_the_duration_of_each_step(self, get_stripe: Mock):
+		self.request.delete_team_data()
+
+		self.assertEqual(step_durations(self.request.name), [method for _, method in DELETION_STEPS])
 
 	@patch("frappe.db.rollback", new=Mock())
 	def test_failed_step_keeps_the_request_in_processing_with_a_comment(self, get_stripe: Mock):
@@ -609,6 +615,13 @@ class TestTeamDeletionFlow(FrappeTestCase):
 
 	def test_scheduler_enqueues_verified_requests_one_job_each(self, get_stripe: Mock):
 		self.assertEqual(enqueued_requests().count(self.request.name), 1)
+
+
+def step_durations(request: str) -> list[str]:
+	"""The steps that commented their duration on the request, in the order they ran."""
+	filters = {"reference_name": request, "content": ("like", "Step % took % s")}
+	comments = frappe.get_all("Comment", filters, pluck="content", order_by="creation asc, name asc")
+	return [comment.split()[1] for comment in comments]
 
 
 def set_confirmation_request(team: str):
