@@ -221,6 +221,7 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 		for row in self.users_anonymized:
 			self.skip_user_that_must_stay(row)
 			if row.deletion_status == "Pending":
+				leave_all_teams(str(row.team_member))
 				UserErasure(row, self.team).erase()
 				values = {"team_member": DELETED_USER, "deletion_status": "Deleted", "erased_columns": None}
 				row.db_set(values, update_modified=False)
@@ -270,11 +271,27 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 
 
 def is_erasable(user: str, team: str) -> bool:
-	"""Members and owners of other teams keep their accounts. Staff accounts are never erased."""
+	"""Staff accounts are never erased. The owner is always erased, so their email does not stay
+	on the disabled team and send them to its reactivation flow. Other members of other teams keep
+	their accounts."""
+	if frappe.db.get_value("User", user, "user_type") == "System User":
+		return False
+	if frappe.db.get_value("Team", team, "user") == user:
+		return True
 	in_other_team = frappe.db.exists("Team Member", {"user": user, "parent": ("!=", team)})
 	owns_other_team = frappe.db.exists("Team", {"user": user, "name": ("!=", team)})
-	is_staff = frappe.db.get_value("User", user, "user_type") == "System User"
-	return not (in_other_team or owns_other_team or is_staff)
+	return not (in_other_team or owns_other_team)
+
+
+def leave_all_teams(user: str):
+	"""The owner can be a member of other teams. Their profile goes, so they leave those teams first."""
+	for child, parent in (("Team Member", "Team"), ("Press Role User", "Press Role")):
+		rows = {"parenttype": parent, "user": user}
+		parents = frappe.get_all(child, rows, pluck="parent", distinct=True)
+		frappe.db.delete(child, rows)
+		# A raw delete leaves the cached parent with the member in it
+		for name in parents:
+			frappe.clear_document_cache(parent, name)
 
 
 def process_team_deletion_requests():
