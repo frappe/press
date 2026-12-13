@@ -100,6 +100,7 @@ class TeamRedaction:
 		self.redact_versions()
 		self.delete_team_files()
 		self.redact_team()
+		self.remove_members()
 		self.delete_addresses()
 		self.redact_account_requests()
 		self.redact_team_records()
@@ -151,8 +152,18 @@ class TeamRedaction:
 			"Dynamic Link", {"link_doctype": "Team", "link_name": self.team.name}, "link_title", None
 		)
 		frappe.db.delete("Communication Info", {"parenttype": "Team", "parent": self.team.name})
-		# Also members who keep their account, so the deleted team leaves their team list
+
+	def remove_members(self):
+		"""Also members who keep their account, so the deleted team leaves their team list and roles."""
 		frappe.db.delete("Team Member", {"parenttype": "Team", "parent": self.team.name})
+		roles = frappe.get_all("Press Role", {"team": self.team.name}, pluck="name")
+		if roles:
+			frappe.db.delete("Press Role User", {"parenttype": "Press Role", "parent": ("in", roles)})
+		# Members and staff who last switched to the team would open it again
+		switched = {"last_used_team": self.team.name}
+		for user in frappe.get_all("Team", switched, pluck="user"):
+			frappe.cache.delete_value("cached-account.get", user=user)
+		frappe.db.set_value("Team", switched, "last_used_team", None, update_modified=False)
 
 	def delete_addresses(self):
 		"""The name holds the address title, so delete instead of redact. Keep addresses others link to."""
