@@ -17,18 +17,21 @@ if TYPE_CHECKING:
 # Most columns take milliseconds. Record only the columns that a person would look into.
 SLOW_COLUMN_SECONDS = 5
 
+STEP_TIMING = "Team Deletion Step Timing"
+
 
 @dataclass
 class Timing:
-	rows: int | None = None
+	rows: int = 0
 
 
 @contextmanager
-def record_duration(request: str, label: str, min_seconds: float = 0) -> Iterator[Timing]:
-	"""Comment the duration on the request when the block ends.
+def record_duration(request: str, step: str, min_seconds: float = 0) -> Iterator[Timing]:
+	"""Add a row to the step timings of the request when the block ends.
 
-	A failed or timed out block records nothing, because the failure has its own comment. The
-	comment commits with the next commit of the caller, together with the progress it describes.
+	A failed or timed out block records nothing, because the failure has its own comment. The row
+	commits with the next commit of the caller, together with the progress it describes. A raw
+	insert, because the worker writes the request with db_set and never saves it.
 	"""
 	start = monotonic()
 	timing = Timing()
@@ -36,9 +39,7 @@ def record_duration(request: str, label: str, min_seconds: float = 0) -> Iterato
 	seconds = monotonic() - start
 	if seconds < min_seconds:
 		return
-	text = f"{label} took {seconds:.1f} s"
-	if timing.rows is not None:
-		text += f" for {timing.rows} row" + ("" if timing.rows == 1 else "s")
-	comment = {"doctype": "Comment", "comment_type": "Info", "content": text}
-	comment |= {"reference_doctype": "Team Deletion Request", "reference_name": request}
-	frappe.get_doc(comment).insert(ignore_permissions=True)
+	parent = {"parenttype": "Team Deletion Request", "parent": request, "parentfield": "step_timings"}
+	row = {"doctype": STEP_TIMING, "step": step, "duration": round(seconds, 1), "rows": timing.rows}
+	row["idx"] = frappe.db.count(STEP_TIMING, parent) + 1
+	frappe.get_doc(row | parent).db_insert()

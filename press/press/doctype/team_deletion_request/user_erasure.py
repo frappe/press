@@ -76,7 +76,7 @@ class UserErasure:
 			if column.key not in self.erased:
 				# A slow column with few rows is a scan without an index
 				with record_duration(
-					str(self.row.parent), f"Column {column.key}", SLOW_COLUMN_SECONDS
+					str(self.row.parent), f"erase_users: {column.key}", SLOW_COLUMN_SECONDS
 				) as timing:
 					timing.rows = column.erase(self.user)
 				self.mark_erased(column.key)

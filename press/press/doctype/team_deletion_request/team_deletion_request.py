@@ -47,6 +47,9 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 			PersonalDataDeletionStep,
 		)
 
+		from press.press.doctype.team_deletion_step_timing.team_deletion_step_timing import (
+			TeamDeletionStepTiming,
+		)
 		from press.press.doctype.team_member_deletion_request.team_member_deletion_request import (
 			TeamMemberDeletionRequest,
 		)
@@ -60,6 +63,7 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 			"Pending Verification", "Deletion Verified", "Processing Deletion", "Deleted", "Failed"
 		]
 		stripe_data_deleted: DF.Check
+		step_timings: DF.Table[TeamDeletionStepTiming]
 		team: DF.Link
 		team_disabled: DF.Check
 		team_renamed: DF.Check
@@ -192,7 +196,7 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 	def run_pending_steps(self):
 		for flag, method in DELETION_STEPS:
 			if not self.get(flag):
-				with record_duration(str(self.name), f"Step {method}"):
+				with record_duration(str(self.name), method):
 					getattr(self, method)()
 				self.db_set(flag, True, commit=True)
 
