@@ -37,7 +37,7 @@ const now = useNow({ interval: 1000 })
 
 // What Troubleshoot does between tool calls: reads GitHub for one, or reads their results
 const status = computed(() => {
-	if (props.progress.waiting) return 'Reading code on GitHub…'
+	if (props.progress.waiting) return 'Reading GitHub…'
 	const running = props.progress.steps.some((step) => step.state === 'running')
 	return running ? '' : 'Thinking…'
 })

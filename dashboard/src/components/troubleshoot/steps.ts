@@ -66,6 +66,14 @@ const PROGRESS_LABELS: Record<string, Phrase> = {
 	read_github_code: (args) =>
 		args.path ? `Reading ${args.path} on GitHub` : 'Reading code on GitHub',
 	find_github_files: 'Searching code on GitHub',
+	search_troubleshoot_kb: 'Searching the support knowledge base',
+	read_troubleshoot_kb: (args) =>
+		args.product
+			? `Reading the ${args.product} knowledge base page`
+			: undefined,
+	search_frappe_docs: 'Searching the Frappe docs',
+	read_frappe_docs: (args) =>
+		args.route ? `Reading ${args.route} in the docs` : 'Reading the docs',
 }
 
 // A short phrase for a tool call in the live list, without its raw arguments

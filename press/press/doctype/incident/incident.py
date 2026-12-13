@@ -28,6 +28,7 @@ from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.bench.bench import Bench
 from press.press.doctype.communication_info.communication_info import get_communication_info
 from press.press.doctype.database_server.database_server import DatabaseServer
+from press.press.doctype.deploy_candidate.build_scheduler import STUCK_BUILDS_SUBJECT, has_stuck_builds
 from press.press.doctype.server.server import MARIADB_DATA_MNT_POINT
 from press.press.doctype.server.server_monitoring import (
 	DEPLOY_FAILURE_SUBJECT_PREFIX,
@@ -155,9 +156,13 @@ class Incident(WebsiteGenerator):
 		return bool(self.subject and self.subject.startswith(DEPLOY_FAILURE_SUBJECT_PREFIX))
 
 	@property
+	def is_stuck_builds(self) -> bool:
+		return self.subject == STUCK_BUILDS_SUBJECT
+
+	@property
 	def has_known_cause(self) -> bool:
 		"""Needs no diagnosis, and affects no one customer"""
-		return self.is_disk_full or self.is_deploy_failure
+		return self.is_disk_full or self.is_deploy_failure or self.is_stuck_builds
 
 	@property
 	def global_phone_call_enabled(self) -> bool:
@@ -936,6 +941,8 @@ class Incident(WebsiteGenerator):
 			return self.server in disk_full_servers()
 		if self.is_deploy_failure:
 			return any(self.subject == deploy_failure_subject(rate) for rate in failing_deploy_rates())
+		if self.is_stuck_builds:
+			return has_stuck_builds()
 		return bool(self.monitor_server.get_sites_down_for_server(str(self.server)))
 
 	def check_resolved(self):

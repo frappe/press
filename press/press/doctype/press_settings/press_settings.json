@@ -112,6 +112,11 @@
 		"clone_directory",
 		"build_directory",
 		"build_server",
+		"use_live_load_build_scheduler",
+		"build_io_threshold",
+		"build_cpu_threshold",
+		"build_memory_threshold",
+		"build_ramp_window",
 		"minimum_rebuild_memory",
 		"new_bench_concurrency_limit",
 		"column_break_66",
@@ -1378,6 +1383,38 @@
 			"options": "Server"
 		},
 		{
+			"default": "0",
+			"description": "Send builds to the build server with the most free I/O, CPU and memory, read live from its agent",
+			"fieldname": "use_live_load_build_scheduler",
+			"fieldtype": "Check",
+			"label": "Use Live Load Build Scheduler"
+		},
+		{
+			"default": "0.8",
+			"fieldname": "build_io_threshold",
+			"fieldtype": "Float",
+			"label": "Build I/O Threshold"
+		},
+		{
+			"default": "0.85",
+			"fieldname": "build_cpu_threshold",
+			"fieldtype": "Float",
+			"label": "Build CPU Threshold"
+		},
+		{
+			"default": "0.85",
+			"fieldname": "build_memory_threshold",
+			"fieldtype": "Float",
+			"label": "Build Memory Threshold"
+		},
+		{
+			"default": "2",
+			"description": "A build started within this many minutes is still uploading its context, so its server looks less busy than it is",
+			"fieldname": "build_ramp_window",
+			"fieldtype": "Int",
+			"label": "Build Ramp Window (Minutes)"
+		},
+		{
 			"default": "10",
 			"fieldname": "tls_renewal_queue_size",
 			"fieldtype": "Int",
@@ -2081,7 +2118,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-09 20:00:00.000000",
+	"modified": "2026-12-11 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",
