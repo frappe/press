@@ -618,10 +618,9 @@ class TestTeamDeletionFlow(FrappeTestCase):
 
 
 def step_durations(request: str) -> list[str]:
-	"""The steps that commented their duration on the request, in the order they ran."""
-	filters = {"reference_name": request, "content": ("like", "Step % took % s")}
-	comments = frappe.get_all("Comment", filters, pluck="content", order_by="creation asc, name asc")
-	return [comment.split()[1] for comment in comments]
+	"""The steps that recorded their duration on the request, in the order they ran."""
+	filters = {"parent": request, "step": ("not like", "erase_users: %")}
+	return frappe.get_all("Team Deletion Step Timing", filters, pluck="step", order_by="idx asc")
 
 
 def set_confirmation_request(team: str):
