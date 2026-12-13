@@ -96,6 +96,7 @@ def create_paid_invoice(team: Team):
 		ignore_permissions=True
 	)
 	invoice.db_set({"status": "Paid", "amount_paid": 100})
+	return invoice
 
 
 def add_card(team: Team):
