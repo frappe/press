@@ -349,6 +349,8 @@ class Team(Document):
 		self.validate_disable()
 		self.validate_billing_team()
 		self.reject_reenabling_team_for_banned_team()
+		if self.enabled and self.has_value_changed("enabled"):
+			self.validate_not_being_deleted()
 
 	def before_insert(self):
 		self.currency = "INR" if self.country == "India" else "USD"
@@ -430,7 +432,21 @@ class Team(Document):
 			mandate = frappe.get_doc("Razorpay Mandate", mandate_name)
 			mandate.cancel("Team account disabled")
 
+	def validate_not_being_deleted(self):
+		from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+
+		if is_team_marked_for_deletion(str(self.name)):
+			frappe.throw(_("Cannot enable a team marked for deletion"))
+
+	def validate_accepts_new_members(self):
+		"""An invitation sent before the deletion was confirmed must not add a member after it."""
+		from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+
+		if is_team_marked_for_deletion(str(self.name)):
+			frappe.throw(_("Cannot add members to a team marked for deletion"))
+
 	def enable_account(self):
+		self.validate_not_being_deleted()
 		self.unsuspend_sites("Account enabled")
 		self.enabled = True
 		self.save()
@@ -523,6 +539,7 @@ class Team(Document):
 		skip_validations=False,
 		role=None,
 	):
+		self.validate_accepts_new_members()
 		user = frappe.db.get_value("User", email, ["name"], as_dict=True)
 		if not user:
 			user = self.create_user(first_name, last_name, email, password)
