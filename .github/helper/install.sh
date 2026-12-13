@@ -7,6 +7,13 @@ cd ~ || exit
 pip install frappe-bench
 bench init --skip-assets --python "$(which python)" ~/frappe-bench --frappe-path https://github.com/balamurali27/frappe --frappe-branch fc-ci
 
+# Frappe starts its own client when it creates a site.
+# The loose prefix lets each client skip the other's option.
+mysql_config_dir=$(mktemp -d)
+trap 'rm -rf "$mysql_config_dir"' EXIT
+printf '[client]\nloose-skip-ssl\nloose-ssl-mode=DISABLED\n' >"$mysql_config_dir/my.cnf"
+export MYSQL_HOME="$mysql_config_dir" MARIADB_HOME="$mysql_config_dir"
+
 # The local CI database has no TLS. MariaDB and MySQL use different flags.
 if [[ "$(mysql --version)" == *MariaDB* ]]; then
 	mysql_ssl_option=--skip-ssl
