@@ -37,6 +37,21 @@ class TestUserErasure(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 
+	@patch("press.press.doctype.team_deletion_request.user_erasure.SLOW_COLUMN_SECONDS", new=0)
+	def test_erasure_records_the_duration_and_rows_of_a_slow_column(self):
+		UserErasure(self.row, str(self.team.name)).erase()
+
+		filters = {"reference_name": self.request.name, "content": ("like", "Column tabTeam.user took %")}
+		comment = frappe.db.get_value("Comment", filters, "content")
+		self.assertRegex(comment, r"^Column tabTeam\.user took \d+\.\d s for 1 row$")
+
+	@patch("press.press.doctype.team_deletion_request.timing.monotonic", new=Mock(return_value=0.0))
+	def test_erasure_records_no_duration_for_a_fast_column(self):
+		UserErasure(self.row, str(self.team.name)).erase()
+
+		filters = {"reference_name": self.request.name, "content": ("like", "Column %")}
+		self.assertFalse(frappe.db.exists("Comment", filters))
+
 	def test_erasure_gives_owned_and_linked_records_to_the_placeholder_and_deletes_the_user(self):
 		frappe.db.set_value("Team", self.team.name, "owner", self.user, update_modified=False)
 

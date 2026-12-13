@@ -13,6 +13,7 @@ from rq.timeouts import JobTimeoutException
 from press.press.doctype.team.team import Team
 from press.press.doctype.team_deletion_request.payment_erasure import StripeErasure, erase_razorpay_data
 from press.press.doctype.team_deletion_request.team_redaction import TeamRedaction
+from press.press.doctype.team_deletion_request.timing import record_duration
 from press.press.doctype.team_deletion_request.user_erasure import UserErasure
 from press.utils.deleted_user import DELETED_USER
 
@@ -191,7 +192,8 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 	def run_pending_steps(self):
 		for flag, method in DELETION_STEPS:
 			if not self.get(flag):
-				getattr(self, method)()
+				with record_duration(str(self.name), f"Step {method}"):
+					getattr(self, method)()
 				self.db_set(flag, True, commit=True)
 
 	def disable_team(self):
