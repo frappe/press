@@ -511,13 +511,9 @@ override_whitelisted_methods = {
 # 	"Task": "press.task.get_dashboard_data"
 # }
 
-extend_doctype_class = {
-	"Personal Data Deletion Request": [
-		"press.press.doctype.team_deletion_request.personal_data_deletion.PersonalDataDeletionMails"
-	],
-}
-
+# nosemgrep: override-doctype-class - the Frappe of Frappe Cloud has no extend_doctype_class
 override_doctype_class = {
+	"Personal Data Deletion Request": "press.press.doctype.team_deletion_request.personal_data_deletion.PressPersonalDataDeletionRequest",
 	"User": "press.overrides.CustomUser",
 	"Scheduled Job Type": "press.overrides.PressScheduledJobType",
 	"System Console": "press.access.data_console.PressSystemConsole",
