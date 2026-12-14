@@ -14,7 +14,7 @@ from frappe.core.utils import find
 from frappe.model.document import Document
 from frappe.query_builder.functions import Count, GroupConcat, Sum
 from frappe.rate_limiter import rate_limit
-from frappe.utils import add_to_date, get_fullname, get_last_day, get_url_to_form, getdate, random_string
+from frappe.utils import add_to_date, get_fullname, get_last_day, getdate, random_string
 
 from press.access.staff_roles import safe_for_readers
 from press.access.utils import is_outside_employee
@@ -25,7 +25,6 @@ from press.guards.team_guard import only_admin
 from press.partner.doctype.partner_onboarding.partner_onboarding import has_partner_onboarding
 from press.press.doctype.account_request.account_request import AccountRequest
 from press.press.doctype.communication_info.communication_info import get_communication_info
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.utils import get_valid_teams_for_user, has_role, log_error
 from press.utils import is_admin_user as check_is_admin_user
 from press.utils import is_team_owner as check_is_team_owner
@@ -1721,13 +1720,6 @@ class Team(Document):
 					frappe.ValidationError,
 				)
 			return invoice
-
-	@frappe.whitelist()
-	def send_telegram_alert_for_failed_payment(self, invoice):
-		team_url = get_url_to_form("Team", self.name)
-		invoice_url = get_url_to_form("Invoice", invoice)
-		message = f"Failed Invoice Payment [{invoice}]({invoice_url}) of Partner: [{self.name}]({team_url})"
-		TelegramMessage.enqueue(message=message)
 
 	def send_email_for_failed_upi_payment(self, invoice=None, error_reason=None, upi_vpa=None):
 		if isinstance(invoice, str):

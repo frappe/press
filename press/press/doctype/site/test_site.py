@@ -49,7 +49,6 @@ from press.press.doctype.site_activity.site_activity import log_site_activity
 from press.press.doctype.site_migration.site_migration import SiteMigration
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.team.test_team import create_test_team
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.utils import get_current_team
 
 if typing.TYPE_CHECKING:
@@ -567,7 +566,6 @@ class TestSite(FrappeTestCase):
 			subscription_plan=plan.name,
 		)
 
-	@patch.object(TelegramMessage, "enqueue", new=Mock())
 	@patch.object(BaseServer, "disk_capacity", new=Mock(return_value=100))
 	@patch.object(RemoteFile, "download_link", new="http://test.com")
 	@patch.object(RemoteFile, "get_content", new=lambda _: {"a": "test"})
@@ -610,7 +608,6 @@ class TestSite(FrappeTestCase):
 
 	def _timeout_sent_by(self, restore: typing.Callable[[Site], AgentJob], site: Site) -> int:
 		with (
-			patch.object(TelegramMessage, "enqueue", new=Mock()),
 			patch.object(BaseServer, "disk_capacity", new=Mock(return_value=100)),
 			patch.object(BaseServer, "free_space", new=Mock(return_value=500 * 1024 * 1024 * 1024)),
 			patch.object(RemoteFile, "download_link", new="http://test.com"),

@@ -45,7 +45,6 @@ SYSTEM_MANAGER_ONLY = {
 	"Saas Remote Login",
 	"Site Access Token",
 	"SSH Certificate Authority",
-	"Telegram Group",
 	"Troubleshoot Settings",
 }
 
