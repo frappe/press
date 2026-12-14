@@ -1,18 +1,23 @@
 # Copyright (c) 2025, Frappe and contributors
 # For license information, please see license.txt
 
-from __future__ import annotations
-
 import frappe
+<<<<<<< HEAD
 from frappe import _
 from frappe.rate_limiter import rate_limit
 
 from press.utils.extra import disabled
+=======
+>>>>>>> 07421df (refactor(saas)!: Remove the product site login flow)
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def sync_product_site_user(**data):
+	"""Accept and drop user updates from the webhook on existing product sites.
+
+	Do not rename or remove: product sites still post to this path.
 	"""
+<<<<<<< HEAD
 	Sync user info from product site
 
 	Warning: Do not change the function name since it is used in production sites to sync user info
@@ -190,3 +195,5 @@ def check_session_id():
 		return False
 
 	return session_user
+=======
+>>>>>>> 07421df (refactor(saas)!: Remove the product site login flow)
