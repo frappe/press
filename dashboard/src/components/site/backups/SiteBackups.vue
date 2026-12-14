@@ -1,5 +1,5 @@
 <template>
-	<div>
+	<div class="space-y-5">
 		<BackupDownloadRequests :site="site" />
 		<ObjectList :options="listOptions" />
 	</div>

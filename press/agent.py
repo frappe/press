@@ -29,9 +29,6 @@ if TYPE_CHECKING:
 
 	from press.press.doctype.agent_job.agent_job import AgentJob
 	from press.press.doctype.app_patch.app_patch import AgentPatchConfig, AppPatch
-	from press.press.doctype.backup_download_request.backup_download_request import (
-		BackupDownloadRequest,
-	)
 	from press.press.doctype.bench.bench import Bench
 	from press.press.doctype.database_server.database_server import DatabaseServer
 	from press.press.doctype.physical_backup_restoration.physical_backup_restoration import (
@@ -39,6 +36,9 @@ if TYPE_CHECKING:
 	)
 	from press.press.doctype.site.site import Site
 	from press.press.doctype.site_backup.site_backup import SiteBackup
+	from press.press.doctype.site_backup_download_request.site_backup_download_request import (
+		SiteBackupDownloadRequest,
+	)
 	from press.press.doctype.virtual_machine.virtual_machine import VirtualMachine
 
 
@@ -2113,22 +2113,21 @@ Response: {reason or getattr(result, "text", "Unknown")}
 			"path": backups_path,
 		}
 
-	def prepare_backup_download(self, request: BackupDownloadRequest, manifest_key: str) -> AgentJob:
+	def prepare_backup_download(self, request: SiteBackupDownloadRequest, archives: list[dict]) -> AgentJob:
 		from press.press.doctype.backup_bucket.backup_bucket import get_bucket_auth
 
 		return self.create_agent_job(
 			"Prepare Backup Download",
 			"server/backup-downloads",
 			data={
-				"manifest": {"bucket": request.bucket, "key": manifest_key},
-				"destination": {"bucket": request.bucket, "key": request.file_path},
+				"archives": archives,
 				"auth": get_bucket_auth(request.bucket),
 				"agent_job_timeout": BACKUP_DOWNLOAD_TIMEOUT,
 			},
 			site=request.site,
 			reference_doctype=request.doctype,
 			reference_name=request.name,
-			# A site's public and private requests share the path, and each needs its job
+			# Several requests of a site share the path, and each needs its own job
 			deduplicate=False,
 		)
 

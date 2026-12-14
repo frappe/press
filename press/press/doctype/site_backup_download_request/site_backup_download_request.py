@@ -24,22 +24,16 @@ if TYPE_CHECKING:
 ARCHIVE_LIFETIME_DAYS = 3
 # The orphan sweep in remote_file.py skips this prefix
 DOWNLOADS_PREFIX = "downloads"
-FILE_TYPES = {"Public": "public", "Private": "private"}
+# The agent names manifests "<backup>-files.manifest.jsonl.gz" and puts them in the backup's
+# public and private file fields, so a backup in the shared store is plain to see
+MANIFEST_SUFFIX = ".manifest.jsonl.gz"
+# Archive names match `bench backup`'s: files.tar and private-files.tar
+ARCHIVES = {"public": "files", "private": "private-files"}
 ACTIVE_STATUSES = ("Pending", "Preparing", "Ready")
-REALTIME_EVENT = "backup_download_request_update"
-DASHBOARD_FIELDS = (
-	"name",
-	"site_backup",
-	"file_type",
-	"status",
-	"file_size",
-	"creation",
-	"ready_on",
-	"expires_on",
-)
+REALTIME_EVENT = "site_backup_download_request_update"
 
 
-class BackupDownloadRequest(Document):
+class SiteBackupDownloadRequest(Document):
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
 
@@ -52,9 +46,10 @@ class BackupDownloadRequest(Document):
 		bucket: DF.Data | None
 		error: DF.SmallText | None
 		expires_on: DF.Datetime | None
-		file_path: DF.SmallText | None
-		file_size: DF.Data | None
-		file_type: DF.Literal["Public", "Private"]
+		private_file_path: DF.SmallText | None
+		private_file_size: DF.Data | None
+		public_file_path: DF.SmallText | None
+		public_file_size: DF.Data | None
 		ready_on: DF.Datetime | None
 		requested_by: DF.Link | None
 		server: DF.Link | None
@@ -73,43 +68,41 @@ class BackupDownloadRequest(Document):
 			self.validate_backup()
 
 	def validate_backup(self):
-		backup = frappe.db.get_value(
-			"Site Backup", self.site_backup, ["site", "status", self.manifest_field], as_dict=True
-		)
+		backup = frappe.db.get_value("Site Backup", self.site_backup, ["site", "status"], as_dict=True)
 		if not backup or backup.site != self.site:
 			frappe.throw(_("Backup {0} is not a backup of {1}").format(self.site_backup, self.site))
-		if backup.status != "Success" or not backup[self.manifest_field]:
-			frappe.throw(_("This backup has no {0} files to prepare").format(self.file_type.lower()))
+		if backup.status != "Success" or not get_manifests(self.site_backup):
+			frappe.throw(_("This backup's files are not in the shared store, download them directly"))
 
 	def after_insert(self):
 		self.start()
 
-	@property
-	def manifest_field(self) -> str:
-		return f"remote_{FILE_TYPES[self.file_type]}_manifest"
-
 	def start(self):
-		"""Hand the request to the site's server. A server builds one archive at a time."""
+		"""Hand the request to the site's server. A server builds one request at a time."""
 		if self.status != "Pending" or self.server_is_busy():
 			return
 
-		manifest = frappe.db.get_value(
-			"Remote File",
-			frappe.db.get_value("Site Backup", self.site_backup, self.manifest_field),
-			["bucket", "file_path"],
-			as_dict=True,
-		)
-		self.bucket = manifest.bucket
-		self.file_path = f"{DOWNLOADS_PREFIX}/{self.site}/{self.name}-{FILE_TYPES[self.file_type]}-files.tar"
-		self.agent_job = Agent(self.server).prepare_backup_download(self, manifest.file_path).name
+		manifests = get_manifests(self.site_backup)
+		self.bucket = next(iter(manifests.values())).bucket
+		archives = []
+		for archive, manifest in manifests.items():
+			path = f"{DOWNLOADS_PREFIX}/{self.site}/{self.name}-{ARCHIVES[archive]}.tar"
+			self.set(f"{archive}_file_path", path)
+			archives.append(
+				{
+					"name": archive,
+					"manifest": {"bucket": manifest.bucket, "key": manifest.file_path},
+					"destination": {"bucket": self.bucket, "key": path},
+				}
+			)
+		self.agent_job = Agent(self.server).prepare_backup_download(self, archives).name
 		self.status = "Preparing"
 		self.save(ignore_permissions=True)
 
 	def server_is_busy(self) -> bool:
 		return bool(
 			frappe.db.exists(
-				"Backup Download Request",
-				{"server": self.server, "status": "Preparing", "name": ("!=", self.name)},
+				self.doctype, {"server": self.server, "status": "Preparing", "name": ("!=", self.name)}
 			)
 		)
 
@@ -126,7 +119,9 @@ class BackupDownloadRequest(Document):
 
 	def mark_ready(self, result: dict):
 		self.status = "Ready"
-		self.file_size = str(result.get("size") or 0)
+		for archive in ARCHIVES:
+			if archive in result:
+				self.set(f"{archive}_file_size", str(result[archive].get("size") or 0))
 		self.ready_on = now_datetime()
 		self.expires_on = add_to_date(self.ready_on, days=ARCHIVE_LIFETIME_DAYS)
 		self.save(ignore_permissions=True)
@@ -142,12 +137,11 @@ class BackupDownloadRequest(Document):
 		if not self.requested_by or self.requested_by == "Administrator":
 			return
 		frappe.sendmail(
-			subject=f"Your {self.file_type.lower()} files download for {self.site} is ready",
+			subject=f"Your backup download for {self.site} is ready",
 			recipients=[self.requested_by],
 			template="backup_download_ready",
 			args={
 				"site": self.site,
-				"file_type": self.file_type.lower(),
 				"expires_on": frappe.utils.format_datetime(self.expires_on, "d MMM yyyy, h:mm a"),
 				"link": get_url(f"/dashboard/sites/{self.site}/backups"),
 			},
@@ -161,10 +155,11 @@ class BackupDownloadRequest(Document):
 			message={"site": self.site, "name": self.name, "status": self.status},
 		)
 
-	def get_download_link(self) -> str:
+	def get_download_link(self, archive: str) -> str:
 		if is_outside_employee(self.team):
 			refuse_backup_download()
-		if self.status != "Ready" or now_datetime() >= self.expires_on:
+		path = self.get(f"{archive}_file_path") if archive in ARCHIVES else None
+		if not path or self.status != "Ready" or now_datetime() >= self.expires_on:
 			frappe.throw(_("This download is not ready or has expired"))
 
 		log_site_activity(site=self.site, action="Access Offsite Backups")
@@ -174,7 +169,7 @@ class BackupDownloadRequest(Document):
 		link_expiry = frappe.db.get_single_value("Press Settings", "remote_link_expiry") or 3600
 		return get_bucket_client(self.bucket).generate_presigned_url(
 			"get_object",
-			Params={"Bucket": self.bucket, "Key": self.file_path},
+			Params={"Bucket": self.bucket, "Key": path},
 			ExpiresIn=min(int(link_expiry), seconds_left),
 		)
 
@@ -182,108 +177,84 @@ class BackupDownloadRequest(Document):
 		self.status = "Expired"
 		self.save(ignore_permissions=True)
 		frappe.enqueue_doc(
-			self.doctype,
-			self.name,
-			"delete_archive",
-			queue="default",
-			enqueue_after_commit=True,
+			self.doctype, self.name, "delete_archives", queue="default", enqueue_after_commit=True
 		)
 
-	def delete_archive(self):
-		if not (self.bucket and self.file_path):
+	def delete_archives(self):
+		paths = [self.get(f"{archive}_file_path") for archive in ARCHIVES]
+		paths = [path for path in paths if path]
+		if not (self.bucket and paths):
 			return
 		try:
-			get_bucket_client(self.bucket).delete_object(Bucket=self.bucket, Key=self.file_path)
+			get_bucket_client(self.bucket).delete_objects(
+				Bucket=self.bucket, Delete={"Objects": [{"Key": path} for path in paths]}
+			)
 		except Exception:
-			log_error("Backup Download Archive Delete Error", doc=self)
+			log_error("Site Backup Download Archive Delete Error", doc=self)
+
+
+def get_manifests(site_backup: str) -> dict[str, frappe._dict]:
+	"""The backup's manifests by archive, read from its remote public and private files."""
+	backup = frappe.db.get_value(
+		"Site Backup", site_backup, ["remote_public_file", "remote_private_file"], as_dict=True
+	)
+	manifests = {}
+	for archive in ARCHIVES:
+		remote_file = backup and backup.get(f"remote_{archive}_file")
+		if not remote_file:
+			continue
+		row = frappe.db.get_value("Remote File", remote_file, ["bucket", "file_path"], as_dict=True)
+		if row and (row.file_path or "").endswith(MANIFEST_SUFFIX):
+			manifests[archive] = row
+	return manifests
 
 
 def process_prepare_backup_download_job_update(job: AgentJob):
-	if job.reference_doctype != "Backup Download Request" or not job.reference_name:
+	if job.reference_doctype != "Site Backup Download Request" or not job.reference_name:
 		return
-	request: BackupDownloadRequest = frappe.get_doc(
-		"Backup Download Request", job.reference_name, for_update=True
+	request: SiteBackupDownloadRequest = frappe.get_doc(
+		"Site Backup Download Request", job.reference_name, for_update=True
 	)
 	request.process_job_update(job)
 
 
 def start_next_request(server: str):
 	pending = frappe.get_all(
-		"Backup Download Request",
+		"Site Backup Download Request",
 		{"server": server, "status": "Pending"},
 		pluck="name",
 		order_by="creation asc",
 		limit=1,
 	)
 	if pending:
-		frappe.get_doc("Backup Download Request", pending[0]).start()
+		frappe.get_doc("Site Backup Download Request", pending[0]).start()
 
 
 def start_pending_requests():
 	"""Pick up requests whose server was busy when they came in."""
-	servers = frappe.get_all("Backup Download Request", {"status": "Pending"}, pluck="server", distinct=True)
+	servers = frappe.get_all(
+		"Site Backup Download Request", {"status": "Pending"}, pluck="server", distinct=True
+	)
 	for server in servers:
 		try:
 			start_next_request(server)
 			frappe.db.commit()
 		except Exception:
 			frappe.db.rollback()
-			log_error("Backup Download Request Start Error", server=server)
+			log_error("Site Backup Download Request Start Error", server=server)
 
 
 def expire_requests():
 	"""Mark ready archives past their expiry as Expired, and delete them in the background."""
 	names = frappe.get_all(
-		"Backup Download Request",
+		"Site Backup Download Request",
 		{"status": "Ready", "expires_on": ("<=", now_datetime())},
 		pluck="name",
 	)
 	for name in names:
 		try:
-			frappe.get_doc("Backup Download Request", name).expire()
+			frappe.get_doc("Site Backup Download Request", name).expire()
 			frappe.db.commit()
 		except Exception:
 			frappe.db.rollback()
-			log_error("Backup Download Request Expiry Error", request=name)
-
-
-def get_requests_for_dashboard(site: str) -> list[dict]:
-	"""Active requests, and the ones that failed in the last day, newest first."""
-	Request = frappe.qb.DocType("Backup Download Request")
-	Backup = frappe.qb.DocType("Site Backup")
-	recent = Request.status.isin(ACTIVE_STATUSES) | (
-		(Request.status == "Failed") & (Request.modified >= add_to_date(now_datetime(), days=-1))
-	)
-	return (
-		frappe.qb.from_(Request)
-		.join(Backup)
-		.on(Backup.name == Request.site_backup)
-		.select(*[Request[field] for field in DASHBOARD_FIELDS], Backup.creation.as_("backup_on"))
-		.where((Request.site == site) & recent)
-		.orderby(Request.creation, order=frappe.qb.desc)
-		.limit(20)
-		.run(as_dict=True)
-	)
-
-
-def create_request(site: str, backup: str, file_type: str) -> str:
-	"""A new request, or the active one already open for the same backup and files."""
-	if file_type not in FILE_TYPES:
-		frappe.throw(_("Invalid file type"))
-	existing = frappe.db.get_value(
-		"Backup Download Request",
-		{"site": site, "site_backup": backup, "file_type": file_type, "status": ("in", ACTIVE_STATUSES)},
-	)
-	if existing:
-		return existing
-	request = frappe.get_doc(
-		{"doctype": "Backup Download Request", "site": site, "site_backup": backup, "file_type": file_type}
-	)
-	return request.insert(ignore_permissions=True).name
-
-
-def get_download_link(site: str, request: str) -> str:
-	name = frappe.db.get_value("Backup Download Request", {"name": request, "site": site})
-	if not name:
-		frappe.throw(_("Download request {0} not found").format(request), frappe.DoesNotExistError)
-	return frappe.get_doc("Backup Download Request", name).get_download_link()
+			log_error("Site Backup Download Request Expiry Error", request=name)

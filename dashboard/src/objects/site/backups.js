@@ -3,7 +3,8 @@ import { defineAsyncComponent, h } from 'vue'
 import { toast } from 'vue-sonner'
 import {
 	ARCHIVE_LIFETIME_DAYS,
-	getBackupDownloadRequests,
+	isManifestBackup,
+	reloadBackupDownloadRequests,
 } from '../../components/site/backups/backupDownloadRequests'
 import router from '../../router'
 import { confirmDialog, icon, renderDialog } from '../../utils/components'
@@ -58,8 +59,6 @@ export function backupRecordsOptions() {
 			'remote_public_file',
 			'remote_private_file',
 			'remote_config_file',
-			'remote_public_manifest',
-			'remote_private_manifest',
 			'physical',
 		],
 		columns: [
@@ -188,23 +187,22 @@ export function backupRecordsOptions() {
 				})
 			}
 
-			function confirmPrepare(backup, fileType) {
-				const files = `${fileType.toLowerCase()} files`
+			function confirmPrepare(backup) {
 				confirmDialog({
-					title: `Prepare ${files} download`,
-					message: `This backup keeps its ${files} in a shared store, so they are put together into one archive first. That usually takes a few minutes for the backup created on ${date(
+					title: 'Prepare backup download',
+					message: `This backup keeps its public and private files in a shared store, so they are put together into archives first. That usually takes a few minutes for the backup created on ${date(
 						backup.creation,
 						'llll',
-					)}.<br><br>We'll email you when it's ready, and it stays downloadable for ${ARCHIVE_LIFETIME_DAYS} days.`,
+					)}.<br><br>We'll email you when they're ready, and they stay downloadable for ${ARCHIVE_LIFETIME_DAYS} days.`,
 					primaryAction: { label: 'Prepare download' },
 					onSuccess({ hide }) {
 						return site.requestBackupDownload.submit(
-							{ backup: backup.name, file_type: fileType },
+							{ backup: backup.name },
 							{
 								onSuccess() {
 									hide()
-									getBackupDownloadRequests(site.name).reload()
-									toast.success(`Preparing your ${files} download`)
+									reloadBackupDownloadRequests(site.name)
+									toast.success('Preparing your backup files')
 								},
 								onError(e) {
 									toast.error(getToastErrorMessage(e))
@@ -271,14 +269,14 @@ export function backupRecordsOptions() {
 							onClick() {
 								return confirmDownload(row, 'public')
 							},
-							condition: () => row.public_url,
+							condition: () => row.public_url && !isManifestBackup(row),
 						},
 						{
 							label: 'Download Private',
 							onClick() {
 								return confirmDownload(row, 'private')
 							},
-							condition: () => row.private_url,
+							condition: () => row.private_url && !isManifestBackup(row),
 						},
 						{
 							label: 'Download Config',
@@ -288,18 +286,12 @@ export function backupRecordsOptions() {
 							condition: () => row.config_file_url,
 						},
 						{
-							label: 'Prepare Public Download',
+							// Its files are manifests, so the tars are built on request
+							label: 'Prepare Download',
 							onClick() {
-								return confirmPrepare(row, 'Public')
+								return confirmPrepare(row)
 							},
-							condition: () => row.remote_public_manifest && !row.public_url,
-						},
-						{
-							label: 'Prepare Private Download',
-							onClick() {
-								return confirmPrepare(row, 'Private')
-							},
-							condition: () => row.remote_private_manifest && !row.private_url,
+							condition: () => isManifestBackup(row),
 						},
 					],
 				},

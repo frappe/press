@@ -8,7 +8,6 @@
 		"status",
 		"site",
 		"site_backup",
-		"file_type",
 		"column_break_request",
 		"team",
 		"server",
@@ -16,9 +15,11 @@
 		"agent_job",
 		"section_break_archive",
 		"bucket",
-		"file_path",
+		"public_file_path",
+		"private_file_path",
 		"column_break_archive",
-		"file_size",
+		"public_file_size",
+		"private_file_size",
 		"ready_on",
 		"expires_on",
 		"section_break_error",
@@ -54,16 +55,8 @@
 			"label": "Site Backup",
 			"options": "Site Backup",
 			"reqd": 1,
-			"set_only_once": 1
-		},
-		{
-			"fieldname": "file_type",
-			"fieldtype": "Select",
-			"in_list_view": 1,
-			"label": "File Type",
-			"options": "Public\nPrivate",
-			"reqd": 1,
-			"set_only_once": 1
+			"set_only_once": 1,
+			"description": "A backup whose public and private files are in the shared store, so its fields hold manifests"
 		},
 		{
 			"fieldname": "column_break_request",
@@ -103,18 +96,25 @@
 		{
 			"fieldname": "section_break_archive",
 			"fieldtype": "Section Break",
-			"label": "Archive"
+			"label": "Archives"
 		},
 		{
 			"fieldname": "bucket",
 			"fieldtype": "Data",
 			"label": "Bucket",
+			"read_only": 1,
+			"description": "The manifests' bucket. The archives are written next to them, under downloads/."
+		},
+		{
+			"fieldname": "public_file_path",
+			"fieldtype": "Small Text",
+			"label": "Public Files Path",
 			"read_only": 1
 		},
 		{
-			"fieldname": "file_path",
+			"fieldname": "private_file_path",
 			"fieldtype": "Small Text",
-			"label": "File Path",
+			"label": "Private Files Path",
 			"read_only": 1
 		},
 		{
@@ -122,11 +122,18 @@
 			"fieldtype": "Column Break"
 		},
 		{
-			"description": "In bytes",
-			"fieldname": "file_size",
+			"fieldname": "public_file_size",
 			"fieldtype": "Data",
-			"label": "File Size",
-			"read_only": 1
+			"label": "Public Files Size",
+			"read_only": 1,
+			"description": "In bytes"
+		},
+		{
+			"fieldname": "private_file_size",
+			"fieldtype": "Data",
+			"label": "Private Files Size",
+			"read_only": 1,
+			"description": "In bytes"
 		},
 		{
 			"fieldname": "ready_on",
@@ -162,7 +169,7 @@
 	"modified": "2026-12-14 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
-	"name": "Backup Download Request",
+	"name": "Site Backup Download Request",
 	"owner": "Administrator",
 	"permissions": [
 		{
