@@ -497,6 +497,7 @@ before_tests = "press.tests.before_test.execute"
 override_whitelisted_methods = {
 	"upload_file": "press.overrides.upload_file",
 	"frappe.integrations.oauth2_logins.login_via_frappe": "press.overrides.login_via_frappe",
+	"frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request.confirm_deletion": "press.press.doctype.team_deletion_request.personal_data_erasure.confirm_deletion",
 }
 #
 # each overriding function accepts a `data` argument;
@@ -505,6 +506,12 @@ override_whitelisted_methods = {
 # override_doctype_dashboards = {
 # 	"Task": "press.task.get_dashboard_data"
 # }
+
+extend_doctype_class = {
+	"Personal Data Deletion Request": [
+		"press.press.doctype.team_deletion_request.personal_data_deletion.PersonalDataDeletionMails"
+	],
+}
 
 override_doctype_class = {
 	"User": "press.overrides.CustomUser",
@@ -607,5 +614,6 @@ after_migrate = [
 	"press.overrides.before_after_migrate",
 	"press.api.account.clear_country_list_cache",
 	"press.access.core_permissions.sync_core_permissions",
+	"press.press.doctype.team_deletion_request.personal_data_deletion.set_web_form_copy",
 	"press.sanity.checks",
 ]
