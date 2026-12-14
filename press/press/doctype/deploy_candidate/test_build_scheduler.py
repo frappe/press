@@ -14,9 +14,9 @@ from press.patches.v0_8_0 import set_build_scheduler_defaults
 from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.deploy_candidate.build_scheduler import (
+	accepts,
 	dispatch_pending_builds,
-	get_capacity,
-	get_load,
+	get_free_capacity,
 	get_prometheus_metrics,
 	get_scheduler_settings,
 	rank_servers,
@@ -78,9 +78,11 @@ class BuildServersTestCase(FrappeTestCase):
 		stack = ExitStack()
 		stack.enter_context(patch(f"{MODULE}.get_prometheus_metrics", return_value=prometheus))
 		stack.enter_context(
-			patch(
-				f"{MODULE}.get_capacity",
-				side_effect=lambda server, thresholds: capacity() if agent is None else agent.get(server),
+			patch.object(
+				Agent,
+				"get_build_capacity",
+				autospec=True,
+				side_effect=lambda self, thresholds: capacity() if agent is None else agent.get(self.server),
 			)
 		)
 		return stack
@@ -133,22 +135,29 @@ class TestStuckBuildRetry(FrappeTestCase):
 
 
 class TestCapacity(FrappeTestCase):
-	def test_load_is_the_busiest_signal_over_its_threshold(self):
+	def test_free_capacity_is_the_room_left_on_the_busiest_signal(self):
 		# cpu 0.51 / 0.85 = 0.60 beats io 0.40 / 0.80 = 0.50 and memory 0.34 / 0.85 = 0.40
-		self.assertAlmostEqual(get_load(capacity(io_busy=0.40, cpu=0.51, memory=0.34), THRESHOLDS), 0.60)
+		self.assertAlmostEqual(
+			get_free_capacity(capacity(io_busy=0.40, cpu=0.51, memory=0.34), THRESHOLDS), 0.40
+		)
+		self.assertEqual(get_free_capacity(capacity(io_busy=0.95), THRESHOLDS), 0)
 
-	def test_get_capacity_sends_thresholds_to_the_agent(self):
+	def test_accepts_sends_thresholds_to_the_agent(self):
 		with patch.object(Agent, "get_build_capacity", return_value=capacity()) as call:
-			self.assertEqual(get_capacity("f1-build.frappe.cloud", THRESHOLDS), capacity())
+			self.assertTrue(accepts("f1-build.frappe.cloud", THRESHOLDS))
 		call.assert_called_once_with(THRESHOLDS)
 
-	def test_get_capacity_is_none_when_the_agent_has_no_endpoint(self):
-		with patch.object(Agent, "get_build_capacity", side_effect=requests.HTTPError("404")):
-			self.assertIsNone(get_capacity("f1-build.frappe.cloud", THRESHOLDS))
+	def test_accepts_is_false_when_the_agent_declines(self):
+		with patch.object(Agent, "get_build_capacity", return_value=capacity(accept=False)):
+			self.assertFalse(accepts("f1-build.frappe.cloud", THRESHOLDS))
 
-	def test_get_capacity_is_none_when_the_agent_times_out(self):
+	def test_accepts_is_false_when_the_agent_has_no_endpoint(self):
+		with patch.object(Agent, "get_build_capacity", side_effect=requests.HTTPError("404")):
+			self.assertFalse(accepts("f1-build.frappe.cloud", THRESHOLDS))
+
+	def test_accepts_is_false_when_the_agent_times_out(self):
 		with patch.object(Agent, "get_build_capacity", side_effect=requests.Timeout()):
-			self.assertIsNone(get_capacity("f1-build.frappe.cloud", THRESHOLDS))
+			self.assertFalse(accepts("f1-build.frappe.cloud", THRESHOLDS))
 
 
 def prometheus_result(*values: tuple[str, float]) -> list[dict]:
@@ -216,7 +225,8 @@ class TestLiveMetrics(FrappeTestCase):
 class TestRankServers(BuildServersTestCase):
 	def rank(self, prometheus):
 		with self.with_load(prometheus):
-			return rank_servers("x86_64", self.settings)
+			ranked = rank_servers("x86_64", self.settings)
+		return None if ranked is None else list(ranked)
 
 	def test_least_loaded_first(self):
 		ranked = self.rank(
@@ -328,7 +338,8 @@ class TestDispatchPendingBuilds(BuildServersTestCase):
 		older = insert_build(pending_start=now_datetime() - timedelta(minutes=2))
 		newer = insert_build(pending_start=now_datetime())
 		self.dispatch({self.a: capacity(cpu=0.5), self.b: capacity()})
-		self.assertEqual((self.server_of(older), self.server_of(newer)), (self.b, self.a))
+		# b is about twice as free as a by Prometheus, so it takes both
+		self.assertEqual((self.server_of(older), self.server_of(newer)), (self.b, self.b))
 		self.assertEqual(self.started(enqueue_doc), [older, newer])
 
 	def test_every_waiting_build_goes_out_in_one_run(self, enqueue_doc):
@@ -342,7 +353,7 @@ class TestDispatchPendingBuilds(BuildServersTestCase):
 		builds = [insert_build(pending_start=now_datetime() - timedelta(minutes=10 - i)) for i in range(10)]
 		roomy = capacity(io_busy=0.08, cpu=0.085, memory=0.085)  # load 0.1, 0.9 free
 		busy = capacity(io_busy=0.64, cpu=0.68, memory=0.68)  # load 0.8, 0.2 free
-		self.dispatch({self.a: capacity(), self.b: capacity(cpu=0.5)}, agent={self.a: roomy, self.b: busy})
+		self.dispatch({self.a: roomy, self.b: busy})
 		# Oldest first to the freest: shares of 10 builds by 0.9 : 0.2, plus the one rounding leaves over
 		self.assertEqual([self.server_of(build) for build in builds], [self.a] * 9 + [self.b])
 
