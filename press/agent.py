@@ -2099,17 +2099,28 @@ Response: {reason or getattr(result, "text", "Unknown")}
 		)
 
 	def _get_offsite_backup_config(self, cluster: str, backups_path: str) -> dict | None:
-		from press.press.doctype.backup_bucket.backup_bucket import get_bucket_auth
+		from press.press.doctype.backup_bucket.backup_bucket import get_bucket_credentials
 		from press.press.doctype.site_backup.site_backup import get_backup_bucket
 
 		# The callers handle a cluster that has no offsite storage set up yet
 		if not frappe.db.get_value("Cluster", cluster, "backup_bucket"):
 			return None
 
-		bucket_name = get_backup_bucket(cluster)
+		backup_bucket_config = get_backup_bucket(cluster, region=True)
+		bucket_name = backup_bucket_config.get("name")
+		access_key, secret_key = get_bucket_credentials(bucket_name)
+
+		auth = {
+			"ACCESS_KEY": access_key,
+			"SECRET_KEY": secret_key,
+			"REGION": backup_bucket_config.get("region"),
+			"PROVIDER": backup_bucket_config.get("provider"),
+			"ENDPOINT_URL": backup_bucket_config.get("endpoint_url"),
+		}
+
 		return {
 			"bucket": bucket_name,
-			"auth": get_bucket_auth(bucket_name),
+			"auth": auth,
 			"path": backups_path,
 		}
 

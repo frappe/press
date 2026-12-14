@@ -19,14 +19,19 @@ export function getBackupsTab() {
 		label: 'Backups',
 		icon: icon('archive'),
 		route: 'backups',
-		// A component, so the prepared downloads can sit above the backups list
-		type: 'Component',
-		component: defineAsyncComponent(
-			() => import('../../components/site/backups/SiteBackups.vue'),
-		),
-		props: (site) => ({ site }),
+		type: 'list',
 		// Keeps the tab lit while the audit trail is open, since that is a page of its own
 		childrenRoutes: ['Site Backup Audit Trail'],
+		list: backupRecordsOptions(),
+		// Only for clusters with the flag, so other sites get the list exactly as before
+		listHeader: {
+			component: defineAsyncComponent(
+				() =>
+					import('../../components/site/backups/BackupDownloadRequests.vue'),
+			),
+			condition: (site) => site.doc?.backup_download_requests_enabled,
+			props: (site) => ({ site }),
+		},
 	}
 }
 
