@@ -46,7 +46,6 @@ from press.utils import otp as otp_purpose
 from press.utils import user as user_utils
 from press.utils.central import Central
 from press.utils.otp import OneTimePassword
-from press.utils.telemetry import capture
 
 if TYPE_CHECKING:
 	from datetime import datetime
@@ -134,9 +133,6 @@ def verify_otp(account_request: str, otp: str) -> str:
 		frappe.throw("Invalid OTP. Please try again.")
 
 	ip_tracker and ip_tracker.add_success_attempt()
-
-	if account_request_doc.product_trial:
-		capture("otp_verified", "fc_product_trial", account_request_doc.name)
 
 	return account_request_doc.ensure_request_key()
 
@@ -324,11 +320,6 @@ def setup_account(  # noqa: C901
 			doc.append("child_team_members", {"child_team": team})
 			doc.save()
 
-	# Telemetry: Created account
-	if account_request.product_trial:
-		capture("created_account", "fc_product_trial", account_request.name)
-	else:
-		capture("completed_signup", "fc_signup", account_request.email)
 	login_route = login_after_signup(email)
 	account_request.db_set("request_key", None)
 	if login_route:
@@ -624,8 +615,6 @@ def validate_request_key(key, timezone=None):
 	if account_request:
 		data = get_country_info()
 		possible_country = data.get("country") or get_country_from_timezone(timezone)
-		if not (account_request.is_saas_signup() or account_request.invited_by_parent_team):
-			capture("clicked_verify_link", "fc_signup", account_request.email)
 		return {
 			"email": account_request.email,
 			"first_name": account_request.first_name,

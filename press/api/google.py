@@ -12,7 +12,6 @@ from oauthlib.oauth2 import AccessDeniedError
 
 from press.press.doctype.account_request.account_request import filter_ad_click_url_args
 from press.utils import log_error
-from press.utils.telemetry import capture
 
 
 @frappe.whitelist(allow_guest=True)
@@ -121,10 +120,6 @@ def callback(code: str | None = None, state: str | None = None):  # noqa: C901
 	)
 	account_request.insert(ignore_permissions=True)
 	frappe.db.commit()
-
-	if product_trial:
-		# dummy event so that the stat in funnel won't break
-		capture("otp_verified", "fc_product_trial", account_request.name)
 
 	if team_name and product_trial:
 		frappe.local.login_manager.login_as(email)

@@ -78,7 +78,6 @@ export default {
 				url: 'press.api.developer.marketplace.get_publishable_key_and_setup_intent',
 				params: { secret_key: this.secretKey },
 			});
-			//window.posthog.capture('init_client_add_card', 'fc_signup');
 			let { publishable_key, setup_intent } = result;
 			this.setupIntent = setup_intent;
 			this.stripe = await loadStripe(publishable_key);

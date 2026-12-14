@@ -37,7 +37,7 @@ from press.utils.billing import (
 	process_micro_debit_test_charge,
 )
 from press.utils.jobs import has_job_timeout_exceeded
-from press.utils.telemetry import capture, capture_pulse
+from press.utils.telemetry import capture_pulse
 from press.utils.user import is_desk_user
 
 from .team_members import get_invitations, get_roles
@@ -632,7 +632,7 @@ class Team(Document):
 			)
 		)
 
-	def validate_payment_mode(self):  # noqa: C901
+	def validate_payment_mode(self):
 		if not self.payment_mode and self.get_balance() > 0:
 			self.payment_mode = "Prepaid Credits"
 
@@ -656,16 +656,6 @@ class Team(Document):
 			frappe.db.set_value(
 				"Stripe Payment Method", {"team": self.name, "is_default": 1}, "is_default", 0
 			)
-
-		# Telemetry: Payment Mode Changed Event (Only for teams which have came through FC Signup and not via invite)
-		if self.has_value_changed("payment_mode") and self.payment_mode and self.account_request:
-			old_doc = self.get_doc_before_save()
-			# Validate that the team has no payment method set previously
-			if (not old_doc) or (not old_doc.payment_mode):
-				ar: "AccountRequest" = frappe.get_doc("Account Request", self.account_request)
-				# Only capture if it's not a saas signup or invited by parent team
-				if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-					capture("added_card_or_prepaid_credits", "fc_signup", self.user)
 
 	def on_update(self):
 		if not self.enabled:
@@ -909,10 +899,6 @@ class Team(Document):
 			):
 				frappe.throw("Cannot change country of billing address")
 		else:
-			if self.account_request:
-				ar: "AccountRequest" = frappe.get_doc("Account Request", self.account_request)
-				if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-					capture("added_billing_address", "fc_signup", self.user)
 			address_doc = frappe.new_doc("Address")
 			address_doc.address_title = billing_details.billing_name or self.billing_name
 			address_doc.append(
@@ -1922,7 +1908,7 @@ def process_stripe_webhook(doc, method):
 	handle_payment_intent_succeeded(payment_intent)
 
 
-def handle_payment_intent_succeeded(payment_intent):  # noqa: C901
+def handle_payment_intent_succeeded(payment_intent):
 	from datetime import datetime
 
 	if isinstance(payment_intent, str):
@@ -1976,10 +1962,6 @@ def handle_payment_intent_succeeded(payment_intent):  # noqa: C901
 
 	if not team.payment_mode:
 		frappe.db.set_value("Team", team.name, "payment_mode", "Prepaid Credits")
-		if team.account_request:
-			ar: "AccountRequest" = frappe.get_doc("Account Request", team.account_request)
-			if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-				capture("added_card_or_prepaid_credits", "fc_signup", team.user)
 
 	# latest stripe API sets charge id in latest_charge
 	charge = payment_intent.get("latest_charge")
