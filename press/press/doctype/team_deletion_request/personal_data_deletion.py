@@ -16,17 +16,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import frappe
 from frappe import _
-
-if TYPE_CHECKING:
-	from frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request import (
-		PersonalDataDeletionRequest as MixinBase,
-	)
-else:
-	MixinBase = object
+from frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request import (
+	PersonalDataDeletionRequest,
+)
 
 WEB_FORM = "request-to-delete-data"
 UNVERIFIED_DAYS = 7
@@ -51,8 +45,8 @@ WEB_FORM_COPY = {
 }
 
 
-class PersonalDataDeletionMails(MixinBase):
-	"""Mixed into Frappe's Personal Data Deletion Request through extend_doctype_class."""
+class PressPersonalDataDeletionRequest(PersonalDataDeletionRequest):
+	"""Set through override_doctype_class. The Frappe of Frappe Cloud has no extend_doctype_class."""
 
 	def send_verification_mail(self):
 		frappe.sendmail(

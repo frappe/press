@@ -39,7 +39,7 @@ from press.utils.user import as_administrator
 
 if TYPE_CHECKING:
 	from press.press.doctype.team_deletion_request.personal_data_deletion import (
-		PersonalDataDeletionMails as PersonalDataDeletionRequest,
+		PressPersonalDataDeletionRequest as PersonalDataDeletionRequest,
 	)
 
 DOCTYPE = "Personal Data Deletion Request"
