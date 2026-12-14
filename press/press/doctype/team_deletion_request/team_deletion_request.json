@@ -18,7 +18,8 @@
 		"data_anonymized",
 		"team_renamed",
 		"deletion_steps",
-		"users_anonymized"
+		"users_anonymized",
+		"step_timings"
 	],
 	"fields": [
 		{
@@ -108,11 +109,19 @@
 			"fieldtype": "Table",
 			"label": "Users Anonymized",
 			"options": "Team Member Deletion Request"
+		},
+		{
+			"description": "Each finished step, and each user-erasure column that took 5 s or more",
+			"fieldname": "step_timings",
+			"fieldtype": "Table",
+			"label": "Step Timings",
+			"options": "Team Deletion Step Timing",
+			"read_only": 1
 		}
 	],
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-12-11 12:00:00.000000",
+	"modified": "2026-12-13 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Team Deletion Request",

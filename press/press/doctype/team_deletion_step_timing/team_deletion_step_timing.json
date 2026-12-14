@@ -1,0 +1,46 @@
+{
+	"actions": [],
+	"creation": "2026-12-13 12:00:00.000000",
+	"doctype": "DocType",
+	"editable_grid": 1,
+	"engine": "InnoDB",
+	"field_order": ["step", "duration", "rows"],
+	"fields": [
+		{
+			"fieldname": "step",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"label": "Step",
+			"read_only": 1
+		},
+		{
+			"description": "In seconds",
+			"fieldname": "duration",
+			"fieldtype": "Float",
+			"in_list_view": 1,
+			"label": "Duration",
+			"precision": "1",
+			"read_only": 1
+		},
+		{
+			"description": "The rows that a user-erasure column matched",
+			"fieldname": "rows",
+			"fieldtype": "Int",
+			"in_list_view": 1,
+			"label": "Rows",
+			"read_only": 1
+		}
+	],
+	"index_web_pages_for_search": 1,
+	"istable": 1,
+	"links": [],
+	"modified": "2026-12-13 12:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Press",
+	"name": "Team Deletion Step Timing",
+	"owner": "Administrator",
+	"permissions": [],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": []
+}

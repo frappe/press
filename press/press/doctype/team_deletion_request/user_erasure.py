@@ -19,6 +19,7 @@ from frappe.model.rename_doc import get_link_fields
 from frappe.query_builder import Table
 from frappe.utils import create_batch
 
+from press.press.doctype.team_deletion_request.timing import SLOW_COLUMN_SECONDS, record_duration
 from press.utils.deleted_user import DELETED_USER
 
 if TYPE_CHECKING:
@@ -73,7 +74,11 @@ class UserErasure:
 	def erase(self):
 		for column in get_columns(self.team):
 			if column.key not in self.erased:
-				column.erase(self.user)
+				# A slow column with few rows is a scan without an index
+				with record_duration(
+					str(self.row.parent), f"erase_users: {column.key}", SLOW_COLUMN_SECONDS
+				) as timing:
+					timing.rows = column.erase(self.user)
 				self.mark_erased(column.key)
 		self.reassign_singles()
 		self.delete_contacts()
@@ -137,13 +142,16 @@ class Column:
 	def key(self) -> str:
 		return f"{self.table}.{self.name}"
 
-	def erase(self, user: str):
-		for names in create_batch(self.matching_rows(user), BATCH_SIZE):
+	def erase(self, user: str) -> int:
+		"""Returns the number of rows that matched."""
+		rows = self.matching_rows(user)
+		for names in create_batch(rows, BATCH_SIZE):
 			self.erase_rows(list(names), user)
 			# Short transactions keep the row locks brief
 			frappe.db.commit()  # nosemgrep
 		# A cached copy would otherwise write the old value back on its next save
 		frappe.clear_document_cache(self.table.removeprefix("tab"))
+		return len(rows)
 
 	@frappe.read_only()
 	def matching_rows(self, user: str) -> list[str]:
