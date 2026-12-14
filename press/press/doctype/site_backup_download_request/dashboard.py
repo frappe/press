@@ -22,10 +22,17 @@ def get_requests(site: str, history: bool = False) -> dict:
 	"""The request to show on the tab, or every past one for the dialog, with the total."""
 	Request = frappe.qb.DocType("Site Backup Download Request")
 	Backup = frappe.qb.DocType("Site Backup")
+	# The database and config download straight away, while their files are still in the bucket
+	Database = frappe.qb.DocType("Remote File").as_("database_file")
+	Config = frappe.qb.DocType("Remote File").as_("config_file")
 	query = (
 		frappe.qb.from_(Request)
 		.join(Backup)
 		.on(Backup.name == Request.site_backup)
+		.left_join(Database)
+		.on(Database.name == Backup.remote_database_file)
+		.left_join(Config)
+		.on(Config.name == Backup.remote_config_file)
 		.select(
 			Request.name,
 			Request.site_backup,
@@ -40,8 +47,8 @@ def get_requests(site: str, history: bool = False) -> dict:
 			Backup.creation.as_("backup_on"),
 			Backup.database_size,
 			Backup.config_file_size,
-			Backup.remote_database_file.isnotnull().as_("has_database"),
-			Backup.remote_config_file.isnotnull().as_("has_config"),
+			(Database.status == "Available").as_("has_database"),
+			(Config.status == "Available").as_("has_config"),
 		)
 		.where(Request.site == site)
 		.orderby(Request.creation, order=frappe.qb.desc)

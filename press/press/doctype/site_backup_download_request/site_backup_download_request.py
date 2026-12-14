@@ -13,7 +13,7 @@ from frappe.utils import add_to_date, get_url, now_datetime, time_diff_in_second
 
 from press.access.utils import is_outside_employee, refuse_backup_download
 from press.agent import Agent
-from press.press.doctype.backup_bucket.backup_bucket import get_bucket_client
+from press.press.doctype.backup_bucket.backup_bucket import get_read_client, get_read_location
 from press.press.doctype.site_activity.site_activity import log_site_activity
 from press.utils import log_error
 
@@ -27,8 +27,7 @@ DOWNLOADS_PREFIX = "downloads"
 # The agent names manifests "<backup>-files.manifest.jsonl.gz" and puts them in the backup's
 # public and private file fields, so a backup in the shared store is plain to see
 MANIFEST_SUFFIX = ".manifest.jsonl.gz"
-# Archive names match `bench backup`'s: files.tar and private-files.tar
-ARCHIVES = {"public": "files", "private": "private-files"}
+ARCHIVES = ("public", "private")
 ACTIVE_STATUSES = ("Pending", "Preparing", "Ready")
 REALTIME_EVENT = "site_backup_download_request_update"
 
@@ -84,15 +83,17 @@ class SiteBackupDownloadRequest(Document):
 
 		manifests = get_manifests(self.site_backup)
 		self.bucket = next(iter(manifests.values())).bucket
+		# Read and write where downloads already read from: the replica, if the bucket has one
+		read_bucket = get_read_location(self.bucket).name
 		archives = []
 		for archive, manifest in manifests.items():
-			path = f"{DOWNLOADS_PREFIX}/{self.site}/{self.name}-{ARCHIVES[archive]}.tar"
+			path = f"{DOWNLOADS_PREFIX}/{self.site}/{self.name}/{archive_file_name(manifest.file_path)}"
 			self.set(f"{archive}_file_path", path)
 			archives.append(
 				{
 					"name": archive,
-					"manifest": {"bucket": manifest.bucket, "key": manifest.file_path},
-					"destination": {"bucket": self.bucket, "key": path},
+					"manifest": {"bucket": read_bucket, "key": manifest.file_path},
+					"destination": {"bucket": read_bucket, "key": path},
 				}
 			)
 		self.agent_job = Agent(self.server).prepare_backup_download(self, archives).name
@@ -167,9 +168,9 @@ class SiteBackupDownloadRequest(Document):
 		# A link must not outlive the archive it points to
 		seconds_left = int(time_diff_in_seconds(self.expires_on, now_datetime()))
 		link_expiry = frappe.db.get_single_value("Press Settings", "remote_link_expiry") or 3600
-		return get_bucket_client(self.bucket).generate_presigned_url(
+		return get_read_client(self.bucket).generate_presigned_url(
 			"get_object",
-			Params={"Bucket": self.bucket, "Key": path},
+			Params={"Bucket": get_read_location(self.bucket).name, "Key": path},
 			ExpiresIn=min(int(link_expiry), seconds_left),
 		)
 
@@ -186,8 +187,9 @@ class SiteBackupDownloadRequest(Document):
 		if not (self.bucket and paths):
 			return
 		try:
-			get_bucket_client(self.bucket).delete_objects(
-				Bucket=self.bucket, Delete={"Objects": [{"Key": path} for path in paths]}
+			get_read_client(self.bucket).delete_objects(
+				Bucket=get_read_location(self.bucket).name,
+				Delete={"Objects": [{"Key": path} for path in paths]},
 			)
 		except Exception:
 			log_error("Site Backup Download Archive Delete Error", doc=self)
@@ -207,6 +209,11 @@ def get_manifests(site_backup: str) -> dict[str, frappe._dict]:
 		if row and (row.file_path or "").endswith(MANIFEST_SUFFIX):
 			manifests[archive] = row
 	return manifests
+
+
+def archive_file_name(manifest_path: str) -> str:
+	"""Name the tar like a backup's own: "<backup>-files.tar" for "<backup>-files.manifest.jsonl.gz"."""
+	return manifest_path.rsplit("/", 1)[-1].removesuffix(MANIFEST_SUFFIX) + ".tar"
 
 
 def process_prepare_backup_download_job_update(job: AgentJob):

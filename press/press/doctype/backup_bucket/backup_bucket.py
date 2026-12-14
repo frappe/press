@@ -70,10 +70,10 @@ def get_bucket_credentials(bucket_name: str) -> tuple[str, str]:
 	return credentials
 
 
-def get_bucket_auth(bucket_name: str) -> dict:
-	"""The offsite `auth` the agent expects for a bucket."""
+def get_bucket_auth(bucket_name: str, read: bool = False) -> dict:
+	"""The offsite `auth` the agent expects for a bucket. With `read`, for its read location."""
 	access_key, secret_key = get_bucket_credentials(bucket_name)
-	bucket = get_bucket_location(bucket_name)
+	bucket = get_read_location(bucket_name) if read else get_bucket_location(bucket_name)
 	return {
 		"ACCESS_KEY": access_key,
 		"SECRET_KEY": secret_key,
@@ -83,13 +83,13 @@ def get_bucket_auth(bucket_name: str) -> dict:
 	}
 
 
-def get_bucket_client(bucket_name: str):
-	"""An S3 client for the bucket itself, not its replica."""
+def get_read_client(bucket_name: str):
+	"""An S3 client for the bucket's read location: its replica when it replicates."""
 	from boto3 import client
 	from botocore.config import Config
 
 	access_key, secret_key = get_bucket_credentials(bucket_name)
-	bucket = get_bucket_location(bucket_name)
+	bucket = get_read_location(bucket_name)
 	# OCI buckets with namespace scope only answer path-style requests
 	addressing_style = "path" if bucket.provider == "OCI" else "auto"
 	return client(
@@ -100,6 +100,16 @@ def get_bucket_client(bucket_name: str):
 		endpoint_url=bucket.endpoint_url or None,
 		config=Config(s3={"addressing_style": addressing_style}),
 	)
+
+
+def get_read_location(bucket_name: str) -> frappe._dict:
+	"""Where a bucket's objects are read from, following replication as Remote File does."""
+	location = get_bucket_location(bucket_name)
+	replica = get_replication_target(bucket_name)
+	if replica:
+		# Replication is AWS only, so the primary's provider and keys apply
+		return frappe._dict(replica, provider=location.provider)
+	return frappe._dict(location, name=bucket_name)
 
 
 def get_bucket_location(bucket_name: str) -> frappe._dict:

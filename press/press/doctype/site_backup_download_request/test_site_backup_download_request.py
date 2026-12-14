@@ -41,6 +41,19 @@ class TestSiteBackupDownloadRequest(FrappeTestCase):
 		path = f"{self.site.name}/2026-12-14/20261214_020000-site-{name}"
 		return create_test_remote_file(self.site.name, file_path=path, bucket=BUCKET).name
 
+	def replicate_bucket(self):
+		frappe.get_doc(
+			{
+				"doctype": "Backup Bucket",
+				"bucket_name": BUCKET,
+				"provider": "AWS S3",
+				"region": "me-south-1",
+				"replication_enabled": 1,
+				"replication_bucket": "replica.backups.test",
+				"replication_region": "ap-south-1",
+			}
+		).insert(ignore_permissions=True)
+
 	def create_backup(self, manifests: bool = True) -> str:
 		suffix = ".manifest.jsonl.gz" if manifests else ".tar"
 		backup = frappe.get_doc(
@@ -81,10 +94,10 @@ class TestSiteBackupDownloadRequest(FrappeTestCase):
 		)
 
 		self.assertEqual(request.status, "Preparing")
-		self.assertEqual(request.public_file_path, f"downloads/{self.site.name}/{request.name}-files.tar")
-		self.assertEqual(
-			request.private_file_path, f"downloads/{self.site.name}/{request.name}-private-files.tar"
-		)
+		# Named like the backup's own files, so the download looks like any other backup
+		prefix = f"downloads/{self.site.name}/{request.name}"
+		self.assertEqual(request.public_file_path, f"{prefix}/20261214_020000-site-files.tar")
+		self.assertEqual(request.private_file_path, f"{prefix}/20261214_020000-site-private-files.tar")
 		job = frappe.get_doc("Agent Job", request.agent_job)
 		self.assertEqual((job.job_type, job.server), ("Prepare Backup Download", self.site.server))
 		archives = {a["name"]: a for a in json.loads(job.request_data)["archives"]}
@@ -92,6 +105,17 @@ class TestSiteBackupDownloadRequest(FrappeTestCase):
 		self.assertEqual(
 			archives["private"]["destination"], {"bucket": BUCKET, "key": request.private_file_path}
 		)
+
+	def test_replicated_bucket_is_read_and_written_at_the_replica(self):
+		self.replicate_bucket()
+		name = create_request(self.site.name, self.create_backup())
+
+		request = frappe.get_doc("Site Backup Download Request", name)
+		archives = json.loads(frappe.db.get_value("Agent Job", request.agent_job, "request_data"))["archives"]
+		self.assertEqual(request.bucket, BUCKET)
+		for archive in archives:
+			self.assertEqual(archive["manifest"]["bucket"], "replica.backups.test")
+			self.assertEqual(archive["destination"]["bucket"], "replica.backups.test")
 
 	def test_open_request_for_the_backup_is_reused(self):
 		backup = self.create_backup()
@@ -147,10 +171,10 @@ class TestSiteBackupDownloadRequest(FrappeTestCase):
 	def test_delete_archives_removes_both_objects(self):
 		request = self.ready_request()
 
-		with patch(f"{MODULE}.get_bucket_client") as get_bucket_client:
+		with patch(f"{MODULE}.get_read_client") as get_read_client:
 			request.delete_archives()
 
-		delete = get_bucket_client.return_value.delete_objects.call_args.kwargs
+		delete = get_read_client.return_value.delete_objects.call_args.kwargs
 		keys = {o["Key"] for o in delete["Delete"]["Objects"]}
 		self.assertEqual(keys, {request.public_file_path, request.private_file_path})
 
@@ -173,6 +197,17 @@ class TestSiteBackupDownloadRequest(FrappeTestCase):
 		self.assertEqual({r.name for r in history["requests"]}, {open_request, expired.name})
 		self.assertEqual(tab["total"], 2)
 		self.assertTrue(tab["requests"][0].has_database and tab["requests"][0].has_public)
+
+	def test_database_is_not_offered_once_its_file_is_gone(self):
+		backup = self.create_backup()
+		create_request(self.site.name, backup)
+		database_file = frappe.db.get_value("Site Backup", backup, "remote_database_file")
+		frappe.db.set_value("Remote File", database_file, "status", "Unavailable")
+
+		request = get_requests(self.site.name)["requests"][0]
+
+		self.assertFalse(request.has_database)
+		self.assertTrue(request.has_config)
 
 
 class TestOrphanSweepSkipsDownloads(FrappeTestCase):

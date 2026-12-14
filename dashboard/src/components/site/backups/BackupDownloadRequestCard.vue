@@ -83,20 +83,17 @@
 						<template #prefix><LucideDownload class="size-4" /></template>
 						Download
 					</Button>
-					<div v-else-if="file.state === 'building'" class="space-y-1.5">
-						<div class="text-sm text-ink-gray-6">{{ file.hint }}</div>
-						<div class="h-1 overflow-hidden rounded-full bg-surface-gray-2">
-							<div
-								class="indeterminate h-full w-2/5 rounded-full"
-								:class="tone.bar"
-							/>
-						</div>
-					</div>
+					<!-- A status chip the size of the button, so the four sections line up -->
 					<div
 						v-else
-						class="flex h-7 items-center text-sm"
-						:class="file.state === 'failed' ? 'text-ink-red-4' : 'text-ink-gray-4'"
+						class="flex h-7 items-center justify-center gap-1.5 rounded text-sm"
+						:class="STATE_STYLES[file.state]"
 					>
+						<LoadingIndicator
+							v-if="file.state === 'preparing'"
+							class="size-3.5"
+						/>
+						<component :is="STATE_ICONS[file.state]" v-else class="size-3.5" />
 						{{ file.hint }}
 					</div>
 				</div>
@@ -106,7 +103,7 @@
 </template>
 
 <script setup>
-import { Button, Tooltip } from 'frappe-ui'
+import { Button, LoadingIndicator, Tooltip } from 'frappe-ui'
 import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { dayjsLocal } from '../../../utils/dayjs'
@@ -159,6 +156,27 @@ const TONES = {
 		bar: 'bg-gray-400',
 	},
 }
+// Public and private files are tars built per request, so they follow its status
+const PREPARED_STATES = {
+	Pending: { state: 'queued', hint: 'Queued' },
+	Preparing: { state: 'preparing', hint: 'Preparing' },
+	Ready: { state: 'download' },
+	Failed: { state: 'failed', hint: "Couldn't prepare" },
+	Expired: { state: 'expired', hint: 'Expired' },
+}
+const STATE_STYLES = {
+	queued: 'bg-surface-gray-2 text-ink-gray-6',
+	preparing: 'bg-surface-blue-1 text-ink-blue-3',
+	failed: 'bg-surface-red-1 text-ink-red-4',
+	expired: 'bg-surface-gray-1 text-ink-gray-5',
+	missing: 'text-ink-gray-4',
+}
+const STATE_ICONS = {
+	queued: LucideClock,
+	failed: LucideCircleAlert,
+	expired: LucideTimerOff,
+	missing: LucideMinus,
+}
 const EXPIRING_HOURS = 12
 const LIFETIME_SECONDS = ARCHIVE_LIFETIME_DAYS * 24 * 3600
 
@@ -193,8 +211,8 @@ const lifeLeft = computed(() =>
 const caption = computed(() => {
 	const requested = dayjsLocal(props.request.creation).from(props.now)
 	return {
-		Pending: `Requested ${requested}. Waiting for the server to start.`,
-		Preparing: `Requested ${requested}. We'll email you when the files are ready.`,
+		Pending: `Requested ${requested}. The database and site config can be downloaded now; the files are queued.`,
+		Preparing: `Requested ${requested}. The database and site config can be downloaded now; we'll email you when the files are ready.`,
 		Ready: `Files prepared ${dayjsLocal(props.request.ready_on).from(props.now)}`,
 		Failed:
 			"We couldn't prepare the files. Try again, or contact support if it keeps failing.",
@@ -242,31 +260,19 @@ function directFile(key, fileLabel, icon, available, size) {
 		size: formatSize(size),
 		prepared: false,
 		state: available ? 'download' : 'missing',
-		hint: 'Not in this backup',
+		hint: 'Not available',
 	}
 }
 
-// Public and private files are tars built from the shared store, per request
 function preparedFile(key, fileLabel, icon, available, size) {
 	const status = props.request.status
-	const file = {
-		key,
-		label: fileLabel,
-		icon,
-		prepared: true,
-		size: formatSize(size),
-	}
+	const file = { key, label: fileLabel, icon, prepared: true }
+	file.size = formatSize(size)
+	// A Pending request has no paths yet, so it can't tell what the backup lacks
 	if (!available && status !== 'Pending') {
 		return { ...file, state: 'missing', hint: 'Not in this backup' }
 	}
-	if (status === 'Ready') return { ...file, state: 'download' }
-	if (status === 'Pending')
-		return { ...file, state: 'building', hint: 'Waiting' }
-	if (status === 'Preparing')
-		return { ...file, state: 'building', hint: 'Preparing' }
-	if (status === 'Failed')
-		return { ...file, state: 'failed', hint: 'Not prepared' }
-	return { ...file, state: 'expired', hint: 'Expired' }
+	return { ...file, ...PREPARED_STATES[status] }
 }
 
 function formatSize(size) {
@@ -327,26 +333,3 @@ function retry() {
 	)
 }
 </script>
-
-<style scoped>
-.indeterminate {
-	animation: indeterminate 1.4s ease-in-out infinite;
-}
-
-@keyframes indeterminate {
-	from {
-		transform: translateX(-100%);
-	}
-	to {
-		transform: translateX(250%);
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.indeterminate {
-		animation: none;
-		width: 100%;
-		opacity: 0.4;
-	}
-}
-</style>

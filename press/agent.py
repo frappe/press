@@ -2121,7 +2121,7 @@ Response: {reason or getattr(result, "text", "Unknown")}
 			"server/backup-downloads",
 			data={
 				"archives": archives,
-				"auth": get_bucket_auth(request.bucket),
+				"auth": get_bucket_auth(request.bucket, read=True),
 				"agent_job_timeout": BACKUP_DOWNLOAD_TIMEOUT,
 			},
 			site=request.site,
