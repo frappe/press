@@ -1,0 +1,18 @@
+{% import "templates/emails/macros.html" as utils %} {% extends
+"templates/emails/base.html" %} {% block content %}
+
+<td class="text-base leading-6 text-gray-900">
+	<div class="p-8 bg-white from-markdown">
+		<p class="mb-4 font-bold">
+			Your {{ file_type }} files download for <strong>{{ site }}</strong> is ready
+		</p>
+		<p>
+			Download it from the Backups tab of your site. The download is available until
+			{{ expires_on }}. After that it is deleted, and you can prepare it again.
+		</p>
+		{{ utils.button('Open Backups', link) }}
+		{{ utils.separator() }} {{ utils.signature() }}
+	</div>
+</td>
+
+{% endblock %}

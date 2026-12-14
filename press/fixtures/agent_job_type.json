@@ -4,6 +4,24 @@
 		"docstatus": 0,
 		"doctype": "Agent Job Type",
 		"max_retry_count": 3,
+		"modified": "2026-12-14 12:00:00.000000",
+		"name": "Prepare Backup Download",
+		"request_method": "POST",
+		"request_path": "server/backup-downloads",
+		"steps": [
+			{
+				"parent": "Prepare Backup Download",
+				"parentfield": "steps",
+				"parenttype": "Agent Job Type",
+				"step_name": "Prepare Backup Download"
+			}
+		]
+	},
+	{
+		"disabled_auto_retry": 0,
+		"docstatus": 0,
+		"doctype": "Agent Job Type",
+		"max_retry_count": 3,
 		"modified": "2026-12-07 12:00:00.000000",
 		"name": "Prune Logs",
 		"request_method": "POST",

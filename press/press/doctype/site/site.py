@@ -1856,6 +1856,28 @@ class Site(Document, TagHelpers):
 		except ClientError:
 			log_error(title="Offsite Backup Response Exception")
 
+	@dashboard_whitelist()
+	def get_backup_download_requests(self):
+		from press.press.doctype.backup_download_request.backup_download_request import (
+			get_requests_for_dashboard,
+		)
+
+		return get_requests_for_dashboard(self.name)
+
+	@dashboard_whitelist()
+	def request_backup_download(self, backup, file_type):
+		from press.press.doctype.backup_download_request.backup_download_request import create_request
+
+		return create_request(self.name, backup, file_type)
+
+	@dashboard_whitelist()
+	def get_backup_download_request_link(self, request):
+		from press.press.doctype.backup_download_request.backup_download_request import (
+			get_download_link,
+		)
+
+		return get_download_link(self.name, request)
+
 	def site_migration_scheduled(self):
 		return frappe.db.get_value(
 			"Site Migration", {"site": self.name, "status": "Scheduled"}, "scheduled_time"

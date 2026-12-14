@@ -31,11 +31,13 @@
 		"public_file",
 		"public_url",
 		"remote_public_file",
+		"remote_public_manifest",
 		"public_size",
 		"column_break_16",
 		"private_file",
 		"private_url",
 		"remote_private_file",
+		"remote_private_manifest",
 		"private_size",
 		"section_break_21",
 		"offsite_backup",
@@ -184,9 +186,25 @@
 			"read_only": 1
 		},
 		{
+			"description": "Lists this backup's files, which are kept in the site's shared files store",
+			"fieldname": "remote_public_manifest",
+			"fieldtype": "Link",
+			"label": "Manifest",
+			"options": "Remote File",
+			"read_only": 1
+		},
+		{
 			"fieldname": "remote_private_file",
 			"fieldtype": "Link",
 			"label": "Remote File",
+			"options": "Remote File",
+			"read_only": 1
+		},
+		{
+			"description": "Lists this backup's files, which are kept in the site's shared files store",
+			"fieldname": "remote_private_manifest",
+			"fieldtype": "Link",
+			"label": "Manifest",
 			"options": "Remote File",
 			"read_only": 1
 		},
@@ -292,7 +310,7 @@
 	"links": [
 		{ "link_doctype": "Agent Job", "link_fieldname": "reference_name" }
 	],
-	"modified": "2026-11-06 21:00:00.000000",
+	"modified": "2026-12-14 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Site Backup",

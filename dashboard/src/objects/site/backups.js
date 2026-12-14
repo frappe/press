@@ -1,6 +1,10 @@
 import { createResource, Tooltip } from 'frappe-ui'
 import { defineAsyncComponent, h } from 'vue'
 import { toast } from 'vue-sonner'
+import {
+	ARCHIVE_LIFETIME_DAYS,
+	getBackupDownloadRequests,
+} from '../../components/site/backups/backupDownloadRequests'
 import router from '../../router'
 import { confirmDialog, icon, renderDialog } from '../../utils/components'
 import dayjs from '../../utils/dayjs'
@@ -14,10 +18,14 @@ export function getBackupsTab() {
 		label: 'Backups',
 		icon: icon('archive'),
 		route: 'backups',
-		type: 'list',
+		// A component, so the prepared downloads can sit above the backups list
+		type: 'Component',
+		component: defineAsyncComponent(
+			() => import('../../components/site/backups/SiteBackups.vue'),
+		),
+		props: (site) => ({ site }),
 		// Keeps the tab lit while the audit trail is open, since that is a page of its own
 		childrenRoutes: ['Site Backup Audit Trail'],
-		list: backupRecordsOptions(),
 	}
 }
 
@@ -50,6 +58,8 @@ export function backupRecordsOptions() {
 			'remote_public_file',
 			'remote_private_file',
 			'remote_config_file',
+			'remote_public_manifest',
+			'remote_private_manifest',
 			'physical',
 		],
 		columns: [
@@ -178,6 +188,33 @@ export function backupRecordsOptions() {
 				})
 			}
 
+			function confirmPrepare(backup, fileType) {
+				const files = `${fileType.toLowerCase()} files`
+				confirmDialog({
+					title: `Prepare ${files} download`,
+					message: `This backup keeps its ${files} in a shared store, so they are put together into one archive first. That usually takes a few minutes for the backup created on ${date(
+						backup.creation,
+						'llll',
+					)}.<br><br>We'll email you when it's ready, and it stays downloadable for ${ARCHIVE_LIFETIME_DAYS} days.`,
+					primaryAction: { label: 'Prepare download' },
+					onSuccess({ hide }) {
+						return site.requestBackupDownload.submit(
+							{ backup: backup.name, file_type: fileType },
+							{
+								onSuccess() {
+									hide()
+									getBackupDownloadRequests(site.name).reload()
+									toast.success(`Preparing your ${files} download`)
+								},
+								onError(e) {
+									toast.error(getToastErrorMessage(e))
+								},
+							},
+						)
+					},
+				})
+			}
+
 			async function downloadBackup(backup, file, hide) {
 				// file: database, public, or private
 				if (backup.offsite) {
@@ -249,6 +286,20 @@ export function backupRecordsOptions() {
 								return confirmDownload(row, 'config')
 							},
 							condition: () => row.config_file_url,
+						},
+						{
+							label: 'Prepare Public Download',
+							onClick() {
+								return confirmPrepare(row, 'Public')
+							},
+							condition: () => row.remote_public_manifest && !row.public_url,
+						},
+						{
+							label: 'Prepare Private Download',
+							onClick() {
+								return confirmPrepare(row, 'Private')
+							},
+							condition: () => row.remote_private_manifest && !row.private_url,
 						},
 					],
 				},

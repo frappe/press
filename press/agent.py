@@ -29,6 +29,9 @@ if TYPE_CHECKING:
 
 	from press.press.doctype.agent_job.agent_job import AgentJob
 	from press.press.doctype.app_patch.app_patch import AgentPatchConfig, AppPatch
+	from press.press.doctype.backup_download_request.backup_download_request import (
+		BackupDownloadRequest,
+	)
 	from press.press.doctype.bench.bench import Bench
 	from press.press.doctype.database_server.database_server import DatabaseServer
 	from press.press.doctype.physical_backup_restoration.physical_backup_restoration import (
@@ -45,6 +48,8 @@ MINIMUM_RESTORE_TIMEOUT = 4 * 3600
 # The agent's MAX_TIMEOUT. The agent ignores a longer timeout and uses its 4 hour default.
 # fail_old_jobs fails a job after STUCK_JOB_DAYS (2 days), so the limit stays under it.
 MAXIMUM_AGENT_JOB_TIMEOUT = 47 * 3600
+# A few hundred GB of files at S3 speed, with room to spare
+BACKUP_DOWNLOAD_TIMEOUT = 12 * 3600
 # A log is a file name only: it goes into an agent path
 LOG_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*")
 
@@ -2094,30 +2099,38 @@ Response: {reason or getattr(result, "text", "Unknown")}
 		)
 
 	def _get_offsite_backup_config(self, cluster: str, backups_path: str) -> dict | None:
-		from press.press.doctype.backup_bucket.backup_bucket import get_bucket_credentials
+		from press.press.doctype.backup_bucket.backup_bucket import get_bucket_auth
 		from press.press.doctype.site_backup.site_backup import get_backup_bucket
 
 		# The callers handle a cluster that has no offsite storage set up yet
 		if not frappe.db.get_value("Cluster", cluster, "backup_bucket"):
 			return None
 
-		backup_bucket_config = get_backup_bucket(cluster, region=True)
-		bucket_name = backup_bucket_config.get("name")
-		access_key, secret_key = get_bucket_credentials(bucket_name)
-
-		auth = {
-			"ACCESS_KEY": access_key,
-			"SECRET_KEY": secret_key,
-			"REGION": backup_bucket_config.get("region"),
-			"PROVIDER": backup_bucket_config.get("provider"),
-			"ENDPOINT_URL": backup_bucket_config.get("endpoint_url"),
-		}
-
+		bucket_name = get_backup_bucket(cluster)
 		return {
 			"bucket": bucket_name,
-			"auth": auth,
+			"auth": get_bucket_auth(bucket_name),
 			"path": backups_path,
 		}
+
+	def prepare_backup_download(self, request: BackupDownloadRequest, manifest_key: str) -> AgentJob:
+		from press.press.doctype.backup_bucket.backup_bucket import get_bucket_auth
+
+		return self.create_agent_job(
+			"Prepare Backup Download",
+			"server/backup-downloads",
+			data={
+				"manifest": {"bucket": request.bucket, "key": manifest_key},
+				"destination": {"bucket": request.bucket, "key": request.file_path},
+				"auth": get_bucket_auth(request.bucket),
+				"agent_job_timeout": BACKUP_DOWNLOAD_TIMEOUT,
+			},
+			site=request.site,
+			reference_doctype=request.doctype,
+			reference_name=request.name,
+			# A site's public and private requests share the path, and each needs its job
+			deduplicate=False,
+		)
 
 
 class AgentCallbackException(Exception):

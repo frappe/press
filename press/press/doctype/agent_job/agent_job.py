@@ -1286,6 +1286,12 @@ def process_job_updates(job_name: str, response_data: dict | None = None):  # no
 			process_backup_database_from_snapshot_job_callback(job)
 		elif job.job_type == "Backup Files From Snapshot":
 			process_backup_files_from_snapshot_job_callback(job)
+		elif job.job_type == "Prepare Backup Download":
+			from press.press.doctype.backup_download_request.backup_download_request import (
+				process_prepare_backup_download_job_update,
+			)
+
+			process_prepare_backup_download_job_update(job)
 		elif job.job_type == "Refresh Database Usage":
 			process_refresh_database_usage_job_update(job)
 

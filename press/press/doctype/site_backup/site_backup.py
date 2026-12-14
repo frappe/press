@@ -75,7 +75,9 @@ class SiteBackup(Document):
 		remote_config_file: DF.Link | None
 		remote_database_file: DF.Link | None
 		remote_private_file: DF.Link | None
+		remote_private_manifest: DF.Link | None
 		remote_public_file: DF.Link | None
+		remote_public_manifest: DF.Link | None
 		site: DF.Link
 		snapshot_request_key: DF.Data | None
 		status: DF.Literal["Pending", "Running", "Success", "Failure"]
@@ -101,6 +103,8 @@ class SiteBackup(Document):
 		"remote_public_file",
 		"remote_private_file",
 		"remote_config_file",
+		"remote_public_manifest",
+		"remote_private_manifest",
 		"physical",
 		"database_snapshot",
 	)

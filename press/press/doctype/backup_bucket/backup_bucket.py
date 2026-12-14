@@ -70,6 +70,50 @@ def get_bucket_credentials(bucket_name: str) -> tuple[str, str]:
 	return credentials
 
 
+def get_bucket_auth(bucket_name: str) -> dict:
+	"""The offsite `auth` the agent expects for a bucket."""
+	access_key, secret_key = get_bucket_credentials(bucket_name)
+	bucket = get_bucket_location(bucket_name)
+	return {
+		"ACCESS_KEY": access_key,
+		"SECRET_KEY": secret_key,
+		"REGION": bucket.region,
+		"PROVIDER": bucket.provider,
+		"ENDPOINT_URL": bucket.endpoint_url,
+	}
+
+
+def get_bucket_client(bucket_name: str):
+	"""An S3 client for the bucket itself, not its replica."""
+	from boto3 import client
+	from botocore.config import Config
+
+	access_key, secret_key = get_bucket_credentials(bucket_name)
+	bucket = get_bucket_location(bucket_name)
+	# OCI buckets with namespace scope only answer path-style requests
+	addressing_style = "path" if bucket.provider == "OCI" else "auto"
+	return client(
+		"s3",
+		aws_access_key_id=access_key,
+		aws_secret_access_key=secret_key,
+		region_name=bucket.region,
+		endpoint_url=bucket.endpoint_url or None,
+		config=Config(s3={"addressing_style": addressing_style}),
+	)
+
+
+def get_bucket_location(bucket_name: str) -> frappe._dict:
+	location = frappe.db.get_value(
+		"Backup Bucket", bucket_name, ["region", "provider", "endpoint_url"], as_dict=True
+	)
+	# The bucket in Press Settings is not a Backup Bucket and is on AWS
+	return location or frappe._dict(
+		region=frappe.db.get_single_value("Press Settings", "backup_region"),
+		provider="AWS S3",
+		endpoint_url=None,
+	)
+
+
 def get_bucket_provider(bucket_name: str) -> str:
 	"""A bucket that is not a Backup Bucket, like the one in Press Settings, is on AWS."""
 	return frappe.db.get_value("Backup Bucket", bucket_name, "provider") or "AWS S3"
