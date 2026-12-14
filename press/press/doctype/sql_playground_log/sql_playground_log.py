@@ -19,6 +19,7 @@ class SQLPlaygroundLog(Document):
 		committed: DF.Check
 		query: DF.SmallText | None
 		site: DF.Link | None
+		source: DF.Literal["Dashboard", "Troubleshoot"]
 		team: DF.Link | None
 	# end: auto-generated types
 
@@ -27,6 +28,7 @@ class SQLPlaygroundLog(Document):
 		"site",
 		"query",
 		"committed",
+		"source",
 	)
 
 

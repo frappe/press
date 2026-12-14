@@ -11,11 +11,14 @@ import requests
 from frappe.core.utils import find, find_all
 from frappe.model.naming import append_number_if_name_exists
 from frappe.utils import cint, flt, sbool
+from frappe.utils.caching import redis_cache
 
 from press.access.actions import ReleaseGroupActions
 from press.access.decorators import ensure_can_perform
 from press.api.github import get_access_token, get_branches
 from press.api.site import protected
+from press.guards import role_guard
+from press.mcp.whitelist import mcp_whitelist
 from press.press.doctype.agent_job.agent_job import job_detail
 from press.press.doctype.app.app import get_app_from_policies
 from press.press.doctype.app_patch.app_patch import create_app_patch
@@ -291,7 +294,18 @@ def options():
 			f"Only enabled, public app sources appear here. To use a private app, add it to the bench from the Apps tab instead. {docs.doc_link(docs.CUSTOM_APP)}."
 		)
 
-	return {"versions": versions, "clusters": clusters}
+	return {"versions": versions, "clusters": clusters, "creation_servers": creation_server_options()}
+
+
+def creation_server_options() -> list[dict]:
+	"""Dedicated servers to pick from, for a member who can create benches only there."""
+	if not role_guard.creation.only_on_servers():
+		return []
+	return frappe.get_all(
+		"Server",
+		{"name": ("in", role_guard.creation.creation_servers()), "status": "Active"},
+		["name", "title", "cluster"],
+	)
 
 
 @frappe.whitelist()
@@ -686,14 +700,30 @@ def get_installed_apps_in_version(name):
 	return apps
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Bench")
-def get_processes(name):
+def get_processes(name: str):
+	"""Bench: the status of each process in the bench container, from supervisorctl.
+
+	Shows whether the web server, the workers, the scheduler and Redis are running,
+	and for how long. Gives an empty list when the bench is not Active or Broken.
+
+	Args:
+		name: The bench's name, from list_documents on "Bench".
+	"""
 	bench: "Bench" = frappe.get_doc("Bench", name)
 	if bench.status != "Active" and bench.status != "Broken":
 		return []
-
+	# Each call runs a command in the container, so the assistant's repeated asks reuse one answer
+	if frappe.flags.in_team_context:
+		return cached_processes(name)
 	return bench.supervisorctl_status()
+
+
+@redis_cache(ttl=30)
+def cached_processes(name: str):
+	return frappe.get_doc("Bench", name).supervisorctl_status()
 
 
 @frappe.whitelist()

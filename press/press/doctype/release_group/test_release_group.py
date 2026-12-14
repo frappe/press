@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import frappe
 from frappe.core.utils import find
+from frappe.database.database import Database
 from frappe.tests.utils import FrappeTestCase
 
 from press.agent import Agent
@@ -97,6 +98,9 @@ def create_test_release_group(
 	return release_group
 
 
+# Builds and archives commit, which would keep release groups that later list tests count.
+# Patch the base class: Frappe 16 connects with mysqlclient, not PyMySQL.
+@patch.object(Database, "commit", Mock())
 @patch.object(AppSource, "create_release", create_test_app_release)
 class TestReleaseGroup(FrappeTestCase):
 	def setUp(self):
@@ -707,9 +711,9 @@ class TestReleaseGroup(FrappeTestCase):
 
 		with (
 			self.assertRaisesRegex(frappe.ValidationError, "Not enough space on server"),
-			patch.object(BaseServer, "free_space", mock_free_space(space_required=7 * 1024**3)),
+			patch.object(BaseServer, "free_space", mock_free_space(space_required=6 * 1024**3)),
 			patch.object(Agent, "get", mock_image_size(5)),
-		):  # 7 GiB free fits a 5 GiB image, but not 1.5x of it for the sites copy
+		):  # 6 GiB free fits a 5 GiB image, but not 1.25x of it for the sites copy
 			test_release_group.check_app_server_storage()
 
 	@patch.object(AgentJob, "enqueue_http_request", new=Mock())

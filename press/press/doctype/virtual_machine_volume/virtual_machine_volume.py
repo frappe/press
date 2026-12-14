@@ -27,7 +27,7 @@ class VirtualMachineVolume(Document):
 		skip_rightsize: DF.Check
 		throughput: DF.Int
 		volume_id: DF.Data | None
-		volume_type: DF.Literal["gp3", "gp2"]
+		volume_type: DF.Literal["gp3", "gp2", "gp3a"]
 	# end: auto-generated types
 
 	pass

@@ -40,7 +40,9 @@ from press.utils.user import as_administrator
 
 AGENT_LOG_KEY = "agent-jobs"
 AGENT_JOB_TIMEOUT_HOURS = 4
-# fail_old_jobs gives up on a job this old, so the poller skips it too
+# fail_old_jobs gives up on a job this old, so the poller skips it too.
+# This is the real limit of a job's timeout: keep MAXIMUM_AGENT_JOB_TIMEOUT in press/agent.py
+# and the agent's MAX_TIMEOUT under it.
 STUCK_JOB_DAYS = 2
 
 BYPASS_AGENT_JOB_HALT = ["Change Bench Directory", "Remove Redis Localhost Bind"]
@@ -732,7 +734,8 @@ def fail_old_jobs():
 		{
 			"job_id": 0,
 			"creation": ("<", add_days(None, -STUCK_JOB_DAYS)),
-			"status": ("!=", "Delivery Failure"),
+			# A 4xx answer finishes a job with job_id 0, so skip finished jobs
+			"status": ("in", ["Undelivered", "Pending", "Running"]),
 		},
 		limit=100,
 		order_by="RAND()",
@@ -1232,6 +1235,10 @@ def process_job_updates(job_name: str, response_data: dict | None = None):  # no
 			Bench.process_recover_update_inplace(job)
 		elif job.job_type == "Fetch Database Table Schema":
 			process_fetch_database_table_schema_job_update(job)
+		elif job.job_type == "Prune Logs":
+			from press.press.doctype.site.log_pruning import process_prune_logs_job_update
+
+			process_prune_logs_job_update(job)
 		elif job.job_type == "Fetch Backup Jobs":
 			from press.press.doctype.site_backup.backup_history import (
 				process_fetch_backup_jobs_update,

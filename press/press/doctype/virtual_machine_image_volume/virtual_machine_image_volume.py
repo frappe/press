@@ -23,7 +23,7 @@ class VirtualMachineImageVolume(Document):
 		parenttype: DF.Data
 		size: DF.Int
 		snapshot_id: DF.Data | None
-		volume_type: DF.Literal["gp3", "gp2"]
+		volume_type: DF.Literal["gp3", "gp2", "gp3a"]
 	# end: auto-generated types
 
 	pass

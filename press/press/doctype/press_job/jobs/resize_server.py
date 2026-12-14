@@ -113,6 +113,7 @@ class ResizeServerJob(PressJob):
 		if (
 			self.arguments_dict.get("upgrade_disk", False)
 			and self.virtual_machine_doc.machine_type == self.arguments_dict.machine_type
+			and self.virtual_machine_doc.root_disk_size >= self.arguments_dict.get("disk", 0)
 		):
 			return
 
@@ -165,7 +166,7 @@ class ResizeServerJob(PressJob):
 			elif self.server_type == "Server":
 				self.server_doc.auto_scale_workers()
 
-	@task(queue="long", timeout=900)
+	@task(queue="long", timeout=3600)
 	def restore_truncated_configs(self):
 		self.server_doc.restore_truncated_configs()
 

@@ -43,7 +43,6 @@ ALLOWED_PATHS = [
 	"/api/method/upload_file",
 	"/api/method/frappe.search.web_search",
 	"/api/method/frappe.email.queue.unsubscribe",
-	"/api/method/press.utils.telemetry.capture_read_event",
 	"/api/method/validate_plan_change",
 	"/api/method/marketplace-apps",
 	"/api/method/press.www.dashboard.get_context_for_dev",
@@ -59,6 +58,7 @@ ALLOWED_PATHS = [
 	"/api/method/frappe.core.doctype.user.user.test_password_strength",
 	"/api/method/frappe.core.doctype.user.user.update_password",
 	"/api/method/get_central_migration_data",
+	"/api/method/press.mcp.handler",
 ]
 
 ALLOWED_WILDCARD_PATHS = [
@@ -86,6 +86,8 @@ ALLOWED_OPTIONS_ENDPOINTS = [
 
 
 def hook():  # noqa: C901
+	reject_disabled_user()
+
 	if frappe.form_dict.cmd:
 		path = f"/api/method/{frappe.form_dict.cmd}"
 	else:
@@ -118,6 +120,17 @@ def hook():  # noqa: C901
 			frappe.throw("Access not allowed for this URL", frappe.AuthenticationError)
 
 	return
+
+
+def reject_disabled_user():
+	"""Reject a disabled or deleted user, whether a session, a token or OAuth authenticated them."""
+	user = frappe.session.user
+	if not user or user in ("Guest", "Administrator"):
+		return
+
+	# Read the database, not the document cache: a concurrent request can refill the cache with a stale row
+	if not frappe.db.get_value("User", user, "enabled"):
+		frappe.throw(frappe._("Your account is disabled"), frappe.AuthenticationError)
 
 
 def log(path, user_type):

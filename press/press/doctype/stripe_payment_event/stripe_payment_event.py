@@ -78,7 +78,6 @@ class StripePaymentEvent(Document):
 			)
 			return
 		stripe_invoice = frappe.parse_json(self.stripe_invoice_object)
-		team = frappe.get_doc("Team", self.team)
 
 		invoice.update(
 			{
@@ -96,21 +95,7 @@ class StripePaymentEvent(Document):
 			invoice.update_transaction_details(stripe_invoice.get("charge"))
 
 		invoice.submit()
-
-		if (
-			frappe.db.count(
-				"Invoice",
-				{
-					"team": team.name,
-					"status": "Unpaid",
-					"type": "Subscription",
-					"docstatus": ("<", 2),
-				},
-			)
-			== 0
-		):
-			# unsuspend sites only if all invoices are paid
-			team.unsuspend_sites(reason=f"Unsuspending sites because of successful payment of {self.invoice}")
+		invoice.unsuspend_sites_if_applicable()
 
 	def handle_payment_failed(self):
 		invoice = frappe.get_doc("Invoice", self.invoice, for_update=True)

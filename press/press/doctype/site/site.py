@@ -69,7 +69,6 @@ from press.press.doctype.team_change.pending_request import cancel_transfer_requ
 from press.press.doctype.team_change.team_change import request_transfer
 from press.saas.doctype.product_trial.product_trial import create_free_app_subscription
 from press.utils.jobs import has_job_timeout_exceeded
-from press.utils.telemetry import capture
 from press.utils.webhook import create_webhook_event
 
 try:
@@ -84,7 +83,7 @@ from typing import TYPE_CHECKING
 from frappe.permissions import is_system_user
 from frappe.utils.password import get_decrypted_password
 
-from press.agent import Agent, AgentRequestSkippedException
+from press.agent import Agent, AgentRequestSkippedException, check_log_name
 from press.api.client import dashboard_whitelist
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.marketplace_app.marketplace_app import (
@@ -99,7 +98,7 @@ from press.press.doctype.site_config.site_config import (
 	decode_number_config_value,
 	parse_json_config_value,
 )
-from press.press.doctype.site_plan.site_plan import get_plan_config
+from press.press.doctype.site_plan.site_plan import get_cheapest_private_bench_plan, get_plan_config
 from press.press.report.mariadb_slow_queries.mariadb_slow_queries import (
 	get_doctype_name,
 )
@@ -123,7 +122,6 @@ if TYPE_CHECKING:
 	from frappe.types import DF
 	from frappe.types.DF import Table
 
-	from press.press.doctype.account_request.account_request import AccountRequest
 	from press.press.doctype.agent_job.agent_job import AgentJob
 	from press.press.doctype.bench.bench import Bench
 	from press.press.doctype.bench_app.bench_app import BenchApp
@@ -699,6 +697,9 @@ class Site(Document, TagHelpers):
 			)
 
 	def validate_site_plan(self):  # noqa: C901
+		if self.is_new() and not getattr(self, "subscription_plan", None) and not is_system_user():
+			# a site without a plan gets no subscription and is never billed
+			frappe.throw("Please select a plan for the site.")  # nosemgrep
 		if hasattr(self, "subscription_plan") and self.subscription_plan:
 			"""
 			If `release_groups` in site plan is empty, then site can be deployed in any release group.
@@ -761,16 +762,7 @@ class Site(Document, TagHelpers):
 			chosen_plan = self.subscription_plan
 			# If site is on public server, don't allow unlimited plans
 			if is_site_on_public_server and plan.dedicated_server_plan:
-				self.subscription_plan = frappe.db.get_value(
-					"Site Plan",
-					{
-						"private_benches": 1,
-						"dedicated_server_plan": 0,
-						"document_type": "Site",
-						"price_inr": ["!=", 0],
-					},
-					order_by="price_inr asc",
-				)
+				self.subscription_plan = get_cheapest_private_bench_plan(self.cluster)
 
 			# If site is on dedicated server, set unlimited plan
 			elif not plan.dedicated_server_plan and not is_site_on_public_server:
@@ -931,13 +923,6 @@ class Site(Document, TagHelpers):
 		)
 		return all(frappe.get_cached_value("Site Plan", plan, "offsite_backups") for plan in plans if plan)
 
-	def capture_signup_event(self, event: str):
-		team = frappe.get_doc("Team", self.team)
-		if frappe.db.count("Site", {"team": team.name}) <= 1 and team.account_request:
-			account_request: AccountRequest = frappe.get_doc("Account Request", team.account_request)
-			if not (account_request.is_saas_signup() or account_request.invited_by_parent_team):
-				capture(event, "fc_signup", team.user)
-
 	def on_update(self):
 		if self.status == "Active" and self.has_value_changed("host_name"):
 			self.update_site_config({"host_name": f"https://{self.host_name}"})
@@ -965,10 +950,6 @@ class Site(Document, TagHelpers):
 			"Suspended",
 		] and (self.has_value_changed("subdomain") or self.has_value_changed("domain")):
 			self.rename(self._get_site_name(self.subdomain))
-
-		# Telemetry: Send event if first site status changed to Active
-		if self.status == "Active" and self.has_value_changed("status"):
-			self.capture_signup_event("first_site_status_changed_to_active")
 
 		if self.has_value_changed("status"):
 			create_site_status_update_webhook_event(self.name)
@@ -1219,8 +1200,6 @@ class Site(Document, TagHelpers):
 		).insert(ignore_if_duplicate=True)
 
 	def after_insert(self):
-		self.capture_signup_event("created_first_site")
-
 		if hasattr(self, "subscription_plan") and self.subscription_plan:
 			# create subscription
 			self.create_subscription(self.subscription_plan)
@@ -1235,6 +1214,7 @@ class Site(Document, TagHelpers):
 		# log activity
 		log_site_activity(self.name, "Create")
 		self._create_default_site_domain()
+		role_guard.creation.grant(self, frappe.session.user, self.team)
 		create_dns_record(self, record_name=self._get_site_name(self.subdomain))
 		self.create_agent_request()
 
@@ -2940,10 +2920,6 @@ class Site(Document, TagHelpers):
 
 		self.save()
 
-		# Telemetry: Capture event for setup wizard completion
-		if self.setup_wizard_complete:
-			self.capture_signup_event("first_site_setup_wizard_completed")
-
 		return setup_complete
 
 	def fetch_setup_wizard_complete_status(self):
@@ -3914,6 +3890,20 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@safe_for_readers
+	def get_prunable_logs(self, reload: bool = False):
+		from press.press.doctype.site.log_pruning import get_prunable_logs
+
+		return get_prunable_logs(self, reload=bool(cint(reload)))
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Inactive", "Suspended", "Broken"])
+	def prune_logs(self, doctypes: list[str], older_than_days: int):
+		from press.press.doctype.site.log_pruning import prune_logs
+
+		return prune_logs(self, doctypes, older_than_days)
+
+	@dashboard_whitelist()
+	@safe_for_readers
 	def get_database_performance_report(self):
 		from press.press.report.mariadb_slow_queries.mariadb_slow_queries import get_data as get_slow_queries
 
@@ -4025,10 +4015,20 @@ class Site(Document, TagHelpers):
 		return Agent(self.server).get(f"benches/{self.bench}/sites/{self.name}/logs")
 
 	def get_server_log(self, log):
+		check_log_name(log)
 		return Agent(self.server).get(f"benches/{self.bench}/sites/{self.name}/logs/{log}")
 
 	def get_server_log_for_log_browser(self, log):
+		check_log_name(log)
 		return Agent(self.server).get(f"benches/{self.bench}/sites/{self.name}/logs_v2/{log}")
+
+	def get_server_log_lines(self, log, lines: int | None = None, search: str | None = None):
+		"""The log's last lines, or its last lines that hold `search`. An older agent sends it whole."""
+		from press.agent import log_window
+
+		check_log_name(log)
+		path = f"benches/{self.bench}/sites/{self.name}/logs/{log}"
+		return Agent(self.server).get(log_window(path, lines, search))
 
 	@property
 	def has_paid(self) -> bool:
@@ -4343,6 +4343,13 @@ class Site(Document, TagHelpers):
 				"description": "Restore with database, public and private files from another site",
 				"button_label": "Restore",
 				"doc_method": "restore_site_from_files",
+				"group": "Dangerous Actions",
+			},
+			{
+				"action": "Prune old logs",
+				"description": "Delete old document versions, error logs and other logs to free up database space",
+				"button_label": "Prune",
+				"doc_method": "prune_logs",
 				"group": "Dangerous Actions",
 			},
 			{
@@ -5365,6 +5372,13 @@ def update_backup_restoration_test_status(job, updated_status):
 		status_map[updated_status],
 	)
 	frappe.db.commit()
+	if status_map[updated_status] == "Failure":
+		from press.press.doctype.backup_restoration_test.backup_test import (
+			alert_backup_restoration_test_failure,
+		)
+
+		url = frappe.utils.get_url_to_form("Backup Restoration Test", backup_tests[0])
+		alert_backup_restoration_test_failure(f"Test site {job.site} is broken: {url}")
 
 
 def process_new_site_job_update(job):  # noqa: C901

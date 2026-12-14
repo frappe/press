@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import frappe
 import tomli
-from frappe.database.mariadb.database import MariaDBDatabase
+from frappe.database.database import Database
 from frappe.tests.utils import FrappeTestCase
 
 from press.api.bench import deploy_and_update
@@ -102,10 +102,13 @@ def mock_pyproject_per_app(dependencies_by_app: dict[str, dict[str, str]]):
 	return patch("press.api.github._get_pyproject_from_commit", get_pyproject)
 
 
-@patch.object(MariaDBDatabase, "commit", Mock())
+@patch.object(Database, "commit", Mock())
 class TestReleasePipeline(FrappeTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
+		# The TRUNCATE in the next setUp commits implicitly, so drop the pipelines
+		# and notifications of this test first. Later tests count notifications.
+		frappe.db.rollback()
 		frappe.db.delete("App")
 		frappe.db.delete("App Source")
 		frappe.db.delete("App Release")
@@ -149,13 +152,13 @@ class TestReleasePipeline(FrappeTestCase):
 			apps=[
 				{
 					"app": "frappe",
-					"source": "SRC-Frappe-001",
+					"source": self.test_frappe_release.source,
 					"release": self.test_frappe_release.name,
 					"hash": self.test_frappe_release.hash,
 				},
 				{
 					"app": "erpnext",
-					"source": "SRC-Erpnext-001",
+					"source": self.test_erpnext_release.source,
 					"release": self.test_erpnext_release.name,
 					"hash": self.test_erpnext_release.hash,
 				},
@@ -182,13 +185,27 @@ class TestReleasePipeline(FrappeTestCase):
 	@patch.object(DeployCandidateBuild, "build", Mock())
 	@patch.object(ReleasePipeline, "monitor_build_success", mock_build_monitoring)
 	def test_release_pipeline_build_creation(self):
-		with fake_agent_job("Remote Build Job", "Success"):
-			self.create_deploy_and_update()
+		app = create_test_app("frappe")
+		source = create_test_app_source(
+			app=app, version="Version 15", repository_url="https://github.com/frappe/frappe", branch="main"
+		)
+		release = create_test_app_release(source, frappe.mock("sha1"))
+		# Own release group, the class level one loses its app sources to the tearDown of any test before this one
+		group = create_test_release_group(
+			apps=[app], frappe_version="Version 15", servers=[self.server.name], app_sources=[source.name]
+		)
+
+		with fake_agent_job("Remote Build Job", "Success"), mock_pyproject_per_app({}):
+			deploy_and_update(
+				group.name,
+				apps=[
+					{"app": app.name, "source": source.name, "release": release.name, "hash": release.hash}
+				],
+			)
 			poll_pending_jobs()
 
-		frappe.get_last_doc(
-			"Deploy Candidate Build"
-		)  # Just ensure this is created without error since we are mocking the build
+		# The build is mocked, so only check that the pipeline created one for this group
+		self.assertTrue(frappe.db.exists("Deploy Candidate Build", {"group": group.name}))
 
 	@patch("press.api.github._get_pyproject_from_commit", get_mock_pyproject_file)
 	@patch.object(DeployCandidateBuild, "build", Mock())
@@ -588,3 +605,9 @@ class TestReleasePipeline(FrappeTestCase):
 	def tearDownClass(cls):
 		shutil.rmtree(frappe.db.get_single_value("Press Settings", "build_directory"), ignore_errors=True)
 		shutil.rmtree(frappe.db.get_single_value("Press Settings", "clone_directory"), ignore_errors=True)
+		# The TRUNCATE in setUp commits the class fixtures, and the bench list tests count release groups
+		group = cls.test_release_group.name
+		for table in frappe.get_meta("Release Group").get_table_fields():
+			frappe.db.delete(table.options, {"parent": group, "parenttype": "Release Group"})
+		frappe.db.delete("Release Group", group)
+		frappe.db.commit()

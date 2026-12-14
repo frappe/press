@@ -38,7 +38,10 @@
 
 - name: Add MariaDB Repository
   ansible.builtin.apt_repository:
-    repo: deb https://archive.mariadb.org/repo/11.8/ubuntu {{ ansible_distribution_release }} main
+    # 11.8.9+ has no focal build and repo/11.8 now redirects to the latest release
+    repo: >-
+      deb https://archive.mariadb.org/{{ 'mariadb-11.8.8/repo' if ansible_distribution_release == 'focal' else 'repo/11.8' }}/ubuntu
+      {{ ansible_distribution_release }} main
     state: present
     update_cache: true
   when: mariadb_10_6_to_11_8_current_version is version('11.8.0', '<')

@@ -3,7 +3,7 @@
 
 
 import json
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase, change_settings
@@ -17,6 +17,9 @@ from press.press.doctype.self_hosted_server.self_hosted_server import SelfHosted
 from press.press.doctype.team.test_team import create_test_team
 
 
+# Creating the servers commits, which would keep self-hosted servers for later
+# tests. Incident tests then call the empty list of self-hosted users.
+@patch("press.press.doctype.self_hosted_server.self_hosted_server.frappe.db.commit", new=Mock())
 class TestSelfHostedServer(FrappeTestCase):
 	def setUp(self):
 		super().setUp()

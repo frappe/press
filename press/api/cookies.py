@@ -4,7 +4,6 @@ from urllib.parse import unquote
 
 import frappe
 from frappe.auth import CookieManager
-from frappe.oauth import get_cookie_dict_from_headers
 
 
 @frappe.whitelist(allow_guest=True)
@@ -15,10 +14,10 @@ def update_preferences(preferences):
 		frappe.local.cookie_manager = CookieManager()
 
 	cookie_manager = frappe.local.cookie_manager
-	cookie_perms = get_cookie_dict_from_headers(frappe.local.request).get("cookie_perms")
+	cookie_perms = frappe.local.request.cookies.get("cookie_perms")
 
 	if cookie_perms:
-		cookie_perms = json.loads(unquote(cookie_perms.value))
+		cookie_perms = json.loads(unquote(cookie_perms))
 
 		# If was disabled before, now enabled or vice-versa
 		if cookie_perms.get("analytics") != preferences_dict.get("analytics"):

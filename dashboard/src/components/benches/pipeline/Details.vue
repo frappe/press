@@ -481,6 +481,13 @@ const redeployDialogs = {
 		title: 'Redeploy',
 		message:
 			'This will run the build again with the same app releases.<br><br>Use this if the build failed for a temporary reason, like a network timeout. If an app caused the failure, push a fix and deploy the new release instead.',
+		fields: [
+			{
+				label: 'Redeploy without cache (slower)',
+				fieldname: 'no_cache',
+				type: 'checkbox',
+			},
+		],
 	},
 }
 
@@ -493,13 +500,13 @@ const redeploy = (noCache: boolean) => {
 			label: dialog.title,
 			variant: 'solid',
 			theme: 'red',
-			onClick({ hide }) {
+			onClick({ hide, values }) {
 				return createResource({
 					url: 'press.api.bench.redeploy',
 					params: {
 						name: props.name,
 						dc_name: activeBuild.value.name,
-						no_cache: noCache,
+						no_cache: noCache || Boolean(values?.no_cache),
 					},
 				})
 					.fetch()

@@ -20,6 +20,7 @@ from press.access.staff_roles import safe_for_readers
 from press.access.utils import is_outside_employee
 from press.api.client import dashboard_whitelist
 from press.exceptions import FrappeioServerNotSet
+from press.guards import role_guard
 from press.guards.team_guard import only_admin
 from press.partner.doctype.partner_onboarding.partner_onboarding import has_partner_onboarding
 from press.press.doctype.account_request.account_request import AccountRequest
@@ -36,7 +37,7 @@ from press.utils.billing import (
 	process_micro_debit_test_charge,
 )
 from press.utils.jobs import has_job_timeout_exceeded
-from press.utils.telemetry import capture, capture_pulse
+from press.utils.telemetry import capture_pulse
 from press.utils.user import is_desk_user
 
 from .team_members import get_invitations, get_roles
@@ -149,6 +150,7 @@ class Team(Document):
 		team_members: DF.Table[TeamMember]
 		team_title: DF.Data | None
 		tier: DF.Link | None
+		troubleshoot_enabled: DF.Check
 		upi_autopay_enabled: DF.Check
 		user: DF.Link | None
 		via_erpnext: DF.Check
@@ -192,6 +194,8 @@ class Team(Document):
 		"company_logo",
 		"hybrid_servers_enabled",
 		"relaxed_permissions",
+		"github_installations_enabled",
+		"troubleshoot_enabled",
 		"upi_autopay_enabled",
 		"default_razorpay_mandate",
 		"tier",
@@ -237,6 +241,8 @@ class Team(Document):
 		doc.user_info = user
 		doc.balance = self.get_balance()
 		doc.is_desk_user = user.user_type == "System User"
+		# The dashboard loads the team it works in, so the roles checked are this team's
+		doc.can_use_troubleshoot = self.can_use_troubleshoot() and role_guard.allows("allow_troubleshoot")
 		doc.is_support_agent = has_role("Press Employee")
 		doc.can_request_access = has_role("Press Employee")
 		doc.valid_teams = get_valid_teams_for_user(frappe.session.user)
@@ -343,6 +349,8 @@ class Team(Document):
 		self.validate_disable()
 		self.validate_billing_team()
 		self.reject_reenabling_team_for_banned_team()
+		if self.enabled and self.has_value_changed("enabled"):
+			self.validate_not_being_deleted()
 
 	def before_insert(self):
 		self.currency = "INR" if self.country == "India" else "USD"
@@ -424,7 +432,21 @@ class Team(Document):
 			mandate = frappe.get_doc("Razorpay Mandate", mandate_name)
 			mandate.cancel("Team account disabled")
 
+	def validate_not_being_deleted(self):
+		from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+
+		if is_team_marked_for_deletion(str(self.name)):
+			frappe.throw(_("Cannot enable a team marked for deletion"))
+
+	def validate_accepts_new_members(self):
+		"""An invitation sent before the deletion was confirmed must not add a member after it."""
+		from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+
+		if is_team_marked_for_deletion(str(self.name)):
+			frappe.throw(_("Cannot add members to a team marked for deletion"))
+
 	def enable_account(self):
+		self.validate_not_being_deleted()
 		self.unsuspend_sites("Account enabled")
 		self.enabled = True
 		self.save()
@@ -517,6 +539,7 @@ class Team(Document):
 		skip_validations=False,
 		role=None,
 	):
+		self.validate_accepts_new_members()
 		user = frappe.db.get_value("User", email, ["name"], as_dict=True)
 		if not user:
 			user = self.create_user(first_name, last_name, email, password)
@@ -609,7 +632,7 @@ class Team(Document):
 			)
 		)
 
-	def validate_payment_mode(self):  # noqa: C901
+	def validate_payment_mode(self):
 		if not self.payment_mode and self.get_balance() > 0:
 			self.payment_mode = "Prepaid Credits"
 
@@ -633,16 +656,6 @@ class Team(Document):
 			frappe.db.set_value(
 				"Stripe Payment Method", {"team": self.name, "is_default": 1}, "is_default", 0
 			)
-
-		# Telemetry: Payment Mode Changed Event (Only for teams which have came through FC Signup and not via invite)
-		if self.has_value_changed("payment_mode") and self.payment_mode and self.account_request:
-			old_doc = self.get_doc_before_save()
-			# Validate that the team has no payment method set previously
-			if (not old_doc) or (not old_doc.payment_mode):
-				ar: "AccountRequest" = frappe.get_doc("Account Request", self.account_request)
-				# Only capture if it's not a saas signup or invited by parent team
-				if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-					capture("added_card_or_prepaid_credits", "fc_signup", self.user)
 
 	def on_update(self):
 		if not self.enabled:
@@ -780,7 +793,14 @@ class Team(Document):
 			return frappe.utils.getdate()
 
 		client = get_frappe_io_connection()
-		data = client.get_value("Partner", "start_date", {"email": self.partner_email})
+		data = client.get_api(
+			"frappe.client.get_value",
+			{
+				"doctype": "Partner",
+				"fieldname": "start_date",
+				"filters": frappe.as_json({"email": self.partner_email}),
+			},
+		)
 		if not data:
 			return frappe.utils.getdate()
 		return frappe.utils.getdate(data.get("start_date"))
@@ -819,6 +839,15 @@ class Team(Document):
 		"""Two or more unpaid subscription invoices blocks new sites and servers, matching the New Site and New Server forms."""
 		return (
 			frappe.db.count("Invoice", {"team": self.name, "status": "Unpaid", "type": "Subscription"}) >= 2
+		)
+
+	def owes_subscription_invoices(self) -> bool:
+		"""Any unpaid subscription invoice, the rule the suspension jobs use."""
+		return bool(
+			frappe.db.exists(
+				"Invoice",
+				{"team": self.name, "status": "Unpaid", "type": "Subscription", "docstatus": ("<", 2)},
+			)
 		)
 
 	def create_stripe_customer(self):
@@ -870,10 +899,6 @@ class Team(Document):
 			):
 				frappe.throw("Cannot change country of billing address")
 		else:
-			if self.account_request:
-				ar: "AccountRequest" = frappe.get_doc("Account Request", self.account_request)
-				if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-					capture("added_billing_address", "fc_signup", self.user)
 			address_doc = frappe.new_doc("Address")
 			address_doc.address_title = billing_details.billing_name or self.billing_name
 			address_doc.append(
@@ -1423,6 +1448,10 @@ class Team(Document):
 			frappe.db.exists("Invoice", {"team": self.name, "amount_paid": (">", 0), "status": "Paid"})
 		)
 
+	def can_use_troubleshoot(self) -> bool:
+		"""The assistant spends LLM credits, so it's for flagged teams that pay for a site or server."""
+		return bool(self.troubleshoot_enabled) and self.has_paid_subscription()
+
 	def has_paid_subscription(self):
 		paid_plan_filters = {
 			"Site Plan": {"price_usd": (">", 0), "is_trial_plan": 0},
@@ -1879,7 +1908,7 @@ def process_stripe_webhook(doc, method):
 	handle_payment_intent_succeeded(payment_intent)
 
 
-def handle_payment_intent_succeeded(payment_intent):  # noqa: C901
+def handle_payment_intent_succeeded(payment_intent):
 	from datetime import datetime
 
 	if isinstance(payment_intent, str):
@@ -1933,10 +1962,6 @@ def handle_payment_intent_succeeded(payment_intent):  # noqa: C901
 
 	if not team.payment_mode:
 		frappe.db.set_value("Team", team.name, "payment_mode", "Prepaid Credits")
-		if team.account_request:
-			ar: "AccountRequest" = frappe.get_doc("Account Request", team.account_request)
-			if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-				capture("added_card_or_prepaid_credits", "fc_signup", team.user)
 
 	# latest stripe API sets charge id in latest_charge
 	charge = payment_intent.get("latest_charge")

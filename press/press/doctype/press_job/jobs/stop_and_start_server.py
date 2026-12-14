@@ -62,6 +62,6 @@ class StopAndStartServerJob(PressJob):
 		if not play or play.status != "Success":
 			self.defer_current_task()
 
-	@task(queue="long", timeout=900)
+	@task(queue="long", timeout=3600)
 	def restore_truncated_configs(self):
 		self.server_doc.restore_truncated_configs()

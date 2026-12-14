@@ -2,7 +2,7 @@
 # For license information, please see license.txt
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import boto3
 import frappe
@@ -107,7 +107,7 @@ def get_storage_type_series(bucket_name, region, storage_type):
 	"""S3 only publishes BucketSizeBytes once a day, so re-fetching within the
 	same day is pure waste — cached for a day to match that update cadence."""
 	client = get_cloudwatch_client(region)
-	end = datetime.utcnow()
+	end = datetime.now(timezone.utc)
 	start = end - timedelta(days=TRAILING_DAYS + 1)
 
 	response = client.get_metric_statistics(
@@ -141,7 +141,7 @@ def get_combined_daily_history(series_by_type):
 @redis_cache(ttl=24 * 60 * 60)
 def get_latest_object_count(bucket_name, region):
 	client = get_cloudwatch_client(region)
-	end = datetime.utcnow()
+	end = datetime.now(timezone.utc)
 	start = end - timedelta(days=3)
 
 	response = client.get_metric_statistics(

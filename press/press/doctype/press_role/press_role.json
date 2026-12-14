@@ -16,12 +16,15 @@
 		"all_servers",
 		"all_sites",
 		"all_release_groups",
+		"all_repositories",
 		"allow_partner",
 		"column_break_todb",
 		"allow_site_creation",
 		"allow_bench_creation",
 		"allow_server_creation",
+		"allow_creation_on_servers",
 		"allow_webhook_configuration",
+		"allow_troubleshoot",
 		"partner_permissions_section",
 		"allow_dashboard",
 		"allow_leads",
@@ -32,7 +35,8 @@
 		"section_break_zdiv",
 		"users",
 		"section_break_wcgd",
-		"resources"
+		"resources",
+		"repositories"
 	],
 	"fields": [
 		{
@@ -101,6 +105,13 @@
 		},
 		{
 			"default": "0",
+			"description": "Members can create sites and bench groups only on the dedicated servers in Resources",
+			"fieldname": "allow_creation_on_servers",
+			"fieldtype": "Check",
+			"label": "Create On Dedicated Servers"
+		},
+		{
+			"default": "0",
 			"fieldname": "allow_partner",
 			"fieldtype": "Check",
 			"label": "Allow Partner"
@@ -118,6 +129,13 @@
 			"fieldtype": "Check",
 			"label": "Allow Webhook Configuration",
 			"search_index": 1
+		},
+		{
+			"default": "1",
+			"description": "Ask Troubleshoot, the AI assistant, about the team's sites, benches and servers",
+			"fieldname": "allow_troubleshoot",
+			"fieldtype": "Check",
+			"label": "Allow Troubleshoot"
 		},
 		{
 			"depends_on": "allow_partner",
@@ -164,6 +182,12 @@
 			"options": "Press Role Resource"
 		},
 		{
+			"fieldname": "repositories",
+			"fieldtype": "Table",
+			"label": "Repositories",
+			"options": "Press Role Repository"
+		},
+		{
 			"default": "0",
 			"fieldname": "all_servers",
 			"fieldtype": "Check",
@@ -183,11 +207,17 @@
 			"fieldtype": "Check",
 			"label": "All Release Groups",
 			"search_index": 1
+		},
+		{
+			"default": "1",
+			"fieldname": "all_repositories",
+			"fieldtype": "Check",
+			"label": "All Repositories"
 		}
 	],
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-11-06 21:00:00.000000",
+	"modified": "2026-12-09 18:00:00.000000",
 	"modified_by": "hello@ssiyad.com",
 	"module": "Press",
 	"name": "Press Role",

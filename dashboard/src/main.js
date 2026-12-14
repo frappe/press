@@ -18,7 +18,6 @@ import {
 	unreadSupportNotificationsCount,
 } from './data/notifications.js';
 import registerGlobalComponents from './components/global/register';
-import './vendor/posthog.js';
 import { pulse } from './telemetry/pulse.js';
 
 // Temporarily kills browser-side Sentry (init, tracing, replay, envelopes).
@@ -149,31 +148,6 @@ getInitialData().then(() => {
 		});
 
 		Sentry.setTag('team', localStorage.getItem('current_team'));
-	}
-
-	if (
-		window.press_frontend_posthog_project_id &&
-		window.press_frontend_posthog_host &&
-		window.posthog
-	) {
-		window.posthog.init(window.press_frontend_posthog_project_id, {
-			api_host: window.press_frontend_posthog_host,
-			person_profiles: 'identified_only',
-			autocapture: false,
-			disable_session_recording: true,
-			session_recording: {
-				maskAllInputs: true,
-				maskInputFn: (text, element) => {
-					if (element?.dataset['record'] === 'true') {
-						return text;
-					}
-					return '*'.repeat(text.trim().length);
-				},
-			},
-		});
-	} else {
-		// unset posthog if not configured
-		window.posthog = undefined;
 	}
 
 	importGlobals().then(() => {

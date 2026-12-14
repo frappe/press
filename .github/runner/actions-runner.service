@@ -1,0 +1,15 @@
+[Unit]
+Requires=docker.service
+Wants=user@1001.service
+After=docker.service user@1001.service
+
+[Service]
+EnvironmentFile=/etc/runner.env
+# Jobs use these to reach the user manager of "runner" (uid 1001).
+Environment=XDG_RUNTIME_DIR=/run/user/1001 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus
+ExecStart=/usr/local/bin/runner.sh
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -7,6 +7,11 @@ services:
       REGISTRY_LOG_ACCESSLOG_DISABLED: "false"
       REGISTRY_HTTP_DEBUG_ADDR: ":5001"
       REGISTRY_HTTP_DEBUG_PROMETHEUS_ENABLED: "true"
+{%- if (is_mirror | string == '1') %}
+
+      # Spaces resets HTTP/2 streams on blob downloads; force HTTP/1.1
+      GODEBUG: "http2client=0"
+{%- endif %}
 {%- if not (is_mirror | string == '1') %}
 
       REGISTRY_STORAGE: s3
