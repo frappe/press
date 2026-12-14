@@ -12,7 +12,7 @@ from frappe import _
 from frappe.contacts.address_and_contact import load_address_and_contact
 from frappe.core.utils import find
 from frappe.model.document import Document
-from frappe.query_builder.functions import Count, GroupConcat
+from frappe.query_builder.functions import Count, GroupConcat, Sum
 from frappe.rate_limiter import rate_limit
 from frappe.utils import add_to_date, get_fullname, get_last_day, get_url_to_form, getdate, random_string
 
@@ -37,7 +37,7 @@ from press.utils.billing import (
 	process_micro_debit_test_charge,
 )
 from press.utils.jobs import has_job_timeout_exceeded
-from press.utils.telemetry import capture, capture_pulse
+from press.utils.telemetry import capture_pulse
 from press.utils.user import is_desk_user
 
 from .team_members import get_invitations, get_roles
@@ -349,6 +349,8 @@ class Team(Document):
 		self.validate_disable()
 		self.validate_billing_team()
 		self.reject_reenabling_team_for_banned_team()
+		if self.enabled and self.has_value_changed("enabled"):
+			self.validate_not_being_deleted()
 
 	def before_insert(self):
 		self.currency = "INR" if self.country == "India" else "USD"
@@ -430,7 +432,21 @@ class Team(Document):
 			mandate = frappe.get_doc("Razorpay Mandate", mandate_name)
 			mandate.cancel("Team account disabled")
 
+	def validate_not_being_deleted(self):
+		from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+
+		if is_team_marked_for_deletion(str(self.name)):
+			frappe.throw(_("Cannot enable a team marked for deletion"))
+
+	def validate_accepts_new_members(self):
+		"""An invitation sent before the deletion was confirmed must not add a member after it."""
+		from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+
+		if is_team_marked_for_deletion(str(self.name)):
+			frappe.throw(_("Cannot add members to a team marked for deletion"))
+
 	def enable_account(self):
+		self.validate_not_being_deleted()
 		self.unsuspend_sites("Account enabled")
 		self.enabled = True
 		self.save()
@@ -523,6 +539,7 @@ class Team(Document):
 		skip_validations=False,
 		role=None,
 	):
+		self.validate_accepts_new_members()
 		user = frappe.db.get_value("User", email, ["name"], as_dict=True)
 		if not user:
 			user = self.create_user(first_name, last_name, email, password)
@@ -615,7 +632,7 @@ class Team(Document):
 			)
 		)
 
-	def validate_payment_mode(self):  # noqa: C901
+	def validate_payment_mode(self):
 		if not self.payment_mode and self.get_balance() > 0:
 			self.payment_mode = "Prepaid Credits"
 
@@ -639,16 +656,6 @@ class Team(Document):
 			frappe.db.set_value(
 				"Stripe Payment Method", {"team": self.name, "is_default": 1}, "is_default", 0
 			)
-
-		# Telemetry: Payment Mode Changed Event (Only for teams which have came through FC Signup and not via invite)
-		if self.has_value_changed("payment_mode") and self.payment_mode and self.account_request:
-			old_doc = self.get_doc_before_save()
-			# Validate that the team has no payment method set previously
-			if (not old_doc) or (not old_doc.payment_mode):
-				ar: "AccountRequest" = frappe.get_doc("Account Request", self.account_request)
-				# Only capture if it's not a saas signup or invited by parent team
-				if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-					capture("added_card_or_prepaid_credits", "fc_signup", self.user)
 
 	def on_update(self):
 		if not self.enabled:
@@ -892,10 +899,6 @@ class Team(Document):
 			):
 				frappe.throw("Cannot change country of billing address")
 		else:
-			if self.account_request:
-				ar: "AccountRequest" = frappe.get_doc("Account Request", self.account_request)
-				if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-					capture("added_billing_address", "fc_signup", self.user)
 			address_doc = frappe.new_doc("Address")
 			address_doc.address_title = billing_details.billing_name or self.billing_name
 			address_doc.append(
@@ -1905,7 +1908,7 @@ def process_stripe_webhook(doc, method):
 	handle_payment_intent_succeeded(payment_intent)
 
 
-def handle_payment_intent_succeeded(payment_intent):  # noqa: C901
+def handle_payment_intent_succeeded(payment_intent):
 	from datetime import datetime
 
 	if isinstance(payment_intent, str):
@@ -1959,10 +1962,6 @@ def handle_payment_intent_succeeded(payment_intent):  # noqa: C901
 
 	if not team.payment_mode:
 		frappe.db.set_value("Team", team.name, "payment_mode", "Prepaid Credits")
-		if team.account_request:
-			ar: "AccountRequest" = frappe.get_doc("Account Request", team.account_request)
-			if not (ar.is_saas_signup() or ar.invited_by_parent_team):
-				capture("added_card_or_prepaid_credits", "fc_signup", team.user)
 
 	# latest stripe API sets charge id in latest_charge
 	charge = payment_intent.get("latest_charge")
@@ -2066,14 +2065,16 @@ def has_unsettled_invoices(team):
 	if currency == "INR":
 		minimum_amount = 450
 
-	data = frappe.get_all(
-		"Invoice",
-		{"team": team, "status": ("in", ("Unpaid", "Draft")), "type": "Subscription"},
-		["sum(amount_due) as amount_due"],
-	)[0]
-	if data.amount_due <= minimum_amount:
-		return False
-	return True
+	invoice = frappe.qb.DocType("Invoice")
+	query = (
+		frappe.qb.from_(invoice)
+		.select(Sum(invoice.amount_due))
+		.where(invoice.team == team)
+		.where(invoice.status.isin(("Unpaid", "Draft")))
+		.where(invoice.type == "Subscription")
+	)
+	amount_due = query.run()[0][0] or 0
+	return amount_due > minimum_amount
 
 
 def is_us_eu():

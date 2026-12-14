@@ -17,7 +17,6 @@ from press.press.doctype.site.saas_site import (
 )
 from press.press.doctype.team.team import Team
 from press.utils import log_error
-from press.utils.telemetry import capture, identify
 
 if TYPE_CHECKING:
 	from press.press.doctype.site.site import Site
@@ -78,14 +77,7 @@ def account_request(
 				"send_email": True,
 			}
 		)
-		site_name = account_request.get_site_name()
-		identify(
-			site_name,
-			app=account_request.saas_app,
-			source=json.loads(url_args).get("source") if url_args else "fc",
-		)
 		account_request.insert(ignore_permissions=True)
-		capture("completed_server_account_request", "fc_product_trial", site_name)
 	except Exception as e:
 		log_error("Account Request Creation Failed", data=e)
 		raise
@@ -115,8 +107,6 @@ def create_or_rename_saas_site(app, account_request):
 				account_request=account_request, app=app, hybrid_saas_pool=hybrid_saas_pool
 			).insert(ignore_permissions=True)
 			set_site_in_subscription_docs(saas_site.subscription_docs, saas_site.name)
-
-		capture("completed_server_site_created", "fc_product_trial", account_request.get_site_name())
 	except Exception as e:
 		log_error("Saas Site Creation or Rename failed", data=e)
 
@@ -216,17 +206,13 @@ def setup_account(key, business_data=None):
 	if not account_request:
 		frappe.throw("Invalid or Expired Key")  # nosemgrep
 
-	capture(
-		"init_server_setup_account",
-		"fc_product_trial",
-		account_request.get_site_name(),
-	)
 	frappe.set_user("Administrator")
 
 	if business_data:
 		business_data = frappe.parse_json(business_data)
 
 	if isinstance(business_data, dict):
+		account_request.unsubscribed_from_drip_emails = not business_data.get("promotional_emails_consent")
 		business_data = {
 			key: business_data.get(key)
 			for key in [
@@ -245,11 +231,6 @@ def setup_account(key, business_data=None):
 	account_request.save(ignore_permissions=True)
 
 	create_marketplace_subscription(account_request)
-	capture(
-		"completed_server_setup_account",
-		"fc_product_trial",
-		account_request.get_site_name(),
-	)
 
 
 @frappe.whitelist(allow_guest=True)
@@ -261,20 +242,9 @@ def headless_setup_account(key):
 	if not account_request:
 		frappe.throw("Invalid or Expired Key")  # nosemgrep
 
-	capture(
-		"init_server_setup_account",
-		"fc_product_trial",
-		account_request.get_site_name(),
-	)
 	frappe.set_user("Administrator")
 
 	create_marketplace_subscription(account_request)
-	# create team and enable the subscriptions for site
-	capture(
-		"completed_server_setup_account",
-		"fc_product_trial",
-		account_request.get_site_name(),
-	)
 
 	frappe.local.response["type"] = "redirect"
 	frappe.local.response["location"] = f"/prepare-site?key={key}&app={account_request.saas_app}"
@@ -354,7 +324,6 @@ def get_site_status(key, app=None):
 		as_dict=1,
 	)
 	if site:
-		capture("completed_site_allocation", "fc_product_trial", site.name)
 		return site
 	return {"status": "Pending"}
 

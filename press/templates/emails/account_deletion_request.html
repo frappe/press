@@ -1,0 +1,35 @@
+{% import "templates/emails/macros.html" as utils %}
+{% extends "templates/emails/base.html" %}
+
+{% block content %}
+
+<td class="text-base leading-6 text-gray-900">
+	<div class="p-8 bg-white">
+		<p class="mb-4 font-bold">
+			Confirm your account deletion request
+		</p>
+		<p class="mb-4">
+			We received a request to delete the Frappe Cloud account of this email address, and the
+			personal data that we keep about it. Nothing happens until you confirm.
+		</p>
+		<p class="mb-6">
+			To continue, confirm the request within {{ days }} days. After that, the link expires.
+		</p>
+		{{ utils.button('Confirm Deletion', link, true) }}
+		<p class="mt-6 mb-4">
+			When you confirm, we delete your account and all your personal data. You cannot undo this.
+			We email you when it is done.
+		</p>
+		<p class="mb-4">
+			If you own a team with active sites or servers, drop them or move them to another team
+			first. We cannot delete your account until you do.
+		</p>
+		<p class="mb-0 text-sm text-gray-700">
+			If you did not make this request, ignore this email. Your account stays as it is.
+		</p>
+		{{ utils.separator() }}
+		{{ utils.signature() }}
+	</div>
+</td>
+
+{% endblock %}

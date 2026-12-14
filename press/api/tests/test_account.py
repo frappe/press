@@ -9,6 +9,7 @@ from frappe.core.utils import find
 from frappe.tests.ui_test_helpers import create_test_user
 
 from press.api.account import (
+	_get_v2_login_url,
 	_signs_up_on_v2,
 	accept_team_invite,
 	disable_2fa,
@@ -502,6 +503,17 @@ class TestSignsUpOnV2(TestCase):
 		self.assertFalse(_signs_up_on_v2("hrms", "Germany", is_invitation=False))
 		self.assertFalse(_signs_up_on_v2("hrms", "India", is_invitation=True))
 		self.assertFalse(_signs_up_on_v2(None, "India", is_invitation=False))
+
+	@patch("press.api.account.Central")
+	def test_the_partner_consent_goes_to_v2(self, central):
+		for consent in (1, 0):
+			with self.subTest(consent=consent):
+				account_request = Mock(agreed_to_partner_consent=consent)
+
+				_get_v2_login_url(account_request, "Asha", "Rao", None)
+
+				kwargs = central.return_value.create_signup.call_args.kwargs
+				self.assertIs(kwargs["agreed_to_partner_consent"], bool(consent))
 
 
 class TestSet2FARecoveryCodeReminders(TestCase):
