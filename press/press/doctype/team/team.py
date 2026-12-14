@@ -12,7 +12,7 @@ from frappe import _
 from frappe.contacts.address_and_contact import load_address_and_contact
 from frappe.core.utils import find
 from frappe.model.document import Document
-from frappe.query_builder.functions import Count, GroupConcat
+from frappe.query_builder.functions import Count, GroupConcat, Sum
 from frappe.rate_limiter import rate_limit
 from frappe.utils import add_to_date, get_fullname, get_last_day, get_url_to_form, getdate, random_string
 
@@ -2083,14 +2083,16 @@ def has_unsettled_invoices(team):
 	if currency == "INR":
 		minimum_amount = 450
 
-	data = frappe.get_all(
-		"Invoice",
-		{"team": team, "status": ("in", ("Unpaid", "Draft")), "type": "Subscription"},
-		["sum(amount_due) as amount_due"],
-	)[0]
-	if data.amount_due <= minimum_amount:
-		return False
-	return True
+	invoice = frappe.qb.DocType("Invoice")
+	query = (
+		frappe.qb.from_(invoice)
+		.select(Sum(invoice.amount_due))
+		.where(invoice.team == team)
+		.where(invoice.status.isin(("Unpaid", "Draft")))
+		.where(invoice.type == "Subscription")
+	)
+	amount_due = query.run()[0][0] or 0
+	return amount_due > minimum_amount
 
 
 def is_us_eu():
