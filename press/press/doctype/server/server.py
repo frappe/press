@@ -56,7 +56,6 @@ from press.press.doctype.server_activity.server_activity import log_server_activ
 from press.press.doctype.static_ip_log.static_ip_log import create_static_ip_log
 from press.press.doctype.team_change.pending_request import cancel_transfer_requests, transfer_action
 from press.press.doctype.team_change.team_change import request_transfer
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.runner import Ansible
 from press.security import fail2ban
 from press.utils import docs, fmt_timedelta, log_error
@@ -2715,11 +2714,6 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 	def is_docker_volume(self, mountpoint: str | None) -> bool:
 		return bool(getattr(self, "has_docker_volume", False)) and mountpoint == DOCKER_DATA_MNT_POINT
 
-	def disk_increase_skip_reason(self) -> str:
-		if self.provider not in DISK_RESIZE_PROVIDERS:
-			return f"Press can't resize disks on provider {self.provider}"
-		return "auto disk increase disabled by user"
-
 	def calculated_increase_disk_size(
 		self,
 		mountpoint: str,
@@ -2745,12 +2739,6 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		current_disk_usage = round((disk_capacity - self.free_space(mountpoint)) / 1024 / 1024 / 1024, 2)
 
 		if not server.can_auto_increase_storage(mountpoint):
-			TelegramMessage.enqueue(
-				f"Not increasing disk (mount point {mountpoint}) on "
-				f"[{self.name}]({frappe.utils.get_url_to_form(self.doctype, self.name)}) "
-				f"by {buffer + additional}G as {server.disk_increase_skip_reason()}",
-				"Information",
-			)
 			insert_addon_storage_log(
 				adding_storage=additional + buffer,
 				available_disk_space=round((self.disk_capacity(mountpoint) / 1024 / 1024 / 1024), 2),
@@ -2767,13 +2755,6 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			)
 
 			return False
-
-		TelegramMessage.enqueue(
-			f"Increasing disk (mount point {mountpoint}) on "
-			f"[{self.name}]({frappe.utils.get_url_to_form(self.doctype, self.name)}) "
-			f"by {buffer + additional}G",
-			"Information",
-		)
 
 		self.increase_disk_size_for_server(
 			self.name,

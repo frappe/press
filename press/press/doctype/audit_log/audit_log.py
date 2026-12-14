@@ -2,10 +2,7 @@
 # For license information, please see license.txt
 from __future__ import annotations
 
-import frappe
 from frappe.model.document import Document
-
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 
 
 class AuditLog(Document):
@@ -30,24 +27,6 @@ class AuditLog(Document):
 		]
 		log: DF.Code | None
 		status: DF.Literal["Success", "Failure"]
-		telegram_group: DF.Link | None
-		telegram_group_topic: DF.Data | None
 	# end: auto-generated types
 
-	def after_insert(self):
-		if self.status == "Failure":
-			self.notify()
-
-	def notify(self):
-		domain = frappe.get_value("Press Settings", "Press Settings", "domain")
-		message = f"""
-			*FAILED AUDIT*
-			[{self.audit_type}]({domain}{self.get_url()})
-			```
-			{self.log[:3000]}
-			```
-		"""
-
-		topic = self.telegram_topic or "Errors"
-		group = self.telegram_group
-		TelegramMessage.enqueue(message=message, topic=topic, group=group)
+	pass

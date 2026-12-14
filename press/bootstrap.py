@@ -22,9 +22,6 @@ BENCH_PATH = ""
 CLONE_DIRECTORY = os.path.join(BENCH_PATH, "clones")
 BUILD_DIRECTORY = os.path.join(BENCH_PATH, "builds")
 
-TELEGRAM_CHAT_ID = ""
-TELEGRAM_BOT_TOKEN = ""
-
 AGENT_REPOSITORY_OWNER = ""
 GITHUB_ACCESS_TOKEN = ""
 
@@ -166,17 +163,6 @@ def setup_monitoring(settings):
 	settings.monitor_server = monitor.name
 	settings.monitor_token = frappe.generate_hash()
 	settings.press_monitoring_password = frappe.generate_hash()
-
-	frappe.get_doc(
-		{
-			"doctype": "Telegram Group",
-			"name": "Alerts",
-			"chat_id": TELEGRAM_CHAT_ID,
-		}
-	).insert()
-
-	settings.telegram_alerts_chat_group = "Alerts"
-	settings.telegram_bot_token = TELEGRAM_BOT_TOKEN
 
 	settings.save()
 	settings.reload()
