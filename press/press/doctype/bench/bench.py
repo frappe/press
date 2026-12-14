@@ -594,30 +594,6 @@ class Bench(Document):
 					)
 					frappe.db.rollback()
 
-	@frappe.whitelist()
-	def sync_analytics(self):
-		agent = Agent(self.server)
-		if agent.should_skip_requests():
-			return
-		data = agent.get_sites_analytics(self)
-		if not data:
-			return
-		for site, analytics in data.items():
-			if not frappe.db.exists("Site", site):
-				return
-			try:
-				frappe.get_doc("Site", site).sync_analytics(analytics)
-				frappe.db.commit()
-			except Exception:
-				log_error(
-					"Site Analytics Sync Error",
-					site=site,
-					analytics=analytics,
-					reference_doctype="Bench",
-					reference_name=self.name,
-				)
-				frappe.db.rollback()
-
 	def sync_product_site_users(self):
 		agent = Agent(self.server)
 		if agent.should_skip_requests():
@@ -1744,38 +1720,6 @@ def sync_bench(name):
 	except Exception:
 		log_error(
 			"Bench Sync Error",
-			bench=bench.name,
-			reference_doctype="Bench",
-			reference_name=bench.name,
-		)
-		frappe.db.rollback()
-
-
-def sync_analytics():
-	benches = frappe.get_all("Bench", {"status": "Active"}, pluck="name")
-	for bench in benches:
-		frappe.enqueue(
-			"press.press.doctype.bench.bench.sync_bench_analytics",
-			queue="sync",
-			name=bench,
-			job_id=f"sync_bench_analytics:{bench}",
-			deduplicate=True,
-			enqueue_after_commit=True,
-		)
-	frappe.db.commit()
-
-
-def sync_bench_analytics(name):
-	bench = Bench("Bench", name)
-	# Skip syncing analytics for benches that have been archived (after the job was enqueued)
-	if bench.status != "Active":
-		return
-	try:
-		bench.sync_analytics()
-		frappe.db.commit()
-	except Exception:
-		log_error(
-			"Bench Analytics Sync Error",
 			bench=bench.name,
 			reference_doctype="Bench",
 			reference_name=bench.name,
