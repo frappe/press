@@ -70,35 +70,30 @@ def get_prometheus_metrics(servers: list[str]) -> dict[str, dict] | None:
 	return {server: values for server, values in metrics.items() if len(values) == len(queries)}
 
 
-def get_capacity(server: str, thresholds: dict) -> dict | None:
-	"""The agent's live load and verdict, or None when it cannot answer"""
+def accepts(server: str, thresholds: dict) -> bool:
+	"""Final yes or no from the agent's live check, for a spike Prometheus has not scraped yet.
+	No answer counts as no."""
 	try:
-		return Agent(server).get_build_capacity(thresholds)
+		capacity = Agent(server).get_build_capacity(thresholds)
 	except Exception:
 		frappe.logger("build_scheduler").warning(f"No build capacity from {server}", exc_info=True)
-		return None
+		return False
+
+	return bool(capacity and capacity["accept"])
 
 
-def get_load(capacity: dict, thresholds: dict) -> float:
-	"""The busiest signal over its threshold. 1.0 or more means full."""
-	return max(
-		capacity["io_busy"] / thresholds["io"],
-		capacity["cpu"] / thresholds["cpu"],
-		capacity["memory"] / thresholds["memory"],
+def get_free_capacity(signals: dict, thresholds: dict) -> float:
+	"""Room left on the busiest signal: 1 is idle, 0 is at its threshold or over it"""
+	busiest = max(
+		signals["io_busy"] / thresholds["io"],
+		signals["cpu"] / thresholds["cpu"],
+		signals["memory"] / thresholds["memory"],
 	)
+	return max(1 - busiest, 0)
 
 
-def get_free_capacity(server: str, thresholds: dict) -> float:
-	"""How free the server is now, from the agent's live check, for a spike Prometheus has not scraped yet.
-	0 when the agent declines or does not answer."""
-	capacity = get_capacity(server, thresholds)
-	if not (capacity and capacity["accept"]):
-		return 0
-	return max(1 - get_load(capacity, thresholds), 0)
-
-
-def rank_servers(platform: str, settings: frappe._dict) -> list[str] | None:
-	"""Build servers with room, least loaded first. None when Prometheus cannot answer."""
+def rank_servers(platform: str, settings: frappe._dict) -> dict[str, float] | None:
+	"""Build servers with room and how free each is, freest first. None when Prometheus cannot answer."""
 	servers = frappe.get_all(
 		"Server",
 		{
@@ -110,14 +105,14 @@ def rank_servers(platform: str, settings: frappe._dict) -> list[str] | None:
 		pluck="name",
 	)
 	if not servers:
-		return []
+		return {}
 
 	metrics = get_prometheus_metrics(servers)
 	if metrics is None:
 		return None
 
 	ramp_start = now_datetime() - timedelta(minutes=settings.ramp_window)
-	load = {}
+	free = {}
 	not_ramping = []
 	ramping = []
 
@@ -125,8 +120,8 @@ def rank_servers(platform: str, settings: frappe._dict) -> list[str] | None:
 		if server not in metrics:
 			continue  # No recent scrape, so its load is unknown
 
-		load[server] = get_load(metrics[server], settings.thresholds)
-		if load[server] >= 1:
+		free[server] = get_free_capacity(metrics[server], settings.thresholds)
+		if not free[server]:
 			continue  # Full
 
 		if has_ramping_build(get_active_builds(server), ramp_start):
@@ -135,9 +130,9 @@ def rank_servers(platform: str, settings: frappe._dict) -> list[str] | None:
 			not_ramping.append(server)
 
 	# A ramping server's load does not show its newest build yet, so it goes after the others
-	not_ramping.sort(key=lambda server: load[server])
-	ramping.sort(key=lambda server: load[server])
-	return not_ramping + ramping
+	not_ramping.sort(key=lambda server: free[server], reverse=True)
+	ramping.sort(key=lambda server: free[server], reverse=True)
+	return {server: free[server] for server in not_ramping + ramping}
 
 
 def has_ramping_build(builds: list[frappe._dict], ramp_start) -> bool:
@@ -163,8 +158,8 @@ def get_active_builds(server: str) -> list[frappe._dict]:
 	)
 
 
-def rank_servers_by_build_count(platform: str) -> list[str]:
-	"""Fallback when Prometheus is down: fewest active builds first"""
+def rank_servers_by_build_count(platform: str) -> dict[str, float]:
+	"""Fallback when Prometheus is down: fewest active builds first, all counted as equally free"""
 	servers = frappe.get_all(
 		"Server",
 		{
@@ -176,7 +171,7 @@ def rank_servers_by_build_count(platform: str) -> list[str]:
 		pluck="name",
 	)
 	build_count = get_active_build_count_by_build_server()
-	return sorted(servers, key=lambda server: build_count[server])
+	return {server: 1.0 for server in sorted(servers, key=lambda server: build_count[server])}
 
 
 def dispatch_pending_builds():
@@ -194,33 +189,32 @@ def dispatch_pending_builds():
 	)
 	for platform in {build.platform for build in waiting}:
 		builds = [build.name for build in waiting if build.platform == platform]
-		servers = rank_servers(platform, settings)
-		if servers is None:
+		free = rank_servers(platform, settings)
+		if free is None:
 			# Prometheus is down: rank by build count instead of load
-			servers = rank_servers_by_build_count(platform)
+			free = rank_servers_by_build_count(platform)
 
-		free = {server: get_free_capacity(server, settings.thresholds) for server in servers}
-		free = {server: room for server, room in free.items() if room > 0}  # Declined or no answer
+		# Prometheus says how free each server is; the agent's live check only says yes or no
+		free = {server: room for server, room in free.items() if accepts(server, settings.thresholds)}
 		if not free:
 			continue
 
 		# Each server's share of the waiting builds follows how free it is
 		total = sum(free.values())
 		shares = {server: int(len(builds) * room / total) for server, room in free.items()}
-		# Rounding down leaves a few builds over: one each to the freest servers
-		freest_first = sorted(free, key=lambda server: free[server], reverse=True)
-		for server in freest_first[: len(builds) - sum(shares.values())]:
+		# Rounding down leaves a few builds over: one each to the servers ranked first
+		for server in list(free)[: len(builds) - sum(shares.values())]:
 			shares[server] += 1
 
-		# The oldest builds go to the freest server
-		for server in freest_first:
+		# The oldest builds go to the server ranked first
+		for server in free:
 			for build in builds[: shares[server]]:
 				frappe.db.set_value("Deploy Candidate Build", build, "build_server", server)
 				frappe.enqueue_doc(
 					"Deploy Candidate Build",
 					build,
 					"start_build",
-					queue="long",
+					queue="build",
 					enqueue_after_commit=True,
 				)
 			builds = builds[shares[server] :]
@@ -257,7 +251,7 @@ def send_waiting_builds_when_scheduler_is_off():
 			"Deploy Candidate Build",
 			build.name,
 			"start_build",
-			queue="long",
+			queue="build",
 			enqueue_after_commit=True,
 		)
 
@@ -337,7 +331,7 @@ def open_incident_for_stuck_builds():
 		f"{len(stuck.not_started)} builds got a build server but did not start for 5 minutes or more.",
 		f"{running} builds are running.",
 		"",
-		"Check that the build servers are up and accept builds, and that the long queue workers run.",
+		"Check that the build servers are up and accept builds, and that the build queue workers run.",
 	]
 	frappe.get_doc(
 		{"doctype": "Incident", "subject": STUCK_BUILDS_SUBJECT, "description": "\n".join(description)}
