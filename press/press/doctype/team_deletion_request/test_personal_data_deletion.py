@@ -8,12 +8,13 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import set_request, today
 from frappe.utils.verified_command import get_signed_params
 
+from press.auth import hook as press_auth_hook
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.team_deletion_request import owned_teams, personal_data_erasure
 from press.press.doctype.team_deletion_request.personal_data_deletion import (
 	WEB_FORM,
 	WEB_FORM_COPY,
-	PersonalDataDeletionMails,
+	PressPersonalDataDeletionRequest,
 	set_web_form_copy,
 )
 from press.press.doctype.team_deletion_request.personal_data_erasure import (
@@ -90,10 +91,31 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 		return frappe.get_last_doc("Comment", filters=filters).content
 
 	def test_request_mails_the_press_confirmation_link_to_the_address(self):
-		self.assertIsInstance(self.request, PersonalDataDeletionMails)
+		# extend_doctype_class would build another class, and the Frappe of Frappe Cloud ignores it
+		self.assertIs(type(self.request), PressPersonalDataDeletionRequest)
 		self.assertEqual(self.verification_mail["recipients"], self.email)
 		self.assertEqual(self.verification_mail["template"], "account_deletion_request")
 		self.assertIn(FRAPPE_CONFIRMATION, self.verification_mail["args"]["link"])
+
+	def run_auth_hook_as_guest(self, method: str, path: str, cmd: str | None = None):
+		frappe.set_user("Guest")
+		frappe.local.form_dict = frappe._dict(cmd=cmd) if cmd else frappe._dict()
+		set_request(method=method, path=path)
+		try:
+			press_auth_hook()
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_guest_can_open_the_link_and_click_the_button(self):
+		self.run_auth_hook_as_guest("GET", f"/api/method/{FRAPPE_CONFIRMATION}")
+		self.run_auth_hook_as_guest("POST", DELETE_ACCOUNT)
+
+	def test_guest_cannot_call_other_methods_through_the_allowed_path(self):
+		# A real function of the same module that is not for guests
+		other = FRAPPE_CONFIRMATION.replace("confirm_deletion", "remove_unverified_record")
+
+		with self.assertRaises(frappe.AuthenticationError):
+			self.run_auth_hook_as_guest("POST", f"/api/method/{FRAPPE_CONFIRMATION}", cmd=other)
 
 	def test_frappe_confirmation_link_runs_the_press_confirmation(self):
 		methods = frappe.get_hooks("override_whitelisted_methods")[FRAPPE_CONFIRMATION]
