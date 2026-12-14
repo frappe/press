@@ -13,7 +13,6 @@ from press.api.account import get_account_request_from_key
 from press.overrides import login_after_signup
 from press.press.doctype.team.team import Team
 from press.saas.doctype.product_trial.product_trial import ProductTrial, send_verification_mail_for_login
-from press.utils.telemetry import capture
 
 
 def _get_active_site(product: str, team: str | None) -> str | None:
@@ -140,8 +139,6 @@ def setup_account(key: str, country: str | None = None):
 			is_us_eu=ar.is_us_eu,
 			user_exists=is_user_exists,
 		)
-	# Telemetry: Created account
-	capture("completed_signup", "fc_product_trial", ar.email)
 	# login
 	frappe.set_user(ar.email)
 	if login_route := login_after_signup(ar.email):

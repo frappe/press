@@ -3,7 +3,6 @@ from frappe.utils import get_url
 
 from press.api.developer import raise_invalid_key_error
 from press.api.site import get_plans as get_site_plans
-from press.utils.telemetry import capture
 
 
 class DeveloperApiHandler:
@@ -51,7 +50,7 @@ class DeveloperApiHandler:
 		with SessionManager(team) as _:
 			currency, address = frappe.db.get_value("Team", team, ["currency", "billing_address"])
 			team_doc = frappe.get_doc("Team", team)
-			response = {
+			return {
 				"currency": currency,
 				"address": frappe.db.get_value(
 					"Address",
@@ -70,16 +69,11 @@ class DeveloperApiHandler:
 				"current_plan": frappe.db.get_value("Site", self.app_subscription_doc.site, "plan"),
 			}
 
-			capture("attempted", "fc_subscribe", team)
-			return response
-
 	def update_billing_info(self, data: dict) -> str:
 		team = self.app_subscription_doc.team
 		with SessionManager(team) as _:
 			team_doc = frappe.get_doc("Team", team)
 			team_doc.update_billing_details(data)
-
-			capture("updated_address", "fc_subscribe", team)
 			return "success"
 
 	def get_publishable_key_and_setup_intent(self):
@@ -93,7 +87,6 @@ class DeveloperApiHandler:
 		with SessionManager(team) as _:
 			from press.api.billing import setup_intent_success
 
-			capture("added_card", "fc_subscribe", team)
 			return setup_intent_success(setup_intent)
 
 	def change_site_plan(self, plan):
@@ -101,7 +94,6 @@ class DeveloperApiHandler:
 		with SessionManager(team) as _:
 			site = frappe.get_doc("Site", self.app_subscription_doc.site)
 			site.set_plan(plan)
-			capture("changed_plan", "fc_subscribe", team)
 
 	def send_login_link(self):
 		try:

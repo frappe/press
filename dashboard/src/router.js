@@ -657,17 +657,6 @@ router.beforeEach(async (to, from, next) => {
 		let onboardingComplete = $team.doc.onboarding.complete
 		let defaultRoute = 'Site List'
 
-		// identify user in posthog
-		if (window.posthog?.__loaded) {
-			try {
-				window.posthog.identify($team.doc.user, {
-					app: 'frappe_cloud',
-				})
-			} catch (e) {
-				console.error(e)
-			}
-		}
-
 		// if team owner/admin enforce 2fa and user has not enabled 2fa, redirect to enable 2fa
 		const Enable2FARoute = 'Enable2FA'
 		if (
