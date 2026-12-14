@@ -16,6 +16,7 @@ from press.press.doctype.team_deletion_request.team_deletion_request import (
 	DELETION_STEPS,
 	MAX_FAILED_ATTEMPTS,
 	TeamDeletionRequest,
+	describe_active_resources,
 	process_team_deletion_requests,
 )
 from press.utils.deleted_user import DELETED_USER, create_deleted_user
@@ -115,6 +116,8 @@ class TestTeamDeletionFlow(FrappeTestCase):
 
 		mail = sendmail.call_args.kwargs
 		self.assertEqual(mail["recipients"], self.user)
+		self.assertEqual(mail["template"], "delete_team_confirmation")
+		self.assertEqual(mail["args"]["team"], self.team.team_title or self.team.name)
 		self.assertIn("press.api.account.delete_team", mail["args"]["link"])
 
 	def test_request_created_like_the_rest_api_gets_the_owner_email(self, get_stripe: Mock):
@@ -645,3 +648,49 @@ def enqueued_requests() -> list[str]:
 	with patch.object(TeamDeletionRequest, "enqueue_deletion", autospec=True) as enqueue_deletion:
 		process_team_deletion_requests()
 	return [call.args[0].name for call in enqueue_deletion.call_args_list]
+
+
+@patch("frappe.sendmail", new=Mock())
+class TestActiveResourcesBlockDeletion(FrappeTestCase):
+	def setUp(self):
+		super().setUp()
+		self.team = create_test_team()
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_request_for_a_team_with_active_sites_and_servers_asks_to_move_or_drop_them(self):
+		from press.press.doctype.server.test_server import create_test_server
+		from press.press.doctype.site.test_site import create_test_site
+
+		create_test_site(team=self.team.name)
+		create_test_site(team=self.team.name)
+		create_test_server(team=self.team.name)
+
+		message = "This team has 2 active sites and 1 active server. Move them to another team or drop them"
+		with self.assertRaisesRegex(frappe.ValidationError, message):
+			self.team.delete(workflow=True)
+
+	def test_archived_sites_and_servers_do_not_block_deletion(self):
+		from press.press.doctype.server.test_server import create_test_server
+		from press.press.doctype.site.test_site import create_test_site
+
+		site = create_test_site(team=self.team.name)
+		server = create_test_server(team=self.team.name)
+		frappe.db.set_value("Site", site.name, "status", "Archived")
+		frappe.db.set_value("Server", server.name, "status", "Archived")
+
+		self.assertEqual(describe_active_resources(str(self.team.name)), "")
+		self.assertEqual(self.team.delete(workflow=True).status, "Pending Verification")
+
+
+class TestDeletionConfirmationEmail(FrappeTestCase):
+	def test_email_names_the_team_links_the_confirmation_and_warns_it_cannot_be_undone(self):
+		link = "https://example.com/api/method/press.api.account.delete_team?team=t1"
+		html = frappe.render_template(
+			"templates/emails/delete_team_confirmation.html", {"team": "Acme Inc", "link": link}
+		)
+
+		self.assertIn("<b>Acme Inc</b>", html)
+		self.assertIn(f'href="{link}"', html)
+		self.assertIn("This cannot be undone.", html)

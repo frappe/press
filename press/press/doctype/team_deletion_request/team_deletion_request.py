@@ -84,7 +84,7 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 	def validate(self):
 		# The deletion steps write with db_set, so these run only before the deletion starts
 		if self.status in ("Pending Verification", "Deletion Verified"):
-			self.validate_sites_states()
+			self.validate_no_active_resources()
 			self.finalize_pending_invoices()
 			self.validate_outstanding_invoices()
 
@@ -251,15 +251,20 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 			if user and is_erasable(user, self.team):
 				self.append("users_anonymized", {"team_member": user, "deletion_status": "Pending"})
 
-	def validate_sites_states(self):
-		non_archived_sites = frappe.get_all(
-			"Site", filters={"status": ("!=", "Archived"), "team": self.team}, pluck="name"
+	def validate_no_active_resources(self):
+		if active := describe_active_resources(str(self.team)):
+			message = _("This team has {0}. Move them to another team or drop them first.")
+			frappe.throw(message.format(active), title=_("Active sites or servers"))
+
+	def send_verification_mail(self):
+		"""The link goes only to the owner. Staff who create the request in Desk never see it."""
+		team = self.team_doc
+		frappe.sendmail(
+			recipients=self.email,
+			subject=_("Confirm the deletion of your Frappe Cloud account"),
+			template="delete_team_confirmation",
+			args={"team": team.team_title or team.name, "link": self.generate_url_for_confirmation()},
 		)
-		if non_archived_sites:
-			frappe.throw(
-				f"Team {self.team} has {len(non_archived_sites)} sites. Drop them"
-				" before you can delete your account"
-			)
 
 	def finalize_pending_invoices(self):
 		pending_invoices = frappe.get_all(
@@ -274,6 +279,23 @@ class TeamDeletionRequest(PersonalDataDeletionRequest):
 	def validate_outstanding_invoices(self):
 		if self.team_doc.is_defaulter():
 			frappe.throw("You have Unpaid Invoices. Clear them to delete your account")
+
+
+# Archived is the only status in which a site or server holds nothing of the team
+ACTIVE_RESOURCES = (("Site", "site", "sites"), ("Server", "server", "servers"))
+
+
+def describe_active_resources(team: str) -> str:
+	"""For example "2 active sites and 1 active server", or "" when there are none.
+
+	A dedicated server comes with a database server, so servers count only the app servers.
+	"""
+	parts = []
+	for doctype, singular, plural in ACTIVE_RESOURCES:
+		count = frappe.db.count(doctype, {"team": team, "status": ("!=", "Archived")})
+		if count:
+			parts.append(f"{count} active {singular if count == 1 else plural}")
+	return " and ".join(parts)
 
 
 def is_erasable(user: str, team: str) -> bool:
