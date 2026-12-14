@@ -89,10 +89,13 @@
 					<p for="phone">Phone Number</p>
 					<input type="tel" id="phone" class="form-control" name="phone_number" autocomplete="tel">
 				</div>
-				<div class="form-group">
-					<input type="checkbox" name="agreed_to_partner_consent" id="agreed_to_partner_consent">
-					<p class="d-inline" for="agreed_to_partner_consent">I am okay if my details are shared with
-						local partner</p>
+				<div class="form-group checkbox d-flex align-items-start">
+					<input type="checkbox" class="flex-shrink-0 mt-1" name="agreed_to_partner_consent" id="agreed_to_partner_consent">
+					<p class="mb-0">I am okay if my details are shared with local partner</p>
+				</div>
+				<div class="form-group checkbox d-flex align-items-start">
+					<input type="checkbox" class="flex-shrink-0 mt-1" name="promotional_emails_consent" id="promotional_emails_consent">
+					<p class="mb-0">Send me product updates and offers by email</p>
 				</div>
 				<button type="submit" style="width: 100%; background-color: #171717; color: white;" class="btn btn-primary btn-step-4">Next</button>
 			</form>

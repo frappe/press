@@ -223,6 +223,7 @@ def setup_account(key, business_data=None):
 		business_data = frappe.parse_json(business_data)
 
 	if isinstance(business_data, dict):
+		account_request.unsubscribed_from_drip_emails = not business_data.get("promotional_emails_consent")
 		business_data = {
 			key: business_data.get(key)
 			for key in [
