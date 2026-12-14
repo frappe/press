@@ -234,7 +234,6 @@ scheduler_events = {
 		"press.press.audit.plan_audit",
 		"press.press.audit.check_app_server_replica_benches",
 		"press.press.doctype.invoice.invoice.finalize_unpaid_prepaid_credit_invoices",
-		"press.press.doctype.bench.bench.sync_analytics",
 		"press.saas.doctype.saas_app_subscription.saas_app_subscription.suspend_prepaid_subscriptions",
 		"press.press.doctype.backup_restoration_test.backup_test.archive_backup_test_sites",
 		"press.press.doctype.payout_order.payout_order.create_marketplace_payout_orders",

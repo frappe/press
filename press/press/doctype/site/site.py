@@ -92,7 +92,6 @@ from press.press.doctype.marketplace_app.marketplace_app import (
 )
 from press.press.doctype.resource_tag.tag_helpers import TagHelpers
 from press.press.doctype.site_activity.site_activity import log_site_activity
-from press.press.doctype.site_analytics.site_analytics import create_site_analytics
 from press.press.doctype.site_config.site_config import (
 	decode_json_config_value,
 	decode_number_config_value,
@@ -2733,12 +2732,6 @@ class Site(Document, TagHelpers):
 
 		if to_save:
 			self.save()
-
-	def sync_analytics(self, analytics=None):
-		if not analytics:
-			analytics = self.fetch_analytics()
-		if analytics:
-			create_site_analytics(self.name, analytics)
 
 	def create_sync_user_webhook(self):
 		"""
