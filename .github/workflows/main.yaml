@@ -41,6 +41,7 @@ jobs:
         with:
           files: |
             pyproject.toml
+            .github/helper/**
 
       - name: Get changed json files
         id: changed-json-files
