@@ -1,12 +1,12 @@
 import frappe
 
-# Site Analytics App stays: Self Hosted Server uses it as a child table.
 DOCTYPES = (
 	"Site Analytics",
 	"Site Analytics User",
 	"Site Analytics Login",
 	"Site Analytics Active",
 	"Site Analytics DocType",
+	"Site Analytics App",
 )
 
 
