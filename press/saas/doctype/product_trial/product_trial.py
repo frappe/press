@@ -752,27 +752,6 @@ def send_verification_mail_for_login(email: str, product: str, code: str):
 	)
 
 
-def sync_product_site_users():
-	"""Fetch and sync users from product sites, so that they can be used for login to the site from FC."""
-
-	product_groups = frappe.db.get_all(
-		"Product Trial", {"published": 1}, ["release_group"], pluck="release_group"
-	)
-	product_benches = frappe.get_all(
-		"Bench", {"group": ("in", product_groups), "status": "Active"}, pluck="name"
-	)
-	for bench_name in product_benches:
-		frappe.enqueue_doc(
-			"Bench",
-			bench_name,
-			"sync_product_site_users",
-			queue="sync",
-			job_id=f"sync_product_site_users||{bench_name}",
-			deduplicate=True,
-			enqueue_after_commit=True,
-		)
-
-
 def send_suspend_mail(site_name: str, product_name: str) -> None:
 	"""Send suspension mail to the site owner."""
 

@@ -2576,12 +2576,6 @@ class Site(Document, TagHelpers):
 		agent = Agent(self.server)
 		return agent.get_site_info(self, database_only=database_only)
 
-	def fetch_analytics(self):
-		agent = Agent(self.server)
-		if agent.should_skip_requests():
-			return None
-		return agent.get_site_analytics(self)
-
 	def get_disk_usages(self):
 		try:
 			last_usage = frappe.get_last_doc("Site Usage", {"site": self.name})
@@ -2780,16 +2774,6 @@ class Site(Document, TagHelpers):
 					raise ex
 				# Puts the current communication secret in the existing webhook
 				conn.update({**doctype_data, **webhook})
-
-	def sync_users_to_product_site(self, analytics=None):
-		from press.press.doctype.site_user.site_user import create_user_for_product_site
-
-		if self.is_standby:
-			return
-		if not analytics:
-			analytics = self.fetch_analytics()
-		if analytics:
-			create_user_for_product_site(self.name, analytics)
 
 	def prefill_setup_wizard(self, system_settings_payload: dict, user_payload: dict):
 		"""Prefill setup wizard with the given payload.
