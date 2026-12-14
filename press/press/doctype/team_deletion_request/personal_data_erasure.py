@@ -8,8 +8,8 @@ scanners open links. The button posts the same signed query, and the post starts
 Press erases the user as a team deletion does, not with Frappe's redaction. Frappe renames the
 user, and Press then updates the owner columns of every table, which scans every large table.
 
-Team owners and staff accounts are deleted too. A team that loses its owner keeps its sites,
-servers and billing, and the placeholder user owns it.
+Staff accounts are deleted too. A team owner cannot confirm while a team has active sites,
+servers or unpaid invoices, and the request stays open until they fix it. See `owned_teams`.
 A job that fails leaves the request in Pending Approval with a comment. Staff can then run
 Trigger Data Deletion in Desk.
 """
@@ -26,6 +26,7 @@ from frappe.sessions import delete_session, get_csrf_token, get_sessions_to_clea
 from frappe.utils.verified_command import get_signed_params, verify_request
 from markupsafe import Markup  # type: ignore[import-not-found]
 
+from press.press.doctype.team_deletion_request.owned_teams import OwnedTeams
 from press.press.doctype.team_deletion_request.team_deletion_request import leave_all_teams
 from press.press.doctype.team_deletion_request.timing import Timing
 from press.press.doctype.team_deletion_request.user_erasure import (
@@ -57,6 +58,19 @@ CONFIRMATION_PAGES = {
 		"You already confirmed this request. We email you when your account is deleted.",
 		"blue",
 	),
+	"active": (
+		"Active sites or servers",
+		"You own a team with active sites or servers. Drop them or move them to another team, then"
+		" open the link in the email again and click Delete My Account.",
+		"orange",
+	),
+	"unpaid": (
+		"Unpaid invoices",
+		"You own a team with unpaid invoices, or with a payment that is still in progress. Pay them in"
+		" the Frappe Cloud dashboard or wait for the payment, then open the link in the email again"
+		" and click Delete My Account.",
+		"orange",
+	),
 	"confirmed": (
 		"Request confirmed",
 		"We are deleting your account and your personal data now. We will email you when it is done.",
@@ -75,7 +89,7 @@ TEAMS_COMMENT = "Teams of the user: "
 def confirm_deletion(email: str, name: str, host_name: str) -> None:
 	if not verify_request():
 		return
-	if page := get_closed_page(name):
+	if page := get_closed_page(name) or get_blocked_page(email):
 		respond(page)
 		return
 
@@ -113,6 +127,8 @@ def confirm(name: str, email: str) -> str:
 		return "used"
 	if request.email != email:
 		return "invalid"
+	if page := get_blocked_page(email, settle_invoices=True):
+		return page
 	request.status = "Pending Approval"
 	# The signed link proves that the caller owns the email address of this request
 	request.save(ignore_permissions=True)  # nosemgrep: frappe-ignore-permissions
@@ -131,6 +147,19 @@ def get_closed_page(name: str) -> str | None:
 		return "expired"
 	if frappe.db.get_value(DOCTYPE, name, "status") != "Pending Verification":
 		return "used"
+	return None
+
+
+def get_blocked_page(email: str, settle_invoices: bool = False) -> str | None:
+	"""The request stays open, so the owner can confirm again after they fix it.
+
+	Only the button settles invoices, because the link changes nothing.
+	"""
+	teams = OwnedTeams(email)
+	if teams.has_active_resources():
+		return "active"
+	if settle_invoices and not teams.settle_invoices():
+		return "unpaid"
 	return None
 
 
@@ -175,7 +204,9 @@ def erase(name: str):
 
 
 def erase_user(request: PersonalDataDeletionRequest):
+	owned_teams = OwnedTeams(request.email)
 	teams = get_teams(request)
+	owned_teams.disable()
 	end_sessions(request.email)
 	leave_all_teams(request.email)
 	SingleUserErasure(request.email, teams).erase()
