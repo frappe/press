@@ -47,12 +47,6 @@ let router = createRouter({
 			meta: { isLoginPage: true, title: 'Sign Up' },
 		},
 		{
-			path: '/site-login',
-			name: 'Site Login',
-			component: () => import('./pages/SiteLogin.vue'),
-			meta: { hideSidebar: true, title: 'Site Login' },
-		},
-		{
 			path: '/setup-account/:requestKey/:joinRequest?',
 			name: 'Setup Account',
 			component: () => import('./pages/SetupAccount.vue'),
@@ -749,9 +743,7 @@ router.beforeEach(async (to, from, next) => {
 		if (goingToLoginPage) {
 			next()
 		} else {
-			if (to.name == 'Site Login') {
-				next()
-			} else if (!hasTeamPrivileges) {
+			if (!hasTeamPrivileges) {
 				logoutWithTeamError()
 			} else {
 				next({ name: 'Login', query: { redirect: to.href } })

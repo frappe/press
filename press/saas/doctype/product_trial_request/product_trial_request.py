@@ -245,20 +245,6 @@ class ProductTrialRequest(Document):
 			# check at login - so anything asking when a request settled needs its own stamp
 			self.status_updated_on = now_datetime()
 
-	def on_update(self):
-		if self.has_value_changed("status") and self.status == "Site Created":
-			# this is to create a webhook record in the site
-			# so that the user records can be synced with press
-			site: Site = frappe.get_doc("Site", self.site)
-			try:
-				site.create_sync_user_webhook()
-			except Exception:
-				log_error(
-					title="Sync User Webhook Creation Failed",
-					reference_doctype=self.doctype,
-					reference_name=self.name,
-				)
-
 	@frappe.whitelist()
 	@needs_staff_role("Press Product Manager")
 	def get_setup_wizard_payload(self):
@@ -357,16 +343,6 @@ class ProductTrialRequest(Document):
 				elif self.site != self.domain:
 					self.status = "Adding Domain"
 					self.save()
-
-			user_mail = frappe.db.get_value("Team", self.team, "user")
-			frappe.get_doc(
-				{
-					"doctype": "Site User",
-					"site": site.name,
-					"user": user_mail,
-					"enabled": 1,
-				}
-			).insert(ignore_permissions=True)
 		except frappe.exceptions.ValidationError:
 			raise
 		except Exception as e:

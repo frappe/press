@@ -53,7 +53,6 @@ SECURITY_READ_ONLY = {
 	"Audit Log",
 	"Cookie Preference Log",
 	"MariaDB Audit Log",
-	"Site User Session",
 	"SQL Playground Log",
 	"User 2FA",
 }
