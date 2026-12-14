@@ -15,7 +15,7 @@ from press.press.doctype.account_request.test_account_request import (
 	create_test_account_request,
 )
 from press.press.doctype.communication_info.communication_info import get_communication_info
-from press.press.doctype.team.team import Team, check_budget_alerts
+from press.press.doctype.team.team import Team, check_budget_alerts, has_unsettled_invoices
 
 
 def allow_server_creation(team: Team):
@@ -235,6 +235,20 @@ class TestTeam(FrappeTestCase):
 				account_request2, "John", "Meyer", "jonmeyer@gmail.com", country="Pakistan"
 			)
 		self.assertEqual(team2.currency, "USD")
+
+	def test_has_unsettled_invoices_sums_draft_and_unpaid_invoices_above_the_minimum(self):
+		team = create_test_team()
+		invoice = frappe.get_doc(
+			{"doctype": "Invoice", "team": team.name, "type": "Subscription", "status": "Unpaid"}
+		).insert(ignore_permissions=True)
+
+		minimum = 450 if team.currency == "INR" else 5
+
+		invoice.db_set("amount_due", minimum)
+		self.assertFalse(has_unsettled_invoices(team.name))
+
+		invoice.db_set("amount_due", minimum + 1)
+		self.assertTrue(has_unsettled_invoices(team.name))
 
 	def test_can_create_site_blocks_team_with_two_or_more_unpaid_subscription_invoices(self):
 		team = create_test_team()
