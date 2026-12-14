@@ -5,11 +5,11 @@ from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import set_request
+from frappe.utils import set_request, today
 from frappe.utils.verified_command import get_signed_params
 
 from press.press.doctype.team.test_team import create_test_team
-from press.press.doctype.team_deletion_request import personal_data_erasure
+from press.press.doctype.team_deletion_request import owned_teams, personal_data_erasure
 from press.press.doctype.team_deletion_request.personal_data_deletion import (
 	WEB_FORM,
 	WEB_FORM_COPY,
@@ -80,6 +80,10 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 
 	def status(self) -> str:
 		return frappe.db.get_value(self.request.doctype, self.request.name, "status")
+
+	def active_resources(self):
+		"""Every team has an active site. Sites and servers need a whole bench to create."""
+		return patch.object(owned_teams, "describe_active_resources", return_value="1 active site")
 
 	def last_comment(self) -> str:
 		filters = {"reference_doctype": self.request.doctype, "reference_name": self.request.name}
@@ -165,7 +169,7 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 		self.assertEqual(self.status(), "Deleted")
 		self.assertEqual(sendmail.call_args.kwargs["args"], {"account": False})
 
-	def test_team_owner_is_deleted_and_the_team_stays(self):
+	def test_team_owner_is_deleted_and_the_team_is_disabled(self):
 		team = create_test_team(email=self.email)
 		self.confirm()
 
@@ -173,7 +177,143 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 
 		self.assertEqual(self.status(), "Deleted")
 		self.assertFalse(frappe.db.exists("User", self.email))
-		self.assertEqual(frappe.db.get_value("Team", team.name, "user"), DELETED_USER)
+		self.assertEqual(frappe.db.get_value("Team", team.name, ["user", "enabled"]), (DELETED_USER, 0))
+
+	def test_link_of_an_owner_with_active_resources_asks_to_drop_them(self):
+		create_test_team(email=self.email)
+
+		with self.active_resources():
+			respond, enqueue = self.open_link()
+
+		self.assertEqual(respond.call_args.args[0], "Active sites or servers")
+		self.assertNotIn(DELETE_ACCOUNT, str(respond.call_args))
+		self.assertEqual(self.status(), "Pending Verification")
+		enqueue.assert_not_called()
+
+	def test_owner_with_active_resources_cannot_confirm_until_they_drop_them(self):
+		create_test_team(email=self.email)
+
+		with self.active_resources():
+			respond, enqueue = self.confirm()
+
+		self.assertEqual(respond.call_args.args[0], "Active sites or servers")
+		self.assertEqual(self.status(), "Pending Verification")
+		enqueue.assert_not_called()
+
+		respond, enqueue = self.confirm()
+
+		self.assertEqual(respond.call_args.args[0], "Request confirmed")
+		enqueue.assert_called_once()
+
+	def test_confirmation_finalizes_the_draft_invoices_of_owned_teams(self):
+		team = create_test_team(email=self.email)
+		invoice = frappe.get_doc(doctype="Invoice", team=team.name, period_start=today(), period_end=today())
+		invoice.insert(ignore_permissions=True)
+
+		with patch("press.press.doctype.invoice.invoice.Invoice.finalize_invoice", autospec=True) as finalize:
+			respond, _ = self.confirm()
+
+		self.assertIn(invoice.name, [call.args[0].name for call in finalize.call_args_list])
+		self.assertEqual(respond.call_args.args[0], "Request confirmed")
+
+	def test_owner_with_unpaid_invoices_cannot_confirm_until_they_pay(self):
+		create_test_team(email=self.email)
+
+		with patch.object(owned_teams, "has_unsettled_invoices", return_value=True):
+			respond, enqueue = self.confirm()
+
+		self.assertEqual(respond.call_args.args[0], "Unpaid invoices")
+		self.assertEqual(self.status(), "Pending Verification")
+		enqueue.assert_not_called()
+
+	def test_owner_with_a_payment_in_progress_cannot_confirm(self):
+		team = create_test_team(email=self.email)
+		invoice = frappe.get_doc(doctype="Invoice", team=team.name, period_start=today(), period_end=today())
+		invoice.insert(ignore_permissions=True)
+		invoice.db_set({"docstatus": 1, "status": "Invoice Created"})
+
+		respond, enqueue = self.confirm()
+
+		self.assertEqual(respond.call_args.args[0], "Unpaid invoices")
+		enqueue.assert_not_called()
+
+	def test_a_failed_invoice_does_not_stop_the_others(self):
+		create_test_team(email=self.email)
+		finalize = Mock(side_effect=[Exception("card declined"), None])
+
+		with (
+			patch.object(owned_teams.OwnedTeams, "get_draft_invoices", return_value=["one", "two"]),
+			patch("frappe.get_doc", return_value=Mock(finalize_invoice=finalize)),
+			patch("frappe.db.rollback"),
+			patch("frappe.log_error"),
+		):
+			settled = owned_teams.OwnedTeams(self.email).settle_invoices()
+
+		self.assertFalse(settled)
+		self.assertEqual(finalize.call_count, 2)
+
+	def test_link_does_not_settle_invoices(self):
+		create_test_team(email=self.email)
+
+		with patch.object(owned_teams.OwnedTeams, "settle_invoices") as settle:
+			self.open_link()
+
+		settle.assert_not_called()
+
+	def test_job_keeps_the_account_if_the_team_cannot_be_disabled(self):
+		team = create_test_team(email=self.email)
+		self.confirm()
+
+		with (
+			patch("press.press.doctype.team.team.has_unsettled_invoices", return_value=True),
+			patch("frappe.db.rollback"),
+			patch("frappe.log_error"),
+		):
+			self.erase()
+
+		self.assertEqual(self.status(), "Pending Approval")
+		self.assertEqual(self.last_comment(), FAILURE_COMMENT)
+		self.assertTrue(frappe.db.exists("User", self.email))
+		self.assertEqual(frappe.db.get_value("Team", team.name, "enabled"), 1)
+
+	def test_member_of_a_team_with_active_resources_can_confirm(self):
+		team = create_test_team()
+		team.append("team_members", {"user": self.email})
+		team.save(ignore_permissions=True)
+
+		with self.active_resources():
+			respond, _ = self.confirm()
+
+		self.assertEqual(respond.call_args.args[0], "Request confirmed")
+
+	def test_job_catches_a_site_created_while_the_team_was_disabled(self):
+		team = create_test_team(email=self.email)
+		self.confirm()
+		checks = Mock(side_effect=["", "1 active site"])
+
+		with (
+			patch.object(owned_teams, "describe_active_resources", checks),
+			patch("frappe.db.rollback"),
+			patch("frappe.log_error"),
+		):
+			self.erase()
+
+		self.assertEqual(self.status(), "Pending Approval")
+		self.assertTrue(frappe.db.exists("User", self.email))
+		self.assertEqual(frappe.db.get_value("Team", team.name, "enabled"), 0)
+
+	def test_job_keeps_the_account_if_resources_became_active_after_confirming(self):
+		team = create_test_team(email=self.email)
+		self.confirm()
+
+		with self.active_resources(), patch("frappe.db.rollback"), patch("frappe.log_error"):
+			sendmail = self.erase()
+
+		self.assertEqual(self.status(), "Pending Approval")
+		self.assertEqual(self.last_comment(), FAILURE_COMMENT)
+		self.assertTrue(frappe.db.exists("User", self.email))
+		self.assertEqual(frappe.db.get_value("Team", team.name, "enabled"), 1)
+		sendmail.assert_not_called()
 
 	def test_staff_account_is_deleted(self):
 		frappe.db.set_value("User", self.email, "user_type", "System User")
@@ -269,7 +409,7 @@ class TestAccountDeletionEmails(IntegrationTestCase):
 		self.assertIn(f'href="{link}"', html)
 		self.assertIn("within 7 days", html)
 		self.assertIn("we delete your account and all your personal data", html)
-		self.assertNotIn("own a team", html)
+		self.assertIn("If you own a team with active sites or servers, drop them", html)
 		self.assertNotIn("staff", html)
 
 	def test_completion_email_says_whether_an_account_was_deleted(self):
