@@ -1,6 +1,9 @@
 <template>
 	<div class="space-y-5">
-		<BackupDownloadRequests :site="site" />
+		<BackupDownloadRequests
+			v-if="site.doc?.backup_download_requests_enabled"
+			:site="site"
+		/>
 		<ObjectList :options="listOptions" />
 	</div>
 </template>

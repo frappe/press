@@ -291,7 +291,9 @@ export function backupRecordsOptions() {
 							onClick() {
 								return confirmPrepare(row)
 							},
-							condition: () => isManifestBackup(row),
+							condition: () =>
+								isManifestBackup(row) &&
+								site.doc?.backup_download_requests_enabled,
 						},
 					],
 				},
