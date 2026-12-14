@@ -85,6 +85,7 @@ def accepts(server: str, thresholds: dict) -> bool:
 		capacity = Agent(server).get_build_capacity(thresholds)
 	except Exception:
 		frappe.logger("build_scheduler").warning(f"No build capacity from {server}", exc_info=True)
+		return False
 
 	return bool(capacity and capacity["accept"])
 
