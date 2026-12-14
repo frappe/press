@@ -331,7 +331,7 @@ def open_incident_for_stuck_builds():
 		f"{len(stuck.not_started)} builds got a build server but did not start for 5 minutes or more.",
 		f"{running} builds are running.",
 		"",
-		"Check that the build servers are up and accept builds, and that the long queue workers run.",
+		"Check that the build servers are up and accept builds, and that the build queue workers run.",
 	]
 	frappe.get_doc(
 		{"doctype": "Incident", "subject": STUCK_BUILDS_SUBJECT, "description": "\n".join(description)}
