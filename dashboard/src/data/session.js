@@ -19,10 +19,6 @@ export let session = reactive({
 			session.user = getSessionUser();
 			await router.replace({ name: 'Login' });
 			localStorage.removeItem('current_team');
-			// On logout, reset posthog user identity and device id
-			if (window.posthog?.__loaded) {
-				posthog.reset(true);
-			}
 
 			// clear all cache from the session
 			clear();
@@ -35,10 +31,6 @@ export let session = reactive({
 		async onSuccess() {
 			session.user = getSessionUser();
 			localStorage.removeItem('current_team');
-			// On logout, reset posthog user identity and device id
-			if (window.posthog?.__loaded) {
-				posthog.reset(true);
-			}
 
 			clear();
 		},

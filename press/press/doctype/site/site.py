@@ -69,7 +69,6 @@ from press.press.doctype.team_change.pending_request import cancel_transfer_requ
 from press.press.doctype.team_change.team_change import request_transfer
 from press.saas.doctype.product_trial.product_trial import create_free_app_subscription
 from press.utils.jobs import has_job_timeout_exceeded
-from press.utils.telemetry import capture
 from press.utils.webhook import create_webhook_event
 
 try:
@@ -123,7 +122,6 @@ if TYPE_CHECKING:
 	from frappe.types import DF
 	from frappe.types.DF import Table
 
-	from press.press.doctype.account_request.account_request import AccountRequest
 	from press.press.doctype.agent_job.agent_job import AgentJob
 	from press.press.doctype.bench.bench import Bench
 	from press.press.doctype.bench_app.bench_app import BenchApp
@@ -857,13 +855,6 @@ class Site(Document, TagHelpers):
 			return False
 		return plan.price_usd == 0 or plan.price_usd >= MINIMUM_BACKUP_SCHEDULE_PLAN_PRICE_USD
 
-	def capture_signup_event(self, event: str):
-		team = frappe.get_doc("Team", self.team)
-		if frappe.db.count("Site", {"team": team.name}) <= 1 and team.account_request:
-			account_request: AccountRequest = frappe.get_doc("Account Request", team.account_request)
-			if not (account_request.is_saas_signup() or account_request.invited_by_parent_team):
-				capture(event, "fc_signup", team.user)
-
 	def on_update(self):
 		if self.status == "Active" and self.has_value_changed("host_name"):
 			self.update_site_config({"host_name": f"https://{self.host_name}"})
@@ -891,10 +882,6 @@ class Site(Document, TagHelpers):
 			"Suspended",
 		] and (self.has_value_changed("subdomain") or self.has_value_changed("domain")):
 			self.rename(self._get_site_name(self.subdomain))
-
-		# Telemetry: Send event if first site status changed to Active
-		if self.status == "Active" and self.has_value_changed("status"):
-			self.capture_signup_event("first_site_status_changed_to_active")
 
 		if self.has_value_changed("status"):
 			create_site_status_update_webhook_event(self.name)
@@ -1145,8 +1132,6 @@ class Site(Document, TagHelpers):
 		).insert(ignore_if_duplicate=True)
 
 	def after_insert(self):
-		self.capture_signup_event("created_first_site")
-
 		if hasattr(self, "subscription_plan") and self.subscription_plan:
 			# create subscription
 			self.create_subscription(self.subscription_plan)
@@ -2866,10 +2851,6 @@ class Site(Document, TagHelpers):
 		)
 
 		self.save()
-
-		# Telemetry: Capture event for setup wizard completion
-		if self.setup_wizard_complete:
-			self.capture_signup_event("first_site_setup_wizard_completed")
 
 		return setup_complete
 

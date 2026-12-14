@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING
 
 import frappe
 from frappe.model.document import Document
-from frappe.utils.caching import redis_cache
 from frappe.utils.data import add_to_date, now_datetime
 
 from press.access.staff_roles import needs_staff_role
@@ -19,7 +18,6 @@ from press.api.client import dashboard_whitelist
 from press.press.doctype.root_domain.root_domain import get_domains
 from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.utils import log_error, validate_subdomain
-from press.utils.telemetry import init_telemetry
 
 if TYPE_CHECKING:
 	from press.press.doctype.site.site import Site
@@ -93,49 +91,6 @@ class ProductTrialRequest(Document):
 
 	def get_email(self):
 		return frappe.db.get_value("Team", self.team, "user")
-
-	@redis_cache(ttl=2 * 60)
-	def is_first_trial_request(self) -> bool:
-		return (
-			frappe.db.count(
-				"Product Trial Request",
-				filters={
-					"account_request": self.account_request,
-					"name": ("!=", self.name),
-					"status": ("not in", ["Expired", "Error", "Pending"]),
-				},
-			)
-			< 1
-		)
-
-	def capture_posthog_event(self, event_name):
-		if not self.is_first_trial_request():
-			# Only capture events for the first trial request
-			return
-
-		init_telemetry()
-		ph = getattr(frappe.local, "posthog", None)
-		with suppress(Exception):
-			ph and ph.capture(
-				distinct_id=self.account_request,
-				event=f"fc_product_trial_{event_name}",
-				properties={
-					"product_trial": True,
-					"product_trial_request_id": self.name,
-					"product_trial_id": self.product_trial,
-					"email": self.get_email(),
-				},
-			)
-
-	def set_posthog_alias(self, new_alias: str):
-		if not self.is_first_trial_request():
-			# Only set alias for the first trial request
-			return
-
-		init_telemetry()
-		ph = getattr(frappe.local, "posthog", None)
-		with suppress(Exception):
-			ph and ph.alias(previous_id=self.account_request, distinct_id=new_alias)
 
 	def check_site_accessible(self):
 		"""
@@ -290,35 +245,19 @@ class ProductTrialRequest(Document):
 			# check at login - so anything asking when a request settled needs its own stamp
 			self.status_updated_on = now_datetime()
 
-	def after_insert(self):
-		self.capture_posthog_event("product_trial_request_created")
-
 	def on_update(self):
-		if self.has_value_changed("site") and self.site:
-			self.set_posthog_alias(self.site)
-
-		if self.has_value_changed("status"):
-			match self.status:
-				case "Error":
-					self.capture_posthog_event("product_trial_request_failed")
-				case "Wait for Site":
-					self.capture_posthog_event("product_trial_request_initiated_site_creation")
-				case "Prefilling Setup Wizard":
-					self.capture_posthog_event("product_trial_request_started_setup_wizard_prefilled")
-				case "Site Created":
-					self.capture_posthog_event("product_trial_request_site_created")
-
-					# this is to create a webhook record in the site
-					# so that the user records can be synced with press
-					site: Site = frappe.get_doc("Site", self.site)
-					try:
-						site.create_sync_user_webhook()
-					except Exception:
-						log_error(
-							title="Sync User Webhook Creation Failed",
-							reference_doctype=self.doctype,
-							reference_name=self.name,
-						)
+		if self.has_value_changed("status") and self.status == "Site Created":
+			# this is to create a webhook record in the site
+			# so that the user records can be synced with press
+			site: Site = frappe.get_doc("Site", self.site)
+			try:
+				site.create_sync_user_webhook()
+			except Exception:
+				log_error(
+					title="Sync User Webhook Creation Failed",
+					reference_doctype=self.doctype,
+					reference_name=self.name,
+				)
 
 	@frappe.whitelist()
 	@needs_staff_role("Press Product Manager")
