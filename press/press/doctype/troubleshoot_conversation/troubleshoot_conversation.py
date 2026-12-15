@@ -62,7 +62,8 @@ FEEDBACK_PROMPT = (
 FOLLOW_UPS_TOOL = "suggest_follow_ups"
 FOLLOW_UPS_PROMPT = (
 	f"Before every answer, call {FOLLOW_UPS_TOOL} with 2 short replies the user may want to send next, "
-	"in their own voice. Call it with your last tool calls when you can, so it costs no extra round."
+	"in their own voice. Call it with your last tool calls when you can, so it costs no extra round. "
+	"Don't call it when you decline a question that isn't about Frappe Cloud, so the chat offers no replies."
 )
 # The chat page shows these under each answer, and only the model's own picks
 CHAT_ONLY_TOOLS = (FEEDBACK_TOOL, FOLLOW_UPS_TOOL)
@@ -462,8 +463,8 @@ class TroubleshootConversation(Document):
 						"content": content,
 						"steps": [*steps, *thinking.thought_step(message)],
 						"ticket": draft,
-						# Without the model's picks, the ticket reply is still offered
-						"follow_ups": replies or follow_ups.follow_ups([]),
+						# None when the model skipped the call, such as for a question it declined
+						"follow_ups": replies or [],
 					}
 				)
 				steps, draft, replies = [], None, None
