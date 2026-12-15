@@ -8,7 +8,7 @@
 				type="checkbox"
 				class="size-3.5 rounded-sm border-outline-gray-4 bg-surface-white text-ink-gray-9 focus:ring-0 focus:ring-offset-0"
 				:checked
-				@change="$emit('update:checked', ($event.target as HTMLInputElement).checked)"
+				@change="toggle($event.target as HTMLInputElement)"
 			/>
 			<span class="sm:hidden">{{ short || label }}</span>
 			<span class="hidden sm:inline">{{ label }}</span>
@@ -20,7 +20,7 @@
 import { Tooltip } from 'frappe-ui'
 
 // A switch under the chat box that lets Troubleshoot use a group of tools
-defineProps<{
+const props = defineProps<{
 	label: string
 	// Shown instead of the label on a narrow screen
 	short?: string
@@ -28,5 +28,12 @@ defineProps<{
 	on: string
 	off: string
 }>()
-defineEmits<{ 'update:checked': [checked: boolean] }>()
+const emit = defineEmits<{ 'update:checked': [checked: boolean] }>()
+
+// The box shows what's saved until the parent takes the change, as a change can wait on a confirmation
+function toggle(input: HTMLInputElement) {
+	const wanted = input.checked
+	input.checked = Boolean(props.checked)
+	emit('update:checked', wanted)
+}
 </script>

@@ -162,6 +162,7 @@ import { pickSuggestions } from '@/components/troubleshoot/suggestions'
 import UsageMeter from '@/components/troubleshoot/UsageMeter.vue'
 import { limitReached, loadUsage } from '@/components/troubleshoot/usage'
 import { getTeam } from '@/data/team'
+import { confirmDialog } from '@/utils/components'
 
 loadConsent()
 loadUsage()
@@ -243,7 +244,22 @@ async function setAllowDatabase(allow: boolean) {
 }
 
 async function setAllowBench(allow: boolean) {
-	await showError(() => conversation.value.setAllowBench(allow))
+	if (allow) return showError(() => conversation.value.setAllowBench(true))
+	// Most diagnoses read bench code or logs, so turning it off asks first; closing keeps it on
+	confirmDialog({
+		title: 'Turn off Bench Access?',
+		message:
+			"Troubleshoot reads your bench code, log files, processes and disk usage to find what's wrong. Without them it can miss the cause, or give a less accurate diagnosis. Keep it on if your question might need them, such as errors, slow pages or failed jobs.",
+		primaryAction: {
+			label: 'Turn off Bench Access',
+			theme: 'red',
+			variant: 'solid',
+			onClick: async ({ hide }: { hide: () => void }) => {
+				await showError(() => conversation.value.setAllowBench(false))
+				hide()
+			},
+		},
+	})
 }
 
 async function showError(action: () => Promise<void>) {
