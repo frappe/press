@@ -36,9 +36,8 @@ def run_read_only_query(site: str, query: str) -> dict:
 	"""
 	check_allowed(site)
 	statement = read_only_statement(query)
+	# Not the plan's Database Access: that is for database users, and SQL Playground has no such limit
 	doc = frappe.get_doc("Site", site)
-	if not frappe.db.get_value("Site Plan", doc.plan, "database_access"):
-		frappe.throw(f"Database queries need a plan with Database Access, and {site} is on {doc.plan}")
 
 	frappe.get_doc(
 		{

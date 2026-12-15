@@ -57,7 +57,6 @@ class TestRunReadOnlyQuery(FrappeTestCase):
 		self.site = f"db-{frappe.generate_hash(length=6)}.example.com"
 		create_test_site_record(self.site, self.site.split(".")[0], self.team.name)
 		plan = create_test_plan("Site")
-		frappe.db.set_value("Site Plan", plan.name, "database_access", 1)
 		frappe.db.set_value("Site", self.site, "plan", plan.name)
 		self.conversation = frappe.get_doc(
 			{
@@ -158,10 +157,9 @@ class TestRunReadOnlyQuery(FrappeTestCase):
 		agent.return_value.run_sql_query_in_database.assert_called_once()
 
 	@patch(AGENT)
-	def test_queries_need_a_plan_with_database_access(self, agent):
+	def test_queries_run_on_a_plan_without_database_access_as_sql_playground_does(self, agent):
+		agent.return_value.run_sql_query_in_database.return_value = {"success": True, "data": []}
 		plan = frappe.db.get_value("Site", self.site, "plan")
 		frappe.db.set_value("Site Plan", plan, "database_access", 0)
 
-		with self.assertRaisesRegex(frappe.ValidationError, "need a plan with Database Access"):
-			run_read_only_query(self.site, "SELECT 1")
-		agent.assert_not_called()
+		self.assertEqual(run_read_only_query(self.site, "SELECT 1"), {"success": True, "data": []})
