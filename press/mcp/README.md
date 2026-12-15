@@ -23,9 +23,11 @@ only what the caller sees in the dashboard.
   form as this team sees it, and `draft_support_ticket` drafts a ticket from
   it. The draft tool is the only one not marked read-only, but it saves
   nothing: the user edits the draft and files it from the chat page.
-  `get_my_past_support_tickets` reads the user's own past tickets. It takes no
-  arguments: the code picks the signed-in user, so the model can't ask for
-  anyone else's.
+- `past_tickets.py`: `list_my_support_tickets` lists the user's own past
+  tickets. It takes no arguments: the code picks the signed-in user.
+  `read_my_support_ticket` reads one ticket's emails, and Helpdesk only finds
+  it when the signed-in user raised it. Agents' internal notes (HD Ticket
+  Comment) are never read.
 - `bench_code.py`: `read_bench_code` reads the app code a bench runs, with
   one of cat, head, tail, ls, wc, stat, grep or find. It checks the team and
   Press Roles; the Agent's `/benches/<bench>/code/read` checks the tool, its
