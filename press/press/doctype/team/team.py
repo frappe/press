@@ -744,8 +744,8 @@ class Team(Document):
 				"reason": reason,
 			}
 		)
-		impersonation.save()
-		frappe.local.login_manager.login_as(user)
+		impersonation.insert()
+		frappe.local.login_manager.impersonate(user)
 
 	@frappe.whitelist()
 	def ban(self):
