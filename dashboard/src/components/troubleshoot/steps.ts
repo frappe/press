@@ -62,6 +62,8 @@ const PROGRESS_LABELS: Record<string, Phrase> = {
 	analytics_mariadb_processlist: 'Checking the running database queries',
 	bench_get_processes: "Checking the bench's processes",
 	site_current_plan: "Checking the site's plan and usage",
+	list_site_plans: 'Comparing site plans',
+	list_server_plans: 'Comparing server plans',
 	log_histogram_request_logs: "Counting the site's requests over time",
 	nginx_logs_get: "Checking the site's request logs",
 	server_analytics: "Checking the server's metrics",

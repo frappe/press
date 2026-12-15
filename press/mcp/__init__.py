@@ -41,6 +41,7 @@ def handler():
 	import press.mcp.frappe_docs
 	import press.mcp.frappe_forum
 	import press.mcp.past_tickets
+	import press.mcp.plans
 	import press.mcp.site_database
 	import press.mcp.support_ticket
 	import press.mcp.whitelisted_tools
@@ -52,6 +53,7 @@ def handler():
 		press.mcp.frappe_docs,
 		press.mcp.frappe_forum,
 		press.mcp.past_tickets,
+		press.mcp.plans,
 		press.mcp.site_database,
 		press.mcp.support_ticket,
 		press.mcp.whitelisted_tools,

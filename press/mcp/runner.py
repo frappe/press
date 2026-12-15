@@ -56,6 +56,7 @@ def registry() -> dict:
 	import press.mcp.frappe_forum
 	import press.mcp.github_code
 	import press.mcp.past_tickets
+	import press.mcp.plans
 	import press.mcp.site_database
 	import press.mcp.support_ticket
 	import press.mcp.troubleshoot_kb
@@ -71,6 +72,7 @@ def registry() -> dict:
 		press.mcp.frappe_forum,
 		press.mcp.github_code,
 		press.mcp.past_tickets,
+		press.mcp.plans,
 		press.mcp.site_database,
 		press.mcp.support_ticket,
 		press.mcp.troubleshoot_kb,
