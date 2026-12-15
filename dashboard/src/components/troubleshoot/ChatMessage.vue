@@ -35,7 +35,7 @@
 				<p class="text-base leading-6 text-ink-red-4">
 					{{ message.error || "Couldn't get a reply." }}
 				</p>
-				<Button size="sm" @click="$emit('retry')">
+				<Button v-if="!readOnly" size="sm" @click="$emit('retry')">
 					<template #prefix><LucideRotateCcw class="size-3.5" /></template>
 					Retry
 				</Button>
@@ -52,6 +52,7 @@
 				v-if="message.status === 'done' && message.ticket && conversation"
 				:conversation="conversation"
 				:ticket="message.ticket"
+				:read-only="readOnly"
 			/>
 		</div>
 	</div>
@@ -70,6 +71,7 @@ const props = defineProps<{
 	message: Message
 	// The conversation's name on the server, which a ticket draft files against
 	conversation?: string
+	readOnly?: boolean
 }>()
 defineEmits<{ retry: [] }>()
 

@@ -12,7 +12,7 @@ from press.api import client
 from press.guards import role_guard
 from press.mcp import check_troubleshoot_enabled
 from press.press.doctype.troubleshoot_consent import troubleshoot_consent as consent
-from press.press.doctype.troubleshoot_conversation import ticket_form, usage_limit
+from press.press.doctype.troubleshoot_conversation import staff_view, ticket_form, usage_limit
 from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	RESOURCE_TYPES,
@@ -77,13 +77,18 @@ def reply(
 
 @frappe.whitelist()
 def get_conversation(name: str) -> dict:
-	"""The conversation's status, and its questions and answers for the chat page."""
-	start_team_context()
-	doc = own_conversation(name)
+	"""The conversation's status, and its questions and answers for the chat page.
+
+	Frappe Cloud staff who read chats in Desk get any conversation, read-only, at the customer's link.
+	"""
+	doc, read_only = readable_conversation(name)
 	status, error = doc.current_status()
 	transcript = doc.transcript()
 	return {
 		"name": doc.name,
+		"read_only": read_only,
+		# Whose chat staff are reading; the page names them in its banner
+		"owner": doc.user if read_only else None,
 		"status": status,
 		"error": error,
 		"resource_type": doc.resource_type,
@@ -302,6 +307,26 @@ def check_resource(resource_type: str | None, resource: str):
 
 def own_conversation(name: str, for_update: bool = False) -> TroubleshootConversation:
 	doc = TroubleshootConversation("Troubleshoot Conversation", name, for_update=for_update)
+	check_own(doc)
+	return doc
+
+
+def check_own(doc: TroubleshootConversation):
 	if doc.user != frappe.session.user or doc.team != frappe.local.team().name:
 		frappe.throw("Not permitted", frappe.PermissionError)
-	return doc
+
+
+def readable_conversation(name: str) -> tuple[TroubleshootConversation, bool]:
+	"""The user's own conversation, or any one, read-only, for staff who read chats in Desk.
+
+	Staff skip the team checks: the chat is the customer's, whichever team the dashboard has picked.
+	"""
+	doc = TroubleshootConversation("Troubleshoot Conversation", name)
+	if doc.user == frappe.session.user:
+		start_team_context()
+		check_own(doc)
+		return doc, False
+	if not staff_view.can_read(doc):
+		frappe.throw("Not permitted", frappe.PermissionError)
+	staff_view.log_view(doc)
+	return doc, True
