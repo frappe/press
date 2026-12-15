@@ -443,6 +443,8 @@ class TestAccountDeletionEmails(IntegrationTestCase):
 		self.assertIn("within 7 days", html)
 		self.assertIn("we delete your account and all your personal data", html)
 		self.assertIn("If you own a team with active sites or servers, drop them", html)
+		self.assertIn("we bill the open invoices of the teams that you own", html)
+		self.assertIn("If an invoice is unpaid, pay it in the Frappe Cloud dashboard", html)
 		self.assertNotIn("staff", html)
 
 	def test_completion_email_says_whether_an_account_was_deleted(self):
