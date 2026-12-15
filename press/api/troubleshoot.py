@@ -176,6 +176,8 @@ def get_consent() -> dict:
 		"version": version,
 		"updated": str(updated) if updated else None,
 		"agreed": consent.has_agreed(version),
+		# What changed since the user's last agreement, shown above the notice
+		"releases": consent.releases_since_last_agreed(version),
 	}
 
 

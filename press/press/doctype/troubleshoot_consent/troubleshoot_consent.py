@@ -47,6 +47,24 @@ def has_agreed(version: int) -> bool:
 	return bool(frappe.db.exists("Troubleshoot Consent", filters))
 
 
+def releases_since_last_agreed(current: int) -> list[str]:
+	"""What the notice added since the version the user last agreed to in this team, newest first.
+
+	Empty for a user who never agreed: the whole notice is new to them.
+	"""
+	filters = {"user": frappe.session.user, "team": frappe.local.team().name}
+	agreed = frappe.get_all(
+		"Troubleshoot Consent", filters, pluck="version", order_by="version desc", limit=1
+	)
+	last = agreed[0] if agreed else None
+	if not last or last >= current:
+		return []
+	rows = frappe.get_cached_doc("Troubleshoot Settings").consent_releases
+	return [
+		row.summary for row in sorted(rows, key=lambda row: -row.version) if last < row.version <= current
+	]
+
+
 def check_consent():
 	"""Refuse until the user agreed to the current notice in the current team."""
 	_, version = current_notice()
