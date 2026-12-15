@@ -25,6 +25,21 @@ export interface Progress {
 	startedAt: Date
 	// The answer waits for this browser to read GitHub for it
 	waiting: boolean
+	// The answer waits for the user to allow access Troubleshoot asked for
+	asking: boolean
+}
+
+// A site or bench group besides the picked one that the chat may read
+export interface Grant {
+	resource_type: 'Site' | 'Release Group'
+	resource: string
+	database: boolean | number
+	bench: boolean | number
+}
+
+// What Troubleshoot asks to read, and why
+export interface AccessRequestRow extends Grant {
+	reason?: string
 }
 
 // A support ticket the assistant drafted; the user edits and files it
@@ -103,6 +118,8 @@ interface Poll {
 	context?: ContextUsage
 	feedback?: Feedback
 	progress?: { steps: ProgressStep[]; run_started: string } | null
+	browser_fetches?: unknown[]
+	access_request?: AccessRequestRow[] | null
 }
 
 interface Answer {
@@ -128,6 +145,10 @@ export class Conversation {
 	allowDatabase = false
 	// The user let Troubleshoot read bench code, logs and processes through the Agent
 	allowBench = true
+	// Other sites and bench groups the user let the chat read
+	grants: Grant[] = []
+	// What Troubleshoot asks to read; the answer waits on the user's decision
+	accessRequest: AccessRequestRow[] | null = null
 	// Frappe Cloud staff reading a customer's chat: they see it, and change nothing
 	readOnly = false
 	// Whose chat staff are reading
@@ -229,6 +250,7 @@ export class Conversation {
 		this.messages = conversation.messages.map(createMessage)
 		this.allowDatabase = Boolean(conversation.allow_database_queries)
 		this.allowBench = Boolean(conversation.allow_bench_access)
+		this.grants = conversation.grants ?? []
 		this.readOnly = Boolean(conversation.read_only)
 		this.owner = conversation.owner ?? null
 		this.context = conversation.context
@@ -340,6 +362,8 @@ export class Conversation {
 				resource: this.resource?.name,
 				allow_database_queries: this.allowDatabase,
 				allow_bench_access: this.allowBench,
+				// Grants made before the first question; later ones save as they change
+				grants: this.name ? undefined : this.grants,
 				// So the model reads times such as "since 11am" in the user's time zone
 				time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			})
@@ -367,6 +391,10 @@ export class Conversation {
 	private track(conversation: Poll) {
 		this.context = conversation.context
 		this.mergeFeedback(conversation.feedback)
+		this.accessRequest =
+			conversation.status === 'Waiting' && conversation.access_request?.length
+				? conversation.access_request
+				: null
 		const reply = this.messages.at(-1)
 		if (reply?.status === 'pending') reply.progress = progressOf(conversation)
 	}
@@ -400,6 +428,31 @@ export class Conversation {
 		await call('press.api.troubleshoot.dismiss_feedback', { name: this.name })
 	}
 
+	// Replaces the other sites and bench groups the chat may read
+	async setGrants(grants: Grant[]) {
+		if (!this.name) {
+			this.grants = grants
+			return
+		}
+		const result = await call('press.api.troubleshoot.set_access', {
+			conversation: this.name,
+			grants,
+		})
+		this.grants = result.grants
+	}
+
+	// Allows what the user ticked of Troubleshoot's request, or nothing, and lets the answer go on
+	async answerAccessRequest(granted: Grant[]) {
+		const result = await call('press.api.troubleshoot.answer_access_request', {
+			conversation: this.name,
+			grants: granted,
+		})
+		this.grants = result.grants
+		this.accessRequest = null
+		const reply = this.messages.at(-1)
+		if (reply?.progress) reply.progress.asking = false
+	}
+
 	// What this page set wins: a poll sent before a click may answer after it
 	private mergeFeedback(server?: Feedback) {
 		if (!server) return
@@ -422,7 +475,7 @@ async function waitForAnswer(
 	onPoll: (conversation: Poll) => void,
 	fetches = true,
 ): Promise<Answer> {
-	const deadline = Date.now() + POLL_LIMIT_MS
+	let deadline = Date.now() + POLL_LIMIT_MS
 	while (Date.now() < deadline) {
 		await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
 		const conversation = await call('press.api.troubleshoot.get_conversation', {
@@ -432,7 +485,14 @@ async function waitForAnswer(
 		if (conversation.status === 'Failed') {
 			throw new Error(conversation.error || 'Troubleshoot could not answer')
 		}
-		if (conversation.status === 'Waiting' && fetches) {
+		if (conversation.status === 'Waiting' && conversation.access_request) {
+			// The user decides in their own time, so the wait has no limit
+			deadline = Date.now() + POLL_LIMIT_MS
+		} else if (
+			conversation.status === 'Waiting' &&
+			fetches &&
+			conversation.browser_fetches?.length
+		) {
 			// The answer waits for this browser to read GitHub for it
 			await call('press.api.troubleshoot.submit_browser_fetches', {
 				conversation: name,
@@ -445,13 +505,19 @@ async function waitForAnswer(
 	throw new Error('Troubleshoot is taking too long. Try again in a minute.')
 }
 
-function progressOf({ status, progress }: Poll): Progress | undefined {
+function progressOf({
+	status,
+	progress,
+	browser_fetches,
+	access_request,
+}: Poll): Progress | undefined {
 	if (!progress) return undefined
 	return {
 		steps: progress.steps,
 		// Server times are in the system time zone
 		startedAt: dayjsLocal(progress.run_started).toDate(),
-		waiting: status === 'Waiting',
+		waiting: status === 'Waiting' && Boolean(browser_fetches?.length),
+		asking: status === 'Waiting' && Boolean(access_request?.length),
 	}
 }
 

@@ -13,6 +13,7 @@ from frappe.utils.password import set_encrypted_password
 from press.api.troubleshoot import (
 	MAX_FEEDBACK_CHARS,
 	agree_to_consent,
+	answer_access_request,
 	dismiss_feedback,
 	get_consent,
 	get_conversation,
@@ -22,6 +23,7 @@ from press.api.troubleshoot import (
 	rate_conversation,
 	reply,
 	save_feedback,
+	set_access,
 	set_bench_access,
 	set_database_queries,
 	submit_browser_fetches,
@@ -47,8 +49,6 @@ from press.press.doctype.troubleshoot_consent.test_troubleshoot_consent import (
 )
 from press.press.doctype.troubleshoot_conversation.test_usage_limit import add_reply
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
-	DATABASE_OFF,
-	DATABASE_ON,
 	FEEDBACK_TOOL,
 	JOB_TIMEOUT_SECONDS,
 	LOST_RUN_ERROR,
@@ -475,19 +475,81 @@ class TestTroubleshootReply(FrappeTestCase):
 		self.assertEqual(set_database_queries(name, False), {"allow_database_queries": 0})
 		self.assertEqual(get_conversation(name)["allow_database_queries"], 0)
 
-	def test_bench_access_is_on_unless_the_first_question_turns_it_off(self, enqueue_doc):
-		on = reply(message=QUESTION)["conversation"]
-		off = reply(message=QUESTION, allow_bench_access=False)["conversation"]
+	def own_site(self, prefix: str = "own") -> str:
+		site = f"{prefix}-{frappe.generate_hash(length=6)}.example.com"
+		create_test_site_record(site, site.split(".")[0], self.team.name)
+		return site
+
+	def test_bench_access_is_on_for_a_picked_site_unless_the_first_question_turns_it_off(self, enqueue_doc):
+		site = self.own_site()
+		on = reply(message=QUESTION, resource_type="Site", resource=site)["conversation"]
+		off = reply(message=QUESTION, resource_type="Site", resource=site, allow_bench_access=False)
+		nothing_picked = reply(message=QUESTION)["conversation"]
 
 		self.assertEqual(get_conversation(on)["allow_bench_access"], 1)
-		self.assertEqual(get_conversation(off)["allow_bench_access"], 0)
+		self.assertEqual(get_conversation(off["conversation"])["allow_bench_access"], 0)
+		self.assertEqual(get_conversation(nothing_picked)["allow_bench_access"], 0)
 
-	def test_the_user_can_stop_and_restart_bench_access(self, enqueue_doc):
-		name = reply(message=QUESTION)["conversation"]
+	def test_the_user_can_stop_and_restart_bench_access_on_a_picked_site_only(self, enqueue_doc):
+		name = reply(message=QUESTION, resource_type="Site", resource=self.own_site())["conversation"]
+		unpicked = reply(message=QUESTION)["conversation"]
 
 		self.assertEqual(set_bench_access(name, False), {"allow_bench_access": 0})
 		self.assertEqual(set_bench_access(name, True), {"allow_bench_access": 1})
-		self.assertEqual(get_conversation(name)["allow_bench_access"], 1)
+		with self.assertRaisesRegex(frappe.ValidationError, "Bench Access is for a picked site or bench"):
+			set_bench_access(unpicked, True)
+
+	def test_access_to_other_sites_is_saved_only_for_the_teams_own_and_as_each_allows(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		site, elsewhere = self.own_site(), f"elsewhere-{frappe.generate_hash(length=6)}.example.com"
+		create_test_site_record(elsewhere, elsewhere.split(".")[0], create_test_team().name)
+
+		saved = set_access(name, [{"resource_type": "Site", "resource": site, "database": 1, "bench": 0}])
+		self.assertEqual(
+			saved["grants"], [{"resource_type": "Site", "resource": site, "database": 1, "bench": 0}]
+		)
+		with self.assertRaisesRegex(frappe.PermissionError, f"You don't have access to Site {elsewhere}"):
+			set_access(name, [{"resource_type": "Site", "resource": elsewhere, "database": 1}])
+		self.assertEqual(get_conversation(name)["grants"], saved["grants"])
+
+	def test_answering_an_access_request_saves_the_ticked_access_and_goes_on(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		site = self.own_site()
+		asked = [
+			{"resource_type": "Site", "resource": site, "database": 1, "bench": 1, "reason": "Error Log"}
+		]
+		call = {
+			"id": "call-access",
+			"type": "function",
+			"function": {"name": "request_access", "arguments": "{}"},
+		}
+		doc = TroubleshootConversation("Troubleshoot Conversation", name)
+		doc.add_message({"role": "assistant", "content": None, "tool_calls": [call]})
+		doc.db_set({"status": "Waiting", "access_request": json.dumps(asked)})
+		enqueue_doc.reset_mock()
+
+		answer_access_request(name, [{"resource_type": "Site", "resource": site, "database": 1, "bench": 0}])
+
+		conversation = get_conversation(name)
+		self.assertEqual(
+			conversation["grants"], [{"resource_type": "Site", "resource": site, "database": 1, "bench": 0}]
+		)
+		self.assertEqual(conversation["status"], "Running")
+		result = TroubleshootConversation("Troubleshoot Conversation", name).transcript()[-1]
+		self.assertEqual(
+			result,
+			{
+				"role": "tool",
+				"tool_call_id": "call-access",
+				"content": f"Site {site}: the user allowed Site Database Access, and declined Bench Access.",
+			},
+		)
+		enqueue_doc.assert_called_once()
+
+	def test_an_access_answer_without_a_waiting_request_is_refused(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		with self.assertRaisesRegex(frappe.ValidationError, "isn't waiting for access"):
+			answer_access_request(name, [])
 
 	def test_reply_refuses_a_site_of_another_team(self, enqueue_doc):
 		elsewhere = f"elsewhere-{frappe.generate_hash(length=6)}.example.com"
@@ -511,20 +573,19 @@ class TestTroubleshootReply(FrappeTestCase):
 
 		conversation = TroubleshootConversation("Troubleshoot Conversation", name)
 		self.assertEqual(
-			conversation.picked_resource(),
-			f'The user picked the bench "{group.title}" (Release Group {group.name}).',
+			conversation.picked(), f'The user picked the bench "{group.title}" (Release Group {group.name}).'
 		)
 
-	def test_a_picked_sites_prompt_says_whether_site_database_access_is_on(self, enqueue_doc):
-		site = {"doctype": "Troubleshoot Conversation", "resource_type": "Site", "resource": "a.example.com"}
+	def test_the_prompt_says_what_the_chat_may_read_and_to_ask_for_more(self, enqueue_doc):
+		site = self.own_site()
+		name = reply(message=QUESTION, resource_type="Site", resource=site, allow_database_queries=True)[
+			"conversation"
+		]
 
 		self.assertEqual(
-			TroubleshootConversation({**site, "allow_database_queries": 1}).picked_resource(),
-			f"The user picked the site a.example.com. {DATABASE_ON}",
-		)
-		self.assertEqual(
-			TroubleshootConversation({**site, "allow_database_queries": 0}).picked_resource(),
-			f"The user picked the site a.example.com. {DATABASE_OFF}",
+			TroubleshootConversation("Troubleshoot Conversation", name).picked_resource(),
+			f"The user picked the site {site}. This chat has Site Database Access to {site}; Bench Access to "
+			f"the sites {site} and their benches. For any other site or bench, call request_access.",
 		)
 
 	def test_resources_list_the_teams_sites_benches_and_servers(self, enqueue_doc):
