@@ -79,6 +79,20 @@ DATABASE_OFF = (
 	"Site Database Access is off, so you have no tool that queries this site's database. The user can turn "
 	"it on by ticking Site Database Access under the chat box."
 )
+# Tools that read code, logs, processes and live queries on a server through its Agent
+BENCH_TOOLS = frozenset(
+	{
+		"read_bench_code",
+		"log_browser_list_logs",
+		"log_browser_read_log",
+		"bench_get_processes",
+		"analytics_mariadb_processlist",
+	}
+)
+BENCH_OFF = (
+	"Bench Access is off, so you have no tool that reads bench code, log files, processes or running queries. "
+	"The user can turn it on by ticking Bench Access under the chat box."
+)
 CHAT_TOO_LONG_FOR_QUESTION = (
 	"This chat is too long for another question. Start a new chat, and say in it what you found here."
 )
@@ -102,6 +116,7 @@ class TroubleshootConversation(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		allow_bench_access: DF.Check
 		allow_database_queries: DF.Check
 		browser_fetches: DF.Code | None
 		current_round: DF.Int
@@ -268,11 +283,25 @@ class TroubleshootConversation(Document):
 		fetches: list[dict] = []
 		for call in calls:
 			try:
-				self.add_message(tool_result(call, run_allowed(call, allowed)))
+				self.add_message(tool_result(call, self.run_call(call, allowed)))
 			except NeedsBrowser as need:
 				fetches.extend(fetch for fetch in need.fetches if fetch not in fetches)
 		commit()
 		return fetches
+
+	def run_call(self, call: dict, allowed: set[str] | None) -> str:
+		"""Run a tool call, unless the user withheld its tool in this chat."""
+		name = call["function"]["name"]
+		if name in self.withheld_tools():
+			return f"Error: the user hasn't allowed {name} in this chat."
+		return run_allowed(call, allowed)
+
+	def withheld_tools(self) -> set[str]:
+		"""The tools the user's switches under the chat box leave out."""
+		withheld = set() if self.allow_bench_access else set(BENCH_TOOLS)
+		if not (self.resource_type == "Site" and self.allow_database_queries):
+			withheld.add(DATABASE_TOOL)
+		return withheld
 
 	def unanswered_calls(self) -> list[dict]:
 		"""The calls of the last reply that have no result yet, because the round paused on them."""
@@ -325,11 +354,9 @@ class TroubleshootConversation(Document):
 		return estimate_tokens(self.request_messages([]), tools) > model.context_tokens * WINDOW_SHARE
 
 	def chat_tools(self) -> list[dict]:
-		"""Every tool, except the database query unless the user ticked Site Database Access for a picked site."""
-		tools = runner.list_tools()
-		if not (self.resource_type == "Site" and self.allow_database_queries):
-			tools = [tool for tool in tools if tool["name"] != DATABASE_TOOL]
-		return tool_definitions(tools)
+		"""Every tool, except those the user's Site Database Access and Bench Access switches leave out."""
+		withheld = self.withheld_tools()
+		return tool_definitions([tool for tool in runner.list_tools() if tool["name"] not in withheld])
 
 	def context_usage(self) -> dict:
 		"""How much of the model's context window the chat fills: the last reply's input and output tokens."""
@@ -367,6 +394,8 @@ class TroubleshootConversation(Document):
 			TOOL_OUTPUT_IS_DATA,
 			FEEDBACK_PROMPT,
 		]
+		if not self.allow_bench_access:
+			sections.append(BENCH_OFF)
 		return {"role": "system", "content": "\n\n".join(sections)}
 
 	def picked_resource(self) -> str:

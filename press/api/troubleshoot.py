@@ -35,6 +35,7 @@ def reply(
 	resource_type: str | None = None,
 	resource: str | None = None,
 	allow_database_queries: bool = False,
+	allow_bench_access: bool = True,
 	time_zone: str | None = None,
 ) -> dict:
 	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed.
@@ -50,7 +51,7 @@ def reply(
 		# Locked, so a second request waits for this one and then sees it Running
 		own_conversation(conversation, for_update=True)
 		if conversation
-		else start_conversation(message, resource_type, resource, allow_database_queries)
+		else start_conversation(message, resource_type, resource, allow_database_queries, allow_bench_access)
 	)
 	status, _ = doc.current_status()
 	if status == "Running" or (status == "Waiting" and message):
@@ -88,6 +89,7 @@ def get_conversation(name: str) -> dict:
 		"resource_type": doc.resource_type,
 		"resource": doc.resource,
 		"allow_database_queries": doc.allow_database_queries,
+		"allow_bench_access": doc.allow_bench_access,
 		"messages": doc.chat_view(transcript),
 		"feedback": doc.feedback_view(transcript),
 		# The steps of the answer in the works, which the page shows until the answer is in
@@ -206,6 +208,15 @@ def set_database_queries(conversation: str, allow: bool) -> dict:
 	return {"allow_database_queries": doc.allow_database_queries}
 
 
+@frappe.whitelist(methods=["POST"])
+def set_bench_access(conversation: str, allow: bool) -> dict:
+	"""Let Troubleshoot read bench code, logs and processes through the server's Agent, or stop it."""
+	start_team_context()
+	doc = own_conversation(conversation)
+	doc.db_set("allow_bench_access", int(bool(allow)))
+	return {"allow_bench_access": doc.allow_bench_access}
+
+
 @frappe.whitelist()
 def get_resources() -> list[dict]:
 	"""The team's sites, benches and servers that a conversation can be about, as the dashboard lists them."""
@@ -246,7 +257,11 @@ def start_team_context():
 
 
 def start_conversation(
-	message: str | None, resource_type: str | None, resource: str | None, allow_database_queries: bool = False
+	message: str | None,
+	resource_type: str | None,
+	resource: str | None,
+	allow_database_queries: bool = False,
+	allow_bench_access: bool = True,
 ) -> TroubleshootConversation:
 	question = (message or "").strip()
 	if not question:
@@ -262,6 +277,7 @@ def start_conversation(
 			"resource_type": resource_type if resource else None,
 			"resource": resource,
 			"allow_database_queries": bool(allow_database_queries and resource and resource_type == "Site"),
+			"allow_bench_access": bool(allow_bench_access),
 			"provider": frappe.db.get_single_value("Press Settings", "troubleshoot_provider"),
 			"title": question[:140],
 		}

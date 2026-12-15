@@ -121,6 +121,8 @@ export class Conversation {
 	resource: Resource | undefined = undefined
 	// The user let Troubleshoot run read-only queries on the picked site's database
 	allowDatabase = false
+	// The user let Troubleshoot read bench code, logs and processes through the Agent
+	allowBench = true
 	context: ContextUsage | undefined = undefined
 	feedback: Feedback = {
 		requested: false,
@@ -217,6 +219,7 @@ export class Conversation {
 	private apply(conversation: any) {
 		this.messages = conversation.messages.map(createMessage)
 		this.allowDatabase = Boolean(conversation.allow_database_queries)
+		this.allowBench = Boolean(conversation.allow_bench_access)
 		this.context = conversation.context
 		this.mergeFeedback(conversation.feedback)
 		if (['Running', 'Waiting'].includes(conversation.status)) {
@@ -258,17 +261,29 @@ export class Conversation {
 	}
 
 	async setAllowDatabase(allow: boolean) {
-		const before = this.allowDatabase
-		this.allowDatabase = allow
+		await this.setAccess('allowDatabase', 'set_database_queries', allow)
+	}
+
+	async setAllowBench(allow: boolean) {
+		await this.setAccess('allowBench', 'set_bench_access', allow)
+	}
+
+	private async setAccess(
+		key: 'allowDatabase' | 'allowBench',
+		method: string,
+		allow: boolean,
+	) {
+		const before = this[key]
+		this[key] = allow
 		// Before the first question, it goes to the server with the question
 		if (!this.name) return
 		try {
-			await call('press.api.troubleshoot.set_database_queries', {
+			await call(`press.api.troubleshoot.${method}`, {
 				conversation: this.name,
 				allow,
 			})
 		} catch (error) {
-			this.allowDatabase = before
+			this[key] = before
 			throw error
 		}
 	}
@@ -300,6 +315,7 @@ export class Conversation {
 				resource_type: this.resource?.doctype,
 				resource: this.resource?.name,
 				allow_database_queries: this.allowDatabase,
+				allow_bench_access: this.allowBench,
 				// So the model reads times such as "since 11am" in the user's time zone
 				time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			})

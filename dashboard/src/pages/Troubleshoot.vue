@@ -52,7 +52,9 @@
 						ref="composer"
 						v-model:resource="conversation.resource"
 						:allow-database="conversation.allowDatabase"
+						:allow-bench="conversation.allowBench"
 						@update:allow-database="setAllowDatabase"
+						@update:allow-bench="setAllowBench"
 						placeholder="My site has been slow since 11am…"
 						:busy="limitReached"
 						@send="(text) => history.send(text)"
@@ -95,8 +97,10 @@
 							v-model:resource="conversation.resource"
 							resource-locked
 							:allow-database="conversation.allowDatabase"
+							:allow-bench="conversation.allowBench"
 							:context="conversation.context"
 							@update:allow-database="setAllowDatabase"
+							@update:allow-bench="setAllowBench"
 							placeholder="Ask a follow-up"
 							:busy="conversation.isBusy || limitReached"
 							@send="(text) => history.send(text)"
@@ -206,8 +210,16 @@ async function startOver() {
 }
 
 async function setAllowDatabase(allow: boolean) {
+	await showError(() => conversation.value.setAllowDatabase(allow))
+}
+
+async function setAllowBench(allow: boolean) {
+	await showError(() => conversation.value.setAllowBench(allow))
+}
+
+async function showError(action: () => Promise<void>) {
 	try {
-		await conversation.value.setAllowDatabase(allow)
+		await action()
 	} catch (error: any) {
 		toast.error(error?.messages?.join('\n') || error?.message)
 	}
