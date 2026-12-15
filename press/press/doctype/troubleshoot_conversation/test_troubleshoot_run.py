@@ -211,7 +211,7 @@ class TestTroubleshootRun(FrappeTestCase):
 		self.assertEqual(self.conversation.transcript()[-1]["content"], "Two sites are broken.")
 		self.assertEqual(self.status(), ("Idle", None))
 
-	def test_the_round_before_last_offers_and_runs_only_the_draft(self):
+	def test_the_round_before_last_offers_and_runs_only_the_draft_and_the_follow_ups(self):
 		with (
 			patch(MAX_ROUNDS, 3),
 			patch(
@@ -226,13 +226,17 @@ class TestTroubleshootRun(FrappeTestCase):
 			self.conversation.run()
 
 		first, wrap_up, _ = (call.kwargs["json"] for call in post.call_args_list)
-		# Only the draft is offered, so the round can't be spent on another call
-		self.assertEqual([tool["function"]["name"] for tool in wrap_up["tools"]], ["draft_support_ticket"])
+		# Only these are offered, so the round can't be spent on another investigation
+		self.assertEqual(
+			{tool["function"]["name"] for tool in wrap_up["tools"]},
+			{"draft_support_ticket", "suggest_follow_ups"},
+		)
 		self.assertGreater(len(first["tools"]), 1)
 		self.assertEqual(wrap_up["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
 		refused = self.conversation.transcript()[-2]["content"]
 		self.assertEqual(
-			refused, "Error: list_doctypes can't be used now. Only draft_support_ticket is left."
+			refused,
+			"Error: list_doctypes can't be used now. Only draft_support_ticket, suggest_follow_ups is left.",
 		)
 		self.assertEqual(self.status(), ("Idle", None))
 
