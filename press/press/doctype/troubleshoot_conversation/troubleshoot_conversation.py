@@ -310,9 +310,13 @@ class TroubleshootConversation(Document):
 	def run_call(self, call: dict, allowed: set[str] | None) -> str:
 		"""Run a tool call, unless the user withheld its tool in this chat."""
 		name = call["function"]["name"]
-		if name in self.withheld_tools():
+		if name in self.withheld_tools() or (name in BENCH_TOOLS and not self.bench_access_now()):
 			return f"Error: the user hasn't allowed {name} in this chat."
 		return run_allowed(call, allowed)
+
+	def bench_access_now(self) -> bool:
+		"""The switch as saved now: the user may turn it off while an answer runs, as with the database's."""
+		return bool(frappe.db.get_value(self.doctype, self.name, "allow_bench_access"))
 
 	def withheld_tools(self) -> set[str]:
 		"""The tools the user's switches under the chat box leave out."""

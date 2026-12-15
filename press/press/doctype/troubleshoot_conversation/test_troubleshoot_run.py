@@ -385,6 +385,33 @@ class TestTroubleshootRun(FrappeTestCase):
 		result = next(m for m in self.conversation.transcript() if m["role"] == "tool")
 		self.assertEqual(result["content"], "Error: the user hasn't allowed read_bench_code in this chat.")
 
+	def test_unticking_bench_access_mid_answer_refuses_the_next_bench_call(self):
+		arguments = '{"bench": "bench-1", "tool": "ls", "args": ["frappe"]}'
+
+		def model(*args, **kwargs):
+			# The user turns Bench Access off after the first round
+			if model.calls == 1:
+				frappe.db.set_value(
+					"Troubleshoot Conversation", self.conversation.name, "allow_bench_access", 0
+				)
+			model.calls += 1
+			return [
+				calls("read_bench_code", arguments),
+				calls("read_bench_code", arguments),
+				answers("Done."),
+			][model.calls - 1]
+
+		model.calls = 0
+		with (
+			patch(POST, side_effect=model),
+			patch("press.mcp.runner.call_tool", return_value="[]") as call_tool,
+		):
+			self.conversation.run()
+
+		call_tool.assert_called_once()
+		results = [m["content"] for m in self.conversation.transcript() if m["role"] == "tool"]
+		self.assertEqual(results, ["[]", "Error: the user hasn't allowed read_bench_code in this chat."])
+
 	def test_bench_access_is_on_by_default_and_offers_the_agent_tools(self):
 		names = {tool["function"]["name"] for tool in self.conversation.chat_tools()}
 		self.assertTrue(self.conversation.allow_bench_access)
