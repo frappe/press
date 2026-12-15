@@ -421,6 +421,14 @@ class Team(Document):
 		self.save()
 		self.add_comment("Info", "disabled account")
 
+	def has_active_upi_mandate(self) -> bool:
+		return bool(
+			frappe.db.exists(
+				"Razorpay Mandate",
+				{"team": self.name, "status": "Active", "is_default": 1},
+			)
+		)
+
 	def cancel_razorpay_mandates(self):
 		mandates = frappe.get_all(
 			"Razorpay Mandate",
@@ -1397,10 +1405,7 @@ class Team(Document):
 			why = "Cannot create site without adding a card"
 
 		if self.payment_mode == "UPI Autopay":
-			if frappe.db.exists(
-				"Razorpay Mandate",
-				{"team": self.name, "status": "Active", "is_default": 1},
-			):
+			if self.has_active_upi_mandate():
 				return allow
 			why = "Cannot create site without an active UPI Autopay mandate"
 
