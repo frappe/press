@@ -7,9 +7,7 @@ import json
 
 from press.mcp import READ_ONLY, troubleshoot_mcp
 
-# Every answer offers it, whatever the model suggests, so a ticket is always one click away
-TICKET_REPLY = "Write me a support ticket"
-MODEL_REPLIES = 2
+MAX_REPLIES = 3
 MAX_REPLY_CHARS = 120
 
 
@@ -17,13 +15,15 @@ MAX_REPLY_CHARS = 120
 def suggest_follow_ups(replies: list[str]) -> dict:
 	"""Offer the user replies they can send next with one click. Call it once before every answer.
 
-	Write 2 short replies in the user's own voice, as they would type them, that take the investigation on
-	from your answer, such as "Show me the slowest queries" or "How do I add that index?". The chat adds
-	"Write me a support ticket" as the third, so don't suggest it. Then give your answer, and don't mention
-	the replies in it. Don't call it when you decline a question that isn't about Frappe Cloud.
+	Write 3 short replies in the user's own voice, as they would type them, that take the investigation on
+	from your answer, such as "Show me the slowest queries" or "How do I add that index?". Most of the time,
+	make one of them ask for a support ticket, such as "Write me a support ticket", or "Yes, draft the
+	ticket" when your answer offers one. Leave it out when you already drafted a ticket in this answer, or
+	the question isn't about a problem. Then give your answer, and don't mention the replies in it. Don't
+	call it when you decline a question that isn't about Frappe Cloud.
 
 	Args:
-		replies: 2 short replies in the user's voice, under 80 characters each.
+		replies: 3 short replies in the user's voice, under 80 characters each.
 	"""
 	return {
 		"follow_ups": follow_ups(replies),
@@ -32,13 +32,13 @@ def suggest_follow_ups(replies: list[str]) -> dict:
 
 
 def follow_ups(replies) -> list[str]:
-	"""Up to 2 of the model's replies, then the ticket reply."""
+	"""Up to 3 of the model's replies, trimmed, without blanks or repeats."""
 	kept: list[str] = []
 	for reply in replies if isinstance(replies, list) else []:
 		text = " ".join(str(reply).split())[:MAX_REPLY_CHARS]
-		if text and text.lower() != TICKET_REPLY.lower() and text not in kept:
+		if text and text.lower() not in (seen.lower() for seen in kept):
 			kept.append(text)
-	return [*kept[:MODEL_REPLIES], TICKET_REPLY]
+	return kept[:MAX_REPLIES]
 
 
 def from_call(call: dict) -> list[str]:
