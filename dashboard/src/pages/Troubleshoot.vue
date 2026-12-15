@@ -201,11 +201,9 @@ const accessRequestOpen = ref(false)
 watch(
 	() => JSON.stringify(conversation.value.accessRequest),
 	(request, before) => {
-		if (
-			request !== 'null' &&
-			request !== before &&
-			!conversation.value.readOnly
-		)
+		// A request answered here, in another tab, or by the wait running out closes its dialog
+		if (request === 'null') accessRequestOpen.value = false
+		else if (request !== before && !conversation.value.readOnly)
 			accessRequestOpen.value = true
 	},
 )
