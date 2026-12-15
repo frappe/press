@@ -118,7 +118,7 @@ class TestRunReadOnlyQuery(FrappeTestCase):
 		create_test_site_record(other, other.split(".")[0], self.team.name)
 
 		with self.assertRaisesRegex(
-			frappe.PermissionError, f"hasn't allowed database queries on {other}. Call request_access"
+			frappe.PermissionError, f"hasn't allowed database queries on {other} in this chat"
 		):
 			run_read_only_query(other, "SELECT 1")
 		agent.assert_not_called()
