@@ -18,7 +18,7 @@
 					</span>
 					<Badge :label="label" :theme="tone.badge" />
 				</div>
-				<p class="mt-0.5 truncate text-sm text-ink-gray-5">{{ caption }}</p>
+				<p class="mt-0.5 text-sm text-ink-gray-5">{{ caption }}</p>
 			</div>
 
 			<div
