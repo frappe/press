@@ -18,6 +18,8 @@ FOOTER = "<p><em>Written with the Troubleshoot assistant in the Frappe Cloud das
 # Helpdesk's Field Dependency feature writes these into each generated form script
 CHANGE_HANDLER = re.compile(r"(\w+)\s*:\s*\(newVal\)\s*=>\s*update_(\w+)\(newVal\)")
 OPTIONS_JSON = re.compile(r"^//JSON: (\".*\")\s*$", re.MULTILINE)
+# A thread longer than this is cut, keeping its start
+MAX_THREAD = 60
 TICKET_FIELDS = [
 	"name",
 	"subject",
@@ -73,20 +75,31 @@ class Helpdesk:
 		"""The newest tickets that `email` raised."""
 		return self.list("HD Ticket", [["raised_by", "=", email]], TICKET_FIELDS, limit)
 
-	def staff_replies(self, tickets: list[str]) -> list[dict]:
-		"""What support sent on these tickets, newest first."""
+	def own_ticket(self, email: str, ticket: int) -> dict | None:
+		"""The ticket, only if `email` raised it: someone else's reads as missing."""
+		rows = self.list("HD Ticket", [["name", "=", ticket], ["raised_by", "=", email]], TICKET_FIELDS, 1)
+		return rows[0] if rows else None
+
+	def thread(self, ticket: int) -> list[dict]:
+		"""A ticket's emails, from the customer and from support, oldest first.
+
+		Agents' internal notes are HD Ticket Comments, which this never reads.
+		"""
 		filters = [
 			["reference_doctype", "=", "HD Ticket"],
-			["reference_name", "in", tickets],
-			["sent_or_received", "=", "Sent"],
+			["reference_name", "=", ticket],
+			["communication_type", "=", "Communication"],
 		]
-		return self.list("Communication", filters, ["reference_name", "content", "creation"], 200)
+		fields = ["sent_or_received", "content", "creation"]
+		return self.list("Communication", filters, fields, MAX_THREAD, order_by="creation asc")
 
-	def list(self, doctype: str, filters: list, fields: list[str], limit: int) -> list[dict]:
+	def list(
+		self, doctype: str, filters: list, fields: list[str], limit: int, order_by: str = "creation desc"
+	) -> list[dict]:
 		params = {
 			"filters": json.dumps(filters),
 			"fields": json.dumps(fields),
-			"order_by": "creation desc",
+			"order_by": order_by,
 			"limit_page_length": limit,
 		}
 		return self.call("GET", f"/api/resource/{doctype}", params=params)["data"]
