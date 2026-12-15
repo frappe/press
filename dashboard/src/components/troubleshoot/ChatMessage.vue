@@ -18,8 +18,13 @@
 			<ChatSteps v-if="message.steps?.length" :steps="message.steps" />
 
 			<ChatProgress
-				v-if="message.status === 'pending' && message.progress?.steps.length"
+				v-if="
+					message.status === 'pending' &&
+					(message.progress?.steps.length || message.progress?.asking)
+				"
 				:progress="message.progress"
+				:read-only="readOnly"
+				@review="$emit('reviewAccess')"
 			/>
 			<p
 				v-else-if="message.status === 'pending'"
@@ -73,7 +78,7 @@ const props = defineProps<{
 	conversation?: string
 	readOnly?: boolean
 }>()
-defineEmits<{ retry: [] }>()
+defineEmits<{ retry: []; reviewAccess: [] }>()
 
 const html = computed(() => renderMarkdown(props.message.content))
 </script>

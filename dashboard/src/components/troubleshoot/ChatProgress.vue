@@ -30,6 +30,25 @@
 				>
 			</li>
 		</TransitionGroup>
+		<div
+			v-if="progress.asking"
+			class="flex flex-wrap items-center gap-2 rounded-md bg-surface-blue-2 px-3 py-2 text-ink-gray-8"
+		>
+			<LucideShieldQuestion class="size-4 shrink-0 text-ink-blue-3" />
+			<span
+				>{{ readOnly
+					? 'Waiting for the user to allow access'
+					: 'Troubleshoot is waiting for you to allow access' }}</span
+			>
+			<Button
+				v-if="!readOnly"
+				size="sm"
+				class="ml-auto"
+				@click="$emit('review')"
+			>
+				Review
+			</Button>
+		</div>
 		<p class="flex items-center gap-1.5 text-ink-gray-5">
 			<span v-if="status" class="ts-shimmer">{{ status }}</span>
 			<span v-if="status && elapsed" aria-hidden="true">·</span>
@@ -40,15 +59,18 @@
 
 <script setup lang="ts">
 import { useNow } from '@vueuse/core'
+import { Button } from 'frappe-ui'
 import { computed } from 'vue'
 import type { Progress, ProgressStep } from './conversation'
 import { progressLabel } from './steps'
 
-const props = defineProps<{ progress: Progress }>()
+const props = defineProps<{ progress: Progress; readOnly?: boolean }>()
+defineEmits<{ review: [] }>()
 const now = useNow({ interval: 1000 })
 
 // What Troubleshoot does between tool calls: reads GitHub for one, or reads their results
 const status = computed(() => {
+	if (props.progress.asking) return ''
 	if (props.progress.waiting) return 'Reading GitHub…'
 	const running = props.progress.steps.some((step) => step.state === 'running')
 	return running ? '' : 'Thinking…'

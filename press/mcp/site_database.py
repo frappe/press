@@ -11,6 +11,7 @@ from press.agent import Agent
 from press.guards import role_guard
 from press.mcp import READ_ONLY, dashboard_mcp
 from press.mcp.guardrails.redaction import redact
+from press.press.doctype.troubleshoot_conversation.access import Access
 
 MAX_ROWS = 50
 # Under the Agent's 30s gunicorn timeout, which would end the request with a 502
@@ -23,12 +24,12 @@ def run_read_only_query(site: str, query: str) -> dict:
 	"""Run one read-only SQL query on the site's database (MariaDB), and get at most 50 rows back.
 
 	Only SELECT, SHOW, EXPLAIN, DESCRIBE and WITH ... SELECT work. Frappe tables are named `tab<DocType>`,
-	such as `tabUser`. Use it only when the user allowed database queries for this conversation's site;
-	otherwise it refuses, and you can tell the user where to allow it. Select only the columns you need:
-	the results can hold the site's personal data.
+	such as `tabUser`. It works on a site whose database this chat may read: the picked site with Site
+	Database Access ticked, or a site the user allowed through request_access. Select only the columns
+	you need: the results can hold the site's personal data.
 
 	Args:
-		site: The site picked for this conversation.
+		site: A site whose database this chat may read.
 		query: One SQL statement.
 	"""
 	check_allowed(site)
@@ -59,16 +60,9 @@ def check_allowed(site: str):
 	name = frappe.flags.get("troubleshoot_conversation")
 	if not name:
 		frappe.throw("Database queries run only in a Troubleshoot conversation", frappe.PermissionError)
-	allowed, resource_type, resource = frappe.db.get_value(
-		"Troubleshoot Conversation", name, ["allow_database_queries", "resource_type", "resource"]
-	)
-	if resource_type != "Site" or resource != site:
+	if not Access(name).database(site):
 		frappe.throw(
-			"Database queries work only on the site picked for this conversation", frappe.PermissionError
-		)
-	if not allowed:
-		frappe.throw(
-			"The user hasn't allowed database queries in this conversation. Ask them to tick Site Database Access under the chat box.",
+			f"The user hasn't allowed database queries on {site} in this chat. Call request_access to ask them.",
 			frappe.PermissionError,
 		)
 	if not (ownership.has_document_access("Site", site) and role_guard.permits("Site", site)):

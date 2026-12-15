@@ -57,6 +57,8 @@
 						:allow-bench="conversation.allowBench"
 						@update:allow-database="setAllowDatabase"
 						@update:allow-bench="setAllowBench"
+						:grants="conversation.grants.length"
+						@open-access="accessListOpen = true"
 						placeholder="My site has been slow since 11am…"
 						:busy="limitReached"
 						@send="(text) => history.send(text)"
@@ -87,6 +89,7 @@
 							:read-only="conversation.readOnly"
 							:message
 							@retry="conversation.retry()"
+							@review-access="accessRequestOpen = true"
 						/>
 						<FollowUps
 							v-if="
@@ -129,6 +132,8 @@
 							:context="conversation.context"
 							@update:allow-database="setAllowDatabase"
 							@update:allow-bench="setAllowBench"
+							:grants="conversation.grants.length"
+							@open-access="accessListOpen = true"
 							placeholder="Ask a follow-up"
 							:busy="conversation.isBusy || limitReached"
 							@send="(text) => history.send(text)"
@@ -139,6 +144,13 @@
 				</div>
 			</template>
 		</div>
+		<!-- Troubleshoot's own request, and the chat's whole access list the user opens -->
+		<AccessRequestDialog
+			v-if="!conversation.readOnly"
+			v-model="accessRequestOpen"
+			:conversation="conversation"
+		/>
+		<AccessListDialog v-model="accessListOpen" :conversation="conversation" />
 	</div>
 </template>
 
@@ -148,6 +160,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import Header from '@/components/Header.vue'
+import AccessListDialog from '@/components/troubleshoot/AccessListDialog.vue'
+import AccessRequestDialog from '@/components/troubleshoot/AccessRequestDialog.vue'
 import ChatComposer from '@/components/troubleshoot/ChatComposer.vue'
 import ChatHistory from '@/components/troubleshoot/ChatHistory.vue'
 import ChatMessage from '@/components/troubleshoot/ChatMessage.vue'
@@ -180,6 +194,21 @@ const teamContext = computed(() => {
 	return { owner: team.user || team.name }
 })
 const composer = ref<InstanceType<typeof ChatComposer>>()
+const accessListOpen = ref(false)
+const accessRequestOpen = ref(false)
+// A new request from Troubleshoot opens its dialog; each poll brings a fresh copy of the same
+// request, so it's compared by content, and closing the dialog leaves Review in the progress
+watch(
+	() => JSON.stringify(conversation.value.accessRequest),
+	(request, before) => {
+		if (
+			request !== 'null' &&
+			request !== before &&
+			!conversation.value.readOnly
+		)
+			accessRequestOpen.value = true
+	},
+)
 const route = useRoute()
 const router = useRouter()
 const routed = computed(() => route.params.conversation as string | undefined)

@@ -35,13 +35,28 @@
 				@update:checked="$emit('update:allowDatabase', $event)"
 			/>
 			<AccessToggle
+				v-if="resource && resource.doctype !== 'Server'"
 				label="Bench Access"
 				short="Bench"
 				:checked="allowBench"
-				on="Troubleshoot may read bench code, storage, logs and processes"
-				off="Let Troubleshoot read bench code, storage, logs and processes"
+				:on="`Troubleshoot may read ${benchOf}`"
+				:off="`Let Troubleshoot read ${benchOf}`"
 				@update:checked="$emit('update:allowBench', $event)"
 			/>
+			<Tooltip text="What Troubleshoot may read in this chat">
+				<button
+					class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-outline-gray-2 px-2.5 text-sm text-ink-gray-6 transition-colors duration-100 hover:bg-surface-gray-2 hover:text-ink-gray-8 focus:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+					@click="$emit('openAccess')"
+				>
+					<LucideShieldCheck class="size-3.5" />
+					<span class="hidden sm:inline">Access</span>
+					<span
+						v-if="grants"
+						class="rounded-full bg-surface-gray-3 px-1.5 text-xs tabular-nums text-ink-gray-7"
+						>+{{ grants }}</span
+					>
+				</button>
+			</Tooltip>
 			<div class="ml-auto flex shrink-0 items-center gap-2">
 				<ContextMeter v-if="context?.used" :context="context" />
 				<Button
@@ -59,7 +74,7 @@
 </template>
 
 <script setup lang="ts">
-import { Button } from 'frappe-ui'
+import { Button, Tooltip } from 'frappe-ui'
 import { computed, nextTick, ref, watch } from 'vue'
 import AccessToggle from './AccessToggle.vue'
 import ContextMeter from './ContextMeter.vue'
@@ -73,6 +88,8 @@ const props = defineProps<{
 	resourceLocked?: boolean
 	allowDatabase?: boolean
 	allowBench?: boolean
+	// How many other sites and bench groups the chat may read
+	grants?: number
 	// Shown once the chat has an answer, next to Send
 	context?: ContextUsage
 }>()
@@ -80,10 +97,17 @@ const emit = defineEmits<{
 	send: [text: string]
 	'update:allowDatabase': [allow: boolean]
 	'update:allowBench': [allow: boolean]
+	openAccess: []
 }>()
 const resource = defineModel<Resource | undefined>('resource')
 
 const text = ref('')
+// What Bench Access covers for the picked site or bench group
+const benchOf = computed(() =>
+	resource.value?.doctype === 'Site'
+		? "this site's logs, and its bench's code, disk usage and processes"
+		: "this bench's code, disk usage, logs and processes",
+)
 const textarea = ref<HTMLTextAreaElement>()
 const canSend = computed(() => !props.busy && text.value.trim() !== '')
 

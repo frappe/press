@@ -112,13 +112,23 @@ class TestRunReadOnlyQuery(FrappeTestCase):
 		agent.assert_not_called()
 
 	@patch(AGENT)
-	def test_queries_work_only_on_the_picked_site(self, agent):
+	def test_queries_on_another_site_need_the_users_grant(self, agent):
+		agent.return_value.run_sql_query_in_database.return_value = {"success": True, "data": []}
 		other = f"other-{frappe.generate_hash(length=6)}.example.com"
 		create_test_site_record(other, other.split(".")[0], self.team.name)
 
-		with self.assertRaisesRegex(frappe.PermissionError, "only on the site picked"):
+		with self.assertRaisesRegex(
+			frappe.PermissionError, f"hasn't allowed database queries on {other}. Call request_access"
+		):
 			run_read_only_query(other, "SELECT 1")
 		agent.assert_not_called()
+
+		self.conversation.reload()
+		self.conversation.append(
+			"access_grants", {"resource_type": "Site", "resource": other, "database": 1, "bench": 0}
+		)
+		self.conversation.save(ignore_permissions=True)
+		self.assertEqual(run_read_only_query(other, "SELECT 1"), {"success": True, "data": []})
 
 	@patch(AGENT)
 	def test_queries_run_on_a_plan_without_database_access_as_sql_playground_does(self, agent):
