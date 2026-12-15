@@ -26,11 +26,12 @@
 				{{ resourceLabel(resource) }}
 			</span>
 			<AccessToggle
+				v-if="resource?.doctype === 'Site'"
 				label="Site Database Access"
 				short="Database"
 				:checked="allowDatabase"
-				:on="`Troubleshoot may run read-only queries on ${databaseScope}`"
-				:off="`Let Troubleshoot run read-only queries on ${databaseScope}`"
+				on="Troubleshoot may run read-only queries on this site's database"
+				off="Let Troubleshoot run read-only queries on this site's database"
 				@update:checked="$emit('update:allowDatabase', $event)"
 			/>
 			<AccessToggle
@@ -83,17 +84,6 @@ const emit = defineEmits<{
 const resource = defineModel<Resource | undefined>('resource')
 
 const text = ref('')
-// Whose databases the switch covers: the server allows the picked site, or the team's sites on the pick
-const DATABASE_SCOPES: Record<Resource['doctype'], string> = {
-	Site: "this site's database",
-	'Release Group': 'the databases of your sites on this bench',
-	Server: 'the databases of your sites on this server',
-}
-const databaseScope = computed(() =>
-	resource.value
-		? DATABASE_SCOPES[resource.value.doctype]
-		: "your sites' databases",
-)
 const textarea = ref<HTMLTextAreaElement>()
 const canSend = computed(() => !props.busy && text.value.trim() !== '')
 
