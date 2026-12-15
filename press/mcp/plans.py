@@ -31,21 +31,25 @@ def list_site_plans() -> dict:
 
 
 @dashboard_mcp.tool(annotations=READ_ONLY)
-def list_server_plans(server: str = "") -> dict:
+def list_server_plans(server: str = "", cluster: str = "") -> dict:
 	"""The server plans this user can pick, cheapest first, as the dashboard's plan picker lists them.
 
-	With a server, the plans it can move to: the same platform, and on some providers at least its current
-	disk. Without one, the plans for a new application server. Recommend a plan only from this list, and base
-	it on the server's CPU, memory and disk use from server_analytics. Give the plan's monthly price and what
-	changes, and say when a smaller plan fits the usage. Only the user can change the plan.
+	With a server, the plans it can move to: its region and platform, and on some providers at least its
+	current disk. Without one, the plans for a new application server in `cluster`. Recommend a plan only from
+	this list, and base it on the server's CPU, memory and disk use from server_analytics. Give the plan's
+	monthly price and what changes, and say when a smaller plan fits the usage. Only the user can change it.
 
 	Args:
 		server: An application or database server of this team, from list_documents on "Server" or "Database Server".
+		cluster: For a new server: a region, from list_documents on "Cluster". Leave it empty with a server.
 	"""
-	if not server:
-		return server_plans("Server")
-	doctype = server_doctype(server)
-	return server_plans(doctype, resource_name=server)
+	if server:
+		doctype = server_doctype(server)
+		region = frappe.db.get_value(doctype, server, "cluster")
+		return server_plans(doctype, cluster=region, resource_name=server)
+	if not cluster:
+		frappe.throw('Pass a server, or for a new server a cluster from list_documents on "Cluster"')
+	return server_plans("Server", cluster=cluster)
 
 
 def server_doctype(server: str) -> str:
