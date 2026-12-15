@@ -10,7 +10,6 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.api.tests.test_troubleshoot import configure_model, enable_troubleshoot, sign_in
 from press.mcp import frappe_mcp
-from press.mcp.follow_ups import TICKET_REPLY
 from press.mcp.test_github_code import TREE, tree_url
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
@@ -130,7 +129,8 @@ class TestTroubleshootRun(FrappeTestCase):
 
 		answer = self.conversation.chat_view()[-1]
 		self.assertEqual(
-			answer["follow_ups"], ["Show me the slowest queries", "How do I add an index?", TICKET_REPLY]
+			answer["follow_ups"],
+			["Show me the slowest queries", "Write me a support ticket", "How do I add an index?"],
 		)
 		self.assertEqual(answer["steps"], [])
 

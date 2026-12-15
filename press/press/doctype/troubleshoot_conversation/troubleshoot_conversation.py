@@ -61,8 +61,9 @@ FEEDBACK_PROMPT = (
 )
 FOLLOW_UPS_TOOL = "suggest_follow_ups"
 FOLLOW_UPS_PROMPT = (
-	f"Before every answer, call {FOLLOW_UPS_TOOL} with 2 short replies the user may want to send next, "
-	"in their own voice. Call it with your last tool calls when you can, so it costs no extra round. "
+	f"Before every answer, call {FOLLOW_UPS_TOOL} with 3 short replies the user may want to send next, "
+	"in their own voice. Most of the time, make one of them ask for a support ticket. "
+	"Call it with your last tool calls when you can, so it costs no extra round. "
 	"Don't call it when you decline a question that isn't about Frappe Cloud, so the chat offers no replies."
 )
 # The chat page shows these under each answer, and only the model's own picks
