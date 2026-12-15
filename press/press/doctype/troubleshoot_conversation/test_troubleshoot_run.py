@@ -344,17 +344,16 @@ class TestTroubleshootRun(FrappeTestCase):
 	def test_a_short_chat_takes_a_question(self):
 		self.conversation.check_room(ChatModel(), "Is my site up?")
 
-	def test_the_database_query_is_offered_only_for_a_site_with_site_database_access(self):
+	def test_the_database_query_is_offered_with_site_database_access_whatever_is_picked(self):
 		def offered() -> bool:
 			return DATABASE_TOOL in [tool["function"]["name"] for tool in self.conversation.chat_tools()]
 
 		self.assertFalse(offered())
-		self.conversation.update({"resource_type": "Site", "resource": "a.example.com"})
-		self.assertFalse(offered())
 		self.conversation.allow_database_queries = 1
 		self.assertTrue(offered())
-		self.conversation.update({"resource_type": "Server", "resource": "f1.example.com"})
-		self.assertFalse(offered())
+		for resource_type, resource in (("Site", "a.example.com"), ("Server", "f1.example.com")):
+			self.conversation.update({"resource_type": resource_type, "resource": resource})
+			self.assertTrue(offered())
 
 	def test_bench_access_off_withholds_the_agent_tools_and_says_so_in_the_prompt(self):
 		self.conversation.db_set("allow_bench_access", 0)
