@@ -31,6 +31,7 @@ const PROGRESS_LABELS: Record<string, Phrase> = {
 		['grep', 'find'].includes(String(args.tool))
 			? "Searching the bench's code"
 			: readingPath(args.args),
+	get_bench_storage_breakdown: "Checking the bench's disk space",
 	list_doctypes: 'Listing what it can look up',
 	list_documents: (args) =>
 		args.doctype ? `Looking up ${args.doctype} records` : undefined,

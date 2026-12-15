@@ -83,6 +83,7 @@ DATABASE_OFF = (
 BENCH_TOOLS = frozenset(
 	{
 		"read_bench_code",
+		"get_bench_storage_breakdown",
 		"log_browser_list_logs",
 		"log_browser_read_log",
 		"bench_get_processes",
@@ -90,8 +91,8 @@ BENCH_TOOLS = frozenset(
 	}
 )
 BENCH_OFF = (
-	"Bench Access is off, so you have no tool that reads bench code, log files, processes or running queries. "
-	"The user can turn it on by ticking Bench Access under the chat box."
+	"Bench Access is off, so you have no tool that reads bench code, storage, log files, processes or running "
+	"queries. The user can turn it on by ticking Bench Access under the chat box."
 )
 CHAT_TOO_LONG_FOR_QUESTION = (
 	"This chat is too long for another question. Start a new chat, and say in it what you found here."
