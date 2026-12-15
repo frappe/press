@@ -51,8 +51,9 @@ only what the caller sees in the dashboard.
   site in the conversation's scope (the picked site, the team's sites on the
   picked bench or server, or any of them when nothing is picked), through the
   Agent's read-only mode. It works only when the user allowed database queries
-  in that conversation and the plan has Database Access, and each query goes
-  into SQL Playground Log.
+  in that conversation, whatever the plan, as SQL Playground does: the plan's
+  Database Access is for database users. Each query goes into SQL Playground
+  Log.
 - `browser_fetch.py`: fetches the tools leave to the user's browser, so GitHub
   counts them against the user. A tool that needs one pauses the answer until the
   browser sends it. `server_fetch.py` fetches instead when the chat page has left.
