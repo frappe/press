@@ -62,16 +62,17 @@ FEEDBACK_PROMPT = (
 )
 FOLLOW_UPS_TOOL = "suggest_follow_ups"
 FOLLOW_UPS_PROMPT = (
-	f"Before every answer, call {FOLLOW_UPS_TOOL} with 3 short replies the user may want to send next, "
-	"in their own voice. Most of the time, make one of them ask for a support ticket, and always when your "
-	'answer offers to draft one: then one reply accepts it, such as "Yes, draft the ticket". '
+	f"Before every answer you give while you have tools, call {FOLLOW_UPS_TOOL} with 3 short replies the "
+	"user may want to send next, in their own voice. Most of the time, make one of them ask for a support "
+	"ticket, unless the user said no to one, and always when your answer offers to draft one: then one "
+	'reply accepts it, such as "Yes, draft the ticket". '
 	"Call it with your last tool calls when you can, so it costs no extra round. "
 	"Don't call it when you decline a question that isn't about Frappe Cloud, so the chat offers no replies."
 )
 # The chat page shows these under each answer, and only the model's own picks
 CHAT_ONLY_TOOLS = (FEEDBACK_TOOL, FOLLOW_UPS_TOOL)
-# The round before last: a draft, and the replies to offer under the answer that follows
-WRAP_UP_TOOLS = frozenset({DRAFT_TOOL, FOLLOW_UPS_TOOL})
+# The round before last runs only the draft, as its prompt says
+WRAP_UP_TOOLS = frozenset({DRAFT_TOOL})
 # A run wraps up once a round would fill this share of the model's context window
 WINDOW_SHARE = 0.95
 # Or once the job has used this share of its timeout, leaving time for a draft and an answer
@@ -665,8 +666,8 @@ def known_time_zone(name: str | None) -> str | None:
 def round_plan(attempt: int) -> tuple[list[dict], set[str] | None, str]:
 	"""A round's one-off system messages, the tools it may run (None for all), and its tool choice.
 
-	The second-to-last round may run only the draft and the follow-ups, so a long investigation can still
-	end in a draft and offer replies; the last runs none, so the model answers with what it found.
+	The second-to-last round may run only the draft tool, so a long investigation can still end in a
+	draft; the last runs none, so the model answers with what it found instead of throwing it away.
 	"""
 	if attempt == MAX_ROUNDS:
 		return [{"role": "system", "content": get_prompt("final_round_prompt")}], set(), "auto"
