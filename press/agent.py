@@ -1297,15 +1297,6 @@ Response: {reason or getattr(result, "text", "Unknown")}
 	def get_sites_info(self, bench, since):
 		return self.post(f"benches/{bench.name}/info", data={"since": since})
 
-	def get_site_analytics(self, site):
-		result = self.get(f"benches/{site.bench}/sites/{site.name}/analytics")
-		if result:
-			return result["data"]
-		return None
-
-	def get_sites_analytics(self, bench):
-		return self.get(f"benches/{bench.name}/analytics")
-
 	def describe_database_table(self, site, doctype, columns):
 		data = {"doctype": doctype, "columns": list(columns)}
 		return self.post(

@@ -20,7 +20,7 @@ import requests
 import rq
 from frappe import _, has_permission
 from frappe.core.utils import find
-from frappe.frappeclient import FrappeClient, FrappeException
+from frappe.frappeclient import FrappeClient
 from frappe.model.document import Document
 from frappe.model.naming import append_number_if_name_exists
 from frappe.utils import (
@@ -92,7 +92,6 @@ from press.press.doctype.marketplace_app.marketplace_app import (
 )
 from press.press.doctype.resource_tag.tag_helpers import TagHelpers
 from press.press.doctype.site_activity.site_activity import log_site_activity
-from press.press.doctype.site_analytics.site_analytics import create_site_analytics
 from press.press.doctype.site_config.site_config import (
 	decode_json_config_value,
 	decode_number_config_value,
@@ -1600,11 +1599,6 @@ class Site(Document, TagHelpers):
 		log_site_activity(
 			self.name, "Update Configuration", reason="Rotate communication secret", job=job.name
 		)
-		if frappe.db.exists("Product Trial Request", {"site": self.name, "status": "Site Created"}):
-			# After commit, so that a failed call to the site can't undo the rotation
-			frappe.enqueue_doc(
-				"Site", self.name, "create_sync_user_webhook", queue="short", enqueue_after_commit=True
-			)
 
 	def validate_communication_secret_can_rotate(self):
 		if self.status not in ("Active", "Inactive", "Broken", "Suspended"):
@@ -2577,12 +2571,6 @@ class Site(Document, TagHelpers):
 		agent = Agent(self.server)
 		return agent.get_site_info(self, database_only=database_only)
 
-	def fetch_analytics(self):
-		agent = Agent(self.server)
-		if agent.should_skip_requests():
-			return None
-		return agent.get_site_analytics(self)
-
 	def get_disk_usages(self):
 		try:
 			last_usage = frappe.get_last_doc("Site Usage", {"site": self.name})
@@ -2733,70 +2721,6 @@ class Site(Document, TagHelpers):
 
 		if to_save:
 			self.save()
-
-	def sync_analytics(self, analytics=None):
-		if not analytics:
-			analytics = self.fetch_analytics()
-		if analytics:
-			create_site_analytics(self.name, analytics)
-
-	def create_sync_user_webhook(self):
-		"""
-		Create or update 3 webhook records in the site to sync the user with press
-		- One for user record creation
-		- One for user record update
-		- One for user record deletion
-		"""
-		conn = self.get_connection_as_admin()
-		doctype_data = {
-			"doctype": "Webhook",
-			"webhook_doctype": "User",
-			"enabled": 1,
-			"request_url": "https://frappecloud.com/api/method/press.api.site_login.sync_product_site_user",
-			"request_method": "POST",
-			"request_structure": "JSON",
-			"webhook_json": """{ "user_info": { "email": "{{doc.email}}", "enabled": "{{doc.enabled}}" } }""",
-			"webhook_headers": [
-				{"key": "x-site", "value": self.name},
-				{"key": "Content-Type", "value": "application/json"},
-				{"key": "x-site-token", "value": self.saas_communication_secret},
-			],
-		}
-
-		webhook_data = [
-			{
-				"name": "Sync User records with Frappe Cloud on create",
-				"webhook_docevent": "after_insert",
-			},
-			{
-				"name": "Sync User records with Frappe Cloud on update",
-				"webhook_docevent": "on_update",
-				"condition": """doc.has_value_changed("enabled")""",
-			},
-			{
-				"name": "Sync User records with Frappe Cloud on delete",
-				"webhook_docevent": "on_trash",
-			},
-		]
-
-		for webhook in webhook_data:
-			try:
-				conn.insert({**doctype_data, **webhook})
-			except FrappeException as ex:
-				if "frappe.exceptions.DuplicateEntryError" not in str(ex):
-					raise ex
-				# Puts the current communication secret in the existing webhook
-				conn.update({**doctype_data, **webhook})
-
-	def sync_users_to_product_site(self, analytics=None):
-		from press.press.doctype.site_user.site_user import create_user_for_product_site
-
-		if self.is_standby:
-			return
-		if not analytics:
-			analytics = self.fetch_analytics()
-		if analytics:
-			create_user_for_product_site(self.name, analytics)
 
 	def prefill_setup_wizard(self, system_settings_payload: dict, user_payload: dict):
 		"""Prefill setup wizard with the given payload.
