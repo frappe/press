@@ -74,6 +74,8 @@ const PROGRESS_LABELS: Record<string, Phrase> = {
 	search_frappe_docs: 'Searching the Frappe docs',
 	read_frappe_docs: (args) =>
 		args.route ? `Reading ${args.route} in the docs` : 'Reading the docs',
+	search_frappe_forum: 'Searching the Frappe forum',
+	read_frappe_forum_topic: 'Reading a forum topic',
 }
 
 // A short phrase for a tool call in the live list, without its raw arguments

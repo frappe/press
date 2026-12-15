@@ -43,6 +43,9 @@ only what the caller sees in the dashboard.
 - `frappe_docs.py`: `search_frappe_docs` and `read_frappe_docs` search and
   read docs.frappe.io. Press fetches them, because docs.frappe.io doesn't allow
   calls from other sites' pages.
+- `frappe_forum.py`: `search_frappe_forum` and `read_frappe_forum_topic` search and
+  read the community forum at discuss.frappe.io. A last resort, at most 2
+  searches an answer, because forum posts are often old.
 - `guardrails/redaction.py`: removes secrets from every result.
 - `tools/telemetry/clients.py`: the Prometheus and Elasticsearch clients. The
   support agent and Request Abuse Daily use them. They are not tools.
