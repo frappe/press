@@ -7,6 +7,7 @@ from frappe.tests.utils import FrappeTestCase
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	FEEDBACK_PROMPT,
+	FOLLOW_UPS_PROMPT,
 	TOOL_OUTPUT_IS_DATA,
 	TroubleshootConversation,
 )
@@ -180,10 +181,10 @@ class TestTroubleshootConversation(FrappeTestCase):
 		configure_settings()
 		content = self.create_conversation("OpenAI").system_message()["content"]
 
-		team = frappe.db.get_value("Team", self.team.name, "team_title") or self.team.name
+		team = f"{self.team.user}'s team"
 		self.assertEqual(
 			content,
 			f"Help the team {team}. The user hasn't picked a site, bench or server.\n\n"
 			f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}\n\n{TOOL_OUTPUT_IS_DATA}"
-			f"\n\n{FEEDBACK_PROMPT}",
+			f"\n\n{FEEDBACK_PROMPT}\n\n{FOLLOW_UPS_PROMPT}",
 		)

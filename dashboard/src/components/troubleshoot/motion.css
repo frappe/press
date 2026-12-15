@@ -1,0 +1,82 @@
+/* Troubleshoot's motion: shimmer on work in progress, a reveal for new answers */
+
+/* A bright band sweeps across dimmed text; a mask keeps it theme-agnostic */
+.ts-shimmer {
+	mask-image: linear-gradient(90deg, #0008 40%, #000 50%, #0008 60%);
+	mask-size: 200% 100%;
+	-webkit-mask-image: linear-gradient(90deg, #0008 40%, #000 50%, #0008 60%);
+	-webkit-mask-size: 200% 100%;
+	animation: ts-shimmer 1.8s linear infinite;
+}
+
+@keyframes ts-shimmer {
+	from {
+		mask-position: 100% 0;
+		-webkit-mask-position: 100% 0;
+	}
+	to {
+		mask-position: -100% 0;
+		-webkit-mask-position: -100% 0;
+	}
+}
+
+/* An answer's blocks fade up one after another */
+.ts-reveal > * {
+	animation: ts-reveal 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.ts-reveal > :nth-child(2) {
+	animation-delay: 60ms;
+}
+.ts-reveal > :nth-child(3) {
+	animation-delay: 120ms;
+}
+.ts-reveal > :nth-child(4) {
+	animation-delay: 180ms;
+}
+.ts-reveal > :nth-child(n + 5) {
+	animation-delay: 240ms;
+}
+
+@keyframes ts-reveal {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+		filter: blur(2px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+		filter: none;
+	}
+}
+
+/* For <TransitionGroup name="ts-step"> and <Transition name="ts-fade"> */
+.ts-step-enter-active,
+.ts-fade-enter-active {
+	transition:
+		opacity 0.3s ease,
+		transform 0.3s ease;
+}
+.ts-fade-leave-active {
+	transition: opacity 0.15s ease;
+}
+.ts-step-enter-from {
+	opacity: 0;
+	transform: translateY(4px);
+}
+.ts-fade-enter-from,
+.ts-fade-leave-to {
+	opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ts-shimmer,
+	.ts-reveal > * {
+		animation: none;
+	}
+	.ts-step-enter-active,
+	.ts-fade-enter-active,
+	.ts-fade-leave-active {
+		transition: none;
+	}
+}

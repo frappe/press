@@ -23,10 +23,30 @@ only what the caller sees in the dashboard.
   form as this team sees it, and `draft_support_ticket` drafts a ticket from
   it. The draft tool is the only one not marked read-only, but it saves
   nothing: the user edits the draft and files it from the chat page.
+- `past_tickets.py`: `list_my_support_tickets` lists the user's own past
+  tickets. It takes no arguments: the code picks the signed-in user.
+  `read_my_support_ticket` reads one ticket's emails, and Helpdesk only finds
+  it when the signed-in user raised it. Agents' internal notes (HD Ticket
+  Comment) are never read.
+- `plans.py`: `list_site_plans` and `list_server_plans` list the plans the
+  user can pick, with the dashboard's plan pickers' rules, so the model
+  recommends only plans the user can take. Site plans are for one site (its
+  server kind, provider and bench), and server plans for one server or region.
+  Both need the team to own the site or server.
 - `bench_code.py`: `read_bench_code` reads the app code a bench runs, with
   one of cat, head, tail, ls, wc, stat, grep or find. It checks the team and
   Press Roles; the Agent's `/benches/<bench>/code/read` checks the tool, its
   options and its paths, and runs it without a shell in the bench's container.
+- `bench_storage.py`: `get_bench_storage_breakdown` cuts the bench's branch out
+  of the Agent's storage breakdown of its server, which covers every bench
+  there, so it works only on a server the team owns. The Agent keeps the 5
+  largest entries a level, so a small bench can be missing. A server is
+  scanned at most once in 2 minutes, and a failed scan isn't cached.
+  Prometheus can't replace it: node_exporter measures whole filesystems, not
+  folders.
+- The tools that read through the Agent (bench code and storage, logs,
+  processes, running queries) are `BENCH_TOOLS` in the conversation's
+  controller. The chat offers them only while the user leaves Bench Access on.
 - `site_database.py`: `run_read_only_query` runs one read-only SQL query on
   the conversation's site, through the Agent's read-only mode. It works only
   when the user allowed database queries in that conversation and the plan
@@ -43,6 +63,9 @@ only what the caller sees in the dashboard.
 - `frappe_docs.py`: `search_frappe_docs` and `read_frappe_docs` search and
   read docs.frappe.io. Press fetches them, because docs.frappe.io doesn't allow
   calls from other sites' pages.
+- `frappe_forum.py`: `search_frappe_forum` and `read_frappe_forum_topic` search and
+  read the community forum at discuss.frappe.io. A last resort, at most 2
+  searches an answer, because forum posts are often old.
 - `guardrails/redaction.py`: removes secrets from every result.
 - `tools/telemetry/clients.py`: the Prometheus and Elasticsearch clients. The
   support agent and Request Abuse Daily use them. They are not tools.

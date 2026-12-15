@@ -10,6 +10,8 @@ export type MessageStatus = 'pending' | 'done' | 'error'
 export interface Step {
 	label: string
 	detail?: string
+	// What the model wrote while it worked, rather than a tool call
+	kind?: 'thought'
 }
 
 // A tool call of the answer Troubleshoot is working on
@@ -41,6 +43,8 @@ export interface Message {
 	status: MessageStatus
 	steps?: Step[]
 	ticket?: Ticket | null
+	// Replies the user can send next with a click
+	follow_ups?: string[]
 	error?: string
 	progress?: Progress
 }
@@ -105,6 +109,7 @@ interface Answer {
 	content: string
 	steps: Step[]
 	ticket: Ticket | null
+	follow_ups: string[]
 }
 
 const POLL_INTERVAL_MS = 1500
@@ -121,6 +126,12 @@ export class Conversation {
 	resource: Resource | undefined = undefined
 	// The user let Troubleshoot run read-only queries on the picked site's database
 	allowDatabase = false
+	// The user let Troubleshoot read bench code, logs and processes through the Agent
+	allowBench = true
+	// Frappe Cloud staff reading a customer's chat: they see it, and change nothing
+	readOnly = false
+	// Whose chat staff are reading
+	owner: string | null = null
 	context: ContextUsage | undefined = undefined
 	feedback: Feedback = {
 		requested: false,
@@ -217,6 +228,9 @@ export class Conversation {
 	private apply(conversation: any) {
 		this.messages = conversation.messages.map(createMessage)
 		this.allowDatabase = Boolean(conversation.allow_database_queries)
+		this.allowBench = Boolean(conversation.allow_bench_access)
+		this.readOnly = Boolean(conversation.read_only)
+		this.owner = conversation.owner ?? null
 		this.context = conversation.context
 		this.mergeFeedback(conversation.feedback)
 		if (['Running', 'Waiting'].includes(conversation.status)) {
@@ -231,6 +245,14 @@ export class Conversation {
 				}),
 			)
 		}
+	}
+
+	// The last answer, whose replies the page offers while nothing else is on its way
+	get lastAnswer() {
+		const last = this.messages.at(-1)
+		return last?.role === 'assistant' && last.status === 'done'
+			? last
+			: undefined
 	}
 
 	get isReplying() {
@@ -258,17 +280,29 @@ export class Conversation {
 	}
 
 	async setAllowDatabase(allow: boolean) {
-		const before = this.allowDatabase
-		this.allowDatabase = allow
+		await this.setAccess('allowDatabase', 'set_database_queries', allow)
+	}
+
+	async setAllowBench(allow: boolean) {
+		await this.setAccess('allowBench', 'set_bench_access', allow)
+	}
+
+	private async setAccess(
+		key: 'allowDatabase' | 'allowBench',
+		method: string,
+		allow: boolean,
+	) {
+		const before = this[key]
+		this[key] = allow
 		// Before the first question, it goes to the server with the question
 		if (!this.name) return
 		try {
-			await call('press.api.troubleshoot.set_database_queries', {
+			await call(`press.api.troubleshoot.${method}`, {
 				conversation: this.name,
 				allow,
 			})
 		} catch (error) {
-			this.allowDatabase = before
+			this[key] = before
 			throw error
 		}
 	}
@@ -283,7 +317,12 @@ export class Conversation {
 		const reply = this.pending()
 		this.track(conversation)
 		try {
-			const answer = await waitForAnswer(this.name!, (c) => this.track(c))
+			// Only the chat's own page fetches from GitHub for its paused answer
+			const answer = await waitForAnswer(
+				this.name!,
+				(c) => this.track(c),
+				!this.readOnly,
+			)
 			this.answered(reply, answer)
 		} catch (error: any) {
 			reply.status = 'error'
@@ -300,6 +339,7 @@ export class Conversation {
 				resource_type: this.resource?.doctype,
 				resource: this.resource?.name,
 				allow_database_queries: this.allowDatabase,
+				allow_bench_access: this.allowBench,
 				// So the model reads times such as "since 11am" in the user's time zone
 				time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			})
@@ -380,6 +420,7 @@ export class Conversation {
 async function waitForAnswer(
 	name: string,
 	onPoll: (conversation: Poll) => void,
+	fetches = true,
 ): Promise<Answer> {
 	const deadline = Date.now() + POLL_LIMIT_MS
 	while (Date.now() < deadline) {
@@ -391,13 +432,13 @@ async function waitForAnswer(
 		if (conversation.status === 'Failed') {
 			throw new Error(conversation.error || 'Troubleshoot could not answer')
 		}
-		if (conversation.status === 'Waiting') {
+		if (conversation.status === 'Waiting' && fetches) {
 			// The answer waits for this browser to read GitHub for it
 			await call('press.api.troubleshoot.submit_browser_fetches', {
 				conversation: name,
 				results: await fetchAll(conversation.browser_fetches),
 			})
-		} else if (conversation.status !== 'Running') {
+		} else if (!['Running', 'Waiting'].includes(conversation.status)) {
 			return conversation.messages.at(-1)
 		}
 	}

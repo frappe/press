@@ -10,6 +10,18 @@
 				</h1>
 			</div>
 
+			<p
+				v-if="!consent.error && consent.releases.length"
+				class="flex items-start gap-2 rounded-md bg-surface-blue-2 px-3 py-2 text-sm leading-5 text-ink-gray-8"
+				title="New since you last agreed to this notice"
+			>
+				<LucideSparkles class="mt-0.5 size-4 shrink-0 text-ink-blue-3" />
+				<span>
+					<span class="font-medium">New:</span>
+					{{ consent.releases.join(' · ') }}
+				</span>
+			</p>
+
 			<p v-if="consent.error" class="text-p-base text-ink-red-4">
 				{{ consent.error }}
 			</p>
