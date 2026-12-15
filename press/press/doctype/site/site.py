@@ -3181,7 +3181,11 @@ class Site(Document, TagHelpers):
 			return
 
 		trial_plans = frappe.get_all("Site Plan", {"is_trial_plan": 1, "enabled": 1}, pluck="name")
-		has_valid_payment = team.default_payment_method or team.get_balance()
+		has_valid_payment = (
+			team.default_payment_method
+			or team.get_balance()
+			or (team.payment_mode == "UPI Autopay" and team.has_active_upi_mandate())
+		)
 
 		if (not has_valid_payment and self.plan in trial_plans) or not team.payment_mode:
 			frappe.throw(
