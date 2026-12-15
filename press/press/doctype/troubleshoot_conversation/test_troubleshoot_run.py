@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_to_date, now_datetime
 
 from press.api.tests.test_troubleshoot import configure_model, enable_troubleshoot, sign_in
 from press.mcp import frappe_mcp
@@ -253,6 +254,24 @@ class TestTroubleshootRun(FrappeTestCase):
 			{"draft_support_ticket", "suggest_follow_ups"},
 		)
 		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_a_run_near_its_job_timeout_skips_to_the_draft_and_the_answer(self):
+		self.conversation.db_set("run_started", add_to_date(now_datetime(), minutes=-13))
+		with patch(POST, side_effect=[answers("Here is what I found so far.")]) as post:
+			self.conversation.run()
+
+		request = post.call_args.kwargs["json"]
+		self.assertEqual(request["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
+		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_a_fresh_run_with_room_in_the_window_investigates_with_every_tool(self):
+		self.conversation.db_set("run_started", now_datetime())
+		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		request = post.call_args.kwargs["json"]
+		self.assertNotEqual(request["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
+		self.assertGreater(len(request["tools"]), 2)
 
 	def test_a_request_too_long_for_the_model_is_answered_without_this_questions_tool_results(self):
 		with patch(
