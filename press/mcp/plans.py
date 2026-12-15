@@ -37,7 +37,9 @@ def list_site_plans(site: str) -> dict:
 	provider has its own prices, and plans the site can't take are left out. Recommend a plan only from this
 	list, and base it on the site's usage: site_current_plan and analytics_daily_usage. Give the plan's
 	monthly price and what changes. Every team wants to spend less, so say when a smaller plan fits the
-	usage. Only the user can change the plan, from the site's page.
+	usage. Only the user can change the plan, from the site's page. Prices and limits can change, and the
+	dashboard can refuse a plan for a reason this list doesn't show, so tell the user to check the plan in
+	the site's plan picker before they switch.
 
 	Args:
 		site: The site's name, such as "example.frappe.cloud".
@@ -55,6 +57,8 @@ def list_server_plans(server: str = "", cluster: str = "") -> dict:
 	current disk. Without one, the plans for a new application server in `cluster`. Recommend a plan only from
 	this list, and base it on the server's CPU, memory and disk use from server_analytics. Give the plan's
 	monthly price and what changes, and say when a smaller plan fits the usage. Only the user can change it.
+	Prices and limits can change, and the dashboard can refuse a plan for a reason this list doesn't show,
+	so tell the user to check the plan in the server's plan picker before they switch.
 
 	Args:
 		server: An application or database server of this team, from list_documents on "Server" or "Database Server".
