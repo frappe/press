@@ -68,6 +68,8 @@ FOLLOW_UPS_PROMPT = (
 )
 # The chat page shows these under each answer, and only the model's own picks
 CHAT_ONLY_TOOLS = (FEEDBACK_TOOL, FOLLOW_UPS_TOOL)
+# The round before last: a draft, and the replies to offer under the answer that follows
+WRAP_UP_TOOLS = frozenset({DRAFT_TOOL, FOLLOW_UPS_TOOL})
 # A run wraps up once a round would fill this share of the model's context window
 WINDOW_SHARE = 0.95
 # A question is taken only while its first request fills less than this, leaving rounds to investigate
@@ -237,7 +239,7 @@ class TroubleshootConversation(Document):
 			if self.current_round < MAX_ROUNDS - 1 and self.near_window(model, tools):
 				self.current_round = MAX_ROUNDS - 1
 			nudge, allowed, choice = round_plan(self.current_round)
-			if allowed == {DRAFT_TOOL}:
+			if allowed == WRAP_UP_TOOLS:
 				nudge = [*draft_hint(), *nudge]
 			called, fetches = self.answer_round(model, tools, nudge, allowed, choice)
 			if fetches or not called:
@@ -647,14 +649,14 @@ def known_time_zone(name: str | None) -> str | None:
 def round_plan(attempt: int) -> tuple[list[dict], set[str] | None, str]:
 	"""A round's one-off system messages, the tools it may run (None for all), and its tool choice.
 
-	The second-to-last round may run only the draft tool, so a long investigation can still end in a
-	draft; the last runs none, so the model answers with what it found instead of throwing it away.
+	The second-to-last round may run only the draft and the follow-ups, so a long investigation can still
+	end in a draft and offer replies; the last runs none, so the model answers with what it found.
 	"""
 	if attempt == MAX_ROUNDS:
 		return [{"role": "system", "content": get_prompt("final_round_prompt")}], set(), "auto"
 	if attempt == MAX_ROUNDS - 1:
 		# One round is too few to read the form and then draft; the draft reports what it didn't accept
-		return [{"role": "system", "content": get_prompt("wrap_up_prompt")}], {DRAFT_TOOL}, "auto"
+		return [{"role": "system", "content": get_prompt("wrap_up_prompt")}], set(WRAP_UP_TOOLS), "auto"
 	return [], None, "auto"
 
 
