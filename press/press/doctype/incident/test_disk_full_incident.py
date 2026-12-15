@@ -44,7 +44,6 @@ def set_up_one_engineer_to_call():
 	"press.press.doctype.alertmanager_webhook_log.alertmanager_webhook_log.enqueue_doc",
 	new=foreground_enqueue_doc,
 )
-@patch.object(AlertmanagerWebhookLog, "send_telegram_notification", new=Mock())
 @patch.object(AlertmanagerWebhookLog, "react", new=Mock())
 @patch("press.press.doctype.incident.incident.frappe.db.commit", new=Mock())
 @patch("press.press.doctype.press_settings.press_settings.Client", new=MockTwilioClient)
