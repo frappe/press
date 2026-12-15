@@ -923,6 +923,12 @@ def app_details_for_new_public_site():
 	return marketplace_apps
 
 
+def _attach_dedicated_server_prices(servers: list[dict]) -> None:
+	# Plans with `minimum_server_price_usd` need it, as in `_get_team_dedicated_server_info`
+	for server in servers:
+		server["price_usd"] = get_dedicated_server_price(server["name"])
+
+
 def _get_dedicated_server_info_for_release_group(release_group_name: str) -> dict:
 	"""
 	check servers linked to a release group and determine dedicated server deployment options.
@@ -960,6 +966,7 @@ def _get_dedicated_server_info_for_release_group(release_group_name: str) -> dic
 
 	public_servers = [s for s in servers if s.public]
 	team_private_servers = [s for s in servers if not s.public and s.team == current_team]
+	_attach_dedicated_server_prices(team_private_servers)
 
 	num_private = len(team_private_servers)
 	has_public_server = bool(public_servers)
