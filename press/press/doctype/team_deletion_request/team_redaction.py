@@ -127,10 +127,7 @@ class TeamRedaction:
 		values += [self.team.get(field) for field in TEAM_FIELDS]
 		values += [value for address in self.addresses for value in address_values(address)]
 		texts = {value for value in values if is_secret(value)} - set(self.users)
-		pairs = emails + [(text, REDACTED) for text in sorted(texts, key=len, reverse=True)]
-		# Version data is JSON, where quotes and line breaks are escaped
-		escaped = [(json.dumps(secret)[1:-1], value) for secret, value in pairs]
-		return pairs + [pair for pair in escaped if pair not in pairs]
+		return with_json_escapes(emails + [(text, REDACTED) for text in sorted(texts, key=len, reverse=True)])
 
 	def delete_team_files(self):
 		"""Such as the public company logo, which stays at its URL until the file goes."""
@@ -166,14 +163,7 @@ class TeamRedaction:
 		frappe.db.set_value("Team", switched, "last_used_team", None, update_modified=False)
 
 	def delete_addresses(self):
-		"""The name holds the address title, so delete instead of redact. Keep addresses others link to."""
-		own_links = [str(self.team.name), *self.payment_methods]
-		for address in self.addresses:
-			links = {"parenttype": "Address", "parent": address}
-			if frappe.db.exists("Dynamic Link", {**links, "link_name": ("not in", own_links)}):
-				frappe.db.delete("Dynamic Link", {**links, "link_name": ("in", own_links)})
-			else:
-				delete_permanently("Address", address)
+		delete_or_unlink_addresses(self.addresses, [str(self.team.name), *self.payment_methods])
 
 	def redact_account_requests(self):
 		for request in self.account_requests:
@@ -237,6 +227,22 @@ def get_account_requests(team: Team, users: list[str]) -> list[str]:
 		},
 		pluck="name",
 	)
+
+
+def delete_or_unlink_addresses(addresses: list[str], own_links: list[str]):
+	"""The name holds the address title, so delete instead of redact. Keep addresses others link to."""
+	for address in addresses:
+		links = {"parenttype": "Address", "parent": address}
+		if frappe.db.exists("Dynamic Link", {**links, "link_name": ("not in", own_links)}):
+			frappe.db.delete("Dynamic Link", {**links, "link_name": ("in", own_links)})
+		else:
+			delete_permanently("Address", address)
+
+
+def with_json_escapes(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+	"""Version data is JSON, where quotes and line breaks are escaped."""
+	escaped = [(json.dumps(secret)[1:-1], value) for secret, value in pairs]
+	return pairs + [pair for pair in escaped if pair not in pairs]
 
 
 def is_secret(value) -> bool:
