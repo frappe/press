@@ -89,6 +89,23 @@ class TestPlans(FrappeTestCase):
 		self.assertNotIn(dedicated, listed)
 		self.assertNotIn(other_provider, listed)
 
+	def test_site_plans_leave_out_the_current_plan_and_downgrades_it_would_refuse(self):
+		site = self.shared_site()
+		current = self.plan_for_this_user(price_usd=25)
+		frappe.db.set_value("Site", site, "plan", current)
+		tiny = self.plan_for_this_user(price_usd=5, allow_downgrading_from_other_plan=False)
+		cheaper = self.plan_for_this_user(price_usd=10)
+		bigger = self.plan_for_this_user(price_usd=50, allow_downgrading_from_other_plan=False)
+		self.sign_in()
+
+		listed = self.listed(site)
+
+		self.assertNotIn(current, listed)
+		self.assertNotIn(tiny, listed)
+		self.assertIn(cheaper, listed)
+		# Only a downgrade needs the plan to allow it
+		self.assertIn(bigger, listed)
+
 	def test_site_plans_leave_out_plans_kept_for_other_benches(self):
 		site = self.shared_site()
 		kept = self.plan_for_this_user(release_groups=[create_test_release_group([create_test_app()]).name])

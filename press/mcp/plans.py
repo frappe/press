@@ -23,6 +23,7 @@ PICKER_FIELDS = (
 	"dedicated_server_plan",
 	"restrict_based_on_dedicated_server_plan",
 	"minimum_server_price_usd",
+	"allow_downgrading_from_other_plan",
 )
 # The picker prices these providers as AWS
 AWS_PRICED = ("Generic", "Scaleway")
@@ -82,34 +83,50 @@ def server_doctype(server: str) -> str:
 
 
 class SitePicker:
-	"""The site plan picker's rules for one site, as the dashboard applies them."""
+	"""The site plan picker's rules for one site, and the plan change's, as the dashboard applies them."""
 
 	def __init__(self, site: str):
 		if not (ownership.has_document_access("Site", site) and role_guard.permits("Site", site)):
 			frappe.throw(f"You don't have access to Site {site}", frappe.PermissionError)
-		self.server, self.group = frappe.db.get_value("Site", site, ["server", "group"])
+		self.server, self.group, self.plan = frappe.db.get_value("Site", site, ["server", "group", "plan"])
+		self.price = frappe.db.get_value("Site Plan", self.plan, "price_usd") if self.plan else None
 		self.dedicated = is_dedicated_server(self.server)
 		provider = frappe.db.get_value("Server", self.server, "provider")
 		self.provider = "AWS EC2" if provider in AWS_PRICED else provider
-		public, central = frappe.db.get_value("Release Group", self.group, ["public", "central_bench"]) or (
-			0,
-			0,
-		)
-		self.private_bench = not (public or central)
+		group = frappe.db.get_value("Release Group", self.group, ["public", "central_bench"]) or (0, 0)
+		self.private_bench = not any(group)
 		self.server_price = get_dedicated_server_price(self.server) if self.dedicated else 0
 
 	def offers(self, plan: dict) -> bool:
 		return (
+			plan["name"] != self.plan
+			and self.fits_server(plan)
+			and self.fits_bench(plan)
+			and self.can_change_to(plan)
+		)
+
+	def fits_server(self, plan: dict) -> bool:
+		"""Dedicated or shared as the site's server, priced for its provider, and within its server's price."""
+		return (
 			bool(plan.get("dedicated_server_plan")) == self.dedicated
 			and (not plan.get("cloud_providers") or self.provider in plan["cloud_providers"])
-			and (not plan.get("restricted_plan") or self.group in kept_for(plan["name"]))
-			and not (self.private_bench and not plan.get("private_benches"))
 			and not (
 				self.dedicated
 				and plan.get("restrict_based_on_dedicated_server_plan")
 				and not (self.server_price or 0) >= (plan.get("minimum_server_price_usd") or 0)
 			)
 		)
+
+	def fits_bench(self, plan: dict) -> bool:
+		"""Kept for the site's bench group, if kept for any, and allowing a private bench on one."""
+		return (not plan.get("restricted_plan") or self.group in kept_for(plan["name"])) and not (
+			self.private_bench and not plan.get("private_benches")
+		)
+
+	def can_change_to(self, plan: dict) -> bool:
+		"""As Site Plan Change: a cheaper plan that doesn't allow downgrading to it refuses the change."""
+		downgrade = self.price is not None and self.price > (plan.get("price_usd") or 0)
+		return not (downgrade and not plan.get("allow_downgrading_from_other_plan"))
 
 
 def kept_for(plan: str) -> list[str]:
