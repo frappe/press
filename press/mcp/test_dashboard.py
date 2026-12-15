@@ -8,7 +8,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from press.api.bench import cached_processes, get_processes
-from press.api.site import protected
+from press.api.site import current_plan, protected
 from press.api.tests.test_troubleshoot import enable_troubleshoot
 from press.mcp import check_troubleshoot_enabled
 from press.mcp.dashboard import (
@@ -170,6 +170,10 @@ class TestDashboardTools(FrappeTestCase):
 	def test_bench_processes_are_a_tool_named_after_the_api(self):
 		self.assertIn(get_processes, whitelisted)
 		self.assertEqual(api_tool(get_processes).__name__, "bench_get_processes")
+
+	def test_site_plan_usage_is_a_tool_named_after_the_api(self):
+		self.assertIn(current_plan, whitelisted)
+		self.assertEqual(api_tool(current_plan).__name__, "site_current_plan")
 
 	def test_bench_processes_for_the_assistant_run_supervisorctl_once_in_30_seconds(self):
 		bench = Mock(supervisorctl_status=Mock(return_value=[{"name": "web", "status": "Running"}]))
