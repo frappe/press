@@ -2,7 +2,6 @@
 # For license information, please see license.txt
 from __future__ import annotations
 
-import contextlib
 import json
 from typing import TypedDict
 
@@ -333,7 +332,6 @@ def get_monitor_server_ips():
 
 def check_monitoring_servers_rate_limit_key():
 	from press.api.monitoring import MONITORING_ENDPOINT_RATE_LIMIT_WINDOW_SECONDS
-	from press.telegram_utils import Telegram
 
 	ips = get_monitor_server_ips()
 
@@ -345,6 +343,3 @@ def check_monitoring_servers_rate_limit_key():
 		current_val = cint(val.decode("utf-8"))
 		if current_val > 100:
 			frappe.cache.delete(key)
-			with contextlib.suppress(Exception):
-				msg = f"Rate limit key for monitoring server {ip} had value {current_val} which is too high. Deleted the key.\n@adityahase @balamurali27 @tanmoysrt"
-				Telegram("Errors").send(msg)

@@ -195,7 +195,7 @@ An SSH certificate gives shell access to servers, so Press SSH Manager is a
 role of its own, in its own Role Profile. No other profile includes it. The
 SSH Certificate Authority, which holds the signing key, stays System Manager
 only.
-- Press Settings, Payment Gateway, Mpesa Setup, Mail Setup, Telegram Group
+- Press Settings, Payment Gateway, Mpesa Setup, Mail Setup
 - Saas Remote Login, Site Access Token
 
 Press Infrastructure Manager only reads these DocTypes:

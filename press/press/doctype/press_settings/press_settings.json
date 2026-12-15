@@ -158,12 +158,6 @@
 		"standby_queue_size",
 		"cleanup_standby_site_pool",
 		"integrations_tab",
-		"telegram_section",
-		"telegram_chat_id",
-		"column_break_65",
-		"telegram_bot_token",
-		"telegram_webhook_secret",
-		"set_telegram_webhook",
 		"mailgun_settings_section",
 		"mailgun_api_key",
 		"mailgun_webhook_signing_key",
@@ -273,12 +267,9 @@
 		"monitor_server",
 		"monitor_token",
 		"press_monitoring_password",
-		"send_telegram_notifications",
 		"column_break_jlzi",
 		"log_server",
 		"anthropic_api_key",
-		"telegram_alert_chat_id",
-		"telegram_alerts_chat_group",
 		"send_email_notifications",
 		"email_recipients",
 		"section_break_nloq",
@@ -864,36 +855,6 @@
 			"label": "Integrations"
 		},
 		{
-			"fieldname": "telegram_section",
-			"fieldtype": "Section Break",
-			"label": "Telegram"
-		},
-		{
-			"fieldname": "telegram_chat_id",
-			"fieldtype": "Data",
-			"label": "Telegram Chat ID"
-		},
-		{
-			"fieldname": "column_break_65",
-			"fieldtype": "Column Break"
-		},
-		{
-			"fieldname": "telegram_bot_token",
-			"fieldtype": "Password",
-			"label": "Telegram Bot Token"
-		},
-		{
-			"fieldname": "telegram_webhook_secret",
-			"fieldtype": "Password",
-			"label": "Telegram Webhook Secret",
-			"read_only": 1
-		},
-		{
-			"fieldname": "set_telegram_webhook",
-			"fieldtype": "Button",
-			"label": "Set Telegram Webhook"
-		},
-		{
 			"fieldname": "mailgun_settings_section",
 			"fieldtype": "Section Break",
 			"label": "Mailgun"
@@ -1101,11 +1062,6 @@
 			"label": "Monitoring"
 		},
 		{
-			"fieldname": "telegram_alert_chat_id",
-			"fieldtype": "Data",
-			"label": "Telegram Alert Chat ID"
-		},
-		{
 			"fieldname": "monitor_server",
 			"fieldtype": "Link",
 			"label": "Monitor Server",
@@ -1164,12 +1120,6 @@
 			"fieldname": "app_include_script",
 			"fieldtype": "Data",
 			"label": "App Include Script"
-		},
-		{
-			"fieldname": "telegram_alerts_chat_group",
-			"fieldtype": "Link",
-			"label": "Telegram Alerts Chat Group",
-			"options": "Telegram Group"
 		},
 		{
 			"default": "0",
@@ -1565,12 +1515,6 @@
 			"fieldname": "max_concurrent_physical_restorations",
 			"fieldtype": "Int",
 			"label": "Max Concurrent Physical Restorations"
-		},
-		{
-			"default": "1",
-			"fieldname": "send_telegram_notifications",
-			"fieldtype": "Check",
-			"label": "Send Telegram Notifications"
 		},
 		{
 			"fieldname": "column_break_jlzi",
@@ -2111,7 +2055,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-11 12:00:00.000000",
+	"modified": "2026-12-15 01:03:53.587281",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",

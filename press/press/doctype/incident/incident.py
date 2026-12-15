@@ -35,7 +35,6 @@ from press.press.doctype.server.server_monitoring import (
 	deploy_failure_subject,
 	failing_deploy_rates,
 )
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.utils import log_error
 from press.utils.raven import send_raven_message
 
@@ -1127,24 +1126,6 @@ def resolve_incidents():
 				frappe.db.commit()
 		except Exception:
 			log_error(f"Error while resolving incident {incident_name}")
-
-
-def notify_ignored_servers():
-	servers = frappe.qb.DocType("Server")
-	if not (
-		ignored_servers := frappe.qb.from_(servers)
-		.select(servers.name, servers.ignore_incidents_till)
-		.where(servers.status == "Active")
-		.where(servers.ignore_incidents_till.isnotnull())
-		.run(as_dict=True)
-	):
-		return
-
-	message = "The following servers are being ignored for incidents:\n\n"
-	for server in ignored_servers:
-		message += f"{server.name} till {frappe.utils.pretty_date(server.ignore_incidents_till)}\n"
-	message += "\n@adityahase @balamurali27 @saurabh6790\n"
-	TelegramMessage.enqueue(message)
 
 
 def on_doctype_update():
