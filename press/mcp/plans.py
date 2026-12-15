@@ -7,27 +7,43 @@ import frappe
 
 from press.access import ownership
 from press.api.server import plans as server_plans
-from press.api.site import get_site_plans
+from press.api.site import get_dedicated_server_price, get_site_plans
 from press.guards import role_guard
 from press.mcp import READ_ONLY, dashboard_mcp
+from press.press.doctype.server.server import is_dedicated_server
 
 SERVER_DOCTYPES = ("Server", "Database Server")
+# The picker's rules have used these; the model needs only the plan itself
+PICKER_FIELDS = (
+	"restricted_plan",
+	"clusters",
+	"allowed_apps",
+	"bench_versions",
+	"cloud_providers",
+	"dedicated_server_plan",
+	"restrict_based_on_dedicated_server_plan",
+	"minimum_server_price_usd",
+)
+# The picker prices these providers as AWS
+AWS_PRICED = ("Generic", "Scaleway")
 
 
 @dashboard_mcp.tool(annotations=READ_ONLY)
-def list_site_plans() -> dict:
-	"""The site plans this user can pick, cheapest first, with each plan's price and limits, as the dashboard lists them.
+def list_site_plans(site: str) -> dict:
+	"""The plans this site can move to, cheapest first, with each plan's price and limits, as its plan picker shows them.
 
-	Recommend a plan only from this list, and base it on the site's usage: site_current_plan and
-	analytics_daily_usage. Give the plan's monthly price and what changes. Every team wants to spend less, so
-	say when a smaller plan fits the usage. Only the user can change the plan, from the site's page.
-	Plans kept for particular benches aren't listed.
+	Only plans for the site's kind of server (shared or dedicated) and its cloud provider are listed, as each
+	provider has its own prices, and plans the site can't take are left out. Recommend a plan only from this
+	list, and base it on the site's usage: site_current_plan and analytics_daily_usage. Give the plan's
+	monthly price and what changes. Every team wants to spend less, so say when a smaller plan fits the
+	usage. Only the user can change the plan, from the site's page.
+
+	Args:
+		site: The site's name, such as "example.frappe.cloud".
 	"""
-	plans = [plan for plan in get_site_plans() if not plan.get("restricted_plan")]
-	for plan in plans:
-		for key in ("restricted_plan", "clusters", "allowed_apps", "bench_versions"):
-			plan.pop(key, None)
-	return {"plans": plans}
+	picker = SitePicker(site)
+	plans = [plan for plan in get_site_plans() if picker.offers(plan)]
+	return {"plans": [shown(plan) for plan in plans]}
 
 
 @dashboard_mcp.tool(annotations=READ_ONLY)
@@ -63,3 +79,43 @@ def server_doctype(server: str) -> str:
 			break
 	frappe.throw(f"You don't have access to server {server}", frappe.PermissionError)
 	return ""
+
+
+class SitePicker:
+	"""The site plan picker's rules for one site, as the dashboard applies them."""
+
+	def __init__(self, site: str):
+		if not (ownership.has_document_access("Site", site) and role_guard.permits("Site", site)):
+			frappe.throw(f"You don't have access to Site {site}", frappe.PermissionError)
+		self.server, self.group = frappe.db.get_value("Site", site, ["server", "group"])
+		self.dedicated = is_dedicated_server(self.server)
+		provider = frappe.db.get_value("Server", self.server, "provider")
+		self.provider = "AWS EC2" if provider in AWS_PRICED else provider
+		public, central = frappe.db.get_value("Release Group", self.group, ["public", "central_bench"]) or (
+			0,
+			0,
+		)
+		self.private_bench = not (public or central)
+		self.server_price = get_dedicated_server_price(self.server) if self.dedicated else 0
+
+	def offers(self, plan: dict) -> bool:
+		return (
+			bool(plan.get("dedicated_server_plan")) == self.dedicated
+			and (not plan.get("cloud_providers") or self.provider in plan["cloud_providers"])
+			and (not plan.get("restricted_plan") or self.group in kept_for(plan["name"]))
+			and not (self.private_bench and not plan.get("private_benches"))
+			and not (
+				self.dedicated
+				and plan.get("restrict_based_on_dedicated_server_plan")
+				and not (self.server_price or 0) >= (plan.get("minimum_server_price_usd") or 0)
+			)
+		)
+
+
+def kept_for(plan: str) -> list[str]:
+	"""The bench groups a restricted plan is kept for."""
+	return frappe.get_all("Site Plan Release Group", {"parent": plan}, pluck="release_group")
+
+
+def shown(plan: dict) -> dict:
+	return {key: value for key, value in plan.items() if key not in PICKER_FIELDS}
