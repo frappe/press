@@ -7,8 +7,9 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from press.api.tests.test_troubleshoot import sign_in
-from press.mcp.plans import list_server_plans, list_site_plans
+from press.mcp.plans import PICKER_FIELDS, list_server_plans, list_site_plans
 from press.press.doctype.app.test_app import create_test_app
+from press.press.doctype.press_role.test_press_role import create_test_site_record
 from press.press.doctype.release_group.test_release_group import create_test_release_group
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.team.test_team import create_test_press_admin_team
@@ -16,13 +17,21 @@ from press.press.doctype.team.test_team import create_test_press_admin_team
 SERVER_PLANS = "press.mcp.plans.server_plans"
 
 
-def create_server_record(team: str) -> str:
+def create_server_record(team: str, public: int = 0) -> str:
 	"""Insert a bare Server row without running any hooks. For use in tests only."""
 	name = f"f{frappe.generate_hash(length=6)}.example.com"
 	Server = frappe.qb.DocType("Server")
-	frappe.qb.into(Server).columns("name", "team", "status", "cluster").insert(
-		name, team, "Active", "Mumbai"
+	frappe.qb.into(Server).columns("name", "team", "status", "cluster", "public", "provider").insert(
+		name, team, "Active", "Mumbai", public, "AWS EC2"
 	).run()
+	return name
+
+
+def create_group_record(team: str, public: int = 0) -> str:
+	"""Insert a bare Release Group row without running any hooks. For use in tests only."""
+	name = f"group-{frappe.generate_hash(length=6)}"
+	Group = frappe.qb.DocType("Release Group")
+	frappe.qb.into(Group).columns("name", "team", "title", "public").insert(name, team, name, public).run()
 	return name
 
 
@@ -43,30 +52,66 @@ class TestPlans(FrappeTestCase):
 		frappe.set_user("Administrator")
 		frappe.db.rollback()
 
-	def plan_for_this_user(self, **kwargs) -> str:
+	def plan_for_this_user(self, cloud_providers: list[str] | None = None, **kwargs) -> str:
 		"""A site plan whose roles include the signed-in user's, as the picker requires."""
 		plan = create_test_plan("Site", **kwargs)
+		for provider in cloud_providers or []:
+			plan.append("cloud_providers", {"cloud_provider": provider})
 		for role in frappe.get_roles(self.team.user):
 			plan.append("roles", {"role": role})
 		plan.save(ignore_permissions=True)
 		return plan.name
 
-	def test_site_plans_leave_out_plans_kept_for_particular_benches(self):
-		open_plan = self.plan_for_this_user()
+	def shared_site(self) -> str:
+		"""A site of this team on a shared AWS server and a public bench group."""
+		server = create_server_record(create_test_press_admin_team().name, public=1)
+		group = create_group_record(self.team.name, public=1)
+		name = f"shared-{frappe.generate_hash(length=6)}.example.com"
+		Site = frappe.qb.DocType("Site")
+		frappe.qb.into(Site).columns("name", "team", "subdomain", "status", "server", "group").insert(
+			name, self.team.name, name.split(".")[0], "Active", server, group
+		).run()
+		return name
+
+	def listed(self, site: str) -> list[str]:
+		return [plan["name"] for plan in list_site_plans(site)["plans"]]
+
+	def test_a_shared_server_site_gets_shared_plans_of_its_provider_only(self):
+		site = self.shared_site()
+		shared = self.plan_for_this_user()
+		dedicated = self.plan_for_this_user(dedicated_server_plan=True)
+		other_provider = self.plan_for_this_user(cloud_providers=["Hetzner"])
+		self.sign_in()
+
+		listed = self.listed(site)
+
+		self.assertIn(shared, listed)
+		self.assertNotIn(dedicated, listed)
+		self.assertNotIn(other_provider, listed)
+
+	def test_site_plans_leave_out_plans_kept_for_other_benches(self):
+		site = self.shared_site()
 		kept = self.plan_for_this_user(release_groups=[create_test_release_group([create_test_app()]).name])
 		self.sign_in()
 
-		names = [plan.name for plan in list_site_plans()["plans"]]
+		self.assertNotIn(kept, self.listed(site))
 
-		self.assertIn(open_plan, names)
-		self.assertNotIn(kept, names)
-
-	def test_site_plans_dont_say_which_benches_or_apps_a_plan_is_kept_for(self):
+	def test_site_plans_dont_say_how_the_picker_chose_them(self):
+		site = self.shared_site()
 		self.plan_for_this_user()
 		self.sign_in()
 
-		for plan in list_site_plans()["plans"]:
-			self.assertFalse({"clusters", "allowed_apps", "bench_versions", "restricted_plan"} & set(plan))
+		for plan in list_site_plans(site)["plans"]:
+			self.assertFalse(set(PICKER_FIELDS) & set(plan))
+
+	def test_site_plans_for_another_teams_site_are_refused(self):
+		other = create_test_press_admin_team()
+		site = f"elsewhere-{frappe.generate_hash(length=6)}.example.com"
+		create_test_site_record(site, site.split(".")[0], other.name)
+		self.sign_in()
+
+		with self.assertRaisesRegex(frappe.PermissionError, f"You don't have access to Site {site}"):
+			list_site_plans(site)
 
 	def test_server_plans_for_an_own_server_are_the_ones_it_can_move_to(self):
 		server = create_server_record(self.team.name)
