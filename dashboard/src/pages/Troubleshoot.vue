@@ -1,6 +1,7 @@
 <template>
 	<div class="flex min-h-full">
-		<ChatHistory @new="startOver" @open="open" />
+		<!-- Staff reading a customer's chat would see their own chats beside it -->
+		<ChatHistory v-if="!conversation.readOnly" @new="startOver" @open="open" />
 
 		<div class="flex min-w-0 flex-1 flex-col">
 			<Header class="sticky top-0 z-10 bg-surface-white">
@@ -12,7 +13,7 @@
 				</div>
 				<Button
 					v-if="!conversation.isEmpty"
-					class="md:hidden"
+					:class="{ 'md:hidden': !conversation.readOnly }"
 					@click="startOver"
 				>
 					<template #prefix><LucideSquarePen class="size-4" /></template>
@@ -32,8 +33,9 @@
 				</span>
 			</div>
 
-			<div v-if="!consent.loaded" class="flex-1" />
-			<ConsentNotice v-else-if="!consent.agreed" />
+			<!-- Staff reading a customer's chat agree to nothing: the notice is the customer's -->
+			<div v-if="!consent.loaded && !conversation.readOnly" class="flex-1" />
+			<ConsentNotice v-else-if="!consent.agreed && !conversation.readOnly" />
 			<div
 				v-else-if="conversation.isEmpty"
 				class="flex flex-1 items-center justify-center px-4 py-10"
@@ -52,7 +54,9 @@
 						ref="composer"
 						v-model:resource="conversation.resource"
 						:allow-database="conversation.allowDatabase"
+						:allow-bench="conversation.allowBench"
 						@update:allow-database="setAllowDatabase"
+						@update:allow-bench="setAllowBench"
 						placeholder="My site has been slow since 11am…"
 						:busy="limitReached"
 						@send="(text) => history.send(text)"
@@ -80,23 +84,51 @@
 							v-for="message in conversation.messages"
 							:key="message.id"
 							:conversation="conversation.name"
+							:read-only="conversation.readOnly"
 							:message
 							@retry="conversation.retry()"
 						/>
+						<FollowUps
+							v-if="
+								conversation.lastAnswer?.follow_ups?.length &&
+								!limitReached &&
+								!conversation.readOnly
+							"
+							:replies="conversation.lastAnswer.follow_ups"
+							@pick="(text) => history.send(text)"
+						/>
 						<!-- After the last answer, so it never covers what the user reads -->
-						<FeedbackCard :conversation="conversation" @grow="scrollToBottom" />
+						<FeedbackCard
+							v-if="!conversation.readOnly"
+							:conversation="conversation"
+							@grow="scrollToBottom"
+						/>
 					</div>
 				</div>
 
 				<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
-					<div class="mx-auto flex w-full max-w-2xl flex-col gap-3">
+					<!-- Where the chat box would be, so staff see it wherever they scroll -->
+					<div
+						v-if="conversation.readOnly"
+						class="mx-auto flex w-full max-w-2xl items-center gap-2 rounded-md bg-surface-amber-2 p-2 text-p-sm text-ink-gray-8"
+					>
+						<LucideEye class="size-4 shrink-0 text-ink-amber-3" />
+						<span>
+							You're reading
+							<span class="font-medium">{{ conversation.owner }}</span>'s chat
+							as Frappe Cloud staff. It's read-only, and this view is logged.
+						</span>
+					</div>
+					<div v-else class="mx-auto flex w-full max-w-2xl flex-col gap-3">
 						<ChatComposer
 							ref="composer"
 							v-model:resource="conversation.resource"
 							resource-locked
 							:allow-database="conversation.allowDatabase"
+							:allow-bench="conversation.allowBench"
 							:context="conversation.context"
 							@update:allow-database="setAllowDatabase"
+							@update:allow-bench="setAllowBench"
 							placeholder="Ask a follow-up"
 							:busy="conversation.isBusy || limitReached"
 							@send="(text) => history.send(text)"
@@ -124,11 +156,13 @@ import { consent, loadConsent } from '@/components/troubleshoot/consent'
 import type { Conversation } from '@/components/troubleshoot/conversation'
 import DataNotice from '@/components/troubleshoot/DataNotice.vue'
 import FeedbackCard from '@/components/troubleshoot/FeedbackCard.vue'
+import FollowUps from '@/components/troubleshoot/FollowUps.vue'
 import { history } from '@/components/troubleshoot/history'
 import { pickSuggestions } from '@/components/troubleshoot/suggestions'
 import UsageMeter from '@/components/troubleshoot/UsageMeter.vue'
 import { limitReached, loadUsage } from '@/components/troubleshoot/usage'
 import { getTeam } from '@/data/team'
+import { confirmDialog } from '@/utils/components'
 
 loadConsent()
 loadUsage()
@@ -206,8 +240,31 @@ async function startOver() {
 }
 
 async function setAllowDatabase(allow: boolean) {
+	await showError(() => conversation.value.setAllowDatabase(allow))
+}
+
+async function setAllowBench(allow: boolean) {
+	if (allow) return showError(() => conversation.value.setAllowBench(true))
+	// Most diagnoses read bench code or logs, so turning it off asks first; closing keeps it on
+	confirmDialog({
+		title: 'Turn off Bench Access?',
+		message:
+			"Troubleshoot reads your bench code, log files, processes and disk usage to find what's wrong. Without them it can miss the cause, or give a less accurate diagnosis. Keep it on if your question might need them, such as errors, slow pages or failed jobs.",
+		primaryAction: {
+			label: 'Turn off Bench Access',
+			theme: 'red',
+			variant: 'solid',
+			onClick: async ({ hide }: { hide: () => void }) => {
+				await showError(() => conversation.value.setAllowBench(false))
+				hide()
+			},
+		},
+	})
+}
+
+async function showError(action: () => Promise<void>) {
 	try {
-		await conversation.value.setAllowDatabase(allow)
+		await action()
 	} catch (error: any) {
 		toast.error(error?.messages?.join('\n') || error?.message)
 	}

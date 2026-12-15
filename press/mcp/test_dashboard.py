@@ -8,7 +8,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from press.api.bench import cached_processes, get_processes
-from press.api.site import protected
+from press.api.site import current_plan, protected
 from press.api.tests.test_troubleshoot import enable_troubleshoot
 from press.mcp import check_troubleshoot_enabled
 from press.mcp.dashboard import (
@@ -22,11 +22,13 @@ from press.mcp.doctypes import DESCRIPTIONS
 from press.mcp.whitelist import mcp_whitelist, whitelisted
 from press.mcp.whitelisted_tools import api_tool, call_document_method, document_method_tool
 from press.overrides import before_request
+from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.press_role.test_press_role import (
 	create_permission_role,
 	create_test_site_record,
 	create_user,
 )
+from press.press.doctype.release_group.test_release_group import create_test_release_group
 from press.press.doctype.site.site import Site
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.team.team import Team
@@ -170,6 +172,22 @@ class TestDashboardTools(FrappeTestCase):
 	def test_bench_processes_are_a_tool_named_after_the_api(self):
 		self.assertIn(get_processes, whitelisted)
 		self.assertEqual(api_tool(get_processes).__name__, "bench_get_processes")
+
+	def test_site_plan_usage_is_a_tool_named_after_the_api(self):
+		self.assertIn(current_plan, whitelisted)
+		self.assertEqual(api_tool(current_plan).__name__, "site_current_plan")
+
+	def test_site_plan_usage_gives_the_plan_without_the_fields_the_dashboard_hides(self):
+		group = create_test_release_group([create_test_app()]).name
+		plan = create_test_plan("Site", release_groups=[group]).name
+		frappe.db.set_value("Site", self.granted, "plan", plan)
+
+		with patch("press.api.analytics.get_current_cpu_usage", return_value=0):
+			shown = current_plan(self.granted)["current_plan"]
+
+		self.assertEqual((shown["name"], shown["price_usd"]), (plan, 10.0))
+		self.assertNotIn("release_groups", shown)
+		self.assertNotIn("roles", shown)
 
 	def test_bench_processes_for_the_assistant_run_supervisorctl_once_in_30_seconds(self):
 		bench = Mock(supervisorctl_status=Mock(return_value=[{"name": "web", "status": "Running"}]))

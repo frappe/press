@@ -10,9 +10,9 @@ import requests
 from frappe.model.document import Document
 from frappe.utils import add_to_date, now_datetime, time_diff_in_seconds
 
-from press.mcp import browser_fetch, runner, server_fetch
+from press.mcp import browser_fetch, follow_ups, runner, server_fetch
 from press.mcp.browser_fetch import NeedsBrowser
-from press.press.doctype.troubleshoot_conversation import ticket_form
+from press.press.doctype.troubleshoot_conversation import thinking, ticket_form
 from press.press.doctype.troubleshoot_conversation.chat_model import (
 	ChatModel,
 	ContextTooLong,
@@ -34,7 +34,8 @@ from press.press.doctype.troubleshoot_support_ticket.troubleshoot_support_ticket
 
 # The keys an OpenAI assistant message may carry when it is sent back
 OPENAI_ASSISTANT_KEYS = ("role", "content", "refusal", "tool_calls")
-MAX_ROUNDS = 20
+# A safety net: an investigation normally ends when the chat nears the context window or the job's time
+MAX_ROUNDS = 50
 # Tool calls against slow endpoints add up; the job must outlive the model's own timeout
 JOB_TIMEOUT_SECONDS = 15 * 60
 # The job stops itself at its timeout, so a run older than this lost its job, such as on a worker restart
@@ -59,8 +60,23 @@ FEEDBACK_PROMPT = (
 	"it's solved. Don't call it for a clarifying question or a greeting, and never ask for a rating in your "
 	"own words."
 )
+FOLLOW_UPS_TOOL = "suggest_follow_ups"
+FOLLOW_UPS_PROMPT = (
+	f"Before every answer you give while you have tools, call {FOLLOW_UPS_TOOL} with 3 short replies the "
+	"user may want to send next, in their own voice. Most of the time, make one of them ask for a support "
+	"ticket, unless the user said no to one, and always when your answer offers to draft one: then one "
+	'reply accepts it, such as "Yes, draft the ticket". '
+	"Call it with your last tool calls when you can, so it costs no extra round. "
+	"Don't call it when you decline a question that isn't about Frappe Cloud, so the chat offers no replies."
+)
+# The chat page shows these under each answer, and only the model's own picks
+CHAT_ONLY_TOOLS = (FEEDBACK_TOOL, FOLLOW_UPS_TOOL)
+# The round before last runs only the draft, as its prompt says
+WRAP_UP_TOOLS = frozenset({DRAFT_TOOL})
 # A run wraps up once a round would fill this share of the model's context window
 WINDOW_SHARE = 0.95
+# Or once the job has used this share of its timeout, leaving time for a draft and an answer
+TIME_SHARE = 0.8
 # A question is taken only while its first request fills less than this, leaving rounds to investigate
 QUESTION_SHARE = 0.4
 SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
@@ -78,6 +94,21 @@ TOOL_OUTPUT_IS_DATA = (
 DATABASE_OFF = (
 	"Site Database Access is off, so you have no tool that queries this site's database. The user can turn "
 	"it on by ticking Site Database Access under the chat box."
+)
+# Tools that read code, logs, processes and live queries on a server through its Agent
+BENCH_TOOLS = frozenset(
+	{
+		"read_bench_code",
+		"get_bench_storage_breakdown",
+		"log_browser_list_logs",
+		"log_browser_read_log",
+		"bench_get_processes",
+		"analytics_mariadb_processlist",
+	}
+)
+BENCH_OFF = (
+	"Bench Access is off, so you have no tool that reads bench code, storage, log files, processes or running "
+	"queries. The user can turn it on by ticking Bench Access under the chat box."
 )
 CHAT_TOO_LONG_FOR_QUESTION = (
 	"This chat is too long for another question. Start a new chat, and say in it what you found here."
@@ -102,6 +133,7 @@ class TroubleshootConversation(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		allow_bench_access: DF.Check
 		allow_database_queries: DF.Check
 		browser_fetches: DF.Code | None
 		current_round: DF.Int
@@ -208,11 +240,13 @@ class TroubleshootConversation(Document):
 		if fetches := self.finish_paused_round():
 			return fetches
 		while self.current_round <= MAX_ROUNDS:
-			# Wrap up while there is still room in the model's context window for a draft and an answer
-			if self.current_round < MAX_ROUNDS - 1 and self.near_window(model, tools):
+			# Wrap up while there is still room, and time, for a draft and an answer
+			if self.current_round < MAX_ROUNDS - 1 and (
+				self.near_window(model, tools) or self.near_timeout()
+			):
 				self.current_round = MAX_ROUNDS - 1
 			nudge, allowed, choice = round_plan(self.current_round)
-			if allowed == {DRAFT_TOOL}:
+			if allowed == WRAP_UP_TOOLS:
 				nudge = [*draft_hint(), *nudge]
 			called, fetches = self.answer_round(model, tools, nudge, allowed, choice)
 			if fetches or not called:
@@ -268,11 +302,29 @@ class TroubleshootConversation(Document):
 		fetches: list[dict] = []
 		for call in calls:
 			try:
-				self.add_message(tool_result(call, run_allowed(call, allowed)))
+				self.add_message(tool_result(call, self.run_call(call, allowed)))
 			except NeedsBrowser as need:
 				fetches.extend(fetch for fetch in need.fetches if fetch not in fetches)
 		commit()
 		return fetches
+
+	def run_call(self, call: dict, allowed: set[str] | None) -> str:
+		"""Run a tool call, unless the user withheld its tool in this chat."""
+		name = call["function"]["name"]
+		if name in self.withheld_tools() or (name in BENCH_TOOLS and not self.bench_access_now()):
+			return f"Error: the user hasn't allowed {name} in this chat."
+		return run_allowed(call, allowed)
+
+	def bench_access_now(self) -> bool:
+		"""The switch as saved now: the user may turn it off while an answer runs, as with the database's."""
+		return bool(frappe.db.get_value(self.doctype, self.name, "allow_bench_access"))
+
+	def withheld_tools(self) -> set[str]:
+		"""The tools the user's switches under the chat box leave out."""
+		withheld = set() if self.allow_bench_access else set(BENCH_TOOLS)
+		if not (self.resource_type == "Site" and self.allow_database_queries):
+			withheld.add(DATABASE_TOOL)
+		return withheld
 
 	def unanswered_calls(self) -> list[dict]:
 		"""The calls of the last reply that have no result yet, because the round paused on them."""
@@ -314,7 +366,7 @@ class TroubleshootConversation(Document):
 
 	def request_messages(self, nudge: list[dict], shorten: bool = False) -> list[dict]:
 		"""What a round sends: the whole chat, tool results included. `shorten` leaves the results out."""
-		transcript = self.transcript()
+		transcript = [thinking.for_request(message) for message in self.transcript()]
 		if shorten:
 			transcript = [
 				{**m, "content": SHORTENED_RESULT} if m["role"] == "tool" else m for m in transcript
@@ -324,12 +376,16 @@ class TroubleshootConversation(Document):
 	def near_window(self, model, tools: list[dict]) -> bool:
 		return estimate_tokens(self.request_messages([]), tools) > model.context_tokens * WINDOW_SHARE
 
+	def near_timeout(self) -> bool:
+		"""Whether this job has used most of its time; each job, a resumed one too, starts the clock again."""
+		if not self.run_started:
+			return False
+		return time_diff_in_seconds(now_datetime(), self.run_started) > JOB_TIMEOUT_SECONDS * TIME_SHARE
+
 	def chat_tools(self) -> list[dict]:
-		"""Every tool, except the database query unless the user ticked Site Database Access for a picked site."""
-		tools = runner.list_tools()
-		if not (self.resource_type == "Site" and self.allow_database_queries):
-			tools = [tool for tool in tools if tool["name"] != DATABASE_TOOL]
-		return tool_definitions(tools)
+		"""Every tool, except those the user's Site Database Access and Bench Access switches leave out."""
+		withheld = self.withheld_tools()
+		return tool_definitions([tool for tool in runner.list_tools() if tool["name"] not in withheld])
 
 	def context_usage(self) -> dict:
 		"""How much of the model's context window the chat fills: the last reply's input and output tokens."""
@@ -358,16 +414,23 @@ class TroubleshootConversation(Document):
 		frappe.throw(CHAT_TOO_LONG_FOR_QUESTION)
 
 	def system_message(self) -> dict:
-		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
-		prompt = get_prompt("system_prompt", team=team, resource=self.picked_resource())
+		prompt = get_prompt("system_prompt", team=self.team_label(), resource=self.picked_resource())
 		sections = [
 			prompt,
 			get_prompt("press_map_prompt"),
 			get_prompt("ticket_prompt"),
 			TOOL_OUTPUT_IS_DATA,
 			FEEDBACK_PROMPT,
+			FOLLOW_UPS_PROMPT,
 		]
+		if not self.allow_bench_access:
+			sections.append(BENCH_OFF)
 		return {"role": "system", "content": "\n\n".join(sections)}
+
+	def team_label(self) -> str:
+		"""The team as its owner's email names it: most teams keep the default title, Parent Team."""
+		owner = frappe.db.get_value("Team", self.team, "user")
+		return f"{owner}'s team" if owner else self.team
 
 	def picked_resource(self) -> str:
 		"""The resource the user picked, as a sentence for the system prompt."""
@@ -402,7 +465,7 @@ class TroubleshootConversation(Document):
 		"""The questions and answers that the chat page shows, with the tool calls and ticket draft behind each."""
 		transcript = self.transcript() if transcript is None else transcript
 		drafts, filed = self.drafts(transcript), self.filed_tickets()
-		view, steps, draft = [], [], None
+		view, steps, draft, replies = [], [], None, None
 		for message in transcript:
 			if message["role"] == "user":
 				view.append({"role": "user", "content": message["content"]})
@@ -410,15 +473,25 @@ class TroubleshootConversation(Document):
 				name = message["tool_call_id"]
 				draft = {"draft": name, **drafts[name], "filed": filed.get(name)}
 			elif message["role"] == "assistant" and message.get("tool_calls"):
-				steps += [call_step(call) for call in shown_calls(message)]
+				steps += [*thinking.thought_step(message), *(call_step(c) for c in shown_calls(message))]
+				replies = suggested_replies(message) or replies
 			elif message["role"] == "assistant":
 				content = message.get("content") or ""
-				view.append({"role": "assistant", "content": content, "steps": steps, "ticket": draft})
-				steps, draft = [], None
+				view.append(
+					{
+						"role": "assistant",
+						"content": content,
+						"steps": [*steps, *thinking.thought_step(message)],
+						"ticket": draft,
+						# None when the model skipped the call, such as for a question it declined
+						"follow_ups": replies or [],
+					}
+				)
+				steps, draft, replies = [], None, None
 		return view
 
 	def progress_view(self, transcript: list[dict]) -> dict:
-		"""The tool calls since the last answer, done or still running, for the chat page while it waits."""
+		"""The thinking and tool calls since the last answer, for the chat page while it waits."""
 		answers = [
 			index
 			for index, message in enumerate(transcript)
@@ -427,13 +500,17 @@ class TroubleshootConversation(Document):
 		run = transcript[answers[-1] + 1 :] if answers else transcript
 		done = {message["tool_call_id"] for message in run if message["role"] == "tool"}
 		steps = [
-			{**call_step(call), "state": "done" if call["id"] in done else "running"}
+			step
 			for message in run
 			if message["role"] == "assistant"
-			for call in shown_calls(message)
+			for step in [
+				*({**thought, "state": "done"} for thought in thinking.thought_step(message)),
+				*(
+					{**call_step(call), "state": "done" if call["id"] in done else "running"}
+					for call in shown_calls(message)
+				),
+			]
 		]
-		# Read as a log: a call paused on the browser goes below the calls that ran after it
-		steps.sort(key=lambda step: step["state"] == "running")
 		return {"steps": steps, "run_started": self.run_started}
 
 	def drafts(self, transcript: list[dict]) -> dict[str, dict]:
@@ -520,6 +597,8 @@ def openai_response(response: dict) -> tuple[dict, dict]:
 		for key, value in choice["message"].items()
 		if key in OPENAI_ASSISTANT_KEYS and value is not None
 	}
+	if reasoning := thinking.reasoning(choice["message"]):
+		message[thinking.KEY] = reasoning
 	cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
 	return message, {
 		"model": response.get("model"),
@@ -594,7 +673,7 @@ def round_plan(attempt: int) -> tuple[list[dict], set[str] | None, str]:
 		return [{"role": "system", "content": get_prompt("final_round_prompt")}], set(), "auto"
 	if attempt == MAX_ROUNDS - 1:
 		# One round is too few to read the form and then draft; the draft reports what it didn't accept
-		return [{"role": "system", "content": get_prompt("wrap_up_prompt")}], {DRAFT_TOOL}, "auto"
+		return [{"role": "system", "content": get_prompt("wrap_up_prompt")}], set(WRAP_UP_TOOLS), "auto"
 	return [], None, "auto"
 
 
@@ -617,8 +696,16 @@ def run_allowed(call: dict, allowed: set[str] | None) -> str:
 
 
 def shown_calls(message: dict) -> list[dict]:
-	# The rating card shows the ask for feedback itself
-	return [call for call in message.get("tool_calls") or [] if call["function"]["name"] != FEEDBACK_TOOL]
+	# The rating card and the reply buttons show these calls themselves
+	return [
+		call for call in message.get("tool_calls") or [] if call["function"]["name"] not in CHAT_ONLY_TOOLS
+	]
+
+
+def suggested_replies(message: dict) -> list[str] | None:
+	"""The replies of the reply's last suggest_follow_ups call, if it made one."""
+	calls = [call for call in message["tool_calls"] if call["function"]["name"] == FOLLOW_UPS_TOOL]
+	return follow_ups.from_call(calls[-1]) if calls else None
 
 
 def call_step(call: dict) -> dict:

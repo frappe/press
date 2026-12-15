@@ -16,6 +16,7 @@
 		"consent_notice",
 		"consent_version",
 		"consent_updated",
+		"consent_releases",
 		"usage_section",
 		"monthly_limit_percent",
 		"column_break_prices",
@@ -31,7 +32,7 @@
 			"label": "Prompts"
 		},
 		{
-			"description": "Placeholders: {team} (the team's title), {resource} (the site, bench or server the user picked, as a sentence). Keep it the same between rounds: the gateway caches what doesn't change.",
+			"description": "Placeholders: {team} (the team, as \"<owner's email>'s team\"), {resource} (the site, bench or server the user picked, as a sentence). Keep it the same between rounds: the gateway caches what doesn't change.",
 			"fieldname": "system_prompt",
 			"fieldtype": "Long Text",
 			"label": "System Prompt",
@@ -107,6 +108,13 @@
 			"read_only": 1
 		},
 		{
+			"description": "What each version of the notice added, one line each. Users who agreed to an earlier version see the lines since then.",
+			"fieldname": "consent_releases",
+			"fieldtype": "Table",
+			"label": "Consent Releases",
+			"options": "Troubleshoot Consent Release"
+		},
+		{
 			"description": "Each team may spend a share of its paid plans' monthly price on the model. A question is refused once the team has used all of it, until the next month.",
 			"fieldname": "usage_section",
 			"fieldtype": "Section Break",
@@ -150,7 +158,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-11 05:30:00.000000",
+	"modified": "2026-12-15 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Settings",

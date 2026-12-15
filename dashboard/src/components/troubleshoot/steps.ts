@@ -31,6 +31,7 @@ const PROGRESS_LABELS: Record<string, Phrase> = {
 		['grep', 'find'].includes(String(args.tool))
 			? "Searching the bench's code"
 			: readingPath(args.args),
+	get_bench_storage_breakdown: "Checking the bench's disk space",
 	list_doctypes: 'Listing what it can look up',
 	list_documents: (args) =>
 		args.doctype ? `Looking up ${args.doctype} records` : undefined,
@@ -39,6 +40,11 @@ const PROGRESS_LABELS: Record<string, Phrase> = {
 	run_read_only_query: "Querying the site's database",
 	get_support_ticket_form: 'Reading the support ticket form',
 	draft_support_ticket: 'Drafting a support ticket',
+	list_my_support_tickets: 'Listing your past support tickets',
+	read_my_support_ticket: (args) =>
+		args.ticket
+			? `Reading support ticket ${args.ticket}`
+			: 'Reading a support ticket',
 	analytics_get: "Checking the site's analytics",
 	analytics_get_cpu_usage: 'Checking CPU usage',
 	analytics_get_memory_usage: 'Checking memory usage',
@@ -55,6 +61,9 @@ const PROGRESS_LABELS: Record<string, Phrase> = {
 	analytics_deadlocks: 'Checking for deadlocks',
 	analytics_mariadb_processlist: 'Checking the running database queries',
 	bench_get_processes: "Checking the bench's processes",
+	site_current_plan: "Checking the site's plan and usage",
+	list_site_plans: 'Comparing site plans',
+	list_server_plans: 'Comparing server plans',
 	log_histogram_request_logs: "Counting the site's requests over time",
 	nginx_logs_get: "Checking the site's request logs",
 	server_analytics: "Checking the server's metrics",
@@ -74,6 +83,8 @@ const PROGRESS_LABELS: Record<string, Phrase> = {
 	search_frappe_docs: 'Searching the Frappe docs',
 	read_frappe_docs: (args) =>
 		args.route ? `Reading ${args.route} in the docs` : 'Reading the docs',
+	search_frappe_forum: 'Searching the Frappe forum',
+	read_frappe_forum_topic: 'Reading a forum topic',
 }
 
 // A short phrase for a tool call in the live list, without its raw arguments

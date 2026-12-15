@@ -12,7 +12,7 @@ from press.api import client
 from press.guards import role_guard
 from press.mcp import check_troubleshoot_enabled
 from press.press.doctype.troubleshoot_consent import troubleshoot_consent as consent
-from press.press.doctype.troubleshoot_conversation import ticket_form, usage_limit
+from press.press.doctype.troubleshoot_conversation import staff_view, ticket_form, usage_limit
 from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	RESOURCE_TYPES,
@@ -35,6 +35,7 @@ def reply(
 	resource_type: str | None = None,
 	resource: str | None = None,
 	allow_database_queries: bool = False,
+	allow_bench_access: bool = True,
 	time_zone: str | None = None,
 ) -> dict:
 	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed.
@@ -50,7 +51,7 @@ def reply(
 		# Locked, so a second request waits for this one and then sees it Running
 		own_conversation(conversation, for_update=True)
 		if conversation
-		else start_conversation(message, resource_type, resource, allow_database_queries)
+		else start_conversation(message, resource_type, resource, allow_database_queries, allow_bench_access)
 	)
 	status, _ = doc.current_status()
 	if status == "Running" or (status == "Waiting" and message):
@@ -76,18 +77,24 @@ def reply(
 
 @frappe.whitelist()
 def get_conversation(name: str) -> dict:
-	"""The conversation's status, and its questions and answers for the chat page."""
-	start_team_context()
-	doc = own_conversation(name)
+	"""The conversation's status, and its questions and answers for the chat page.
+
+	Frappe Cloud staff who read chats in Desk get any conversation, read-only, at the customer's link.
+	"""
+	doc, read_only = readable_conversation(name)
 	status, error = doc.current_status()
 	transcript = doc.transcript()
 	return {
 		"name": doc.name,
+		"read_only": read_only,
+		# Whose chat staff are reading; the page names them in its banner
+		"owner": doc.user if read_only else None,
 		"status": status,
 		"error": error,
 		"resource_type": doc.resource_type,
 		"resource": doc.resource,
 		"allow_database_queries": doc.allow_database_queries,
+		"allow_bench_access": doc.allow_bench_access,
 		"messages": doc.chat_view(transcript),
 		"feedback": doc.feedback_view(transcript),
 		# The steps of the answer in the works, which the page shows until the answer is in
@@ -174,6 +181,8 @@ def get_consent() -> dict:
 		"version": version,
 		"updated": str(updated) if updated else None,
 		"agreed": consent.has_agreed(version),
+		# What changed since the user's last agreement, shown above the notice
+		"releases": consent.releases_since_last_agreed(version),
 	}
 
 
@@ -204,6 +213,15 @@ def set_database_queries(conversation: str, allow: bool) -> dict:
 		)
 	doc.db_set("allow_database_queries", int(bool(allow)))
 	return {"allow_database_queries": doc.allow_database_queries}
+
+
+@frappe.whitelist(methods=["POST"])
+def set_bench_access(conversation: str, allow: bool) -> dict:
+	"""Let Troubleshoot read bench code, logs and processes through the server's Agent, or stop it."""
+	start_team_context()
+	doc = own_conversation(conversation)
+	doc.db_set("allow_bench_access", int(bool(allow)))
+	return {"allow_bench_access": doc.allow_bench_access}
 
 
 @frappe.whitelist()
@@ -246,7 +264,11 @@ def start_team_context():
 
 
 def start_conversation(
-	message: str | None, resource_type: str | None, resource: str | None, allow_database_queries: bool = False
+	message: str | None,
+	resource_type: str | None,
+	resource: str | None,
+	allow_database_queries: bool = False,
+	allow_bench_access: bool = True,
 ) -> TroubleshootConversation:
 	question = (message or "").strip()
 	if not question:
@@ -262,6 +284,7 @@ def start_conversation(
 			"resource_type": resource_type if resource else None,
 			"resource": resource,
 			"allow_database_queries": bool(allow_database_queries and resource and resource_type == "Site"),
+			"allow_bench_access": bool(allow_bench_access),
 			"provider": frappe.db.get_single_value("Press Settings", "troubleshoot_provider"),
 			"title": question[:140],
 		}
@@ -284,6 +307,26 @@ def check_resource(resource_type: str | None, resource: str):
 
 def own_conversation(name: str, for_update: bool = False) -> TroubleshootConversation:
 	doc = TroubleshootConversation("Troubleshoot Conversation", name, for_update=for_update)
+	check_own(doc)
+	return doc
+
+
+def check_own(doc: TroubleshootConversation):
 	if doc.user != frappe.session.user or doc.team != frappe.local.team().name:
 		frappe.throw("Not permitted", frappe.PermissionError)
-	return doc
+
+
+def readable_conversation(name: str) -> tuple[TroubleshootConversation, bool]:
+	"""The user's own conversation, or any one, read-only, for staff who read chats in Desk.
+
+	Staff skip the team checks: the chat is the customer's, whichever team the dashboard has picked.
+	"""
+	doc = TroubleshootConversation("Troubleshoot Conversation", name)
+	if doc.user == frappe.session.user:
+		start_team_context()
+		check_own(doc)
+		return doc, False
+	if not staff_view.can_read(doc):
+		frappe.throw("Not permitted", frappe.PermissionError)
+	staff_view.log_view(doc)
+	return doc, True

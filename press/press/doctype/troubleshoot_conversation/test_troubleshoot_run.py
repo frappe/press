@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_to_date, now_datetime
 
 from press.api.tests.test_troubleshoot import configure_model, enable_troubleshoot, sign_in
 from press.mcp import frappe_mcp
@@ -18,6 +19,8 @@ from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversatio
 	openai_response,
 )
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	BENCH_OFF,
+	BENCH_TOOLS,
 	CHAT_TOO_LONG,
 	CUT_OFF_NOTE,
 	CUT_OFF_SUFFIX,
@@ -116,7 +119,48 @@ class TestTroubleshootRun(FrappeTestCase):
 				"content": "Your site looks fine.",
 				"steps": [{"label": "list_doctypes", "detail": "{}"}],
 				"ticket": None,
+				"follow_ups": [],
 			},
+		)
+
+	def test_the_answer_offers_the_models_follow_ups_and_hides_the_call_from_its_steps(self):
+		replies = '{"replies": ["Show me the slowest queries", "Write me a support ticket", "How do I add an index?"]}'
+		with patch(POST, side_effect=[calls("suggest_follow_ups", replies), answers("Add an index.")]):
+			self.conversation.run()
+
+		answer = self.conversation.chat_view()[-1]
+		self.assertEqual(
+			answer["follow_ups"],
+			["Show me the slowest queries", "Write me a support ticket", "How do I add an index?"],
+		)
+		self.assertEqual(answer["steps"], [])
+
+	def test_the_models_thinking_shows_in_the_steps_and_never_goes_back_to_the_model(self):
+		call = {"id": "call-1", "type": "function", "function": {"name": "list_doctypes", "arguments": "{}"}}
+		thinking = {
+			"role": "assistant",
+			"content": "Let me see what I can read.",
+			"reasoning_content": "The user asks about their site.",
+			"tool_calls": [call],
+		}
+		with patch(
+			POST, side_effect=[http(body=openai_response(thinking, "tool_calls")), answers("Fine.")]
+		) as post:
+			self.conversation.run()
+
+		thought = "The user asks about their site.\n\nLet me see what I can read."
+		self.assertEqual(
+			self.conversation.chat_view()[-1]["steps"],
+			[
+				{"label": "thinking", "detail": thought, "kind": "thought"},
+				{"label": "list_doctypes", "detail": "{}"},
+			],
+		)
+		sent = post.call_args.kwargs["json"]["messages"]
+		self.assertFalse(any("reasoning" in message for message in sent))
+		progress = self.conversation.progress_view(self.conversation.transcript()[:-1])
+		self.assertEqual(
+			progress["steps"][0], {"label": "thinking", "detail": thought, "kind": "thought", "state": "done"}
 		)
 
 	def test_a_tool_error_goes_back_to_the_model_as_text(self):
@@ -183,13 +227,14 @@ class TestTroubleshootRun(FrappeTestCase):
 			self.conversation.run()
 
 		first, wrap_up, _ = (call.kwargs["json"] for call in post.call_args_list)
-		# Only the draft is offered, so the round can't be spent on another call
+		# Only the draft is offered, as the wrap-up prompt says
 		self.assertEqual([tool["function"]["name"] for tool in wrap_up["tools"]], ["draft_support_ticket"])
 		self.assertGreater(len(first["tools"]), 1)
 		self.assertEqual(wrap_up["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
 		refused = self.conversation.transcript()[-2]["content"]
 		self.assertEqual(
-			refused, "Error: list_doctypes can't be used now. Only draft_support_ticket is left."
+			refused,
+			"Error: list_doctypes can't be used now. Only draft_support_ticket is left.",
 		)
 		self.assertEqual(self.status(), ("Idle", None))
 
@@ -203,6 +248,24 @@ class TestTroubleshootRun(FrappeTestCase):
 		self.assertEqual(request["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
 		self.assertEqual([tool["function"]["name"] for tool in request["tools"]], ["draft_support_ticket"])
 		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_a_run_near_its_job_timeout_skips_to_the_draft_and_the_answer(self):
+		self.conversation.db_set("run_started", add_to_date(now_datetime(), minutes=-13))
+		with patch(POST, side_effect=[answers("Here is what I found so far.")]) as post:
+			self.conversation.run()
+
+		request = post.call_args.kwargs["json"]
+		self.assertEqual(request["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
+		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_a_fresh_run_with_room_in_the_window_investigates_with_every_tool(self):
+		self.conversation.db_set("run_started", now_datetime())
+		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		request = post.call_args.kwargs["json"]
+		self.assertNotEqual(request["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
+		self.assertGreater(len(request["tools"]), 2)
 
 	def test_a_request_too_long_for_the_model_is_answered_without_this_questions_tool_results(self):
 		with patch(
@@ -291,6 +354,62 @@ class TestTroubleshootRun(FrappeTestCase):
 		self.assertTrue(offered())
 		self.conversation.update({"resource_type": "Server", "resource": "f1.example.com"})
 		self.assertFalse(offered())
+
+	def test_bench_access_off_withholds_the_agent_tools_and_says_so_in_the_prompt(self):
+		self.conversation.db_set("allow_bench_access", 0)
+		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		request = post.call_args.kwargs["json"]
+		names = {tool["function"]["name"] for tool in request["tools"]}
+		self.assertFalse(names & BENCH_TOOLS)
+		self.assertIn("list_doctypes", names)
+		self.assertIn(BENCH_OFF, request["messages"][0]["content"])
+
+	def test_a_call_to_a_withheld_bench_tool_is_refused_without_running_it(self):
+		self.conversation.db_set("allow_bench_access", 0)
+		arguments = '{"bench": "bench-1", "tool": "ls", "args": ["frappe"]}'
+		with (
+			patch(POST, side_effect=[calls("read_bench_code", arguments), answers("I can't read it.")]),
+			patch("press.mcp.runner.call_tool") as call_tool,
+		):
+			self.conversation.run()
+
+		call_tool.assert_not_called()
+		result = next(m for m in self.conversation.transcript() if m["role"] == "tool")
+		self.assertEqual(result["content"], "Error: the user hasn't allowed read_bench_code in this chat.")
+
+	def test_unticking_bench_access_mid_answer_refuses_the_next_bench_call(self):
+		arguments = '{"bench": "bench-1", "tool": "ls", "args": ["frappe"]}'
+
+		def model(*args, **kwargs):
+			# The user turns Bench Access off after the first round
+			if model.calls == 1:
+				frappe.db.set_value(
+					"Troubleshoot Conversation", self.conversation.name, "allow_bench_access", 0
+				)
+			model.calls += 1
+			return [
+				calls("read_bench_code", arguments),
+				calls("read_bench_code", arguments),
+				answers("Done."),
+			][model.calls - 1]
+
+		model.calls = 0
+		with (
+			patch(POST, side_effect=model),
+			patch("press.mcp.runner.call_tool", return_value="[]") as call_tool,
+		):
+			self.conversation.run()
+
+		call_tool.assert_called_once()
+		results = [m["content"] for m in self.conversation.transcript() if m["role"] == "tool"]
+		self.assertEqual(results, ["[]", "Error: the user hasn't allowed read_bench_code in this chat."])
+
+	def test_bench_access_is_on_by_default_and_offers_the_agent_tools(self):
+		names = {tool["function"]["name"] for tool in self.conversation.chat_tools()}
+		self.assertTrue(self.conversation.allow_bench_access)
+		self.assertLessEqual(BENCH_TOOLS, names)
 
 	def test_a_run_without_site_database_access_doesnt_send_the_database_query(self):
 		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:

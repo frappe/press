@@ -29,8 +29,13 @@ class TroubleshootSettings(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		from press.press.doctype.troubleshoot_consent_release.troubleshoot_consent_release import (
+			TroubleshootConsentRelease,
+		)
+
 		cached_input_token_price: DF.Float
 		consent_notice: DF.LongText
+		consent_releases: DF.Table[TroubleshootConsentRelease]
 		consent_updated: DF.Datetime | None
 		consent_version: DF.Int
 		final_round_prompt: DF.LongText

@@ -38,7 +38,8 @@ class ConversationHistory {
 
 	open(conversation: Conversation) {
 		this.active = conversation
-		return conversation.load()
+		// Through the reactive copy: a chat not in the list isn't one yet, and its load would go unseen
+		return this.active.load()
 	}
 
 	// A chat named in the URL, which may be older than the listed ones
