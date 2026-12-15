@@ -5,30 +5,42 @@
 
 import frappe
 
+from press.access import ownership
+from press.guards import role_guard
 from press.mcp import READ_ONLY, dashboard_mcp
 from press.mcp.bench_code import check_bench
 from press.mcp.guardrails.redaction import redact
 from press.press.doctype.server.server import Server
 
 CACHE_SECONDS = 10 * 60
-# Each fresh scan walks the whole server's disk
-MAX_FRESH_SCANS_PER_RUN = 1
+# A scan walks the whole server's disk, so a server is scanned at most once in this window, whoever asks
+SCAN_EVERY_SECONDS = 2 * 60
 NOT_LISTED = (
 	"The server's breakdown lists only its 5 largest benches, and this bench isn't one of them. "
-	'On a server the team owns, server_analytics with query "space" gives the disk\'s use over time.'
+	'Use server_analytics with query "space" for the disk\'s use over time.'
+)
+SCAN_FAILED = (
+	"The server's storage scan failed or timed out, so there is no breakdown now. "
+	'Use server_analytics with query "space" for the disk\'s use over time.'
+)
+SHARED_SERVER = (
+	"Bench {bench} runs on a shared Frappe Cloud server, and its disk scan covers other teams' benches. "
+	"The storage breakdown works only on your team's own servers. Use site_current_plan for a site's "
+	"database and file sizes."
 )
 
 
 @dashboard_mcp.tool(annotations=READ_ONLY)
 def get_bench_storage_breakdown(bench: str, fresh: bool = False) -> dict:
-	"""What takes up a bench's disk space: its largest folders and files, 5 deep, largest first.
+	"""What takes up a bench's disk space on a server the team owns: its largest folders and files, 5 deep.
 
-	Its limits: the server's Agent scans every bench on the server and keeps only the 5 largest entries
-	at each folder level. So a small bench on a shared server may not be listed (the result then says so),
-	and the entries shown in a folder can add up to less than the folder's size. node_modules, env and
-	assets are left out of the scan. The scan is heavy, so a result can be up to 10 minutes old; pass
-	fresh only when the user just freed space or needs the size now. One fresh scan per answer.
-	For the disk's use over time on a server the team owns, use server_analytics with query "space".
+	Its limits: the server's Agent scans every bench on the server and keeps only the 5 largest entries at
+	each folder level. So a small bench may not be listed, and the entries shown in a folder can add up to
+	less than the folder's size; the result says when the bench isn't listed or the scan failed.
+	node_modules, env and assets are left out of the scan. The scan is heavy, so a result can be up to 10
+	minutes old; pass fresh only when the user just freed space. A server is scanned at most once in 2
+	minutes. Benches on shared servers are refused. For the disk's use over time, use server_analytics
+	with query "space".
 
 	Args:
 		bench: A Bench name, such as the bench a site runs on (its `bench` field).
@@ -36,33 +48,49 @@ def get_bench_storage_breakdown(bench: str, fresh: bool = False) -> dict:
 	"""
 	doc = frappe.get_doc("Bench", bench)
 	check_bench(doc)
-	if fresh:
-		check_fresh_scan_budget()
-	node = bench_node(server_breakdown(doc.server, fresh), doc.name)
+	check_own_server(doc)
+	breakdown = server_breakdown(doc.server, fresh)
+	if not scanned(breakdown):
+		return {"bench": doc.name, "listed": False, "note": SCAN_FAILED}
+	node = bench_node(breakdown, doc.name)
 	if not node:
 		return {"bench": doc.name, "listed": False, "note": NOT_LISTED}
 	return redact({"bench": doc.name, "listed": True, "usage": node})
 
 
+def check_own_server(doc):
+	"""A shared server's scan is of every team's benches: only a server the team owns is scanned."""
+	if not (ownership.has_document_access("Server", doc.server) and role_guard.permits("Server", doc.server)):
+		frappe.throw(SHARED_SERVER.format(bench=doc.name), frappe.PermissionError)
+
+
 def server_breakdown(server: str, fresh: bool = False) -> dict:
-	"""The server's breakdown, from a scan of the last 10 minutes unless `fresh`. A fresh one is kept too."""
-	key = cache_key(server)
-	if not fresh and (cached := frappe.cache.get_value(key)):
-		return cached
+	"""The server's last good breakdown, or a new scan when it has none or `fresh`, unless one just ran."""
+	cached = frappe.cache.get_value(cache_key(server))
+	if (cached and not fresh) or not start_scan(server):
+		return cached or {}
 	breakdown = Server("Server", server).get_storage_usage()
-	frappe.cache.set_value(key, breakdown, expires_in_sec=CACHE_SECONDS)
+	if scanned(breakdown):
+		frappe.cache.set_value(cache_key(server), breakdown, expires_in_sec=CACHE_SECONDS)
 	return breakdown
+
+
+def start_scan(server: str) -> bool:
+	"""Whether the server may be scanned now: at most once in SCAN_EVERY_SECONDS, for every caller."""
+	key = f"troubleshoot-storage-scanned:{server}"
+	if frappe.cache.get_value(key):
+		return False
+	frappe.cache.set_value(key, 1, expires_in_sec=SCAN_EVERY_SECONDS)
+	return True
+
+
+def scanned(breakdown) -> bool:
+	"""Whether a scan finished: a failed or timed out one has an error and no benches."""
+	return isinstance(breakdown, dict) and bool(breakdown.get("benches"))
 
 
 def cache_key(server: str) -> str:
 	return f"troubleshoot-storage-breakdown:{server}"
-
-
-def check_fresh_scan_budget():
-	scans = (frappe.flags.fresh_storage_scans or 0) + 1
-	if scans > MAX_FRESH_SCANS_PER_RUN:
-		frappe.throw("The server was scanned fresh once for this answer. Call again without fresh.")
-	frappe.flags.fresh_storage_scans = scans
 
 
 def bench_node(breakdown: dict, bench: str) -> dict | None:
