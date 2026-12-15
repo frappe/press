@@ -12,7 +12,7 @@ from frappe.utils import add_to_date, now_datetime, time_diff_in_seconds
 
 from press.mcp import browser_fetch, follow_ups, runner, server_fetch
 from press.mcp.browser_fetch import NeedsBrowser
-from press.press.doctype.troubleshoot_conversation import ticket_form
+from press.press.doctype.troubleshoot_conversation import thinking, ticket_form
 from press.press.doctype.troubleshoot_conversation.chat_model import (
 	ChatModel,
 	ContextTooLong,
@@ -351,7 +351,7 @@ class TroubleshootConversation(Document):
 
 	def request_messages(self, nudge: list[dict], shorten: bool = False) -> list[dict]:
 		"""What a round sends: the whole chat, tool results included. `shorten` leaves the results out."""
-		transcript = self.transcript()
+		transcript = [thinking.for_request(message) for message in self.transcript()]
 		if shorten:
 			transcript = [
 				{**m, "content": SHORTENED_RESULT} if m["role"] == "tool" else m for m in transcript
@@ -452,7 +452,7 @@ class TroubleshootConversation(Document):
 				name = message["tool_call_id"]
 				draft = {"draft": name, **drafts[name], "filed": filed.get(name)}
 			elif message["role"] == "assistant" and message.get("tool_calls"):
-				steps += [call_step(call) for call in shown_calls(message)]
+				steps += [*thinking.thought_step(message), *(call_step(c) for c in shown_calls(message))]
 				replies = suggested_replies(message) or replies
 			elif message["role"] == "assistant":
 				content = message.get("content") or ""
@@ -460,7 +460,7 @@ class TroubleshootConversation(Document):
 					{
 						"role": "assistant",
 						"content": content,
-						"steps": steps,
+						"steps": [*steps, *thinking.thought_step(message)],
 						"ticket": draft,
 						# Without the model's picks, the ticket reply is still offered
 						"follow_ups": replies or follow_ups.follow_ups([]),
@@ -470,7 +470,7 @@ class TroubleshootConversation(Document):
 		return view
 
 	def progress_view(self, transcript: list[dict]) -> dict:
-		"""The tool calls since the last answer, done or still running, for the chat page while it waits."""
+		"""The thinking and tool calls since the last answer, for the chat page while it waits."""
 		answers = [
 			index
 			for index, message in enumerate(transcript)
@@ -479,10 +479,16 @@ class TroubleshootConversation(Document):
 		run = transcript[answers[-1] + 1 :] if answers else transcript
 		done = {message["tool_call_id"] for message in run if message["role"] == "tool"}
 		steps = [
-			{**call_step(call), "state": "done" if call["id"] in done else "running"}
+			step
 			for message in run
 			if message["role"] == "assistant"
-			for call in shown_calls(message)
+			for step in [
+				*({**thought, "state": "done"} for thought in thinking.thought_step(message)),
+				*(
+					{**call_step(call), "state": "done" if call["id"] in done else "running"}
+					for call in shown_calls(message)
+				),
+			]
 		]
 		# Read as a log: a call paused on the browser goes below the calls that ran after it
 		steps.sort(key=lambda step: step["state"] == "running")
@@ -572,6 +578,8 @@ def openai_response(response: dict) -> tuple[dict, dict]:
 		for key, value in choice["message"].items()
 		if key in OPENAI_ASSISTANT_KEYS and value is not None
 	}
+	if reasoning := thinking.reasoning(choice["message"]):
+		message[thinking.KEY] = reasoning
 	cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
 	return message, {
 		"model": response.get("model"),

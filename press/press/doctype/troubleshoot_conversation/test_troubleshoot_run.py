@@ -134,6 +134,34 @@ class TestTroubleshootRun(FrappeTestCase):
 		)
 		self.assertEqual(answer["steps"], [])
 
+	def test_the_models_thinking_shows_in_the_steps_and_never_goes_back_to_the_model(self):
+		call = {"id": "call-1", "type": "function", "function": {"name": "list_doctypes", "arguments": "{}"}}
+		thinking = {
+			"role": "assistant",
+			"content": "Let me see what I can read.",
+			"reasoning_content": "The user asks about their site.",
+			"tool_calls": [call],
+		}
+		with patch(
+			POST, side_effect=[http(body=openai_response(thinking, "tool_calls")), answers("Fine.")]
+		) as post:
+			self.conversation.run()
+
+		thought = "The user asks about their site.\n\nLet me see what I can read."
+		self.assertEqual(
+			self.conversation.chat_view()[-1]["steps"],
+			[
+				{"label": "thinking", "detail": thought, "kind": "thought"},
+				{"label": "list_doctypes", "detail": "{}"},
+			],
+		)
+		sent = post.call_args.kwargs["json"]["messages"]
+		self.assertFalse(any("reasoning" in message for message in sent))
+		progress = self.conversation.progress_view(self.conversation.transcript()[:-1])
+		self.assertEqual(
+			progress["steps"][0], {"label": "thinking", "detail": thought, "kind": "thought", "state": "done"}
+		)
+
 	def test_a_tool_error_goes_back_to_the_model_as_text(self):
 		hidden = '{"doctype": "Stripe Payment Method", "name": "any"}'
 		with patch(POST, side_effect=[calls("get_document", hidden), answers("I can't read that.")]):
