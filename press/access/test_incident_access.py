@@ -178,6 +178,14 @@ class TestIncidentAccess(FrappeTestCase):
 			can_perform("Site", str(site.name), self.customer_team, SiteActions.LoginAsAdmin.value)
 		)
 
+	def test_l2_opens_dev_tools_of_site_on_incident_server_without_consent(self):
+		site = create_test_site(bench=self.create_customer_bench().name, team=self.customer_team)
+		self.act_as("Press Support Engineer")
+		dev_tools = SiteActions.DevTools.value
+		self.assertFalse(can_perform("Site", str(site.name), self.customer_team, dev_tools))
+		create_test_incident(self.server)
+		self.assertTrue(can_perform("Site", str(site.name), self.customer_team, dev_tools))
+
 	def test_l2_cannot_run_bench_shell_on_public_group_bench_of_incident_server(self):
 		bench = self.create_customer_bench()
 		frappe.db.set_value("Release Group", bench.group, "public", 1)

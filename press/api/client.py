@@ -397,6 +397,20 @@ def search_link(
 	add_data_to_monitor(press_api_client_method="search_link", press_api_client_payload=context_data)
 	sentry.set_context("press_client", {"method": "search_link", "data": context_data})
 
+	q = link_query(doctype, query, filters, order_by, page_length)
+	if frappe.get_meta(doctype).has_field("team"):
+		q = q.where(frappe.qb.DocType(doctype).team == frappe.local.team().name)
+	return q.run(as_dict=1)
+
+
+def link_query(
+	doctype: str,
+	query: str | None = None,
+	filters: dict | None = None,
+	order_by: str | None = None,
+	page_length: int | None = None,
+):
+	"""The query of `search_link` without the team filter. The caller must limit it to the documents it may show."""
 	check_permissions(doctype)
 	if doctype == "Team" and not frappe.local.system_user():
 		raise_not_permitted()
@@ -422,14 +436,12 @@ def search_link(
 		q = q.where(DocType.enabled == 1)
 	if meta.has_field("disabled"):
 		q = q.where(DocType.disabled != 1)
-	if meta.has_field("team") and (not frappe.local.system_user() or 1):
-		q = q.where(DocType.team == frappe.local.team().name)
 	if query:
 		condition = DocType.name.like(f"%{query}%")
 		if meta.title_field:
 			condition = condition | DocType[meta.title_field].like(f"%{query}%")
 		q = q.where(condition)
-	return q.run(as_dict=1)
+	return q
 
 
 def check_document_access(doctype: str, name: str, doc=None):

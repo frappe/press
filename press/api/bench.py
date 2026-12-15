@@ -14,7 +14,7 @@ from frappe.utils import cint, flt, sbool
 from frappe.utils.caching import redis_cache
 
 from press.access.actions import ReleaseGroupActions
-from press.access.decorators import ensure_can_perform
+from press.access.decorators import check_action, ensure_can_perform
 from press.api.github import get_access_token, get_branches
 from press.api.site import protected
 from press.guards import role_guard
@@ -1121,11 +1121,12 @@ def update_all_sites(name):
 
 @frappe.whitelist()
 @protected("Release Group")
-def logs(name, bench):
+def logs(name: str, bench: str):
 	from press.agent import AgentRequestSkippedException
 
 	if frappe.db.get_value("Bench", bench, "group") != name:
 		return []
+	check_action("Release Group", name, ReleaseGroupActions.DevTools)
 
 	try:
 		return frappe.get_doc("Bench", bench).server_logs
@@ -1135,9 +1136,10 @@ def logs(name, bench):
 
 @frappe.whitelist()
 @protected("Release Group")
-def log(name, bench, log):
+def log(name: str, bench: str, log: str):
 	if frappe.db.get_value("Bench", bench, "group") != name:
 		frappe.throw(f"Release Group name {name} does not match Bench Release Group")
+	check_action("Release Group", name, ReleaseGroupActions.DevTools)
 	return frappe.get_doc("Bench", bench).get_server_log(log)
 
 

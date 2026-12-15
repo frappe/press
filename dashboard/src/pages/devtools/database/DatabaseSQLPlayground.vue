@@ -31,11 +31,13 @@
 				/>
 			</div>
 			<div class="flex flex-row gap-2">
+				<DevToolsAccessButton document-type="Site" :document-name="site" />
 				<LinkControl
 					class="cursor-pointer"
 					:options="{
 						doctype: 'Site',
 						filters: { status: ['!=', 'Archived'] },
+						devToolsLock: true,
 					}"
 					placeholder="Select a site"
 					v-model="site"
@@ -43,7 +45,7 @@
 				<Button
 					icon="refresh-ccw"
 					variant="subtle"
-					:loading="site && !isAutoCompletionReady"
+					:loading="site && !isAutoCompletionReady && !$resources.tableSchemas.error"
 					:disabled="!site"
 					@click="
 						() =>
@@ -163,6 +165,7 @@ import DatabaseSQLPlaygroundLog from '../../../components/devtools/database/Data
 import DatabaseTableSchemaDialog from '../../../components/devtools/database/DatabaseTableSchemaDialog.vue';
 import SQLResult from '../../../components/devtools/database/SQLResult.vue';
 import LinkControl from '../../../components/LinkControl.vue';
+import DevToolsAccessButton from '../../../components/devtools/DevToolsAccessButton.vue';
 import { getToastErrorMessage } from '../../../utils/toast';
 
 export default {
@@ -176,6 +179,7 @@ export default {
 		DatabaseSQLPlaygroundLog,
 		DatabaseTableSchemaDialog,
 		LinkControl,
+		DevToolsAccessButton,
 	},
 	data() {
 		return {
@@ -250,6 +254,9 @@ export default {
 					if (data?.message?.loading) {
 						setTimeout(this.fetchTableSchemas, 5000);
 					}
+				},
+				onError: (e) => {
+					toast.error(getToastErrorMessage(e, 'Failed to fetch table schemas'));
 				},
 			};
 		},
