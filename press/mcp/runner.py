@@ -9,6 +9,7 @@ import frappe
 
 from press.mcp import dashboard_mcp, frappe_mcp, troubleshoot_mcp
 from press.mcp.browser_fetch import NeedsBrowser
+from press.press.doctype.troubleshoot_conversation.access import NeedsAccess
 
 # A tool result is sent to the model on every later call, so a long one costs on each of them
 MAX_RESULT_CHARS = 20_000
@@ -32,8 +33,8 @@ def call_tool(name: str, arguments: str) -> str:
 
 	try:
 		result = run_tool(tool, json.loads(arguments or "{}"))
-	except NeedsBrowser:
-		# Not an error: the answer pauses until the user's browser fetches what the tool needs
+	except (NeedsBrowser, NeedsAccess):
+		# Not errors: the answer pauses until the user's browser fetches, or the user decides on access
 		raise
 	except Exception as error:
 		# The model reads the error and can fix its arguments or try another tool
@@ -47,6 +48,7 @@ def registry() -> dict:
 			"Troubleshoot needs the frappe-mcp package, which isn't installed. Install it in the bench's environment."
 		)
 
+	import press.mcp.access_request
 	import press.mcp.bench_code
 	import press.mcp.bench_storage
 	import press.mcp.dashboard
@@ -63,6 +65,7 @@ def registry() -> dict:
 	import press.mcp.whitelisted_tools
 
 	_ = (
+		press.mcp.access_request,
 		press.mcp.bench_code,
 		press.mcp.bench_storage,
 		press.mcp.dashboard,
