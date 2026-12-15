@@ -181,7 +181,7 @@ class TestTroubleshootConversation(FrappeTestCase):
 		configure_settings()
 		content = self.create_conversation("OpenAI").system_message()["content"]
 
-		team = frappe.db.get_value("Team", self.team.name, "team_title") or self.team.name
+		team = f"{self.team.user}'s team"
 		self.assertEqual(
 			content,
 			f"Help the team {team}. The user hasn't picked a site, bench or server.\n\n"

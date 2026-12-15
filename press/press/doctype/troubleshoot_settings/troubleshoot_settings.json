@@ -31,7 +31,7 @@
 			"label": "Prompts"
 		},
 		{
-			"description": "Placeholders: {team} (the team's title), {resource} (the site, bench or server the user picked, as a sentence). Keep it the same between rounds: the gateway caches what doesn't change.",
+			"description": "Placeholders: {team} (the team, as \"<owner's email>'s team\"), {resource} (the site, bench or server the user picked, as a sentence). Keep it the same between rounds: the gateway caches what doesn't change.",
 			"fieldname": "system_prompt",
 			"fieldtype": "Long Text",
 			"label": "System Prompt",

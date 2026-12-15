@@ -393,8 +393,7 @@ class TroubleshootConversation(Document):
 		frappe.throw(CHAT_TOO_LONG_FOR_QUESTION)
 
 	def system_message(self) -> dict:
-		team = frappe.db.get_value("Team", self.team, "team_title") or self.team
-		prompt = get_prompt("system_prompt", team=team, resource=self.picked_resource())
+		prompt = get_prompt("system_prompt", team=self.team_label(), resource=self.picked_resource())
 		sections = [
 			prompt,
 			get_prompt("press_map_prompt"),
@@ -406,6 +405,11 @@ class TroubleshootConversation(Document):
 		if not self.allow_bench_access:
 			sections.append(BENCH_OFF)
 		return {"role": "system", "content": "\n\n".join(sections)}
+
+	def team_label(self) -> str:
+		"""The team as its owner's email names it: most teams keep the default title, Parent Team."""
+		owner = frappe.db.get_value("Team", self.team, "user")
+		return f"{owner}'s team" if owner else self.team
 
 	def picked_resource(self) -> str:
 		"""The resource the user picked, as a sentence for the system prompt."""
