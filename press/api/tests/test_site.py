@@ -42,6 +42,7 @@ from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.team.test_team import create_test_press_admin_team
 
 
+@patch("press.press.doctype.site.site._change_dns_record", new=Mock())
 class TestAPISite(FrappeTestCase):
 	def setUp(self):
 		super().setUp()

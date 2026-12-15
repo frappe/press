@@ -5275,8 +5275,9 @@ def check_allowed_actions(creation_failed, function_name, action_name_refined):
 
 
 def site_cleanup_after_archive(site):
-	delete_site_domains(site)
+	# DNS removal reads the Site Domain rows, so it must run before they are deleted
 	delete_site_subdomain(site)
+	delete_site_domains(site)
 	release_name(site)
 
 
