@@ -6,6 +6,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	DATABASE_OFF,
 	FEEDBACK_PROMPT,
 	FOLLOW_UPS_PROMPT,
 	TOOL_OUTPUT_IS_DATA,
@@ -184,7 +185,7 @@ class TestTroubleshootConversation(FrappeTestCase):
 		team = f"{self.team.user}'s team"
 		self.assertEqual(
 			content,
-			f"Help the team {team}. The user hasn't picked a site, bench or server.\n\n"
+			f"Help the team {team}. The user hasn't picked a site, bench or server. {DATABASE_OFF}\n\n"
 			f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}\n\n{TOOL_OUTPUT_IS_DATA}"
 			f"\n\n{FEEDBACK_PROMPT}\n\n{FOLLOW_UPS_PROMPT}",
 		)
