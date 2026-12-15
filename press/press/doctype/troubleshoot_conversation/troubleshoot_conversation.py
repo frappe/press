@@ -47,8 +47,21 @@ SERVER_FETCH_AFTER_SECONDS = 2 * 60
 LOST_WAIT_SECONDS = 5 * 60
 # A wait older than this is left as it is rather than answered long after the question
 SERVER_FETCH_UNTIL_SECONDS = 24 * 60 * 60
+<<<<<<< HEAD
 # A note between tool calls is a line or two; a long one is cut for the page
 MAX_NOTE_CHARS = 1000
+=======
+# An access request left unanswered this long counts as a no, so the answer goes on without it
+ACCESS_WAIT_SECONDS = 2 * 60
+ACCESS_IGNORED = (
+	"The user didn't answer the access request. Answer with the access you have, and say what more "
+	"access would let you check."
+)
+ACCESS_SKIPPED_FOR_QUESTION = (
+	"The user asked something else instead of answering the access request. Answer their new question "
+	"with the access you have."
+)
+>>>>>>> 7e26024 (feat(troubleshoot): Go on when the user leaves an access request)
 LOST_WAIT_ERROR = (
 	"Troubleshoot stopped waiting for this page to read code from GitHub. "
 	"Try again, and keep the page open until it answers."
@@ -352,6 +365,13 @@ class TroubleshootConversation(Document):
 		return [
 			call for call in transcript[replies[-1]].get("tool_calls") or [] if call["id"] not in answered
 		]
+
+	def skip_access_request(self, result: str):
+		"""Answer a pending access request as declined, so the chat can go on."""
+		for call in self.unanswered_calls():
+			if call["function"]["name"] == access.REQUEST_TOOL:
+				self.add_message(tool_result(call, result))
+		self.db_set("access_request", None)
 
 	def close_paused_calls(self):
 		"""Give the calls a stopped answer left without a result one, so that a new question can follow."""
@@ -751,6 +771,28 @@ def parse_draft(content: str) -> dict | None:
 	except ValueError:
 		return None
 	return draft if isinstance(draft, dict) and draft.get("subject") else None
+
+
+def continue_ignored_access_requests():
+	"""Scheduled: go on with answers whose access request the user left unanswered."""
+	names = frappe.get_all(
+		"Troubleshoot Conversation",
+		filters={
+			"status": "Waiting",
+			"access_request": ("is", "set"),
+			# The wait began when the run saved the request
+			"modified": ("<", add_to_date(now_datetime(), seconds=-ACCESS_WAIT_SECONDS)),
+		},
+		pluck="name",
+		limit=20,
+	)
+	for name in names:
+		doc = TroubleshootConversation("Troubleshoot Conversation", name, for_update=True)
+		# The user may have answered between the list and the lock
+		if doc.status == "Waiting" and doc.access_request:
+			doc.skip_access_request(ACCESS_IGNORED)
+			doc.start_run(first_round=False)
+		commit()
 
 
 def fetch_for_left_waits():

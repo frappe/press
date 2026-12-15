@@ -33,11 +33,16 @@
 			class="flex flex-wrap items-center gap-2 rounded-md bg-surface-blue-2 px-3 py-2 text-ink-gray-8"
 		>
 			<LucideShieldQuestion class="size-4 shrink-0 text-ink-blue-3" />
-			<span
-				>{{ readOnly
-					? 'Waiting for the user to allow access'
-					: 'Troubleshoot is waiting for you to allow access' }}</span
-			>
+			<span class="flex flex-col">
+				<span
+					>{{ readOnly
+						? 'Waiting for the user to allow access'
+						: 'Troubleshoot is waiting for you to allow access' }}</span
+				>
+				<span class="text-p-sm text-ink-gray-6">
+					It goes on without it in 2 minutes, or when you ask something else.
+				</span>
+			</span>
 			<Button
 				v-if="!readOnly"
 				size="sm"

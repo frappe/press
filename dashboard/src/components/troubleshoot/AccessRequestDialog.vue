@@ -56,7 +56,8 @@
 
 				<p class="text-p-sm text-ink-gray-5">
 					Troubleshoot only reads, and only in this chat. You can change this
-					later under Access, next to the chat box.
+					later under Access, next to the chat box. If you don't answer, it goes
+					on without it in 2 minutes.
 				</p>
 
 				<div class="flex items-center justify-end gap-2">
