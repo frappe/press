@@ -18,6 +18,8 @@ from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversatio
 	openai_response,
 )
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	BENCH_OFF,
+	BENCH_TOOLS,
 	CHAT_TOO_LONG,
 	CUT_OFF_NOTE,
 	CUT_OFF_SUFFIX,
@@ -291,6 +293,35 @@ class TestTroubleshootRun(FrappeTestCase):
 		self.assertTrue(offered())
 		self.conversation.update({"resource_type": "Server", "resource": "f1.example.com"})
 		self.assertFalse(offered())
+
+	def test_bench_access_off_withholds_the_agent_tools_and_says_so_in_the_prompt(self):
+		self.conversation.db_set("allow_bench_access", 0)
+		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		request = post.call_args.kwargs["json"]
+		names = {tool["function"]["name"] for tool in request["tools"]}
+		self.assertFalse(names & BENCH_TOOLS)
+		self.assertIn("list_doctypes", names)
+		self.assertIn(BENCH_OFF, request["messages"][0]["content"])
+
+	def test_a_call_to_a_withheld_bench_tool_is_refused_without_running_it(self):
+		self.conversation.db_set("allow_bench_access", 0)
+		arguments = '{"bench": "bench-1", "tool": "ls", "args": ["frappe"]}'
+		with (
+			patch(POST, side_effect=[calls("read_bench_code", arguments), answers("I can't read it.")]),
+			patch("press.mcp.runner.call_tool") as call_tool,
+		):
+			self.conversation.run()
+
+		call_tool.assert_not_called()
+		result = next(m for m in self.conversation.transcript() if m["role"] == "tool")
+		self.assertEqual(result["content"], "Error: the user hasn't allowed read_bench_code in this chat.")
+
+	def test_bench_access_is_on_by_default_and_offers_the_agent_tools(self):
+		names = {tool["function"]["name"] for tool in self.conversation.chat_tools()}
+		self.assertTrue(self.conversation.allow_bench_access)
+		self.assertLessEqual(BENCH_TOOLS, names)
 
 	def test_a_run_without_site_database_access_doesnt_send_the_database_query(self):
 		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:

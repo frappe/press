@@ -22,6 +22,7 @@ from press.api.troubleshoot import (
 	rate_conversation,
 	reply,
 	save_feedback,
+	set_bench_access,
 	set_database_queries,
 	submit_browser_fetches,
 )
@@ -473,6 +474,20 @@ class TestTroubleshootReply(FrappeTestCase):
 		self.assertEqual(set_database_queries(name, True), {"allow_database_queries": 1})
 		self.assertEqual(set_database_queries(name, False), {"allow_database_queries": 0})
 		self.assertEqual(get_conversation(name)["allow_database_queries"], 0)
+
+	def test_bench_access_is_on_unless_the_first_question_turns_it_off(self, enqueue_doc):
+		on = reply(message=QUESTION)["conversation"]
+		off = reply(message=QUESTION, allow_bench_access=False)["conversation"]
+
+		self.assertEqual(get_conversation(on)["allow_bench_access"], 1)
+		self.assertEqual(get_conversation(off)["allow_bench_access"], 0)
+
+	def test_the_user_can_stop_and_restart_bench_access(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+
+		self.assertEqual(set_bench_access(name, False), {"allow_bench_access": 0})
+		self.assertEqual(set_bench_access(name, True), {"allow_bench_access": 1})
+		self.assertEqual(get_conversation(name)["allow_bench_access"], 1)
 
 	def test_reply_refuses_a_site_of_another_team(self, enqueue_doc):
 		elsewhere = f"elsewhere-{frappe.generate_hash(length=6)}.example.com"
