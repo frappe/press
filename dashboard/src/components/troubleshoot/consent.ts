@@ -7,6 +7,8 @@ interface ConsentState {
 	version: number
 	updated: string | null
 	agreed: boolean
+	// What the notice added since the user last agreed, newest first
+	releases: string[]
 	loaded: boolean
 	error: string
 }
@@ -17,6 +19,7 @@ export const consent = reactive<ConsentState>({
 	version: 0,
 	updated: null,
 	agreed: false,
+	releases: [],
 	loaded: false,
 	error: '',
 })
