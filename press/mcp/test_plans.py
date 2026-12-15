@@ -20,7 +20,9 @@ def create_server_record(team: str) -> str:
 	"""Insert a bare Server row without running any hooks. For use in tests only."""
 	name = f"f{frappe.generate_hash(length=6)}.example.com"
 	Server = frappe.qb.DocType("Server")
-	frappe.qb.into(Server).columns("name", "team", "status").insert(name, team, "Active").run()
+	frappe.qb.into(Server).columns("name", "team", "status", "cluster").insert(
+		name, team, "Active", "Mumbai"
+	).run()
 	return name
 
 
@@ -66,7 +68,7 @@ class TestPlans(FrappeTestCase):
 		with patch(SERVER_PLANS, return_value={"plans": []}) as plans:
 			list_server_plans(server)
 
-		plans.assert_called_once_with("Server", resource_name=server)
+		plans.assert_called_once_with("Server", cluster="Mumbai", resource_name=server)
 
 	def test_server_plans_for_another_teams_server_are_refused(self):
 		server = create_server_record(create_test_press_admin_team().name)
@@ -78,8 +80,14 @@ class TestPlans(FrappeTestCase):
 
 		plans.assert_not_called()
 
-	def test_server_plans_without_a_server_are_the_ones_for_a_new_server(self):
+	def test_server_plans_without_a_server_are_the_ones_for_a_new_server_in_a_region(self):
 		with patch(SERVER_PLANS, return_value={"plans": []}) as plans:
+			list_server_plans(cluster="Mumbai")
+
+		plans.assert_called_once_with("Server", cluster="Mumbai")
+
+	def test_server_plans_need_a_server_or_a_region(self):
+		with patch(SERVER_PLANS) as plans, self.assertRaisesRegex(frappe.ValidationError, "Pass a server"):
 			list_server_plans()
 
-		plans.assert_called_once_with("Server")
+		plans.assert_not_called()
