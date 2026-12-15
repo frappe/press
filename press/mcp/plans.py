@@ -100,6 +100,7 @@ class SitePicker:
 		group = frappe.db.get_value("Release Group", self.group, ["public", "central_bench"]) or (0, 0)
 		self.private_bench = not any(group)
 		self.server_price = get_dedicated_server_price(self.server) if self.dedicated else 0
+		self.kept_for = kept_for()
 
 	def offers(self, plan: dict) -> bool:
 		return (
@@ -123,7 +124,8 @@ class SitePicker:
 
 	def fits_bench(self, plan: dict) -> bool:
 		"""Kept for the site's bench group, if kept for any, and allowing a private bench on one."""
-		return (not plan.get("restricted_plan") or self.group in kept_for(plan["name"])) and not (
+		groups = self.kept_for.get(plan["name"])
+		return (not groups or self.group in groups) and not (
 			self.private_bench and not plan.get("private_benches")
 		)
 
@@ -133,9 +135,20 @@ class SitePicker:
 		return not (downgrade and not plan.get("allow_downgrading_from_other_plan"))
 
 
-def kept_for(plan: str) -> list[str]:
-	"""The bench groups a restricted plan is kept for."""
-	return frappe.get_all("Site Plan Release Group", {"parent": plan}, pluck="release_group")
+def kept_for() -> dict[str, set[str]]:
+	"""The bench groups each restricted plan is kept for, whether or not they have an active bench now.
+
+	The picker's restricted_plan flag counts only groups with an active bench.
+	"""
+	rows = frappe.get_all(
+		"Site Plan Release Group",
+		{"parenttype": "Site Plan", "parentfield": "release_groups"},
+		["parent", "release_group"],
+	)
+	groups: dict[str, set[str]] = {}
+	for row in rows:
+		groups.setdefault(row.parent, set()).add(row.release_group)
+	return groups
 
 
 def shown(plan: dict) -> dict:
