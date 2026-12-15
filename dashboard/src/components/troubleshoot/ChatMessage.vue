@@ -23,7 +23,7 @@
 			/>
 			<p
 				v-else-if="message.status === 'pending'"
-				class="shimmer text-base leading-6 text-ink-gray-8"
+				class="ts-shimmer w-fit text-base leading-6 text-ink-gray-8"
 			>
 				Investigating…
 			</p>
@@ -41,9 +41,11 @@
 				</Button>
 			</div>
 
+			<!-- Keyed on the content, so a new answer reveals and a redraw of the same one doesn't -->
 			<div
 				v-else
-				class="prose prose-sm max-w-none text-base leading-6 text-ink-gray-9 prose-p:my-2 prose-p:text-ink-gray-9 prose-ol:my-2 prose-ul:my-2 prose-li:my-0.5 prose-code:font-medium prose-code:before:content-none prose-code:after:content-none [&>*:first-child]:mt-0"
+				:key="message.content"
+				class="ts-reveal prose prose-sm max-w-none text-base leading-6 text-ink-gray-9 prose-p:my-2 prose-p:text-ink-gray-9 prose-ol:my-2 prose-ul:my-2 prose-li:my-0.5 prose-code:font-medium prose-code:before:content-none prose-code:after:content-none [&>*:first-child]:mt-0"
 				v-html="html"
 			/>
 			<TicketDraft
@@ -74,31 +76,4 @@ defineEmits<{ retry: [] }>()
 const html = computed(() => renderMarkdown(props.message.content))
 </script>
 
-<style scoped>
-/* A bright band sweeps across dimmed text; a mask keeps it theme-agnostic */
-.shimmer {
-	width: fit-content;
-	mask-image: linear-gradient(90deg, #0008 40%, #000 50%, #0008 60%);
-	mask-size: 200% 100%;
-	-webkit-mask-image: linear-gradient(90deg, #0008 40%, #000 50%, #0008 60%);
-	-webkit-mask-size: 200% 100%;
-	animation: shimmer 1.8s linear infinite;
-}
-
-@keyframes shimmer {
-	from {
-		mask-position: 100% 0;
-		-webkit-mask-position: 100% 0;
-	}
-	to {
-		mask-position: -100% 0;
-		-webkit-mask-position: -100% 0;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.shimmer {
-		animation: none;
-	}
-}
-</style>
+<style src="./motion.css"></style>

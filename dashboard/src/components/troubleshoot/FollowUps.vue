@@ -1,5 +1,9 @@
 <template>
-	<div class="flex flex-wrap gap-2 pl-10" aria-label="Suggested replies">
+	<!-- Mounts with each answer, so the buttons fade up one after another -->
+	<div
+		class="ts-reveal flex flex-wrap gap-2 pl-10"
+		aria-label="Suggested replies"
+	>
 		<Button
 			v-for="reply in replies"
 			:key="reply"
@@ -24,3 +28,5 @@ const TICKET_REPLY = 'Write me a support ticket'
 defineProps<{ replies: string[] }>()
 defineEmits<{ pick: [reply: string] }>()
 </script>
+
+<style src="./motion.css"></style>
