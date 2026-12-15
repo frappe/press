@@ -82,7 +82,7 @@ def is_insider(team: str | None) -> bool:
 	A member employee (by membership, as desk sends no team), or a customer
 	acting for `team`. System Managers, Administrator among them, always count.
 	"""
-	if press_utils._system_user():
+	if access_utils.is_staff():
 		return not access_utils.is_outside_employee(team)
 	return bool(team) and team == press_utils.get_current_team()
 
@@ -117,7 +117,7 @@ def has_support_access(doctype: str, docname: str) -> bool:
 
 def can_hold_grants() -> bool:
 	"""Only staff use the access that a team grants."""
-	return press_utils._system_user() or press_utils.has_role("Press Employee")
+	return access_utils.is_staff() or press_utils.has_role("Press Employee")
 
 
 def has_grant(doctype: str, docname: str, rule: str | None) -> bool:
