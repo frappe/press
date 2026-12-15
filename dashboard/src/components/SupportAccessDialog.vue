@@ -10,7 +10,7 @@
 			<div class="space-y-4 text-base">
 				<div
 					v-if="banner"
-					class="py-3 px-4 font-medium rounded border"
+					class="py-3 px-4 font-medium leading-normal rounded border"
 					:class="{
 						'bg-green-50 border-green-200 text-green-800':
 							banner.type === 'success',
