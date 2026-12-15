@@ -48,7 +48,9 @@ def list_server_plans(server: str = "", cluster: str = "") -> dict:
 		region = frappe.db.get_value(doctype, server, "cluster")
 		return server_plans(doctype, cluster=region, resource_name=server)
 	if not cluster:
-		frappe.throw('Pass a server, or for a new server a cluster from list_documents on "Cluster"')
+		frappe.throw(
+			'Server plans depend on the server and its region. Pass a server of this team, or for a new server a cluster from list_documents on "Cluster".'
+		)
 	return server_plans("Server", cluster=cluster)
 
 
