@@ -28,6 +28,10 @@ only what the caller sees in the dashboard.
   `read_my_support_ticket` reads one ticket's emails, and Helpdesk only finds
   it when the signed-in user raised it. Agents' internal notes (HD Ticket
   Comment) are never read.
+- `plans.py`: `list_site_plans` and `list_server_plans` list the plans the
+  user can pick, from the dashboard's plan pickers (enabled plans their roles
+  allow), so the model recommends only plans the user can take. A server's
+  plans need the team to own it.
 - `bench_code.py`: `read_bench_code` reads the app code a bench runs, with
   one of cat, head, tail, ls, wc, stat, grep or find. It checks the team and
   Press Roles; the Agent's `/benches/<bench>/code/read` checks the tool, its
