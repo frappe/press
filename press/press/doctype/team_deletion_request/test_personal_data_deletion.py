@@ -238,6 +238,17 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 		self.assertIn(invoice.name, [call.args[0].name for call in finalize.call_args_list])
 		self.assertEqual(respond.call_args.args[0], "Request confirmed")
 
+	def test_user_without_a_team_ignores_draft_invoices_without_a_team(self):
+		invoice = {"doctype": "Invoice", "name": frappe.generate_hash(), "status": "Unpaid", "docstatus": 0}
+		frappe.get_doc({**invoice, "type": "Subscription", "total": 25}).db_insert()
+
+		with patch("press.press.doctype.invoice.invoice.Invoice.finalize_invoice", autospec=True) as finalize:
+			respond, enqueue = self.confirm()
+
+		finalize.assert_not_called()
+		self.assertEqual(respond.call_args.args[0], "Request confirmed")
+		enqueue.assert_called_once()
+
 	def test_owner_with_unpaid_invoices_cannot_confirm_until_they_pay(self):
 		create_test_team(email=self.email)
 
