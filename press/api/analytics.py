@@ -27,6 +27,8 @@ from frappe.utils.caching import redis_cache
 from frappe.utils.password import get_decrypted_password
 from pytz import timezone as pytz_timezone
 
+from press.access.actions import SiteActions
+from press.access.decorators import check_action
 from press.agent import Agent
 from press.api.site import protected
 from press.guards import site
@@ -1360,6 +1362,7 @@ def get_slow_logs_by_query(
 		normalize: Group queries that differ only in their values.
 		max_no_of_paths: How many queries to return.
 	"""
+	check_action("Site", name, SiteActions.DevTools)
 	start_dt = parse_iso_datetime(start)
 	end_dt = parse_iso_datetime(end)
 	timespan, timegrain = auto_timespan_timegrain(start_dt, end_dt)
@@ -1760,6 +1763,7 @@ def request_logs(
 	end_time: str | None = None,
 ):
 	"""`start_time` and `end_time` (ISO) narrow the day to the window zoomed in on the histogram."""
+	check_action("Site", site, SiteActions.DevTools)
 	result: list[RequestLogData] = []
 	log_server = frappe.db.get_single_value("Press Settings", "log_server")
 	if not log_server:
@@ -1833,6 +1837,7 @@ def request_logs(
 def binary_logs(
 	site: str, start_time: datetime, end_time: datetime, pattern: str = ".*", max_lines: int = 4000
 ):
+	check_action("Site", site, SiteActions.DevTools)
 	filters = frappe._dict(
 		site=site,
 		database=frappe.db.get_value("Site", site, "database_name"),
@@ -1855,6 +1860,7 @@ def mariadb_processlist(site: str):
 	Args:
 		site: The site's name, such as "example.frappe.cloud".
 	"""
+	check_action("Site", site, SiteActions.DevTools)
 	site_doc: Site = frappe.get_doc("Site", site)  # type: ignore
 	agent = Agent(site_doc.server)
 	rows = agent.fetch_database_processes(site_doc)
@@ -1876,6 +1882,7 @@ def mariadb_slow_queries(
 	normalize_queries: bool = True,
 	analyze: bool = False,
 ):
+	check_action("Site", site, SiteActions.DevTools)
 	meta = frappe._dict(
 		{
 			"site": site,
@@ -1895,6 +1902,7 @@ def mariadb_slow_queries(
 @protected("Site")
 @site.feature("monitor_access")
 def deadlock_report(site: str, start_datetime: datetime, stop_datetime: datetime, max_log_size: int = 500):
+	check_action("Site", site, SiteActions.DevTools)
 	from press.press.report.mariadb_deadlock_browser.mariadb_deadlock_browser import (
 		execute,
 	)
@@ -2032,6 +2040,7 @@ def get_doctype_name(table_name: str) -> str:
 @frappe.whitelist()
 @protected("Site")
 def mariadb_add_suggested_index(name: str, table: str, column: str):
+	check_action("Site", name, SiteActions.DevTools)
 	record_exists = frappe.db.exists(
 		"Agent Job",
 		{

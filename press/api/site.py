@@ -21,6 +21,8 @@ from frappe.utils.password import get_decrypted_password
 from frappe.utils.typing_validations import validate_argument_types
 from frappe.utils.user import is_system_user
 
+from press.access.actions import SiteActions
+from press.access.decorators import check_action
 from press.access.support_access import has_support_access
 from press.guards import role_guard
 from press.mcp.whitelist import mcp_whitelist
@@ -2361,13 +2363,15 @@ def uninstall_app(name, app):
 
 @frappe.whitelist()
 @protected("Site")
-def logs(name):
+def logs(name: str):
+	check_action("Site", name, SiteActions.DevTools)
 	return frappe.get_doc("Site", name).server_logs
 
 
 @frappe.whitelist()
 @protected("Site")
-def log(name, log):
+def log(name: str, log: str):
+	check_action("Site", name, SiteActions.DevTools)
 	return frappe.get_doc("Site", name).get_server_log(log)
 
 
