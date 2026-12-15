@@ -30,6 +30,9 @@ class TestPlans(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
 		self.team = create_test_press_admin_team()
+
+	def sign_in(self):
+		"""After the records are made: a customer can't create plans or teams."""
 		sign_in(self.team.user, self.team.name)
 		frappe.flags.in_team_context = True
 
@@ -51,6 +54,7 @@ class TestPlans(FrappeTestCase):
 	def test_site_plans_leave_out_plans_kept_for_particular_benches(self):
 		open_plan = self.plan_for_this_user()
 		kept = self.plan_for_this_user(release_groups=[create_test_release_group([create_test_app()]).name])
+		self.sign_in()
 
 		names = [plan.name for plan in list_site_plans()["plans"]]
 
@@ -59,12 +63,14 @@ class TestPlans(FrappeTestCase):
 
 	def test_site_plans_dont_say_which_benches_or_apps_a_plan_is_kept_for(self):
 		self.plan_for_this_user()
+		self.sign_in()
 
 		for plan in list_site_plans()["plans"]:
 			self.assertFalse({"clusters", "allowed_apps", "bench_versions", "restricted_plan"} & set(plan))
 
 	def test_server_plans_for_an_own_server_are_the_ones_it_can_move_to(self):
 		server = create_server_record(self.team.name)
+		self.sign_in()
 		with patch(SERVER_PLANS, return_value={"plans": []}) as plans:
 			list_server_plans(server)
 
@@ -72,6 +78,7 @@ class TestPlans(FrappeTestCase):
 
 	def test_server_plans_for_another_teams_server_are_refused(self):
 		server = create_server_record(create_test_press_admin_team().name)
+		self.sign_in()
 		with (
 			patch(SERVER_PLANS) as plans,
 			self.assertRaisesRegex(frappe.PermissionError, f"You don't have access to server {server}"),
@@ -81,12 +88,14 @@ class TestPlans(FrappeTestCase):
 		plans.assert_not_called()
 
 	def test_server_plans_without_a_server_are_the_ones_for_a_new_server_in_a_region(self):
+		self.sign_in()
 		with patch(SERVER_PLANS, return_value={"plans": []}) as plans:
 			list_server_plans(cluster="Mumbai")
 
 		plans.assert_called_once_with("Server", cluster="Mumbai")
 
 	def test_server_plans_need_a_server_or_a_region(self):
+		self.sign_in()
 		with patch(SERVER_PLANS) as plans, self.assertRaisesRegex(frappe.ValidationError, "Pass a server"):
 			list_server_plans()
 

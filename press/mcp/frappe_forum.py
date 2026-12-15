@@ -48,10 +48,10 @@ def read_frappe_forum_topic(topic_id: int, start_line: int = 1, end_line: int = 
 	"""
 	topic_id = int(topic_id)
 	if topic_id <= 0:
-		frappe.throw("Pass a topic_id from search_frappe_forum")
+		frappe.throw("The topic id must be a positive number. Use a topic_id from search_frappe_forum.")
 	response = get(f"{FORUM}/raw/{topic_id}", {}, missing_ok=True)
 	if response.status_code == 404:
-		frappe.throw(f"discuss.frappe.io has no topic {topic_id}. Find one with search_frappe_forum.")
+		frappe.throw(f"discuss.frappe.io has no topic {topic_id}. Use search_frappe_forum to find one.")
 	start = max(start_line or 1, 1)
 	return {
 		"url": f"{FORUM}/t/{topic_id}",
