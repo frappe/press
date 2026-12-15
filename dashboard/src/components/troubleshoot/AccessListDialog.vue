@@ -19,15 +19,26 @@
 						<span>Site or bench</span>
 						<span class="flex items-center justify-center gap-1">
 							Database
-							<Tooltip :text="COVERS.database">
+							<Tooltip>
+								<template #content>
+									<span class="block max-w-64 py-0.5 leading-snug"
+										>{{ COVERS.database }}</span
+									>
+								</template>
 								<LucideInfo class="size-3.5 cursor-help" />
 							</Tooltip>
 						</span>
 						<span class="flex items-center justify-center gap-1">
 							Bench
-							<Tooltip
-								:text="`For a site: ${COVERS.siteBench} For a bench: ${COVERS.groupBench}`"
-							>
+							<Tooltip>
+								<template #content>
+									<span
+										class="flex max-w-64 flex-col gap-1 py-0.5 leading-snug"
+									>
+										<span>For a site: {{ COVERS.siteBench }}</span>
+										<span>For a bench: {{ COVERS.groupBench }}</span>
+									</span>
+								</template>
 								<LucideInfo class="size-3.5 cursor-help" />
 							</Tooltip>
 						</span>
@@ -75,7 +86,8 @@
 									class="size-4 rounded-sm border-outline-gray-4 bg-surface-white text-ink-gray-9 focus:ring-0 focus:ring-offset-0"
 								/>
 							</span>
-							<span class="flex justify-center">
+							<!-- The same size with or without the button, so every row is as tall -->
+							<span class="flex size-7 items-center justify-center">
 								<Button
 									v-if="!row.picked"
 									variant="ghost"
