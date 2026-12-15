@@ -41,6 +41,8 @@ export interface Message {
 	status: MessageStatus
 	steps?: Step[]
 	ticket?: Ticket | null
+	// Replies the user can send next with a click
+	follow_ups?: string[]
 	error?: string
 	progress?: Progress
 }
@@ -105,6 +107,7 @@ interface Answer {
 	content: string
 	steps: Step[]
 	ticket: Ticket | null
+	follow_ups: string[]
 }
 
 const POLL_INTERVAL_MS = 1500
@@ -234,6 +237,14 @@ export class Conversation {
 				}),
 			)
 		}
+	}
+
+	// The last answer, whose replies the page offers while nothing else is on its way
+	get lastAnswer() {
+		const last = this.messages.at(-1)
+		return last?.role === 'assistant' && last.status === 'done'
+			? last
+			: undefined
 	}
 
 	get isReplying() {
