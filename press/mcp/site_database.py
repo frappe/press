@@ -16,8 +16,6 @@ MAX_ROWS = 50
 # Under the Agent's 30s gunicorn timeout, which would end the request with a 502
 MAX_STATEMENT_TIME_SECONDS = 25
 READ_STATEMENTS = ("SELECT", "SHOW", "EXPLAIN", "DESCRIBE", "DESC", "WITH")
-# The Site field that ties a site to each kind of resource a conversation can pick
-SCOPE_FIELDS = {"Site": "name", "Release Group": "group", "Server": "server"}
 
 
 @dashboard_mcp.tool(annotations=READ_ONLY)
@@ -25,13 +23,12 @@ def run_read_only_query(site: str, query: str) -> dict:
 	"""Run one read-only SQL query on the site's database (MariaDB), and get at most 50 rows back.
 
 	Only SELECT, SHOW, EXPLAIN, DESCRIBE and WITH ... SELECT work. Frappe tables are named `tab<DocType>`,
-	such as `tabUser`. Use it only when the user allowed database queries in this conversation; otherwise
-	it refuses, and you can tell the user where to allow it. Select only the columns you need: the results
-	can hold the site's personal data.
+	such as `tabUser`. Use it only when the user allowed database queries for this conversation's site;
+	otherwise it refuses, and you can tell the user where to allow it. Select only the columns you need:
+	the results can hold the site's personal data.
 
 	Args:
-		site: A site of this team in the conversation's scope: the picked site, a site on the picked bench
-			or server, or any of the team's sites when none is picked.
+		site: The site picked for this conversation.
 		query: One SQL statement.
 	"""
 	check_allowed(site)
@@ -58,17 +55,16 @@ def run_read_only_query(site: str, query: str) -> dict:
 
 
 def check_allowed(site: str):
-	"""Refuse outside a Troubleshoot conversation whose user allowed queries on a site in its scope."""
+	"""Refuse outside a Troubleshoot conversation whose user allowed queries on this site."""
 	name = frappe.flags.get("troubleshoot_conversation")
 	if not name:
 		frappe.throw("Database queries run only in a Troubleshoot conversation", frappe.PermissionError)
 	allowed, resource_type, resource = frappe.db.get_value(
 		"Troubleshoot Conversation", name, ["allow_database_queries", "resource_type", "resource"]
 	)
-	if not in_scope(site, resource_type, resource):
+	if resource_type != "Site" or resource != site:
 		frappe.throw(
-			f"{site} isn't in this conversation's scope. Query the picked site, or a site on the picked bench or server.",
-			frappe.PermissionError,
+			"Database queries work only on the site picked for this conversation", frappe.PermissionError
 		)
 	if not allowed:
 		frappe.throw(
@@ -77,14 +73,6 @@ def check_allowed(site: str):
 		)
 	if not (ownership.has_document_access("Site", site) and role_guard.permits("Site", site)):
 		frappe.throw(f"You don't have access to Site {site}", frappe.PermissionError)
-
-
-def in_scope(site: str, resource_type: str | None, resource: str | None) -> bool:
-	"""Whether the site is the picked one, on the picked bench or server, or the chat picked nothing."""
-	if not resource:
-		return True
-	field = SCOPE_FIELDS.get(resource_type or "")
-	return bool(field) and frappe.db.get_value("Site", site, field) == resource
 
 
 def read_only_statement(query: str) -> str:

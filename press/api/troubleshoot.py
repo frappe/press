@@ -204,9 +204,13 @@ def get_usage() -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def set_database_queries(conversation: str, allow: bool) -> dict:
-	"""Let Troubleshoot run read-only queries on the sites in the conversation's scope, or stop it."""
+	"""Let Troubleshoot run read-only queries on the conversation's site, or stop it."""
 	start_team_context()
 	doc = own_conversation(conversation)
+	if doc.resource_type != "Site":
+		frappe.throw(
+			"Database queries need a site picked for the conversation. Start a new conversation with a site picked."
+		)
 	doc.db_set("allow_database_queries", int(bool(allow)))
 	return {"allow_database_queries": doc.allow_database_queries}
 
@@ -279,7 +283,7 @@ def start_conversation(
 			"user": frappe.session.user,
 			"resource_type": resource_type if resource else None,
 			"resource": resource,
-			"allow_database_queries": bool(allow_database_queries),
+			"allow_database_queries": bool(allow_database_queries and resource and resource_type == "Site"),
 			"allow_bench_access": bool(allow_bench_access),
 			"provider": frappe.db.get_single_value("Press Settings", "troubleshoot_provider"),
 			"title": question[:140],

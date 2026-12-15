@@ -48,6 +48,7 @@ from press.press.doctype.troubleshoot_consent.test_troubleshoot_consent import (
 from press.press.doctype.troubleshoot_conversation.test_usage_limit import add_reply
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	DATABASE_OFF,
+	DATABASE_ON,
 	FEEDBACK_TOOL,
 	JOB_TIMEOUT_SECONDS,
 	LOST_RUN_ERROR,
@@ -453,18 +454,17 @@ class TestTroubleshootReply(FrappeTestCase):
 	def allowed(self, conversation: str) -> int:
 		return frappe.db.get_value("Troubleshoot Conversation", conversation, "allow_database_queries")
 
-	def test_database_queries_can_be_allowed_with_or_without_a_picked_site(self, enqueue_doc):
+	def test_database_queries_are_allowed_only_with_a_picked_site(self, enqueue_doc):
 		site = f"own-{frappe.generate_hash(length=6)}.example.com"
 		create_test_site_record(site, site.split(".")[0], self.team.name)
 
 		with_site = reply(message=QUESTION, resource_type="Site", resource=site, allow_database_queries=True)
-		without_site = reply(message=QUESTION)
+		without_site = reply(message=QUESTION, allow_database_queries=True)
 
 		self.assertEqual(self.allowed(with_site["conversation"]), 1)
 		self.assertEqual(self.allowed(without_site["conversation"]), 0)
-		self.assertEqual(
-			set_database_queries(without_site["conversation"], True), {"allow_database_queries": 1}
-		)
+		with self.assertRaisesRegex(frappe.ValidationError, "need a site picked"):
+			set_database_queries(without_site["conversation"], True)
 
 	def test_the_user_can_stop_and_restart_database_queries(self, enqueue_doc):
 		site = f"own-{frappe.generate_hash(length=6)}.example.com"
@@ -511,30 +511,21 @@ class TestTroubleshootReply(FrappeTestCase):
 
 		conversation = TroubleshootConversation("Troubleshoot Conversation", name)
 		self.assertEqual(
-			conversation.picked(), f'The user picked the bench "{group.title}" (Release Group {group.name}).'
+			conversation.picked_resource(),
+			f'The user picked the bench "{group.title}" (Release Group {group.name}).',
 		)
 
-	def test_the_prompt_says_whose_databases_site_database_access_reads(self, enqueue_doc):
-		on = "Site Database Access is on: run_read_only_query can read the database of "
-		for resource_type, resource, scope in (
-			("Site", "a.example.com", "this site"),
-			("Server", "f1.example.com", "this team's sites on this server"),
-			(None, None, "any of this team's sites"),
-		):
-			with self.subTest(resource_type=resource_type):
-				doc = {
-					"doctype": "Troubleshoot Conversation",
-					"resource_type": resource_type,
-					"resource": resource,
-				}
-				self.assertEqual(
-					TroubleshootConversation({**doc, "allow_database_queries": 1}).database_access(),
-					f"{on}{scope}.",
-				)
-				self.assertEqual(
-					TroubleshootConversation({**doc, "allow_database_queries": 0}).database_access(),
-					DATABASE_OFF,
-				)
+	def test_a_picked_sites_prompt_says_whether_site_database_access_is_on(self, enqueue_doc):
+		site = {"doctype": "Troubleshoot Conversation", "resource_type": "Site", "resource": "a.example.com"}
+
+		self.assertEqual(
+			TroubleshootConversation({**site, "allow_database_queries": 1}).picked_resource(),
+			f"The user picked the site a.example.com. {DATABASE_ON}",
+		)
+		self.assertEqual(
+			TroubleshootConversation({**site, "allow_database_queries": 0}).picked_resource(),
+			f"The user picked the site a.example.com. {DATABASE_OFF}",
+		)
 
 	def test_resources_list_the_teams_sites_benches_and_servers(self, enqueue_doc):
 		groups = get_resources()
