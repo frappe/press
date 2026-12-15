@@ -1,6 +1,6 @@
 <template>
 	<div class="flex flex-col gap-1.5 text-sm leading-5">
-		<ol class="flex flex-col gap-1.5">
+		<TransitionGroup tag="ol" name="ts-step" class="flex flex-col gap-1.5">
 			<li
 				v-for="(step, index) in progress.steps"
 				:key="index"
@@ -22,13 +22,16 @@
 					v-else
 					class="mt-0.5 size-4 shrink-0 animate-spin text-ink-gray-5 motion-reduce:animate-none"
 				/>
-				<span v-if="step.kind !== 'thought'" class="min-w-0 break-words"
+				<span
+					v-if="step.kind !== 'thought'"
+					class="min-w-0 break-words"
+					:class="{ 'ts-shimmer': step.state === 'running' }"
 					>{{ text(step) }}</span
 				>
 			</li>
-		</ol>
+		</TransitionGroup>
 		<p class="flex items-center gap-1.5 text-ink-gray-5">
-			<span v-if="status">{{ status }}</span>
+			<span v-if="status" class="ts-shimmer">{{ status }}</span>
 			<span v-if="status && elapsed" aria-hidden="true">·</span>
 			<span class="text-xs tabular-nums">{{ elapsed }}</span>
 		</p>
@@ -67,3 +70,5 @@ const elapsed = computed(() => {
 	return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`
 })
 </script>
+
+<style src="./motion.css"></style>
