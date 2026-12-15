@@ -112,50 +112,14 @@ class TestRunReadOnlyQuery(FrappeTestCase):
 			run_read_only_query(self.site, "SELECT 1")
 		agent.assert_not_called()
 
-	def other_site(self, team: str | None = None, group: str = "test-group") -> str:
-		site = f"other-{frappe.generate_hash(length=6)}.example.com"
-		create_test_site_record(site, site.split(".")[0], team or self.team.name)
-		frappe.db.set_value(
-			"Site", site, {"group": group, "plan": frappe.db.get_value("Site", self.site, "plan")}
-		)
-		return site
-
-	def pick(self, resource_type: str | None, resource: str | None):
-		frappe.db.set_value(
-			"Troubleshoot Conversation",
-			self.conversation.name,
-			{"resource_type": resource_type, "resource": resource},
-		)
-
 	@patch(AGENT)
-	def test_with_a_site_picked_queries_work_only_on_that_site(self, agent):
-		other = self.other_site()
+	def test_queries_work_only_on_the_picked_site(self, agent):
+		other = f"other-{frappe.generate_hash(length=6)}.example.com"
+		create_test_site_record(other, other.split(".")[0], self.team.name)
 
-		with self.assertRaisesRegex(frappe.PermissionError, "isn't in this conversation's scope"):
+		with self.assertRaisesRegex(frappe.PermissionError, "only on the site picked"):
 			run_read_only_query(other, "SELECT 1")
 		agent.assert_not_called()
-
-	@patch(AGENT)
-	def test_with_a_bench_picked_queries_work_on_the_teams_sites_on_it(self, agent):
-		agent.return_value.run_sql_query_in_database.return_value = {"success": True, "data": []}
-		on_bench, elsewhere = self.other_site(), self.other_site(group="another-group")
-		self.pick("Release Group", "test-group")
-
-		run_read_only_query(on_bench, "SELECT 1")
-		with self.assertRaisesRegex(frappe.PermissionError, "isn't in this conversation's scope"):
-			run_read_only_query(elsewhere, "SELECT 1")
-		agent.return_value.run_sql_query_in_database.assert_called_once()
-
-	@patch(AGENT)
-	def test_with_nothing_picked_queries_work_on_any_of_the_teams_sites_only(self, agent):
-		agent.return_value.run_sql_query_in_database.return_value = {"success": True, "data": []}
-		own, another_teams = self.other_site(), self.other_site(team=create_test_team().name)
-		self.pick(None, None)
-
-		run_read_only_query(own, "SELECT 1")
-		with self.assertRaisesRegex(frappe.PermissionError, f"You don't have access to Site {another_teams}"):
-			run_read_only_query(another_teams, "SELECT 1")
-		agent.return_value.run_sql_query_in_database.assert_called_once()
 
 	@patch(AGENT)
 	def test_queries_run_on_a_plan_without_database_access_as_sql_playground_does(self, agent):
