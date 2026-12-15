@@ -10,7 +10,8 @@
 				:checked
 				@change="$emit('update:checked', ($event.target as HTMLInputElement).checked)"
 			/>
-			{{ label }}
+			<span class="sm:hidden">{{ short || label }}</span>
+			<span class="hidden sm:inline">{{ label }}</span>
 		</label>
 	</Tooltip>
 </template>
@@ -19,6 +20,13 @@
 import { Tooltip } from 'frappe-ui'
 
 // A switch under the chat box that lets Troubleshoot use a group of tools
-defineProps<{ label: string; checked?: boolean; on: string; off: string }>()
+defineProps<{
+	label: string
+	// Shown instead of the label on a narrow screen
+	short?: string
+	checked?: boolean
+	on: string
+	off: string
+}>()
 defineEmits<{ 'update:checked': [checked: boolean] }>()
 </script>

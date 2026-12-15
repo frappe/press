@@ -11,19 +11,24 @@
 			@keydown="onKeydown"
 		/>
 
-		<div class="flex items-center justify-between gap-2">
-			<ResourcePicker v-if="!resourceLocked" v-model="resource" class="w-64" />
+		<!-- The picked resource gives way with an ellipsis, so the switches and Send always fit -->
+		<div class="flex min-w-0 items-center gap-2">
+			<ResourcePicker
+				v-if="!resourceLocked"
+				v-model="resource"
+				class="w-64 min-w-28 shrink"
+			/>
 			<span
 				v-else-if="resource"
-				class="truncate px-2 text-sm text-ink-gray-6"
-				:title="resource.name"
+				class="min-w-0 truncate px-2 text-sm text-ink-gray-6"
+				:title="resourceLabel(resource)"
 			>
 				{{ resourceLabel(resource) }}
 			</span>
-			<span v-else />
 			<AccessToggle
 				v-if="resource?.doctype === 'Site'"
 				label="Site Database Access"
+				short="Database"
 				:checked="allowDatabase"
 				on="Troubleshoot may run read-only queries on this site's database"
 				off="Let Troubleshoot run read-only queries on this site's database"
@@ -31,13 +36,13 @@
 			/>
 			<AccessToggle
 				label="Bench Access"
+				short="Bench"
 				:checked="allowBench"
 				on="Troubleshoot may read bench code, logs and processes"
 				off="Let Troubleshoot read bench code, logs and processes"
 				@update:checked="$emit('update:allowBench', $event)"
 			/>
-			<span class="flex-1" />
-			<div class="flex shrink-0 items-center gap-2">
+			<div class="ml-auto flex shrink-0 items-center gap-2">
 				<ContextMeter v-if="context?.used" :context="context" />
 				<Button
 					variant="solid"
