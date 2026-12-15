@@ -207,6 +207,7 @@ def erase_user(request: PersonalDataDeletionRequest):
 	owned_teams = OwnedTeams(request.email)
 	teams = get_teams(request)
 	owned_teams.disable()
+	owned_teams.erase_billing_data()
 	end_sessions(request.email)
 	leave_all_teams(request.email)
 	SingleUserErasure(request.email, teams).erase()
