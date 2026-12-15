@@ -2141,7 +2141,10 @@ def current_plan(name):
 	hours_left_today = flt(time_diff_in_hours(today_end, now), 2)
 
 	return {
-		"current_plan": plan,
+		# The fields the dashboard shows; the rest, such as the groups a plan is kept for, stay out
+		"current_plan": {field: plan.get(field) for field in ("name", *plan.dashboard_fields)}
+		if plan
+		else None,
 		"total_cpu_usage_hours": total_cpu_usage_hours,
 		"hours_until_reset": hours_left_today,
 		"max_database_usage": plan.max_database_usage if plan else None,
