@@ -85,6 +85,11 @@
 							:message
 							@retry="conversation.retry()"
 						/>
+						<FollowUps
+							v-if="conversation.lastAnswer?.follow_ups?.length && !limitReached"
+							:replies="conversation.lastAnswer.follow_ups"
+							@pick="(text) => history.send(text)"
+						/>
 						<!-- After the last answer, so it never covers what the user reads -->
 						<FeedbackCard :conversation="conversation" @grow="scrollToBottom" />
 					</div>
@@ -128,6 +133,7 @@ import { consent, loadConsent } from '@/components/troubleshoot/consent'
 import type { Conversation } from '@/components/troubleshoot/conversation'
 import DataNotice from '@/components/troubleshoot/DataNotice.vue'
 import FeedbackCard from '@/components/troubleshoot/FeedbackCard.vue'
+import FollowUps from '@/components/troubleshoot/FollowUps.vue'
 import { history } from '@/components/troubleshoot/history'
 import { pickSuggestions } from '@/components/troubleshoot/suggestions'
 import UsageMeter from '@/components/troubleshoot/UsageMeter.vue'

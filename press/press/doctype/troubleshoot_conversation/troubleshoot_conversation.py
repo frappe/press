@@ -10,7 +10,7 @@ import requests
 from frappe.model.document import Document
 from frappe.utils import add_to_date, now_datetime, time_diff_in_seconds
 
-from press.mcp import browser_fetch, runner, server_fetch
+from press.mcp import browser_fetch, follow_ups, runner, server_fetch
 from press.mcp.browser_fetch import NeedsBrowser
 from press.press.doctype.troubleshoot_conversation import ticket_form
 from press.press.doctype.troubleshoot_conversation.chat_model import (
@@ -59,6 +59,13 @@ FEEDBACK_PROMPT = (
 	"it's solved. Don't call it for a clarifying question or a greeting, and never ask for a rating in your "
 	"own words."
 )
+FOLLOW_UPS_TOOL = "suggest_follow_ups"
+FOLLOW_UPS_PROMPT = (
+	f"Before every answer, call {FOLLOW_UPS_TOOL} with 2 short replies the user may want to send next, "
+	"in their own voice. Call it with your last tool calls when you can, so it costs no extra round."
+)
+# The chat page shows these under each answer, and only the model's own picks
+CHAT_ONLY_TOOLS = (FEEDBACK_TOOL, FOLLOW_UPS_TOOL)
 # A run wraps up once a round would fill this share of the model's context window
 WINDOW_SHARE = 0.95
 # A question is taken only while its first request fills less than this, leaving rounds to investigate
@@ -394,6 +401,7 @@ class TroubleshootConversation(Document):
 			get_prompt("ticket_prompt"),
 			TOOL_OUTPUT_IS_DATA,
 			FEEDBACK_PROMPT,
+			FOLLOW_UPS_PROMPT,
 		]
 		if not self.allow_bench_access:
 			sections.append(BENCH_OFF)
@@ -432,7 +440,7 @@ class TroubleshootConversation(Document):
 		"""The questions and answers that the chat page shows, with the tool calls and ticket draft behind each."""
 		transcript = self.transcript() if transcript is None else transcript
 		drafts, filed = self.drafts(transcript), self.filed_tickets()
-		view, steps, draft = [], [], None
+		view, steps, draft, replies = [], [], None, None
 		for message in transcript:
 			if message["role"] == "user":
 				view.append({"role": "user", "content": message["content"]})
@@ -441,10 +449,20 @@ class TroubleshootConversation(Document):
 				draft = {"draft": name, **drafts[name], "filed": filed.get(name)}
 			elif message["role"] == "assistant" and message.get("tool_calls"):
 				steps += [call_step(call) for call in shown_calls(message)]
+				replies = suggested_replies(message) or replies
 			elif message["role"] == "assistant":
 				content = message.get("content") or ""
-				view.append({"role": "assistant", "content": content, "steps": steps, "ticket": draft})
-				steps, draft = [], None
+				view.append(
+					{
+						"role": "assistant",
+						"content": content,
+						"steps": steps,
+						"ticket": draft,
+						# Without the model's picks, the ticket reply is still offered
+						"follow_ups": replies or follow_ups.follow_ups([]),
+					}
+				)
+				steps, draft, replies = [], None, None
 		return view
 
 	def progress_view(self, transcript: list[dict]) -> dict:
@@ -647,8 +665,16 @@ def run_allowed(call: dict, allowed: set[str] | None) -> str:
 
 
 def shown_calls(message: dict) -> list[dict]:
-	# The rating card shows the ask for feedback itself
-	return [call for call in message.get("tool_calls") or [] if call["function"]["name"] != FEEDBACK_TOOL]
+	# The rating card and the reply buttons show these calls themselves
+	return [
+		call for call in message.get("tool_calls") or [] if call["function"]["name"] not in CHAT_ONLY_TOOLS
+	]
+
+
+def suggested_replies(message: dict) -> list[str] | None:
+	"""The replies of the reply's last suggest_follow_ups call, if it made one."""
+	calls = [call for call in message["tool_calls"] if call["function"]["name"] == FOLLOW_UPS_TOOL]
+	return follow_ups.from_call(calls[-1]) if calls else None
 
 
 def call_step(call: dict) -> dict:

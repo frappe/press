@@ -10,6 +10,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.api.tests.test_troubleshoot import configure_model, enable_troubleshoot, sign_in
 from press.mcp import frappe_mcp
+from press.mcp.follow_ups import TICKET_REPLY
 from press.mcp.test_github_code import TREE, tree_url
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
@@ -118,8 +119,20 @@ class TestTroubleshootRun(FrappeTestCase):
 				"content": "Your site looks fine.",
 				"steps": [{"label": "list_doctypes", "detail": "{}"}],
 				"ticket": None,
+				"follow_ups": [TICKET_REPLY],
 			},
 		)
+
+	def test_the_answer_offers_the_models_follow_ups_and_hides_the_call_from_its_steps(self):
+		replies = '{"replies": ["Show me the slowest queries", "Write me a support ticket", "How do I add an index?"]}'
+		with patch(POST, side_effect=[calls("suggest_follow_ups", replies), answers("Add an index.")]):
+			self.conversation.run()
+
+		answer = self.conversation.chat_view()[-1]
+		self.assertEqual(
+			answer["follow_ups"], ["Show me the slowest queries", "How do I add an index?", TICKET_REPLY]
+		)
+		self.assertEqual(answer["steps"], [])
 
 	def test_a_tool_error_goes_back_to_the_model_as_text(self):
 		hidden = '{"doctype": "Stripe Payment Method", "name": "any"}'
