@@ -4,6 +4,7 @@ from enum import Enum
 
 import frappe
 
+from press.access.dev_tools import check_dev_tools
 from press.api.site import protected
 from press.mcp.whitelist import mcp_whitelist
 
@@ -345,11 +346,17 @@ def get_log(log_type: LOG_TYPE, doc_name: str, log_name: str) -> list:
 
 
 def get_raw_log(log_type: LOG_TYPE, doc_name: str, log_name: str) -> list:
+	check_log_access(log_type, doc_name)
 	if log_type == LOG_TYPE.BENCH:
 		return frappe.get_doc("Bench", doc_name).get_server_log(log_name)
 	if log_type == LOG_TYPE.SITE:
 		return frappe.get_doc("Site", doc_name).get_server_log(log_name)
 	return frappe.throw("Invalid log type")  # nosemgrep
+
+
+def check_log_access(log_type: LOG_TYPE, doc_name: str):
+	"""Logs hold customer data, so they need the consent of the team."""
+	check_dev_tools("Bench" if log_type == LOG_TYPE.BENCH else "Site", doc_name)
 
 
 def format_log(log_name: str, log_entries: list) -> list:
@@ -406,6 +413,7 @@ def read_log(log_type: str, doc_name: str, log_name: str, search: str = "", line
 def log_document(log_type: str, doc_name: str):
 	if log_type not in (LOG_TYPE.SITE.value, LOG_TYPE.BENCH.value):
 		frappe.throw(f'"{log_type}" is not a log type. Pass log_type as "site" or "bench".')
+	check_log_access(LOG_TYPE(log_type), doc_name)
 	return frappe.get_doc("Site" if log_type == LOG_TYPE.SITE.value else "Bench", doc_name)
 
 

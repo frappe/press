@@ -7,6 +7,7 @@ import frappe
 import sqlparse
 
 from press.access import ownership
+from press.access.dev_tools import check_dev_tools
 from press.agent import Agent
 from press.guards import role_guard
 from press.mcp import READ_ONLY, dashboard_mcp
@@ -74,6 +75,8 @@ def check_allowed(site: str):
 		)
 	if not (ownership.has_document_access("Site", site) and role_guard.permits("Site", site)):
 		frappe.throw(f"You don't have access to Site {site}", frappe.PermissionError)
+	# An employee in the team's context ticks the box too, so it is no consent of the team
+	check_dev_tools("Site", site)
 
 
 def read_only_statement(query: str) -> str:

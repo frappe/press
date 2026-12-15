@@ -13,6 +13,7 @@ from frappe.utils import convert_utc_to_timezone, flt
 from frappe.utils.caching import redis_cache
 from frappe.utils.password import get_decrypted_password
 
+from press.access.dev_tools import check_server_dev_tools
 from press.api.account import is_limits_exceeded
 from press.api.analytics import (
 	auto_timespan_timegrain,
@@ -630,9 +631,15 @@ def get_slow_logs_by_site(name, query, timezone, start, end):
 
 @frappe.whitelist()
 @protected(["Server", "Database Server"])
-@redis_cache(ttl=10 * 60)
 def get_slow_logs_by_query(name, query, timezone, start, end):
 	"""Slow queries of one host. A replica gets its own slow log, so pick the host to compare primary and replica."""
+	# Before the cache, which does not know the user
+	check_server_dev_tools(name)
+	return slow_logs_by_query(name, query, timezone, start, end)
+
+
+@redis_cache(ttl=10 * 60)
+def slow_logs_by_query(name, query, timezone, start, end):
 	from press.api.analytics import MAX_QUERIES, ResourceType, get_slow_logs
 
 	start = datetime.fromisoformat(start.replace("Z", "+00:00"))

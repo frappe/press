@@ -13,6 +13,7 @@
 				/>
 			</div>
 			<div class="flex flex-row gap-2">
+				<DevToolsAccessButton document-type="Site" :document-name="site" />
 				<LinkControl
 					class="cursor-pointer"
 					:options="{
@@ -20,6 +21,7 @@
 						filters: {
 							status: ['in', ['Active', 'Suspended', 'Broken', 'Inactive']],
 						},
+						devToolsLock: true,
 					}"
 					placeholder="Select a site"
 					v-model="site"
@@ -30,7 +32,9 @@
 					iconLeft="refresh-ccw"
 					@click="refreshDatabaseUsage"
 					:loading="
-						site && (refreshingDatabaseUsage || !isRequiredInformationReceived)
+						site &&
+						(refreshingDatabaseUsage ||
+							(!isRequiredInformationReceived && !$resources.tableSchemas.error))
 					"
 					>Refresh</Button
 				>
@@ -387,6 +391,12 @@
 			Select a site to get started
 		</div>
 		<div
+			v-else-if="$resources.tableSchemas.error"
+			class="flex h-full min-h-[80vh] w-full items-center justify-center"
+		>
+			<ErrorMessage :message="$resources.tableSchemas.error" />
+		</div>
+		<div
 			class="flex h-full min-h-[80vh] w-full items-center justify-center gap-2 text-ink-gray-7"
 			v-else
 		>
@@ -396,8 +406,9 @@
 </template>
 <script>
 import Header from '../../../components/Header.vue';
-import { Tabs, Breadcrumbs, Switch } from 'frappe-ui';
+import { Tabs, Breadcrumbs, Switch, ErrorMessage } from 'frappe-ui';
 import LinkControl from '../../../components/LinkControl.vue';
+import DevToolsAccessButton from '../../../components/devtools/DevToolsAccessButton.vue';
 import ObjectList from '../../../components/ObjectList.vue';
 import { h, markRaw } from 'vue';
 import { toast } from 'vue-sonner';
@@ -427,6 +438,8 @@ export default {
 		DatabaseProcessKillButton,
 		DatabasePerformanceSchemaDisabledNotice,
 		Switch,
+		ErrorMessage,
+		DevToolsAccessButton,
 	},
 	data() {
 		return {

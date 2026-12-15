@@ -22,6 +22,8 @@ const props = defineProps<{
 	docname: string
 	doc?: any
 	error?: Error
+	// The caller knows that the session needs a grant, as a dev tools page does
+	locked?: boolean
 }>()
 
 const team = getTeam()
@@ -79,7 +81,9 @@ const grantChecked = computed(() => grant.value !== undefined)
 const show = computed(() => {
 	return (
 		canRequestAccess.value &&
-		(isPermissionError.value || (readsOtherTeam.value && grantChecked.value))
+		(props.locked ||
+			isPermissionError.value ||
+			(readsOtherTeam.value && grantChecked.value))
 	)
 })
 
