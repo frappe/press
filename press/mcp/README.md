@@ -30,6 +30,14 @@ only what the caller sees in the dashboard.
   one of cat, head, tail, ls, wc, stat, grep or find. It checks the team and
   Press Roles; the Agent's `/benches/<bench>/code/read` checks the tool, its
   options and its paths, and runs it without a shell in the bench's container.
+- `bench_storage.py`: `get_bench_storage_breakdown` cuts the bench's branch out
+  of the Agent's storage breakdown of its server, which covers every bench
+  there. The Agent keeps the 5 largest entries a level, so a small bench can
+  be missing. Prometheus can't replace it: node_exporter measures whole
+  filesystems, not folders.
+- The tools that read through the Agent (bench code and storage, logs,
+  processes, running queries) are `BENCH_TOOLS` in the conversation's
+  controller. The chat offers them only while the user leaves Bench Access on.
 - `site_database.py`: `run_read_only_query` runs one read-only SQL query on
   the conversation's site, through the Agent's read-only mode. It works only
   when the user allowed database queries in that conversation and the plan

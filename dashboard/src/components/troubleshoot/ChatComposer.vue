@@ -38,8 +38,8 @@
 				label="Bench Access"
 				short="Bench"
 				:checked="allowBench"
-				on="Troubleshoot may read bench code, logs and processes"
-				off="Let Troubleshoot read bench code, logs and processes"
+				on="Troubleshoot may read bench code, storage, logs and processes"
+				off="Let Troubleshoot read bench code, storage, logs and processes"
 				@update:checked="$emit('update:allowBench', $event)"
 			/>
 			<div class="ml-auto flex shrink-0 items-center gap-2">

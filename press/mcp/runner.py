@@ -48,6 +48,7 @@ def registry() -> dict:
 		)
 
 	import press.mcp.bench_code
+	import press.mcp.bench_storage
 	import press.mcp.dashboard
 	import press.mcp.feedback
 	import press.mcp.frappe_docs
@@ -60,6 +61,7 @@ def registry() -> dict:
 
 	_ = (
 		press.mcp.bench_code,
+		press.mcp.bench_storage,
 		press.mcp.dashboard,
 		press.mcp.feedback,
 		press.mcp.frappe_docs,

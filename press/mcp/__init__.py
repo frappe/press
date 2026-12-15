@@ -36,6 +36,7 @@ def handler():
 	frappe.flags.in_team_context = True
 
 	import press.mcp.bench_code
+	import press.mcp.bench_storage
 	import press.mcp.dashboard
 	import press.mcp.frappe_docs
 	import press.mcp.frappe_forum
@@ -45,6 +46,7 @@ def handler():
 
 	_ = (
 		press.mcp.bench_code,
+		press.mcp.bench_storage,
 		press.mcp.dashboard,
 		press.mcp.frappe_docs,
 		press.mcp.frappe_forum,
