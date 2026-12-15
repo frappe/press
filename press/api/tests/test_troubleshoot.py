@@ -49,6 +49,9 @@ from press.press.doctype.troubleshoot_consent.test_troubleshoot_consent import (
 )
 from press.press.doctype.troubleshoot_conversation.test_usage_limit import add_reply
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	ACCESS_IGNORED,
+	ACCESS_SKIPPED_FOR_QUESTION,
+	ACCESS_WAIT_SECONDS,
 	FEEDBACK_TOOL,
 	JOB_TIMEOUT_SECONDS,
 	LOST_RUN_ERROR,
@@ -58,6 +61,7 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 	SERVER_FETCH_AFTER_SECONDS,
 	SERVER_FETCH_UNTIL_SECONDS,
 	TroubleshootConversation,
+	continue_ignored_access_requests,
 	fetch_for_left_waits,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import configure_settings
@@ -545,6 +549,50 @@ class TestTroubleshootReply(FrappeTestCase):
 			},
 		)
 		enqueue_doc.assert_called_once()
+
+	def waiting_for_access(self) -> str:
+		"""A chat whose answer waits on the user's answer to an access request."""
+		name = reply(message=QUESTION)["conversation"]
+		asked = [{"resource_type": "Site", "resource": self.own_site(), "database": 1, "bench": 0}]
+		call = {
+			"id": "call-access",
+			"type": "function",
+			"function": {"name": "request_access", "arguments": "{}"},
+		}
+		doc = TroubleshootConversation("Troubleshoot Conversation", name)
+		doc.add_message({"role": "assistant", "content": None, "tool_calls": [call]})
+		doc.db_set({"status": "Waiting", "access_request": json.dumps(asked)})
+		return name
+
+	def test_a_new_question_while_access_is_asked_for_declines_it_and_goes_on(self, enqueue_doc):
+		name = self.waiting_for_access()
+
+		reply(message="Never mind, why is it slow?", conversation=name)
+
+		doc = TroubleshootConversation("Troubleshoot Conversation", name)
+		self.assertEqual(
+			[(m["role"], m.get("content")) for m in doc.transcript()[-2:]],
+			[("tool", ACCESS_SKIPPED_FOR_QUESTION), ("user", "Never mind, why is it slow?")],
+		)
+		self.assertEqual((doc.status, doc.access_request), ("Running", None))
+
+	def test_an_access_request_left_unanswered_goes_on_without_it(self, enqueue_doc):
+		name = self.waiting_for_access()
+		fresh = self.waiting_for_access()
+		frappe.db.set_value(
+			"Troubleshoot Conversation",
+			name,
+			"modified",
+			add_to_date(now_datetime(), seconds=-ACCESS_WAIT_SECONDS - 5),
+			update_modified=False,
+		)
+
+		continue_ignored_access_requests()
+
+		doc = TroubleshootConversation("Troubleshoot Conversation", name)
+		self.assertEqual(doc.transcript()[-1]["content"], ACCESS_IGNORED)
+		self.assertEqual((doc.status, doc.access_request), ("Running", None))
+		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", fresh, "status"), "Waiting")
 
 	def test_an_access_answer_without_a_waiting_request_is_refused(self, enqueue_doc):
 		name = reply(message=QUESTION)["conversation"]

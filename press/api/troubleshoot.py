@@ -15,6 +15,7 @@ from press.press.doctype.troubleshoot_consent import troubleshoot_consent as con
 from press.press.doctype.troubleshoot_conversation import access, staff_view, ticket_form, usage_limit
 from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel, tool_result
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	ACCESS_SKIPPED_FOR_QUESTION,
 	RESOURCE_TYPES,
 	TroubleshootConversation,
 	known_time_zone,
@@ -58,6 +59,10 @@ def reply(
 		)
 	)
 	status, _ = doc.current_status()
+	if status == "Waiting" and message and doc.access_request:
+		# Asking something else is a no to the access request, and the chat goes on with the question
+		doc.skip_access_request(ACCESS_SKIPPED_FOR_QUESTION)
+		status = "Idle"
 	if status == "Running" or (status == "Waiting" and message):
 		frappe.throw(
 			"Troubleshoot is still answering the last question. Wait for its answer, then send yours."

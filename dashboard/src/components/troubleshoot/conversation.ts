@@ -149,6 +149,8 @@ export class Conversation {
 	grants: Grant[] = []
 	// What Troubleshoot asks to read; the answer waits on the user's decision
 	accessRequest: AccessRequestRow[] | null = null
+	// Each wait for an answer; a newer one stops the older
+	private wait = 0
 	// Frappe Cloud staff reading a customer's chat: they see it, and change nothing
 	readOnly = false
 	// Whose chat staff are reading
@@ -281,14 +283,26 @@ export class Conversation {
 		return this.messages.at(-1)?.status === 'pending'
 	}
 
+	// The answer waits for the user to allow access; a new question is a no and goes on
+	get isAsking() {
+		const last = this.messages.at(-1)
+		return last?.status === 'pending' && Boolean(last.progress?.asking)
+	}
+
 	// A question waits for a refresh, which would redraw over it
 	get isBusy() {
-		return this.isReplying || this.refreshing
+		return (this.isReplying && !this.isAsking) || this.refreshing
 	}
 
 	send(content: string) {
 		const text = content.trim()
 		if (!text || this.isBusy) return
+		if (this.isAsking) {
+			// The server takes the question as a no to the request; this page stops waiting on it
+			this.wait++
+			this.messages.pop()
+			this.accessRequest = null
+		}
 		this.messages.push(createMessage({ role: 'user', content: text }))
 		this.updatedAt = new Date()
 		this.reply(text)
@@ -337,6 +351,7 @@ export class Conversation {
 
 	private async resume(conversation: Poll) {
 		const reply = this.pending()
+		const wait = ++this.wait
 		this.track(conversation)
 		try {
 			// Only the chat's own page fetches from GitHub for its paused answer
@@ -344,9 +359,11 @@ export class Conversation {
 				this.name!,
 				(c) => this.track(c),
 				!this.readOnly,
+				() => wait === this.wait,
 			)
 			this.answered(reply, answer)
 		} catch (error: any) {
+			if (error instanceof Superseded) return
 			reply.status = 'error'
 			reply.error = error?.messages?.join('\n') || error?.message
 		}
@@ -354,6 +371,7 @@ export class Conversation {
 
 	private async reply(message?: string) {
 		const reply = this.pending()
+		const wait = ++this.wait
 		try {
 			const { conversation } = await call('press.api.troubleshoot.reply', {
 				message,
@@ -368,9 +386,15 @@ export class Conversation {
 				time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			})
 			this.name = conversation
-			const answer = await waitForAnswer(conversation, (c) => this.track(c))
+			const answer = await waitForAnswer(
+				conversation,
+				(c) => this.track(c),
+				true,
+				() => wait === this.wait,
+			)
 			this.answered(reply, answer)
 		} catch (error: any) {
+			if (error instanceof Superseded) return
 			reply.status = 'error'
 			reply.error = error?.messages?.join('\n') || error?.message
 			if (isConsentError(reply.error)) loadConsent()
@@ -470,17 +494,23 @@ export class Conversation {
 	}
 }
 
+// A wait the page stopped, because a newer question took over the chat
+class Superseded extends Error {}
+
 async function waitForAnswer(
 	name: string,
 	onPoll: (conversation: Poll) => void,
 	fetches = true,
+	current: () => boolean = () => true,
 ): Promise<Answer> {
 	let deadline = Date.now() + POLL_LIMIT_MS
 	while (Date.now() < deadline) {
 		await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
+		if (!current()) throw new Superseded()
 		const conversation = await call('press.api.troubleshoot.get_conversation', {
 			name,
 		})
+		if (!current()) throw new Superseded()
 		onPoll(conversation)
 		if (conversation.status === 'Failed') {
 			throw new Error(conversation.error || 'Troubleshoot could not answer')

@@ -442,7 +442,7 @@ class TestTroubleshootRun(FrappeTestCase):
 		results = [m["content"] for m in self.conversation.transcript() if m["role"] == "tool"]
 		self.assertEqual(results, ["[]", "Error: the user hasn't allowed read_bench_code in this chat."])
 
-	def test_a_request_for_access_pauses_the_answer_without_a_time_limit(self):
+	def test_a_request_for_access_pauses_the_answer_and_its_wait_is_never_lost(self):
 		site = f"asked-{frappe.generate_hash(length=6)}.example.com"
 		create_test_site_record(site, site.split(".")[0], self.conversation.team)
 		asked = json.dumps(
