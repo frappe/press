@@ -248,7 +248,10 @@ class TestTroubleshootRun(FrappeTestCase):
 		# The system prompt alone fills most of a 1,000-token window, so the first round wraps up
 		request = post.call_args.kwargs["json"]
 		self.assertEqual(request["messages"][-1], {"role": "system", "content": WRAP_UP_PROMPT})
-		self.assertEqual([tool["function"]["name"] for tool in request["tools"]], ["draft_support_ticket"])
+		self.assertEqual(
+			{tool["function"]["name"] for tool in request["tools"]},
+			{"draft_support_ticket", "suggest_follow_ups"},
+		)
 		self.assertEqual(self.status(), ("Idle", None))
 
 	def test_a_request_too_long_for_the_model_is_answered_without_this_questions_tool_results(self):
