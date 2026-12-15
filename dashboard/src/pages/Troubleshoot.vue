@@ -32,8 +32,9 @@
 				</span>
 			</div>
 
-			<div v-if="!consent.loaded" class="flex-1" />
-			<ConsentNotice v-else-if="!consent.agreed" />
+			<!-- Staff reading a customer's chat agree to nothing: the notice is the customer's -->
+			<div v-if="!consent.loaded && !conversation.readOnly" class="flex-1" />
+			<ConsentNotice v-else-if="!consent.agreed && !conversation.readOnly" />
 			<div
 				v-else-if="conversation.isEmpty"
 				class="flex flex-1 items-center justify-center px-4 py-10"
@@ -82,21 +83,42 @@
 							v-for="message in conversation.messages"
 							:key="message.id"
 							:conversation="conversation.name"
+							:read-only="conversation.readOnly"
 							:message
 							@retry="conversation.retry()"
 						/>
 						<FollowUps
-							v-if="conversation.lastAnswer?.follow_ups?.length && !limitReached"
+							v-if="
+								conversation.lastAnswer?.follow_ups?.length &&
+								!limitReached &&
+								!conversation.readOnly
+							"
 							:replies="conversation.lastAnswer.follow_ups"
 							@pick="(text) => history.send(text)"
 						/>
 						<!-- After the last answer, so it never covers what the user reads -->
-						<FeedbackCard :conversation="conversation" @grow="scrollToBottom" />
+						<FeedbackCard
+							v-if="!conversation.readOnly"
+							:conversation="conversation"
+							@grow="scrollToBottom"
+						/>
 					</div>
 				</div>
 
 				<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
-					<div class="mx-auto flex w-full max-w-2xl flex-col gap-3">
+					<!-- Where the chat box would be, so staff see it wherever they scroll -->
+					<div
+						v-if="conversation.readOnly"
+						class="mx-auto flex w-full max-w-2xl items-center gap-2 rounded-md bg-surface-amber-2 p-2 text-p-sm text-ink-gray-8"
+					>
+						<LucideEye class="size-4 shrink-0 text-ink-amber-3" />
+						<span>
+							You're reading
+							<span class="font-medium">{{ conversation.owner }}</span>'s chat
+							as Frappe Cloud staff. It's read-only, and this view is logged.
+						</span>
+					</div>
+					<div v-else class="mx-auto flex w-full max-w-2xl flex-col gap-3">
 						<ChatComposer
 							ref="composer"
 							v-model:resource="conversation.resource"

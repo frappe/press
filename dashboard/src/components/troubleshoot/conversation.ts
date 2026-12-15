@@ -128,6 +128,10 @@ export class Conversation {
 	allowDatabase = false
 	// The user let Troubleshoot read bench code, logs and processes through the Agent
 	allowBench = true
+	// Frappe Cloud staff reading a customer's chat: they see it, and change nothing
+	readOnly = false
+	// Whose chat staff are reading
+	owner: string | null = null
 	context: ContextUsage | undefined = undefined
 	feedback: Feedback = {
 		requested: false,
@@ -225,6 +229,8 @@ export class Conversation {
 		this.messages = conversation.messages.map(createMessage)
 		this.allowDatabase = Boolean(conversation.allow_database_queries)
 		this.allowBench = Boolean(conversation.allow_bench_access)
+		this.readOnly = Boolean(conversation.read_only)
+		this.owner = conversation.owner ?? null
 		this.context = conversation.context
 		this.mergeFeedback(conversation.feedback)
 		if (['Running', 'Waiting'].includes(conversation.status)) {
@@ -311,7 +317,12 @@ export class Conversation {
 		const reply = this.pending()
 		this.track(conversation)
 		try {
-			const answer = await waitForAnswer(this.name!, (c) => this.track(c))
+			// Only the chat's own page fetches from GitHub for its paused answer
+			const answer = await waitForAnswer(
+				this.name!,
+				(c) => this.track(c),
+				!this.readOnly,
+			)
 			this.answered(reply, answer)
 		} catch (error: any) {
 			reply.status = 'error'
@@ -409,6 +420,7 @@ export class Conversation {
 async function waitForAnswer(
 	name: string,
 	onPoll: (conversation: Poll) => void,
+	fetches = true,
 ): Promise<Answer> {
 	const deadline = Date.now() + POLL_LIMIT_MS
 	while (Date.now() < deadline) {
@@ -420,13 +432,13 @@ async function waitForAnswer(
 		if (conversation.status === 'Failed') {
 			throw new Error(conversation.error || 'Troubleshoot could not answer')
 		}
-		if (conversation.status === 'Waiting') {
+		if (conversation.status === 'Waiting' && fetches) {
 			// The answer waits for this browser to read GitHub for it
 			await call('press.api.troubleshoot.submit_browser_fetches', {
 				conversation: name,
 				results: await fetchAll(conversation.browser_fetches),
 			})
-		} else if (conversation.status !== 'Running') {
+		} else if (!['Running', 'Waiting'].includes(conversation.status)) {
 			return conversation.messages.at(-1)
 		}
 	}
