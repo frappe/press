@@ -34,7 +34,8 @@ from press.press.doctype.troubleshoot_support_ticket.troubleshoot_support_ticket
 
 # The keys an OpenAI assistant message may carry when it is sent back
 OPENAI_ASSISTANT_KEYS = ("role", "content", "refusal", "tool_calls")
-MAX_ROUNDS = 20
+# A safety net: an investigation normally ends when the chat nears the context window or the job's time
+MAX_ROUNDS = 50
 # Tool calls against slow endpoints add up; the job must outlive the model's own timeout
 JOB_TIMEOUT_SECONDS = 15 * 60
 # The job stops itself at its timeout, so a run older than this lost its job, such as on a worker restart
@@ -72,6 +73,8 @@ CHAT_ONLY_TOOLS = (FEEDBACK_TOOL, FOLLOW_UPS_TOOL)
 WRAP_UP_TOOLS = frozenset({DRAFT_TOOL, FOLLOW_UPS_TOOL})
 # A run wraps up once a round would fill this share of the model's context window
 WINDOW_SHARE = 0.95
+# Or once the job has used this share of its timeout, leaving time for a draft and an answer
+TIME_SHARE = 0.8
 # A question is taken only while its first request fills less than this, leaving rounds to investigate
 QUESTION_SHARE = 0.4
 SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
@@ -235,8 +238,10 @@ class TroubleshootConversation(Document):
 		if fetches := self.finish_paused_round():
 			return fetches
 		while self.current_round <= MAX_ROUNDS:
-			# Wrap up while there is still room in the model's context window for a draft and an answer
-			if self.current_round < MAX_ROUNDS - 1 and self.near_window(model, tools):
+			# Wrap up while there is still room, and time, for a draft and an answer
+			if self.current_round < MAX_ROUNDS - 1 and (
+				self.near_window(model, tools) or self.near_timeout()
+			):
 				self.current_round = MAX_ROUNDS - 1
 			nudge, allowed, choice = round_plan(self.current_round)
 			if allowed == WRAP_UP_TOOLS:
@@ -364,6 +369,12 @@ class TroubleshootConversation(Document):
 
 	def near_window(self, model, tools: list[dict]) -> bool:
 		return estimate_tokens(self.request_messages([]), tools) > model.context_tokens * WINDOW_SHARE
+
+	def near_timeout(self) -> bool:
+		"""Whether this job has used most of its time; each job, a resumed one too, starts the clock again."""
+		if not self.run_started:
+			return False
+		return time_diff_in_seconds(now_datetime(), self.run_started) > JOB_TIMEOUT_SECONDS * TIME_SHARE
 
 	def chat_tools(self) -> list[dict]:
 		"""Every tool, except those the user's Site Database Access and Bench Access switches leave out."""
