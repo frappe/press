@@ -10,8 +10,6 @@ export type MessageStatus = 'pending' | 'done' | 'error'
 export interface Step {
 	label: string
 	detail?: string
-	// What the model wrote while it worked, rather than a tool call
-	kind?: 'thought'
 }
 
 // A tool call of the answer Troubleshoot is working on

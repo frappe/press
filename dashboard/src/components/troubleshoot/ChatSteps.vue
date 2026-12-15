@@ -11,13 +11,7 @@
 			class="flex flex-col gap-2 border-l border-outline-gray-2 py-1 pl-3 pt-2"
 		>
 			<li v-for="(step, index) in steps" :key="index">
-				<p
-					v-if="step.kind === 'thought'"
-					class="whitespace-pre-wrap break-words text-sm italic leading-5 text-ink-gray-6"
-				>
-					{{ step.detail }}
-				</p>
-				<p v-else class="break-words font-mono text-xs leading-5">
+				<p class="break-words font-mono text-xs leading-5">
 					<span class="font-semibold text-ink-gray-8"
 						>{{ view(step).label }}</span
 					>
@@ -35,10 +29,8 @@ import { stepView } from './steps'
 
 const props = defineProps<{ steps: Step[] }>()
 
-// Counts the tool calls; an answer that only thought says so
 const summary = computed(() => {
-	const sources = props.steps.filter((step) => step.kind !== 'thought').length
-	if (!sources) return 'Thought it through'
+	const sources = props.steps.length
 	return `Checked ${sources} ${sources === 1 ? 'source' : 'sources'}`
 })
 

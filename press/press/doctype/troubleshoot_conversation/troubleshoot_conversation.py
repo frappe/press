@@ -473,7 +473,7 @@ class TroubleshootConversation(Document):
 				name = message["tool_call_id"]
 				draft = {"draft": name, **drafts[name], "filed": filed.get(name)}
 			elif message["role"] == "assistant" and message.get("tool_calls"):
-				steps += [*thinking.thought_step(message), *(call_step(c) for c in shown_calls(message))]
+				steps += [call_step(call) for call in shown_calls(message)]
 				replies = suggested_replies(message) or replies
 			elif message["role"] == "assistant":
 				content = message.get("content") or ""
@@ -481,7 +481,7 @@ class TroubleshootConversation(Document):
 					{
 						"role": "assistant",
 						"content": content,
-						"steps": [*steps, *thinking.thought_step(message)],
+						"steps": steps,
 						"ticket": draft,
 						# None when the model skipped the call, such as for a question it declined
 						"follow_ups": replies or [],
@@ -491,7 +491,7 @@ class TroubleshootConversation(Document):
 		return view
 
 	def progress_view(self, transcript: list[dict]) -> dict:
-		"""The thinking and tool calls since the last answer, for the chat page while it waits."""
+		"""The tool calls since the last answer, done or still running, for the chat page while it waits."""
 		answers = [
 			index
 			for index, message in enumerate(transcript)
@@ -500,16 +500,10 @@ class TroubleshootConversation(Document):
 		run = transcript[answers[-1] + 1 :] if answers else transcript
 		done = {message["tool_call_id"] for message in run if message["role"] == "tool"}
 		steps = [
-			step
+			{**call_step(call), "state": "done" if call["id"] in done else "running"}
 			for message in run
 			if message["role"] == "assistant"
-			for step in [
-				*({**thought, "state": "done"} for thought in thinking.thought_step(message)),
-				*(
-					{**call_step(call), "state": "done" if call["id"] in done else "running"}
-					for call in shown_calls(message)
-				),
-			]
+			for call in shown_calls(message)
 		]
 		return {"steps": steps, "run_started": self.run_started}
 

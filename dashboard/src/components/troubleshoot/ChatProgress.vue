@@ -7,15 +7,8 @@
 				class="flex items-start gap-2"
 				:class="step.state === 'done' ? 'text-ink-gray-6' : 'text-ink-gray-8'"
 			>
-				<template v-if="step.kind === 'thought'">
-					<LucideBrain class="mt-0.5 size-4 shrink-0 text-ink-gray-5" />
-					<span
-						class="line-clamp-4 min-w-0 whitespace-pre-wrap break-words italic"
-						>{{ step.detail }}</span
-					>
-				</template>
 				<LucideCheck
-					v-else-if="step.state === 'done'"
+					v-if="step.state === 'done'"
 					class="mt-0.5 size-4 shrink-0 text-ink-green-3"
 				/>
 				<LucideLoaderCircle
@@ -23,7 +16,6 @@
 					class="mt-0.5 size-4 shrink-0 animate-spin text-ink-gray-5 motion-reduce:animate-none"
 				/>
 				<span
-					v-if="step.kind !== 'thought'"
 					class="min-w-0 break-words"
 					:class="{ 'ts-shimmer': step.state === 'running' }"
 					>{{ text(step) }}</span
