@@ -56,8 +56,9 @@ class TestPlans(FrappeTestCase):
 		"""A site plan whose roles include the signed-in user's, as the picker requires."""
 		plan = create_test_plan("Site", **kwargs)
 		for provider in cloud_providers or []:
-			if not frappe.db.exists("Cloud Provider", provider):
-				frappe.get_doc({"doctype": "Cloud Provider", "name": provider, "title": provider}).insert()
+			frappe.get_doc(
+				{"doctype": "Cloud Provider", "name": provider, "title": provider, "image": "/x.png"}
+			).insert(ignore_if_duplicate=True)
 			plan.append("cloud_providers", {"cloud_provider": provider})
 		for role in frappe.get_roles(self.team.user):
 			plan.append("roles", {"role": role})
