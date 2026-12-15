@@ -1,6 +1,7 @@
 <template>
 	<div class="flex min-h-full">
-		<ChatHistory @new="startOver" @open="open" />
+		<!-- Staff reading a customer's chat would see their own chats beside it -->
+		<ChatHistory v-if="!conversation.readOnly" @new="startOver" @open="open" />
 
 		<div class="flex min-w-0 flex-1 flex-col">
 			<Header class="sticky top-0 z-10 bg-surface-white">
@@ -12,7 +13,7 @@
 				</div>
 				<Button
 					v-if="!conversation.isEmpty"
-					class="md:hidden"
+					:class="{ 'md:hidden': !conversation.readOnly }"
 					@click="startOver"
 				>
 					<template #prefix><LucideSquarePen class="size-4" /></template>
