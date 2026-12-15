@@ -163,6 +163,15 @@ class TestDevToolsConsent(DevToolsConsentTestCase):
 			{"frappe.log": ""},
 		)
 
+	def test_employee_in_troubleshoot_team_context_cannot_run_sql_playground_query_without_consent(self, *_):
+		self.act_as_employee_in_site_team()
+		frappe.flags.in_team_context = True
+		self.addCleanup(setattr, frappe.flags, "in_team_context", False)
+		with self.assertRaisesRegex(frappe.PermissionError, REFUSED):
+			self.run_query()
+		self.grant()
+		self.assertEqual(self.run_query(), QUERY_RESULT)
+
 	def test_employee_cannot_list_or_read_logs_with_log_browser_tools_without_consent(self, *_):
 		self.act_as_employee_in_site_team()
 		with self.assertRaisesRegex(frappe.PermissionError, REFUSED):
