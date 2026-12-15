@@ -9,7 +9,6 @@
 				class="border bg-surface-red-2 px-5 py-3 text-base text-ink-red-4"
 				v-if="
         !isSignupFlow &&
-        !isSiteLogin &&
         !$session.user &&
         !$route.meta.isLoginPage
       "
@@ -47,7 +46,7 @@ import { session } from './data/session.js'
 import { getTeam } from './data/team'
 import { dialogs } from './utils/components'
 
-import "@/styles/global.css"
+import '@/styles/global.css'
 
 const AppSidebar = defineAsyncComponent(
 	() => import('./components/navigation/sidebar/Sidebar.vue'),
@@ -61,19 +60,13 @@ const team = getTeam()
 
 const isHideSidebar = computed(() => {
 	const alwaysHideSidebarRoutes = [
-		'Site Login',
 		'SignupLoginToSite',
 		'SignupSetup',
 		'Quickstart',
 	]
-	const alwaysHideSidebarPaths = ['/dashboard/site-login']
 
 	if (!session.user) return false
-	if (
-		alwaysHideSidebarRoutes.includes(route.name) ||
-		alwaysHideSidebarPaths.includes(window.location.pathname)
-	)
-		return true
+	if (alwaysHideSidebarRoutes.includes(route.name)) return true
 
 	return (
 		route.meta.hideSidebar && session.user && team?.doc?.hide_sidebar === true
@@ -83,10 +76,8 @@ const isHideSidebar = computed(() => {
 const isSignupFlow = ref(
 	window.location.pathname.startsWith('/dashboard/create-site') ||
 		window.location.pathname.startsWith('/dashboard/setup-account') ||
-		window.location.pathname.startsWith('/dashboard/site-login') ||
 		window.location.pathname.startsWith('/dashboard/signup'),
 )
-const isSiteLogin = ref(window.location.pathname.endsWith('/site-login'))
 
 watch(
 	() => route.name,
@@ -94,7 +85,6 @@ watch(
 		isSignupFlow.value =
 			window.location.pathname.startsWith('/dashboard/create-site') ||
 			window.location.pathname.startsWith('/dashboard/setup-account') ||
-			window.location.pathname.startsWith('/dashboard/site-login') ||
 			window.location.pathname.startsWith('/dashboard/signup')
 	},
 )
