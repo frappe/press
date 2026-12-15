@@ -7,7 +7,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from press.api.tests.test_troubleshoot import sign_in
-from press.mcp.bench_storage import NOT_LISTED, get_bench_storage_breakdown, server_breakdown
+from press.mcp.bench_storage import NOT_LISTED, cache_key, get_bench_storage_breakdown
 from press.mcp.test_bench_code import create_bench_record, create_group_record
 from press.press.doctype.team.test_team import create_test_team
 
@@ -30,10 +30,12 @@ class TestBenchStorage(FrappeTestCase):
 		self.bench = create_bench_record(self.team.name, create_group_record(self.team.name))
 		sign_in(self.team.user, self.team.name)
 		frappe.flags.in_team_context = True
-		server_breakdown.clear_cache()
+		frappe.flags.fresh_storage_scans = 0
+		frappe.cache.delete_value(cache_key("test-server"))
 
 	def tearDown(self):
-		server_breakdown.clear_cache()
+		frappe.cache.delete_value(cache_key("test-server"))
+		frappe.flags.fresh_storage_scans = 0
 		frappe.flags.in_team_context = False
 		if hasattr(frappe.local, "request"):
 			del frappe.local.request
@@ -62,6 +64,18 @@ class TestBenchStorage(FrappeTestCase):
 			get_bench_storage_breakdown(self.bench)
 
 		server.return_value.get_storage_usage.assert_called_once()
+
+	def test_fresh_scans_again_once_per_run_and_refreshes_the_cache(self):
+		with patch(SERVER) as server:
+			usage = server.return_value.get_storage_usage
+			usage.return_value = {"benches": {"children": []}}
+			get_bench_storage_breakdown(self.bench)
+			get_bench_storage_breakdown(self.bench, fresh=True)
+			with self.assertRaisesRegex(frappe.ValidationError, "scanned fresh once for this answer"):
+				get_bench_storage_breakdown(self.bench, fresh=True)
+			get_bench_storage_breakdown(self.bench)
+
+		self.assertEqual(usage.call_count, 2)
 
 	def test_a_bench_of_another_team_is_refused_before_the_scan(self):
 		other = create_test_team()
