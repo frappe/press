@@ -39,6 +39,7 @@ const PROGRESS_LABELS: Record<string, Phrase> = {
 	run_read_only_query: "Querying the site's database",
 	get_support_ticket_form: 'Reading the support ticket form',
 	draft_support_ticket: 'Drafting a support ticket',
+	get_my_past_support_tickets: 'Reading your past support tickets',
 	analytics_get: "Checking the site's analytics",
 	analytics_get_cpu_usage: 'Checking CPU usage',
 	analytics_get_memory_usage: 'Checking memory usage',
