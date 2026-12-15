@@ -17,9 +17,9 @@ def suggest_follow_ups(replies: list[str]) -> dict:
 
 	Write 3 short replies in the user's own voice, as they would type them, that take the investigation on
 	from your answer, such as "Show me the slowest queries" or "How do I add that index?". Most of the time,
-	make one of them ask for a support ticket, such as "Write me a support ticket", or "Yes, draft the
-	ticket" when your answer offers one. Leave it out when you already drafted a ticket in this answer, or
-	the question isn't about a problem. Then give your answer, and don't mention the replies in it. Don't
+	make one of them ask for a support ticket, such as "Write me a support ticket". When your answer offers
+	to draft a ticket, one reply must accept it, such as "Yes, draft the ticket". Leave it out when you
+	already drafted a ticket in this answer, or the question isn't about a problem. Then give your answer, and don't mention the replies in it. Don't
 	call it when you decline a question that isn't about Frappe Cloud.
 
 	Args:
