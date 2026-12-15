@@ -20,7 +20,7 @@ def suggest_follow_ups(replies: list[str]) -> dict:
 	Write 2 short replies in the user's own voice, as they would type them, that take the investigation on
 	from your answer, such as "Show me the slowest queries" or "How do I add that index?". The chat adds
 	"Write me a support ticket" as the third, so don't suggest it. Then give your answer, and don't mention
-	the replies in it.
+	the replies in it. Don't call it when you decline a question that isn't about Frappe Cloud.
 
 	Args:
 		replies: 2 short replies in the user's voice, under 80 characters each.

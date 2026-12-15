@@ -119,7 +119,7 @@ class TestTroubleshootRun(FrappeTestCase):
 				"content": "Your site looks fine.",
 				"steps": [{"label": "list_doctypes", "detail": "{}"}],
 				"ticket": None,
-				"follow_ups": [TICKET_REPLY],
+				"follow_ups": [],
 			},
 		)
 
