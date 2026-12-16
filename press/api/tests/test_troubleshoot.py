@@ -675,6 +675,17 @@ class TestTroubleshootReply(FrappeTestCase):
 		self.assertEqual([group["label"] for group in groups], ["site", "bench", "server"])
 		self.assertTrue(groups[0]["items"])
 
+	def test_each_listed_site_says_its_bench_group_and_server(self, enqueue_doc):
+		site = self.own_site()
+		frappe.db.set_value("Site", site, {"group": "group-1", "server": "f1.example.com"})
+
+		sites = get_resources()[0]["items"]
+
+		listed = next(item for item in sites if item["name"] == site)
+		self.assertEqual(
+			listed, {"name": site, "title": site, "group": "group-1", "server": "f1.example.com"}
+		)
+
 	def test_past_conversations_list_the_users_own_in_this_team_newest_first(self, enqueue_doc):
 		frappe.set_user("Administrator")
 		group = create_test_release_group([create_test_app()], user=self.team.user)

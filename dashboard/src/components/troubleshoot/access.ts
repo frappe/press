@@ -49,7 +49,8 @@ export const KINDS: { type: GrantableType; label: string }[] = [
 
 interface ResourceGroup {
 	doctype: Resource['doctype']
-	items: { name: string; title: string }[]
+	// A site also says its bench group and server
+	items: { name: string; title: string; group?: string; server?: string }[]
 }
 
 // The same list, and cache, as the resource picker
@@ -79,4 +80,17 @@ export function titleOf(type: GrantableType, name: string) {
 
 export function kindOf(type: GrantableType) {
 	return KINDS.find((kind) => kind.type === type)?.label ?? type
+}
+
+// The team's sites that a bench group's or server's access covers; a site covers only itself
+export function sitesIn(type: GrantableType, name: string): string[] {
+	if (type === 'Site') return []
+	const field = type === 'Server' ? 'server' : 'group'
+	const sites = ((resources.data ?? []) as ResourceGroup[]).find(
+		(group) => group.doctype === 'Site',
+	)
+	return (sites?.items ?? [])
+		.filter((site) => site[field] === name)
+		.map((site) => site.name)
+		.sort()
 }
