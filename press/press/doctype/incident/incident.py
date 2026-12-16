@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import frappe
 import requests
 from frappe.types.DF import Phone
-from frappe.utils import cint
+from frappe.utils import cint, escape_html
 from frappe.utils.background_jobs import enqueue_doc
 from frappe.utils.synchronization import filelock
 from frappe.website.website_generator import WebsiteGenerator
@@ -23,6 +23,7 @@ from tenacity.retry import retry_if_not_result
 from twilio.base.exceptions import TwilioRestException
 
 from press.access.staff_roles import safe_for_readers
+from press.agent import Agent, log_window
 from press.api.server import prometheus_query
 from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.bench.bench import Bench
@@ -274,31 +275,35 @@ class Incident(WebsiteGenerator):
 	def diagnose_sites_down(self):
 		self.identify_affected_resource()  # assume 1 resource; Occam's razor
 		self.identify_problem()
-		self.take_grafana_screenshots()
 		if self.down_bench:
-			self.comment_bench_web_err_log(self.down_bench)
+			self.add_bench_web_error_log(self.down_bench)
+		self.take_grafana_screenshots()
 
 	def get_last_n_lines_of_log(self, log: str, n: int = 100) -> str:
 		# get last n lines of log
 		lines = log.splitlines()
 		return "\n".join(lines[-n:]) if len(lines) > n else log
 
-	def comment_bench_web_err_log(self, bench_name: str):
-		# get last 100 lines of web.error.log from the bench
-		bench: Bench = Bench("Bench", bench_name)
-		try:
-			log = bench.get_server_log("web.error.log")["web.error.log"]
+	def add_bench_web_error_log(self, bench_name: str | None):
+		heading = f"Last 100 lines of web.error.log for bench {bench_name}:"
+		if heading in (self.description or ""):
+			return
+		try:  # ponytail: never let a log fetch stop the incident from saving
+			log = self.fetch_bench_web_error_log(bench_name)
 		except Exception as e:
 			log = f"Error fetching web.error.log: {e!s}"
 
-		self.add_comment(
-			"Comment",
-			f"""Last 100 lines of web.error.log for bench {bench_name}:<br/><br/>
-<pre class="ql-code-block-container">
-{self.get_last_n_lines_of_log(log)}
-</pre>
-""",
-		)
+		self.add_description(heading)
+		log_lines = escape_html(self.get_last_n_lines_of_log(log))
+		self.description = f'{self.description}<pre class="ql-code-block-container">{log_lines}</pre>'
+
+	def fetch_bench_web_error_log(self, bench_name: str | None) -> str:
+		# raw_request: a timeout here must not log an Agent Request Failure and block the server's agent
+		server = frappe.db.get_value("Bench", bench_name, "server") if bench_name else None
+		if not server:
+			raise frappe.DoesNotExistError(f"Bench {bench_name} not found")
+		path = log_window(f"benches/{bench_name}/logs/web.error.log", 100, None)
+		return Agent(server).raw_request("GET", path, timeout=(2, 10))["web.error.log"]
 
 	@frappe.whitelist()
 	def regather_info_and_screenshots(self):
@@ -401,6 +406,8 @@ class Incident(WebsiteGenerator):
 
 	def identify_problem(self):
 		pong = self.ping_sample_site()
+		if pong == 500:
+			self.add_bench_web_error_log(frappe.db.get_value("Site", self.get_down_site(), "bench"))
 		if not self.resource and pong and pong == 500:
 			db: DatabaseServer = frappe.get_doc("Database Server", self.database_server)
 			if db.is_disk_full(MARIADB_DATA_MNT_POINT):

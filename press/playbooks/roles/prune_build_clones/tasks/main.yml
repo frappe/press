@@ -1,0 +1,14 @@
+---
+- name: Check for build clones directory
+  stat:
+    path: /home/frappe/agent/.clones
+  register: clones_directory
+
+# The agent keeps a checkout per app commit and never deletes it. Checkouts run out of inodes before space.
+- name: Prune build clones older than 5h every hour
+  cron:
+    name: prune build clones
+    user: frappe
+    minute: '0'
+    job: find /home/frappe/agent/.clones -maxdepth 1 -mindepth 1 -type d -mmin +300 -exec rm -rf {} +
+  when: clones_directory.stat.exists

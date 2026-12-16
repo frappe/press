@@ -21,6 +21,8 @@ from frappe.utils.password import get_decrypted_password
 from frappe.utils.typing_validations import validate_argument_types
 from frappe.utils.user import is_system_user
 
+from press.access.actions import SiteActions
+from press.access.decorators import check_action
 from press.access.support_access import has_support_access
 from press.guards import role_guard
 from press.mcp.whitelist import mcp_whitelist
@@ -892,6 +894,12 @@ def app_details_for_new_public_site():
 	return marketplace_apps
 
 
+def _attach_dedicated_server_prices(servers: list[dict]) -> None:
+	# Plans with `minimum_server_price_usd` need it, as in `_get_team_dedicated_server_info`
+	for server in servers:
+		server["price_usd"] = get_dedicated_server_price(server["name"])
+
+
 def _get_dedicated_server_info_for_release_group(release_group_name: str) -> dict:
 	"""
 	check servers linked to a release group and determine dedicated server deployment options.
@@ -929,6 +937,7 @@ def _get_dedicated_server_info_for_release_group(release_group_name: str) -> dic
 
 	public_servers = [s for s in servers if s.public]
 	team_private_servers = [s for s in servers if not s.public and s.team == current_team]
+	_attach_dedicated_server_prices(team_private_servers)
 
 	num_private = len(team_private_servers)
 	has_public_server = bool(public_servers)
@@ -2361,13 +2370,15 @@ def uninstall_app(name, app):
 
 @frappe.whitelist()
 @protected("Site")
-def logs(name):
+def logs(name: str):
+	check_action("Site", name, SiteActions.DevTools)
 	return frappe.get_doc("Site", name).server_logs
 
 
 @frappe.whitelist()
 @protected("Site")
-def log(name, log):
+def log(name: str, log: str):
+	check_action("Site", name, SiteActions.DevTools)
 	return frappe.get_doc("Site", name).get_server_log(log)
 
 

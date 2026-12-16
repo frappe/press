@@ -37,6 +37,9 @@ class OwnedTeams:
 		return all(finalized) and not any(map(has_unpaid_invoices, self.teams))
 
 	def get_draft_invoices(self) -> list[str]:
+		# An empty "in" filter matches the invoices that have no team
+		if not self.teams:
+			return []
 		return frappe.get_all("Invoice", {"team": ("in", self.teams), "docstatus": 0}, pluck="name")
 
 	def disable(self):

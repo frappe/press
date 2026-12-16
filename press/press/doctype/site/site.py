@@ -1539,14 +1539,19 @@ class Site(Document, TagHelpers):
 		database_server = frappe.get_doc("Database Server", self.database_server_name)
 		if not database_server.is_mariadb_up():
 			frappe.throw("The database server is not up. Wait for it to come back, then try again.")
-		# A site that answers is out of maintenance mode. Someone activated it by hand,
-		# and a restore now would overwrite the data they have entered since.
-		if self.is_responsive():
+		# Out of maintenance mode means someone activated the site by hand, and it may
+		# hold data that a restore would overwrite.
+		if not self.is_in_maintenance_mode():
 			frappe.throw(
-				"This site responds to requests, so it may already be active. A table "
+				"This site is out of maintenance mode, so it may already be active. A table "
 				"restore would overwrite its current data. If the site is still broken, "
 				"contact support."
 			)
+
+	def is_in_maintenance_mode(self) -> bool:
+		"""Read the live site config. A ping cannot tell: read-only maintenance answers it."""
+		config = Agent(self.server).get_site_info(self)["config"]
+		return bool(config.get("maintenance_mode"))
 
 	@property
 	def database_size(self) -> int:
@@ -3249,7 +3254,11 @@ class Site(Document, TagHelpers):
 			return
 
 		trial_plans = frappe.get_all("Site Plan", {"is_trial_plan": 1, "enabled": 1}, pluck="name")
-		has_valid_payment = team.default_payment_method or team.get_balance()
+		has_valid_payment = (
+			team.default_payment_method
+			or team.get_balance()
+			or (team.payment_mode == "UPI Autopay" and team.has_active_upi_mandate())
+		)
 
 		if (not has_valid_payment and self.plan in trial_plans) or not team.payment_mode:
 			frappe.throw(
@@ -3795,6 +3804,7 @@ class Site(Document, TagHelpers):
 		)
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def optimize_tables(self, ignore_checks: bool = True, tables: list[str] | None = None):
 		if not ignore_checks and (job := self.fetch_running_optimize_tables_job()):
 			# check for running `Optimize Tables` agent job
@@ -3814,6 +3824,7 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@safe_for_readers
+	@action_guard(SiteActions.DevTools)
 	def get_prunable_logs(self, reload: bool = False):
 		from press.press.doctype.site.log_pruning import get_prunable_logs
 
@@ -3821,6 +3832,7 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@site_action(["Active", "Inactive", "Suspended", "Broken"])
+	@action_guard(SiteActions.DevTools)
 	def prune_logs(self, doctypes: list[str], older_than_days: int):
 		from press.press.doctype.site.log_pruning import prune_logs
 
@@ -3828,6 +3840,7 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@safe_for_readers
+	@action_guard(SiteActions.DevTools)
 	def get_database_performance_report(self):
 		from press.press.report.mariadb_slow_queries.mariadb_slow_queries import get_data as get_slow_queries
 
@@ -4351,6 +4364,7 @@ class Site(Document, TagHelpers):
 		return response
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def fetch_database_table_schema(self, reload=False):
 		"""
 		Store dump in redis cache
@@ -4400,6 +4414,7 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@safe_for_readers
+	@action_guard(SiteActions.DevTools)
 	def fetch_database_processes(self):
 		agent = Agent(self.server)
 		if agent.should_skip_requests():
@@ -4407,6 +4422,7 @@ class Site(Document, TagHelpers):
 		return agent.fetch_database_processes(self)
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def fetch_database_locks(self):
 		agent = Agent(self.database_server_name, "Database Server")
 		# if agent.should_skip_requests():
@@ -4455,6 +4471,7 @@ class Site(Document, TagHelpers):
 		return filtered_results
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def kill_database_process(self, id):
 		agent = Agent(self.server)
 		if agent.should_skip_requests():
@@ -4472,6 +4489,7 @@ class Site(Document, TagHelpers):
 		return agent.kill_database_process(self, id)
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def run_sql_query_in_database(self, query: str, commit: bool):
 		if not query:
 			return {"success": False, "output": "SQL Query cannot be empty"}
@@ -4490,6 +4508,7 @@ class Site(Document, TagHelpers):
 		return response
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def suggest_database_indexes(self):
 		from press.press.report.mariadb_slow_queries.mariadb_slow_queries import get_data as get_slow_queries
 
@@ -4547,6 +4566,7 @@ class Site(Document, TagHelpers):
 		}
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def add_database_index(self, table, column):
 		record = frappe.db.exists(
 			"Agent Job",
@@ -4662,6 +4682,7 @@ class Site(Document, TagHelpers):
 		return data
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def fetch_binlog_timeline(  # noqa: C901
 		self,
 		start: int,
@@ -4742,6 +4763,7 @@ class Site(Document, TagHelpers):
 		}
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def search_binlogs(
 		self,
 		start: int,
@@ -4778,6 +4800,7 @@ class Site(Document, TagHelpers):
 		)
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def fetch_queries_from_binlog(self, row_ids: dict[str, list[int]]):
 		# Don't allow to fetch more than 100 rows at a time
 		total_row_ids = sum(len(v) for v in row_ids.values())
@@ -5199,8 +5222,9 @@ def check_allowed_actions(creation_failed, function_name, action_name_refined):
 
 
 def site_cleanup_after_archive(site):
-	delete_site_domains(site)
+	# DNS removal reads the Site Domain rows, so it must run before they are deleted
 	delete_site_subdomain(site)
+	delete_site_domains(site)
 	release_name(site)
 
 

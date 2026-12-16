@@ -19,6 +19,8 @@ const siteOptions = ref<any>({})
 const emit = defineEmits<{ siteCreated: [] }>()
 const formType = ref('addApps')
 const plan = ref<any>(null)
+const dedicatedServerConfig = ref<any>({})
+const rootDomains = ref<any[]>([])
 
 onMounted(fetchPlans)
 
@@ -41,6 +43,8 @@ const installableApps = createResource({
 			group: version?.group?.name,
 			cluster: version?.group?.clusters?.[0]?.name,
 		}
+		dedicatedServerConfig.value = version?.group?.dedicated_server_config || {}
+		rootDomains.value = data.cluster_specific_root_domains || []
 		const sources = version?.group?.bench_app_sources || []
 		return sources
 			.map((sourceName: string) => {
@@ -81,6 +85,27 @@ const placement = computed(() => {
 	return { cluster: siteOptions.value.cluster }
 })
 
+// The team's own (non-public) server the site goes to, if any. Its sites get
+// the $0 dedicated-server plans, not the shared ones.
+const dedicatedServer = computed(() => {
+	const { case: placementCase, dedicated_servers: servers = [] } =
+		dedicatedServerConfig.value
+	if (props.server?.name)
+		return servers.find((s: any) => s.name === props.server.name) ?? null
+	// From the benches list there is no server: only a group whose benches
+	// are all on one dedicated server is known to place the site there.
+	if (placementCase === 'dedicated_only_single') return servers[0] ?? null
+	return null
+})
+
+// A region can have its own root domain (for example `v.frappe.cloud`), same
+// as on the New Site page.
+const domain = computed(
+	() =>
+		rootDomains.value.find((d: any) => d.cluster === placement.value.cluster)
+			?.name || siteOptions.value.domain,
+)
+
 const newSite = createResource({
 	url: 'press.api.client.insert',
 	onSuccess(site: any) {
@@ -104,7 +129,7 @@ const submitForm = () => {
 			apps: [{ app: 'frappe' }, ...addedApps.map((x: any) => ({ app: x.app }))],
 			...placement.value,
 			group: siteOptions.value.group,
-			domain: siteOptions.value.domain,
+			domain: domain.value,
 			subscription_plan: plan.value?.name,
 		},
 	})
@@ -172,6 +197,13 @@ const submitForm = () => {
 				<SitePlansCards
 					v-model="plan"
 					:isPrivateBenchSite="true"
+					:isDedicatedServerSite="!!dedicatedServer"
+					:serverPlanPrice="dedicatedServer?.price_usd"
+					:serverSupportQuotaAvailable="
+						dedicatedServer?.product_warranty?.total >
+						dedicatedServer?.product_warranty?.consumed
+					"
+					:selectedProvider="dedicatedServer?.provider"
 					:selectedCluster="placement.cluster"
 					:selectedApps="addedApps"
 					:selectedVersion="siteOptions.version"
@@ -192,7 +224,7 @@ const submitForm = () => {
 						<div
 							class="flex items-center border-x rounded-r -mr-[7px]  bg-surface-gray-2 px-2 h-6.5 text-sm text-ink-gray-6"
 						>
-							.{{ siteOptions.domain }}
+							.{{ domain }}
 						</div>
 					</template>
 				</TextInput>

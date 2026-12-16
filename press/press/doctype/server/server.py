@@ -1088,8 +1088,11 @@ class BaseServer(Document, TagHelpers):
 	def restore_truncated_configs_ansible(self):
 		frappe.enqueue_doc(self.doctype, self.name, "restore_truncated_configs", queue="long", timeout=1200)
 
-	def restore_truncated_configs(self, wait_for_reboot: bool = False) -> AnsiblePlay:
+	def restore_truncated_configs(self, wait_for_reboot: bool = False) -> AnsiblePlay | None:
 		"""Restore the config files that a truncated write left unreadable."""
+		# Public servers never fill up, and the per-file check on their many sites outlasts the job timeout
+		if self.public:
+			return None
 		ansible = Ansible(
 			playbook="restore_truncated_configs.yml",
 			server=self,

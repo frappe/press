@@ -540,6 +540,10 @@ export_python_type_annotations = True
 default_log_clearing_doctypes = {
 	"Alertmanager Webhook Log": 60,
 	"Request Abuse Daily": 90,
+	# Payment logs hold personal data of the payer. A year covers refunds, disputes and reconciliation.
+	"Mpesa Request Log": 365,
+	"Razorpay Webhook Log": 365,
+	"Stripe Webhook Log": 365,
 }
 
 

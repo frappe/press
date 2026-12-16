@@ -43,6 +43,10 @@ Guidelines for writing good code in this project.
 - When you test that the code blocked or rejected an operation, assert the
   specific error message or the final state. Do not assert only that an
   exception occurred.
+- Test a `@dashboard_whitelist` method through `press.api.client.run_doc_method`,
+  with the payload that the dashboard sends. A direct call of the method skips
+  the argument handling between the dashboard and the method. See
+  `TestRunDocMethod` in `press/api/tests/test_client.py`.
 
 ## Frappe-specific
 
