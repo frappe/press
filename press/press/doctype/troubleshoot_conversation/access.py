@@ -23,6 +23,11 @@ BENCH_TOOL_TARGETS = {
 LOG_TYPES = {"site": "Site", "bench": "Bench"}
 GRANTABLE = ("Site", "Release Group")
 REQUEST_TOOL = "request_access"
+ALREADY_ALLOWED = "This chat already has that access. Go on with the tools."
+NOTHING_TO_ASK = (
+	"Error: nothing to ask for. Give rows with resource_type Site or Release Group, and database or bench "
+	"set; database is only for a Site."
+)
 
 
 class NeedsAccess(Exception):
@@ -142,18 +147,34 @@ def clean_rows(rows) -> list[dict]:
 	return list(cleaned.values())
 
 
-def request(conversation: str, rows) -> list[dict]:
-	"""The rows the model asks for that the chat doesn't have yet. Raises NeedsAccess when there are any."""
+def request(conversation: str, rows) -> str:
+	"""Raises NeedsAccess with the rows the chat doesn't have yet; otherwise why there is nothing to ask."""
+	asked = clean_rows(rows)
+	if not asked:
+		return NOTHING_TO_ASK
 	access = Access(conversation)
 	missing = []
-	for row in clean_rows(rows):
+	for row in asked:
 		wants_database = row["database"] and not access.database(row["resource"])
 		wants_bench = row["bench"] and not access.bench(row["resource_type"], row["resource"])
 		if wants_database or wants_bench:
 			missing.append({**row, "database": int(wants_database), "bench": int(wants_bench)})
 	if missing:
 		raise NeedsAccess(missing)
-	return []
+	return ALREADY_ALLOWED
+
+
+def merged(rows: list[dict]) -> list[dict]:
+	"""One row per resource, with the access of every row for it: requests of several calls in one reply."""
+	rows_by_resource: dict[tuple, dict] = {}
+	for row in rows:
+		key = (row["resource_type"], row["resource"])
+		if same := rows_by_resource.get(key):
+			same["database"] = int(same["database"] or row["database"])
+			same["bench"] = int(same["bench"] or row["bench"])
+		else:
+			rows_by_resource[key] = dict(row)
+	return list(rows_by_resource.values())
 
 
 def answer(conversation, granted: list[dict]) -> str:

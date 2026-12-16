@@ -122,7 +122,22 @@ class TestAccess(FrappeTestCase):
 			[{"resource_type": "Site", "resource": self.site, "database": 0, "bench": 1, "reason": "logs"}],
 		)
 		self.grant("Site", self.site, bench=1)
-		self.assertEqual(access.request(self.conversation.name, asked), [])
+		self.assertEqual(access.request(self.conversation.name, asked), access.ALREADY_ALLOWED)
+
+	def test_a_request_with_no_row_to_ask_for_says_so_rather_than_that_the_chat_has_it(self):
+		for asked in (
+			"not a list",
+			[{"resource_type": "Server", "resource": "any", "bench": 1}],
+			[{"resource_type": "Release Group", "resource": self.group, "database": 1}],
+		):
+			self.assertEqual(access.request(self.conversation.name, asked), access.NOTHING_TO_ASK)
+
+	def test_requests_of_several_calls_make_one_row_per_resource(self):
+		first = {"resource_type": "Site", "resource": self.site, "database": 1, "bench": 0, "reason": "rows"}
+		second = {"resource_type": "Site", "resource": self.site, "database": 0, "bench": 1}
+		group = {"resource_type": "Release Group", "resource": self.group, "database": 0, "bench": 1}
+
+		self.assertEqual(access.merged([first, group, second]), [{**first, "bench": 1}, group])
 
 	@unittest.skipUnless(frappe_mcp, "the assistant's tools need frappe-mcp")
 	def test_every_bench_tool_in_the_map_is_a_registered_tool(self):
