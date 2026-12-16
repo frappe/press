@@ -166,7 +166,7 @@ class TestHelpdeskFiling(FrappeTestCase):
 
 @unittest.skipUnless(frappe_mcp, "the tool registry needs frappe-mcp")
 class TestToolAnnotations(unittest.TestCase):
-	def test_draft_support_ticket_is_the_only_tool_not_marked_read_only(self):
+	def test_the_draft_tools_are_the_only_ones_not_marked_read_only(self):
 		from press.mcp import runner
 
 		writers = [
@@ -175,4 +175,4 @@ class TestToolAnnotations(unittest.TestCase):
 			if not (tool.get("annotations") or {}).get("readOnlyHint")
 		]
 
-		self.assertEqual(writers, ["draft_support_ticket"])
+		self.assertCountEqual(writers, ["draft_support_ticket", "draft_ticket_reply"])

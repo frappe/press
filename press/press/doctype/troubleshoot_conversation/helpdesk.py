@@ -1,20 +1,25 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
-"""Frappe's Helpdesk at support.frappe.io: its new ticket form, and filing a ticket the user wrote."""
+"""Frappe's Helpdesk at support.frappe.io: its new ticket form, filing a ticket the user wrote, and adding to one."""
 
 import json
 import re
 
 import frappe
 import requests
-from frappe.utils import md_to_html
+from frappe.utils import escape_html, md_to_html
 
 DEFAULT_URL = "https://support.frappe.io"
 TEMPLATE = "Default"
 GET_TEMPLATE = "helpdesk.helpdesk.doctype.hd_ticket_template.api.get_one"
 TIMEOUT_SECONDS = 30
 FOOTER = "<p><em>Written with the Troubleshoot assistant in the Frappe Cloud dashboard.</em></p>"
+REPLY_FOOTER = (
+	"<p><em>Added with the Troubleshoot assistant in the Frappe Cloud dashboard, sent by {user}.</em></p>"
+)
+# Helpdesk's customer reply: it reopens the ticket and tells the assigned agents
+CUSTOMER_REPLY = "create_communication_via_contact"
 # Helpdesk's Field Dependency feature writes these into each generated form script
 CHANGE_HANDLER = re.compile(r"(\w+)\s*:\s*\(newVal\)\s*=>\s*update_(\w+)\(newVal\)")
 OPTIONS_JSON = re.compile(r"^//JSON: (\".*\")\s*$", re.MULTILINE)
@@ -69,7 +74,18 @@ class Helpdesk:
 		# Helpdesk's api.new raises every ticket as its caller; an agent may insert one for a customer
 		doc |= {"raised_by": frappe.session.user, "source": "Portal"}
 		name = self.call("POST", "/api/resource/HD Ticket", json=doc)["data"]["name"]
-		return f"{self.url}/helpdesk/my-tickets/{name}"
+		return self.page(name)
+
+	def add_reply(self, ticket: int, message: str) -> str:
+		"""Add a message to the ticket's thread as the service account, and return the ticket's page."""
+		footer = REPLY_FOOTER.format(user=escape_html(frappe.session.user))
+		body = {"run_method": CUSTOMER_REPLY, "message": md_to_html(message) + footer}
+		self.call("POST", f"/api/resource/HD Ticket/{ticket}/", json=body)
+		return self.page(ticket)
+
+	def page(self, ticket: int | str) -> str:
+		"""The ticket's page on the customer portal."""
+		return f"{self.url}/helpdesk/my-tickets/{ticket}"
 
 	def tickets_raised_by(self, email: str, limit: int) -> list[dict]:
 		"""The newest tickets that `email` raised."""

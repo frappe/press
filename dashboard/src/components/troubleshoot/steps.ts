@@ -40,6 +40,10 @@ const PROGRESS_LABELS: Record<string, Phrase> = {
 	run_read_only_query: "Querying the site's database",
 	get_support_ticket_form: 'Reading the support ticket form',
 	draft_support_ticket: 'Drafting a support ticket',
+	draft_ticket_reply: (args) =>
+		args.ticket
+			? `Drafting a reply to ticket ${args.ticket}`
+			: 'Drafting a reply to your ticket',
 	list_my_support_tickets: 'Listing your past support tickets',
 	read_my_support_ticket: (args) =>
 		args.ticket
