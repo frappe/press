@@ -594,6 +594,35 @@ class TestTroubleshootReply(FrappeTestCase):
 		self.assertEqual((doc.status, doc.access_request), ("Running", None))
 		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", fresh, "status"), "Waiting")
 
+	def test_a_conversation_that_fails_to_go_on_doesnt_hold_up_the_others(self, enqueue_doc):
+		names = [self.waiting_for_access() for _ in range(2)]
+		for name in names:
+			frappe.db.set_value(
+				"Troubleshoot Conversation",
+				name,
+				"modified",
+				add_to_date(now_datetime(), seconds=-ACCESS_WAIT_SECONDS - 5),
+				update_modified=False,
+			)
+		skip = TroubleshootConversation.skip_access_request
+
+		def broken_first(doc, result):
+			if doc.name == names[0]:
+				raise frappe.ValidationError("A broken transcript row")
+			skip(doc, result)
+
+		with (
+			patch.object(
+				TroubleshootConversation, "skip_access_request", autospec=True, side_effect=broken_first
+			),
+			patch("frappe.log_error") as log_error,
+		):
+			continue_ignored_access_requests()
+
+		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", names[0], "status"), "Waiting")
+		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", names[1], "status"), "Running")
+		self.assertEqual(log_error.call_args.kwargs["reference_name"], names[0])
+
 	def test_an_access_answer_without_a_waiting_request_is_refused(self, enqueue_doc):
 		name = reply(message=QUESTION)["conversation"]
 		with self.assertRaisesRegex(frappe.ValidationError, "isn't waiting for access"):

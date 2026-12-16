@@ -106,10 +106,11 @@ const items = ref<
 loadResources()
 
 // Each request opens with every asked line ticked, so Allow grants what was asked
+// Each poll parses the request again; rebuilding then would tick again what the user cleared
 watch(
-	() => props.conversation.accessRequest,
-	(request) => {
-		items.value = (request ?? []).map((row) => ({
+	() => JSON.stringify(props.conversation.accessRequest),
+	() => {
+		items.value = (props.conversation.accessRequest ?? []).map((row) => ({
 			key: `${row.resource_type}:${row.resource}`,
 			row,
 			title: titleOf(row.resource_type, row.resource),

@@ -471,6 +471,30 @@ class TestTroubleshootRun(FrappeTestCase):
 		self.conversation.reload()
 		self.assertEqual(self.conversation.current_status(), ("Waiting", None))
 
+	def test_two_access_requests_in_one_reply_make_one_request(self):
+		sites = [f"asked-{frappe.generate_hash(length=6)}.example.com" for _ in range(2)]
+		for site in sites:
+			create_test_site_record(site, site.split(".")[0], self.conversation.team)
+		requests = [
+			{
+				"id": f"call-{index}",
+				"type": "function",
+				"function": {
+					"name": "request_access",
+					"arguments": json.dumps(
+						{"resources": [{"resource_type": "Site", "resource": site, "database": True}]}
+					),
+				},
+			}
+			for index, site in enumerate(sites)
+		]
+		reply = {"role": "assistant", "content": None, "tool_calls": requests}
+		with patch(POST, side_effect=[http(body=openai_response(reply, "tool_calls"))]):
+			self.conversation.run()
+
+		self.conversation.reload()
+		self.assertEqual([row["resource"] for row in json.loads(self.conversation.access_request)], sites)
+
 	def test_a_run_without_site_database_access_doesnt_send_the_database_query(self):
 		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
 			self.conversation.run()
