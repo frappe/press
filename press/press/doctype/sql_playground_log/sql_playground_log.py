@@ -5,6 +5,8 @@ from __future__ import annotations
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.query_builder import Interval
+from frappe.query_builder.functions import Now
 from frappe.utils import cstr
 
 from press import utils as press_utils
@@ -37,6 +39,12 @@ class SQLPlaygroundLog(Document):
 		"committed",
 		"source",
 	)
+
+	@staticmethod
+	def clear_old_logs(days: int = 365):
+		"""The query text can hold personal data from the customer's site."""
+		logs = frappe.qb.DocType("SQL Playground Log")
+		frappe.db.delete(logs, filters=logs.creation < Now() - Interval(days=days))
 
 	def get_doc(self, doc: dict) -> dict:
 		"""A log holds the text of its query, so reading one needs the consent of the team too."""
