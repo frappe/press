@@ -473,7 +473,7 @@ def analytics(name, query, timezone, start, end, server_type=None):
 
 	Args:
 		name: The server's name, from list_documents on "Server" or "Database Server".
-		query: "cpu", "network", "iops", "space", "loadavg", "memory" or "oom_kills". A database server also has "database_uptime", "database_commands_count", "database_connections", "innodb_bp_size", "innodb_bp_size_of_total_ram", "innodb_bp_miss_percent" and "innodb_avg_row_lock_time".
+		query: "cpu", "network", "iops", "space", "loadavg", "memory" or "oom_kills". A database server also has "database_uptime", "database_commands_count", "database_connections", "database_connections_refused", "innodb_bp_size", "innodb_bp_size_of_total_ram", "innodb_bp_miss_percent" and "innodb_avg_row_lock_time".
 		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
 		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
 		end: End of the window, ISO 8601.
@@ -532,6 +532,12 @@ def analytics(name, query, timezone, start, end, server_type=None):
 			# peak over the bucket, else a burst that hits max_connections between steps is invisible
 			f"""label_replace(max_over_time(mysql_global_status_threads_connected{{instance="{name}",job="mariadb"}}[{rate_interval}s]), "metric", "Connected Clients", "", "") or label_replace(mysql_global_variables_max_connections{{instance="{name}",job="mariadb"}}, "metric", "Max Connections", "", "")""",
 			lambda x: x["metric"],
+		),
+		"database_connections_refused": (
+			# value now minus one step ago, so each refusal lands in exactly one step;
+			# clamp_min drops the negative jump when a restart resets the counter
+			f"""clamp_min(mysql_global_status_connection_errors_total{{instance="{name}",job="mariadb",error="max_connections"}} - mysql_global_status_connection_errors_total{{instance="{name}",job="mariadb",error="max_connections"}} offset {timegrain}s, 0)""",
+			lambda x: "Refused Connections",
 		),
 		"innodb_bp_size": (
 			f"""mysql_global_variables_innodb_buffer_pool_size{{instance='{name}'}}""",
