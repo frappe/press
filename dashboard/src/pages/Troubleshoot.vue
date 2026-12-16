@@ -88,6 +88,7 @@
 							:conversation="conversation.name"
 							:read-only="conversation.readOnly"
 							:message
+							:access-request="conversation.accessRequest"
 							@retry="conversation.retry()"
 							@review-access="accessRequestOpen = true"
 						/>
@@ -196,8 +197,8 @@ const teamContext = computed(() => {
 const composer = ref<InstanceType<typeof ChatComposer>>()
 const accessListOpen = ref(false)
 const accessRequestOpen = ref(false)
-// A new request from Troubleshoot opens its dialog; each poll brings a fresh copy of the same
-// request, so it's compared by content, and closing the dialog leaves Review in the progress
+// A request opens its dialog when it comes, and when the page opens on it. Polls bring fresh
+// copies of the same request, so it's compared by content; closing leaves Review in the progress
 watch(
 	() => JSON.stringify(conversation.value.accessRequest),
 	(request, before) => {
@@ -206,6 +207,7 @@ watch(
 		else if (request !== before && !conversation.value.readOnly)
 			accessRequestOpen.value = true
 	},
+	{ immediate: true },
 )
 const route = useRoute()
 const router = useRouter()
