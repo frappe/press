@@ -68,9 +68,8 @@ class SiteBackupDownloadRequest(Document):
 			self.validate_backup()
 
 	def validate_enabled(self):
-		cluster = frappe.db.get_value("Site", self.site, "cluster")
-		if not frappe.db.get_value("Cluster", cluster, "enable_backup_download_requests"):
-			frappe.throw(_("Backup downloads can't be prepared for sites in this region yet"))
+		if not frappe.db.get_value("Server", self.server, "enable_backup_download_requests"):
+			frappe.throw(_("Backup downloads can't be prepared for sites on this server yet"))
 
 	def validate_backup(self):
 		backup = frappe.db.get_value("Site Backup", self.site_backup, ["site", "status"], as_dict=True)

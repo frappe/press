@@ -32,7 +32,7 @@ class TestSiteBackupDownloadRequest(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
 		self.site = create_test_site()
-		frappe.db.set_value("Cluster", self.site.cluster, "enable_backup_download_requests", 1)
+		frappe.db.set_value("Server", self.site.server, "enable_backup_download_requests", 1)
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -153,8 +153,8 @@ class TestSiteBackupDownloadRequest(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			create_request(self.site.name, self.create_backup(manifests=False))
 
-	def test_cluster_without_the_flag_is_refused(self):
-		frappe.db.set_value("Cluster", self.site.cluster, "enable_backup_download_requests", 0)
+	def test_server_without_the_flag_is_refused(self):
+		frappe.db.set_value("Server", self.site.server, "enable_backup_download_requests", 0)
 
 		with self.assertRaisesRegex(frappe.ValidationError, "can't be prepared"):
 			create_request(self.site.name, self.create_backup())

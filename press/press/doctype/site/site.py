@@ -440,7 +440,7 @@ class Site(Document, TagHelpers):
 			self.offsite_backups_available() or self.plan_allows_backup_schedule()
 		)
 		doc.backup_download_requests_enabled = bool(
-			frappe.db.get_value("Cluster", self.cluster, "enable_backup_download_requests")
+			frappe.db.get_value("Server", self.server, "enable_backup_download_requests")
 		)
 		doc.last_updated = self.last_updated
 		doc.creation_failure_retention_days = CREATION_FAILURE_RETENTION_DAYS

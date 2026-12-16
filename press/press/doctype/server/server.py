@@ -3355,6 +3355,7 @@ class Server(BaseServer):
 		disable_agent_job_auto_retry: DF.Check
 		disable_agent_update: DF.Check
 		domain: DF.Link | None
+		enable_backup_download_requests: DF.Check
 		enable_logical_replication_during_site_update: DF.Check
 		enable_malware_scan: DF.Check
 		enable_on_prem_failover_support: DF.Check

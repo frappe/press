@@ -80,7 +80,6 @@
 		"column_break_vgmf",
 		"backups_section",
 		"backup_bucket",
-		"enable_backup_download_requests",
 		"location_section",
 		"country"
 	],
@@ -474,13 +473,6 @@
 			"reqd": 1
 		},
 		{
-			"default": "0",
-			"description": "Sites in this cluster can prepare downloads of backups whose files are in the shared files store",
-			"fieldname": "enable_backup_download_requests",
-			"fieldtype": "Check",
-			"label": "Enable Backup Download Requests"
-		},
-		{
 			"fieldname": "location_section",
 			"fieldtype": "Section Break",
 			"label": "Location"
@@ -586,7 +578,7 @@
 			"link_fieldname": "document_name"
 		}
 	],
-	"modified": "2026-12-14 18:00:00.000000",
+	"modified": "2026-11-30 15:55:37.708110",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Cluster",

@@ -87,7 +87,6 @@ class Cluster(Document):
 		digital_ocean_api_token: DF.Password | None
 		disable_public_ips_for_servers: DF.Check
 		enable_autoscaling: DF.Check
-		enable_backup_download_requests: DF.Check
 		enable_periodic_flush_table: DF.Check
 		flow_log_id: DF.Data | None
 		flush_table_execution_hour: DF.Int

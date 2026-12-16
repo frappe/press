@@ -23,7 +23,7 @@ export function getBackupsTab() {
 		// Keeps the tab lit while the audit trail is open, since that is a page of its own
 		childrenRoutes: ['Site Backup Audit Trail'],
 		list: backupRecordsOptions(),
-		// Only for clusters with the flag, so other sites get the list exactly as before
+		// Only for servers with the flag, so other sites get the list exactly as before
 		listHeader: {
 			component: defineAsyncComponent(
 				() =>
