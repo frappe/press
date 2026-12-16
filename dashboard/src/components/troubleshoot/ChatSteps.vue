@@ -12,8 +12,8 @@
 		>
 			<li v-for="(step, index) in steps" :key="index">
 				<p
-					v-if="step.kind === 'thought'"
-					class="whitespace-pre-wrap break-words text-sm italic leading-5 text-ink-gray-6"
+					v-if="step.kind === 'note'"
+					class="whitespace-pre-wrap break-words text-sm leading-5 text-ink-gray-7"
 				>
 					{{ step.detail }}
 				</p>
@@ -35,10 +35,9 @@ import { stepView } from './steps'
 
 const props = defineProps<{ steps: Step[] }>()
 
-// Counts the tool calls; an answer that only thought says so
+// Counts the tool calls, not the notes between them
 const summary = computed(() => {
-	const sources = props.steps.filter((step) => step.kind !== 'thought').length
-	if (!sources) return 'Thought it through'
+	const sources = props.steps.filter((step) => step.kind !== 'note').length
 	return `Checked ${sources} ${sources === 1 ? 'source' : 'sources'}`
 })
 
