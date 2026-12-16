@@ -18,8 +18,14 @@
 			<ChatSteps v-if="message.steps?.length" :steps="message.steps" />
 
 			<ChatProgress
-				v-if="message.status === 'pending' && message.progress?.steps.length"
+				v-if="
+					message.status === 'pending' &&
+					(message.progress?.steps.length || message.progress?.asking)
+				"
 				:progress="message.progress"
+				:read-only="readOnly"
+				:request="accessRequest"
+				@review="$emit('reviewAccess')"
 			/>
 			<p
 				v-else-if="message.status === 'pending'"
@@ -63,7 +69,7 @@ import { Button } from 'frappe-ui'
 import { computed } from 'vue'
 import ChatProgress from './ChatProgress.vue'
 import ChatSteps from './ChatSteps.vue'
-import type { Message } from './conversation'
+import type { AccessRequestRow, Message } from './conversation'
 import { renderMarkdown } from './markdown'
 import TicketDraft from './TicketDraft.vue'
 
@@ -72,8 +78,9 @@ const props = defineProps<{
 	// The conversation's name on the server, which a ticket draft files against
 	conversation?: string
 	readOnly?: boolean
+	accessRequest?: AccessRequestRow[] | null
 }>()
-defineEmits<{ retry: [] }>()
+defineEmits<{ retry: []; reviewAccess: [] }>()
 
 const html = computed(() => renderMarkdown(props.message.content))
 </script>
