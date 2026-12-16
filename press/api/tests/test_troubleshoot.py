@@ -2,7 +2,7 @@
 # See license.txt
 
 import json
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.model.document import clear_document_cache
@@ -47,6 +47,7 @@ from press.press.doctype.troubleshoot_consent.test_troubleshoot_consent import (
 	configure_consent,
 	give_consent,
 )
+from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversation import openai_response
 from press.press.doctype.troubleshoot_conversation.test_usage_limit import add_reply
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	ACCESS_IGNORED,
@@ -68,6 +69,8 @@ from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import
 
 QUESTION = "My site is slow since 11am"
 ARGUMENTS = '{"name": "a.example.com"}'
+RUN_TOOL = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.run_allowed"
+POST = "press.press.doctype.troubleshoot_conversation.chat_model.requests.post"
 
 
 def configure_model(**settings):
@@ -595,6 +598,49 @@ class TestTroubleshootReply(FrappeTestCase):
 		self.assertEqual(doc.transcript()[-1]["content"], ACCESS_IGNORED)
 		self.assertEqual((doc.status, doc.access_request), ("Running", None))
 		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", fresh, "status"), "Waiting")
+
+	def test_a_run_the_scheduler_resumes_acts_as_the_chats_user(self, enqueue_doc):
+		name = self.waiting_for_access()
+		frappe.db.set_value(
+			"Troubleshoot Conversation",
+			name,
+			"modified",
+			add_to_date(now_datetime(), seconds=-ACCESS_WAIT_SECONDS - 5),
+			update_modified=False,
+		)
+		# As the scheduler, and then the job it queues, run: as Administrator, outside a request
+		del frappe.local.request
+		frappe.flags.in_team_context = False
+		frappe.set_user("Administrator")
+		continue_ignored_access_requests()
+
+		call = {
+			"id": "call-tool",
+			"type": "function",
+			"function": {"name": "list_doctypes", "arguments": "{}"},
+		}
+		replies = [
+			{"role": "assistant", "content": None, "tool_calls": [call]},
+			{"role": "assistant", "content": "Your site looks fine."},
+		]
+		responses = [
+			MagicMock(ok=True, status_code=200, json=MagicMock(return_value=openai_response(message, reason)))
+			for message, reason in zip(replies, ["tool_calls", "stop"], strict=True)
+		]
+		users = []
+
+		def as_whom(call, allowed):
+			users.append(frappe.session.user)
+			return "[]"
+
+		with (
+			patch(RUN_TOOL, side_effect=as_whom),
+			patch(POST, side_effect=responses),
+		):
+			TroubleshootConversation("Troubleshoot Conversation", name).run()
+
+		self.assertEqual(users, [self.team.user])
+		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", name, "status"), "Idle")
 
 	def test_a_conversation_that_fails_to_go_on_doesnt_hold_up_the_others(self, enqueue_doc):
 		names = [self.waiting_for_access() for _ in range(2)]
