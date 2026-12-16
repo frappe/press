@@ -17,6 +17,7 @@ from press.api.client import (
 	get,
 	get_list,
 	insert,
+	run_doc_method,
 	set_value,
 	values_being_set,
 	writable_values,
@@ -541,3 +542,26 @@ class TestSupportAgentTeamFilter(FrappeTestCase):
 		]
 
 		self.assertEqual(names, [])
+
+
+@patch("frappe.sendmail", new=Mock())
+class TestRunDocMethod(FrappeTestCase):
+	def setUp(self):
+		super().setUp()
+		self.team = create_test_press_admin_team()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def test_a_repeat_dashboard_call_reaches_a_method_that_takes_params(self):
+		"""frappe-ui re-sends the last request as `args` when `submit()` gets no params (ticket 85114)."""
+		site = create_test_site(team=self.team.name)
+		first_call = {"dt": "Site", "dn": site.name, "method": "restore_tables", "args": None}
+		repeat_call = {"dt": "Site", "dn": site.name, "method": "restore_tables", "args": first_call}
+
+		sign_in_as(self.team)
+		frappe.local.request = frappe._dict(method="POST", headers={})
+		self.addCleanup(delattr, frappe.local, "request")
+		with self.assertRaisesRegex(frappe.ValidationError, "This site has no failed update"):
+			run_doc_method(**repeat_call)
