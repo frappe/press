@@ -172,7 +172,8 @@ class TestSiteBackupDownloadRequest(FrappeTestCase):
 		request = self.ready_request()
 		request.db_set("expires_on", add_to_date(now_datetime(), minutes=-1))
 
-		with patch("frappe.enqueue_doc") as enqueue_doc:
+		# expire_requests commits, which would keep this test's site for later tests
+		with patch("frappe.enqueue_doc") as enqueue_doc, patch.object(frappe.db, "commit"):
 			expire_requests()
 
 		self.assertEqual(frappe.db.get_value(request.doctype, request.name, "status"), "Expired")
