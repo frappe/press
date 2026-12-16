@@ -23,6 +23,7 @@ from tenacity.retry import retry_if_not_result
 from twilio.base.exceptions import TwilioRestException
 
 from press.access.staff_roles import safe_for_readers
+from press.agent import Agent, log_window
 from press.api.server import prometheus_query
 from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.bench.bench import Bench
@@ -284,14 +285,25 @@ class Incident(WebsiteGenerator):
 		return "\n".join(lines[-n:]) if len(lines) > n else log
 
 	def add_bench_web_error_log(self, bench_name: str | None):
+		heading = f"Last 100 lines of web.error.log for bench {bench_name}:"
+		if heading in (self.description or ""):
+			return
 		try:  # ponytail: never let a log fetch stop the incident from saving
-			log = Bench("Bench", bench_name).get_server_log_lines("web.error.log", 100)["web.error.log"]
+			log = self.fetch_bench_web_error_log(bench_name)
 		except Exception as e:
 			log = f"Error fetching web.error.log: {e!s}"
 
-		self.add_description(f"Last 100 lines of web.error.log for bench {bench_name}:")
+		self.add_description(heading)
 		log_lines = escape_html(self.get_last_n_lines_of_log(log))
 		self.description = f'{self.description}<pre class="ql-code-block-container">{log_lines}</pre>'
+
+	def fetch_bench_web_error_log(self, bench_name: str | None) -> str:
+		# raw_request: a timeout here must not log an Agent Request Failure and block the server's agent
+		server = frappe.db.get_value("Bench", bench_name, "server") if bench_name else None
+		if not server:
+			raise frappe.DoesNotExistError(f"Bench {bench_name} not found")
+		path = log_window(f"benches/{bench_name}/logs/web.error.log", 100, None)
+		return Agent(server).raw_request("GET", path, timeout=(2, 10))["web.error.log"]
 
 	@frappe.whitelist()
 	def regather_info_and_screenshots(self):
