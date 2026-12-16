@@ -168,8 +168,8 @@ class TestServer(FrappeTestCase):
 		self.assertFalse(frappe.db.exists("Plan Change", {"document_name": server.name, "type": "Upgrade"}))
 		self.assertTrue(run_press_job.call_args.args[1]["upgrade_disk"])
 
-	def extend_volume_playbooks(self, extend_status: str) -> list[str]:
-		server = create_test_server(provider="AWS EC2")
+	def extend_volume_playbooks(self, extend_status: str, public: bool = False) -> list[str]:
+		server = create_test_server(provider="AWS EC2", public=public)
 		with (
 			patch("press.press.doctype.server.server.Ansible") as Ansible,
 			patch.object(BaseServer, "break_glass"),
@@ -187,6 +187,9 @@ class TestServer(FrappeTestCase):
 
 	def test_failed_volume_extend_does_not_restore_configs_on_a_still_full_disk(self):
 		self.assertEqual(self.extend_volume_playbooks("Failure"), ["extend_ec2_volume.yml"])
+
+	def test_volume_extend_skips_config_restore_on_a_public_server(self):
+		self.assertEqual(self.extend_volume_playbooks("Success", public=True), ["extend_ec2_volume.yml"])
 
 	@mock_aws
 	@patch.object(BaseServer, "enqueue_extend_ec2_volume", new=Mock())
