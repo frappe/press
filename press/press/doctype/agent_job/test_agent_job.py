@@ -22,6 +22,7 @@ from press.press.doctype.agent_job.agent_job import (
 	AgentJob,
 	cancel_job_from_dashboard,
 	fail_old_jobs,
+	get_undelivered_jobs_for_server,
 	lock_doc_updated_by_job,
 	update_job,
 	update_step,
@@ -345,6 +346,18 @@ class TestAgentJob(FrappeTestCase):
 
 		self.assertEqual(frappe.db.get_value("Agent Job", failed.name, "status"), "Failure")
 		self.assertEqual(frappe.db.get_value("Agent Job", succeeded.name, "status"), "Success")
+
+	def test_retry_skips_undelivered_jobs_that_fail_old_jobs_gives_up_on(self):
+		recent = create_test_agent_job()
+		old = create_test_agent_job(server=recent.server)
+		for job in (recent, old):
+			frappe.db.set_value("Agent Job", job.name, "retry_count", 1, update_modified=False)
+		self._make_old(old.name)
+		server = frappe._dict(server=recent.server, server_type="Server")
+
+		jobs = get_undelivered_jobs_for_server(server, [recent.job_type])
+
+		self.assertEqual(jobs[(recent.server, "Server")], [recent.name])
 
 	def test_no_duplicate_undelivered_job(self):
 		site = create_test_site()

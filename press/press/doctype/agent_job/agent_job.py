@@ -991,6 +991,8 @@ def get_undelivered_jobs_for_server(server, job_types):
 			"server_type": server.server_type,
 			"retry_count": (">", 0),
 			"job_type": ("in", job_types),
+			# fail_old_jobs gives up on these; a late retry would run a stale request
+			"creation": (">", add_days(None, -STUCK_JOB_DAYS)),
 		},
 		["name", "job_type"],
 		ignore_ifnull=True,  # job type is mandatory and next_retry_at has to be set for retry
