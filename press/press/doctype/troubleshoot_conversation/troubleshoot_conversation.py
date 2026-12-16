@@ -275,7 +275,7 @@ class TroubleshootConversation(Document):
 		"""End the answer that runs or waits, keeping what it did. Its job stops at its next step."""
 		self.close_paused_calls()
 		self.add_message({"role": "assistant", "content": STOPPED_ANSWER})
-		self.db_set({"status": "Idle", "error": None, "browser_fetches": None})
+		self.db_set({"status": "Idle", "error": None, "browser_fetches": None, "access_request": None})
 
 	def mark_failed(self, error: Exception):
 		"""Keep the failure for the chat page; the job's own rollback would undo it."""
@@ -321,7 +321,9 @@ class TroubleshootConversation(Document):
 		return []
 
 	def next_round(self):
+		# Committed, so the chat's row isn't locked while the model replies: a Stop locks it too
 		self.db_set("current_round", self.current_round + 1, update_modified=False)
+		commit()
 
 	def answer_round(
 		self, model, tools: list[dict], nudge: list[dict], allowed, choice: str
@@ -439,6 +441,7 @@ class TroubleshootConversation(Document):
 		if not cut_off(response):
 			return response
 		self.add_response(response, discarded=True)
+		commit()
 		response = model.complete([*messages, {"role": "system", "content": CUT_OFF_NOTE}], tools, choice)
 		if cut_off(response):
 			mark_cut_off(response)
