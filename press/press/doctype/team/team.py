@@ -414,12 +414,30 @@ class Team(Document):
 		)
 		return None
 
-	def disable_account(self):
+	def disable_account(self, keep_cards: bool = False):
 		self.suspend_sites("Account disabled")
 		self.cancel_razorpay_mandates()
 		self.enabled = False
 		self.save()
+		if not keep_cards:
+			# After the save: deleting a card saves the team too
+			self.remove_cards()
 		self.add_comment("Info", "disabled account")
+
+	def remove_cards(self):
+		"""A disabled team is not billed. Blank and detach its cards on Stripe, then delete them here."""
+		from press.press.doctype.team_deletion_request.payment_erasure import StripeErasure
+
+		self.db_set("default_payment_method", None)
+		erasure = StripeErasure(self)
+		cards = frappe.get_all(
+			"Stripe Payment Method", {"team": self.name}, ["name", "stripe_payment_method_id"]
+		)
+		for card in cards:
+			if card.stripe_payment_method_id:
+				erasure.clear_payment_method(card.stripe_payment_method_id)
+			detached = frappe._dict(detached_from_stripe=True)
+			frappe.delete_doc("Stripe Payment Method", card.name, ignore_permissions=True, flags=detached)
 
 	def has_active_upi_mandate(self) -> bool:
 		return bool(
