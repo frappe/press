@@ -1539,14 +1539,19 @@ class Site(Document, TagHelpers):
 		database_server = frappe.get_doc("Database Server", self.database_server_name)
 		if not database_server.is_mariadb_up():
 			frappe.throw("The database server is not up. Wait for it to come back, then try again.")
-		# A site that answers is out of maintenance mode. Someone activated it by hand,
-		# and a restore now would overwrite the data they have entered since.
-		if self.is_responsive():
+		# Out of maintenance mode means someone activated the site by hand, and it may
+		# hold data that a restore would overwrite.
+		if not self.is_in_maintenance_mode():
 			frappe.throw(
-				"This site responds to requests, so it may already be active. A table "
+				"This site is out of maintenance mode, so it may already be active. A table "
 				"restore would overwrite its current data. If the site is still broken, "
 				"contact support."
 			)
+
+	def is_in_maintenance_mode(self) -> bool:
+		"""Read the live site config. A ping cannot tell: read-only maintenance answers it."""
+		config = Agent(self.server).get_site_info(self)["config"]
+		return bool(config.get("maintenance_mode"))
 
 	@property
 	def database_size(self) -> int:
