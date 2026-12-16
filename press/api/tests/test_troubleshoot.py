@@ -458,7 +458,7 @@ class TestTroubleshootReply(FrappeTestCase):
 	def allowed(self, conversation: str) -> int:
 		return frappe.db.get_value("Troubleshoot Conversation", conversation, "allow_database_queries")
 
-	def test_database_queries_are_allowed_only_with_a_picked_site(self, enqueue_doc):
+	def test_database_queries_are_allowed_only_with_a_picked_resource(self, enqueue_doc):
 		site = f"own-{frappe.generate_hash(length=6)}.example.com"
 		create_test_site_record(site, site.split(".")[0], self.team.name)
 
@@ -467,7 +467,7 @@ class TestTroubleshootReply(FrappeTestCase):
 
 		self.assertEqual(self.allowed(with_site["conversation"]), 1)
 		self.assertEqual(self.allowed(without_site["conversation"]), 0)
-		with self.assertRaisesRegex(frappe.ValidationError, "need a site picked"):
+		with self.assertRaisesRegex(frappe.ValidationError, "is for a picked site, bench group or server"):
 			set_database_queries(without_site["conversation"], True)
 
 	def test_the_user_can_stop_and_restart_database_queries(self, enqueue_doc):
@@ -494,13 +494,15 @@ class TestTroubleshootReply(FrappeTestCase):
 		self.assertEqual(get_conversation(off["conversation"])["allow_bench_access"], 0)
 		self.assertEqual(get_conversation(nothing_picked)["allow_bench_access"], 0)
 
-	def test_the_user_can_stop_and_restart_bench_access_on_a_picked_site_only(self, enqueue_doc):
+	def test_the_user_can_stop_and_restart_bench_access_only_on_a_picked_resource(self, enqueue_doc):
 		name = reply(message=QUESTION, resource_type="Site", resource=self.own_site())["conversation"]
 		unpicked = reply(message=QUESTION)["conversation"]
 
 		self.assertEqual(set_bench_access(name, False), {"allow_bench_access": 0})
 		self.assertEqual(set_bench_access(name, True), {"allow_bench_access": 1})
-		with self.assertRaisesRegex(frappe.ValidationError, "Bench Access is for a picked site or bench"):
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "Bench Access is for a picked site, bench group or server"
+		):
 			set_bench_access(unpicked, True)
 
 	def test_access_to_other_sites_is_saved_only_for_the_teams_own_and_as_each_allows(self, enqueue_doc):
@@ -661,8 +663,9 @@ class TestTroubleshootReply(FrappeTestCase):
 
 		self.assertEqual(
 			TroubleshootConversation("Troubleshoot Conversation", name).picked_resource(),
-			f"The user picked the site {site}. This chat has Site Database Access to {site}; Bench Access to "
-			f"the sites {site} and their benches. For any other site or bench, call request_access.",
+			f"The user picked the site {site}. This chat has Site Database Access to the sites {site} and "
+			f"Bench Access to the sites {site}. Access to a bench group or server covers its benches and "
+			"sites. For any other site, bench, bench group or server, call request_access.",
 		)
 
 	def test_resources_list_the_teams_sites_benches_and_servers(self, enqueue_doc):

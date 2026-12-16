@@ -80,7 +80,7 @@
 import { Button, Dialog } from 'frappe-ui'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
-import { benchCovers, COVERS, loadResources, titleOf } from './access'
+import { COVERS, loadResources, titleOf, VERBS } from './access'
 import type { AccessRequestRow, Conversation, Grant } from './conversation'
 
 interface Line {
@@ -123,22 +123,12 @@ watch(
 
 function lines(row: AccessRequestRow): Line[] {
 	const out: Line[] = []
-	if (row.database) {
+	for (const access of ['database', 'bench'] as const) {
+		if (!row[access]) continue
 		out.push({
-			access: 'database',
-			verb: 'Query the database of',
-			covers: COVERS.database,
-			allowed: true,
-		})
-	}
-	if (row.bench) {
-		const site = row.resource_type === 'Site'
-		out.push({
-			access: 'bench',
-			verb: site
-				? 'Read the logs and bench of'
-				: 'Read the benches in the bench group',
-			covers: benchCovers(row.resource_type),
+			access,
+			verb: VERBS[access][row.resource_type],
+			covers: COVERS[access][row.resource_type],
 			allowed: true,
 		})
 	}

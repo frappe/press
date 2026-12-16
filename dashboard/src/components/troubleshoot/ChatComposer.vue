@@ -26,16 +26,16 @@
 				{{ resourceLabel(resource) }}
 			</span>
 			<AccessToggle
-				v-if="resource?.doctype === 'Site'"
+				v-if="resource"
 				label="Site Database Access"
 				short="Database"
 				:checked="allowDatabase"
-				on="Troubleshoot may run read-only queries on this site's database"
-				off="Let Troubleshoot run read-only queries on this site's database"
+				:on="`Troubleshoot may run read-only queries on ${databaseOf}`"
+				:off="`Let Troubleshoot run read-only queries on ${databaseOf}`"
 				@update:checked="$emit('update:allowDatabase', $event)"
 			/>
 			<AccessToggle
-				v-if="resource && resource.doctype !== 'Server'"
+				v-if="resource"
 				label="Bench Access"
 				short="Bench"
 				:checked="allowBench"
@@ -102,11 +102,24 @@ const emit = defineEmits<{
 const resource = defineModel<Resource | undefined>('resource')
 
 const text = ref('')
-// What Bench Access covers for the picked site or bench group
-const benchOf = computed(() =>
-	resource.value?.doctype === 'Site'
-		? "this site's logs, and its bench's code, disk usage and processes"
-		: "this bench's code, disk usage, logs and processes",
+// What each switch covers for the picked site, bench group or server
+const databaseOf = computed(
+	() =>
+		({
+			Site: "this site's database",
+			'Release Group': 'the database of each site in this bench group',
+			Server: 'the database of each site on this server',
+		})[resource.value?.doctype ?? 'Site'],
+)
+const benchOf = computed(
+	() =>
+		({
+			Site: "this site's logs, and its bench's code, disk usage and processes",
+			'Release Group':
+				"this bench group's benches and sites: code, disk usage, logs and processes",
+			Server:
+				'the benches and sites on this server: code, disk usage, logs and processes',
+		})[resource.value?.doctype ?? 'Site'],
 )
 const textarea = ref<HTMLTextAreaElement>()
 const canSend = computed(() => !props.busy && text.value.trim() !== '')

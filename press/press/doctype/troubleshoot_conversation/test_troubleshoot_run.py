@@ -351,14 +351,14 @@ class TestTroubleshootRun(FrappeTestCase):
 	def offered(self) -> set[str]:
 		return {tool["function"]["name"] for tool in self.conversation.chat_tools()}
 
-	def test_the_database_query_is_offered_only_for_a_picked_site_with_site_database_access(self):
+	def test_the_database_query_is_offered_only_with_site_database_access_on(self):
 		self.assertNotIn(DATABASE_TOOL, self.offered())
 		self.pick("Site", "a.example.com")
 		self.assertNotIn(DATABASE_TOOL, self.offered())
 		self.pick("Site", "a.example.com", allow_database_queries=1)
 		self.assertIn(DATABASE_TOOL, self.offered())
-		self.pick("Server", "f1.example.com")
-		self.assertNotIn(DATABASE_TOOL, self.offered())
+		self.pick("Server", "f1.example.com", allow_database_queries=1)
+		self.assertIn(DATABASE_TOOL, self.offered())
 
 	def test_with_nothing_to_read_the_bench_tools_arent_offered_and_the_prompt_says_to_ask(self):
 		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
@@ -369,15 +369,17 @@ class TestTroubleshootRun(FrappeTestCase):
 		self.assertFalse(names & BENCH_TOOLS)
 		self.assertIn("request_access", names)
 		self.assertIn(
-			"This chat has no Site Database Access or Bench Access. For any other site or bench, call "
-			"request_access.",
+			"This chat has no Site Database Access or Bench Access. For any other site, bench, bench group or "
+			"server, call request_access.",
 			request["messages"][0]["content"],
 		)
 
-	def test_a_picked_bench_group_offers_the_bench_tools_with_bench_access_on(self):
+	def test_a_picked_bench_group_or_server_offers_the_bench_tools_with_bench_access_on(self):
 		self.pick("Release Group", "group-1", allow_bench_access=1)
 		self.assertLessEqual(BENCH_TOOLS, self.offered())
 		self.pick("Server", "f1.example.com", allow_bench_access=1)
+		self.assertLessEqual(BENCH_TOOLS, self.offered())
+		self.pick("Server", "f1.example.com", allow_bench_access=0)
 		self.assertFalse(self.offered() & BENCH_TOOLS)
 
 	def test_a_call_to_a_withheld_bench_tool_is_refused_without_running_it(self):

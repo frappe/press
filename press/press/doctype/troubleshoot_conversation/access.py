@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
-"""What a conversation may read: the picked site's or bench group's switches, and the user's grants."""
+"""What a conversation may read: the picked resource's switches, and the user's grants."""
 
 import json
 
@@ -21,12 +21,12 @@ BENCH_TOOL_TARGETS = {
 	"log_browser_read_log": ("doc_name", None),
 }
 LOG_TYPES = {"site": "Site", "bench": "Bench"}
-GRANTABLE = ("Site", "Release Group")
+GRANTABLE = ("Site", "Release Group", "Server")
 REQUEST_TOOL = "request_access"
 ALREADY_ALLOWED = "This chat already has that access. Go on with the tools."
 NOTHING_TO_ASK = (
-	"Error: nothing to ask for. Give rows with resource_type Site or Release Group, and database or bench "
-	"set; database is only for a Site."
+	"Error: nothing to ask for. Give rows with resource_type Site, Release Group or Server, and database "
+	"or bench set."
 )
 
 
@@ -38,8 +38,51 @@ class NeedsAccess(Exception):
 		self.resources = resources
 
 
+class Scope:
+	"""The sites, bench groups and servers one kind of access was given for, and what they cover."""
+
+	def __init__(self):
+		self.names: dict[str, set[str]] = {doctype: set() for doctype in GRANTABLE}
+
+	def __bool__(self) -> bool:
+		return any(self.names.values())
+
+	def has(self, doctype: str, name: str) -> bool:
+		return name in self.names[doctype]
+
+	def site(self, name: str) -> bool:
+		"""The site itself, its bench group or its server."""
+		if self.has("Site", name):
+			return True
+		place = frappe.db.get_value("Site", name, ["group", "server"], as_dict=True)
+		return bool(place) and (self.has("Release Group", place.group) or self.has("Server", place.server))
+
+	def bench(self, name: str) -> bool:
+		"""The bench of a site, or a bench in a bench group or on a server."""
+		place = frappe.db.get_value("Bench", name, ["group", "server"], as_dict=True)
+		if place and (self.has("Release Group", place.group) or self.has("Server", place.server)):
+			return True
+		return any(frappe.db.get_value("Site", site, "bench") == name for site in self.names["Site"])
+
+	def covers(self, doctype: str, name: str) -> bool:
+		if doctype == "Site":
+			return self.site(name)
+		if doctype == "Bench":
+			return self.bench(name)
+		# A bench group or server is covered only as itself: a grant of its parts doesn't cover the rest
+		return self.has(doctype, name)
+
+	def describe(self) -> str:
+		kinds = (("Site", "the sites"), ("Release Group", "the bench groups"), ("Server", "the servers"))
+		return "; ".join(
+			f"{label} {', '.join(sorted(self.names[doctype]))}"
+			for doctype, label in kinds
+			if self.names[doctype]
+		)
+
+
 class Access:
-	"""What one conversation may read now, from the saved switches and grants."""
+	"""What one conversation may read now, from the picked resource's switches and the user's grants."""
 
 	def __init__(self, conversation: str):
 		doc = frappe.db.get_value(
@@ -48,52 +91,49 @@ class Access:
 			["resource_type", "resource", "allow_database_queries", "allow_bench_access"],
 			as_dict=True,
 		)
-		self.databases: set[str] = set()
-		self.bench_sites: set[str] = set()
-		self.bench_groups: set[str] = set()
-		if doc.resource_type in GRANTABLE:
+		self.databases = Scope()
+		self.benches = Scope()
+		if doc.resource_type in GRANTABLE and doc.resource:
 			self.add(doc.resource_type, doc.resource, doc.allow_database_queries, doc.allow_bench_access)
 		for row in grants_of(conversation):
 			self.add(row.resource_type, row.resource, row.database, row.bench)
 
 	def add(self, resource_type: str, resource: str, database, bench):
-		if resource_type == "Site" and database:
-			self.databases.add(resource)
+		if database:
+			self.databases.names[resource_type].add(resource)
 		if bench:
-			(self.bench_sites if resource_type == "Site" else self.bench_groups).add(resource)
+			self.benches.names[resource_type].add(resource)
 
 	def database(self, site: str) -> bool:
-		return site in self.databases
+		"""Queries on a site's database: given for the site, its bench group or its server."""
+		return self.databases.site(site)
 
 	def bench(self, doctype: str, name: str) -> bool:
-		"""A site's Bench Access covers the site and its bench; a bench group's, its benches and their sites."""
-		if doctype == "Site":
-			return name in self.bench_sites or frappe.db.get_value("Site", name, "group") in self.bench_groups
-		if doctype == "Release Group":
-			return name in self.bench_groups
-		group = frappe.db.get_value("Bench", name, "group")
-		sites_bench = {frappe.db.get_value("Site", site, "bench") for site in self.bench_sites}
-		return group in self.bench_groups or name in sites_bench
+		"""Bench Access to a Site, Bench, Release Group or Server, given for it or for what holds it."""
+		return self.benches.covers(doctype, name)
 
 	@property
 	def any_bench(self) -> bool:
-		return bool(self.bench_sites or self.bench_groups)
+		return bool(self.benches)
+
+	@property
+	def any_database(self) -> bool:
+		return bool(self.databases)
 
 	def summary(self) -> str:
 		"""The access as a sentence for the system prompt."""
 		parts = []
 		if self.databases:
-			parts.append(f"Site Database Access to {', '.join(sorted(self.databases))}")
-		if self.bench_sites:
-			parts.append(f"Bench Access to the sites {', '.join(sorted(self.bench_sites))} and their benches")
-		if self.bench_groups:
-			parts.append(f"Bench Access to the bench groups {', '.join(sorted(self.bench_groups))}")
+			parts.append(f"Site Database Access to {self.databases.describe()}")
+		if self.benches:
+			parts.append(f"Bench Access to {self.benches.describe()}")
 		have = (
-			f"This chat has {'; '.join(parts)}."
+			f"This chat has {' and '.join(parts)}. Access to a bench group or server covers its benches and "
+			"sites."
 			if parts
 			else "This chat has no Site Database Access or Bench Access."
 		)
-		return f"{have} For any other site or bench, call {REQUEST_TOOL}."
+		return f"{have} For any other site, bench, bench group or server, call {REQUEST_TOOL}."
 
 
 def bench_target(tool: str, arguments: dict) -> tuple[str, str] | None:
@@ -123,7 +163,7 @@ def grants_of(conversation: str) -> list:
 
 
 def clean_rows(rows) -> list[dict]:
-	"""Rows the team may grant: its own sites and bench groups, with only the access each can have."""
+	"""Rows the team may grant: its own sites, bench groups and servers, one row for each."""
 	cleaned = {}
 	for row in rows if isinstance(rows, list) else []:
 		resource_type, resource = row.get("resource_type"), row.get("resource")
@@ -134,7 +174,7 @@ def clean_rows(rows) -> list[dict]:
 			and role_guard.permits(resource_type, resource)
 		):
 			frappe.throw(f"You don't have access to {resource_type} {resource}", frappe.PermissionError)
-		database = int(bool(row.get("database")) and resource_type == "Site")
+		database = int(bool(row.get("database")))
 		bench = int(bool(row.get("bench")))
 		if database or bench:
 			cleaned[(resource_type, resource)] = {
@@ -155,7 +195,10 @@ def request(conversation: str, rows) -> str:
 	access = Access(conversation)
 	missing = []
 	for row in asked:
-		wants_database = row["database"] and not access.database(row["resource"])
+		# Asked only for what nothing already given covers, such as a site on a server the chat can read
+		wants_database = row["database"] and not access.databases.covers(
+			row["resource_type"], row["resource"]
+		)
 		wants_bench = row["bench"] and not access.bench(row["resource_type"], row["resource"])
 		if wants_database or wants_bench:
 			missing.append({**row, "database": int(wants_database), "bench": int(wants_bench)})
@@ -180,9 +223,20 @@ def merged(rows: list[dict]) -> list[dict]:
 def answer(conversation, granted: list[dict]) -> str:
 	"""Save what the user allowed of a pending request, and the tool result that tells the model."""
 	asked = json.loads(conversation.access_request or "[]")
-	allowed = {(row["resource_type"], row["resource"]): row for row in clean_rows(granted)}
+	ticked = {(row["resource_type"], row["resource"]): row for row in clean_rows(granted)}
+	# Only what was asked is granted here, so the outcome the model reads is exactly what changed
+	allowed = {}
+	for row in asked:
+		key = (row["resource_type"], row["resource"])
+		if got := ticked.get(key):
+			allowed[key] = {
+				**row,
+				"database": int(bool(row["database"] and got["database"])),
+				"bench": int(bool(row["bench"] and got["bench"])),
+			}
 	for row in allowed.values():
-		save_grant(conversation, row)
+		if row["database"] or row["bench"]:
+			save_grant(conversation, row)
 	lines = [outcome(row, allowed.get((row["resource_type"], row["resource"]))) for row in asked]
 	return "\n".join(lines) or "The user allowed nothing new. Answer with what you have."
 
