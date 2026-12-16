@@ -871,7 +871,7 @@ class TestIncident(FrappeTestCase):
 				"press.press.doctype.incident.incident.requests.get",
 				return_value=Mock(status_code=500, reason="Internal Server Error"),
 			),
-			patch.object(Bench, "get_server_log", return_value={"web.error.log": error}),
+			patch.object(Bench, "get_server_log_lines", return_value={"web.error.log": error}),
 			patch.object(DatabaseServer, "is_disk_full", return_value=False),
 			patch.object(Incident, "take_grafana_screenshots", lambda self: self.add_description("<img>")),
 		):
@@ -879,6 +879,24 @@ class TestIncident(FrappeTestCase):
 		self.assertIn(f"web.error.log for bench {site.bench}", incident.description)
 		self.assertIn("&lt;frozen importlib&gt;", incident.description)
 		self.assertLess(incident.description.index("missing_app"), incident.description.index("<img>"))
+
+	def test_500_from_site_without_a_record_still_confirms_incident_with_fetch_error_in_description(self):
+		create_test_alertmanager_webhook_log()
+		incident: Incident = frappe.get_last_doc("Incident")
+		with (
+			patch.object(Incident, "sites_down", new=["no-such-site.frappe.cloud"]),
+			patch(
+				"press.press.doctype.incident.incident.requests.get",
+				return_value=Mock(status_code=500, reason="Internal Server Error"),
+			),
+			patch.object(DatabaseServer, "is_disk_full", return_value=False),
+			patch.object(Incident, "take_grafana_screenshots", lambda self: self.add_description("<img>")),
+		):
+			incident.confirm()
+		incident.reload()
+		self.assertEqual(incident.status, "Confirmed")
+		self.assertIn("Error fetching web.error.log", incident.description)
+		self.assertIn("<img>", incident.description)
 
 	def get_incident_logs(self, incident: Incident, reason: str) -> list[str]:
 		return frappe.get_all(

@@ -283,10 +283,9 @@ class Incident(WebsiteGenerator):
 		lines = log.splitlines()
 		return "\n".join(lines[-n:]) if len(lines) > n else log
 
-	def add_bench_web_error_log(self, bench_name: str):
-		bench: Bench = Bench("Bench", bench_name)
-		try:
-			log = bench.get_server_log("web.error.log")["web.error.log"]
+	def add_bench_web_error_log(self, bench_name: str | None):
+		try:  # ponytail: never let a log fetch stop the incident from saving
+			log = Bench("Bench", bench_name).get_server_log_lines("web.error.log", 100)["web.error.log"]
 		except Exception as e:
 			log = f"Error fetching web.error.log: {e!s}"
 
