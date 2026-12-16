@@ -509,6 +509,7 @@ override_doctype_class = {
 	"User": "press.overrides.CustomUser",
 	"Scheduled Job Type": "press.overrides.PressScheduledJobType",
 	"System Console": "press.access.data_console.PressSystemConsole",
+	"Console Log": "press.access.console_log.PressConsoleLog",
 }
 
 # on_logout = "press.overrides.on_logout"
@@ -546,6 +547,10 @@ default_log_clearing_doctypes = {
 	"Stripe Webhook Log": 365,
 	# The query text of a log can hold personal data from the customer's site.
 	"SQL Playground Log": 365,
+	# Staff console logs hold scripts, commands and output that can hold personal data
+	"Console Log": 365,
+	"Ansible Console Log": 365,
+	"Serial Console Log": 365,
 }
 
 
