@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import patch
 
 import frappe
@@ -98,3 +99,23 @@ class TestAccountRequest(FrappeTestCase):
 		)
 		self.assertEqual(account_request.get("state"), "Kerala")
 		self.assertEqual(account_request.get("country"), "India")
+
+	def test_patch_removes_the_precise_location_from_old_account_requests_and_keeps_the_rest(self):
+		from press.patches.v0_8_0 import minimize_account_request_geo_location as patch_module
+
+		old = frappe.get_doc({"doctype": "Account Request", "email": frappe.mock("email")}).insert()
+		full = {
+			"country": "India",
+			"timezone": "Asia/Kolkata",
+			"lat": 9.93,
+			"lon": 76.26,
+			"isp": "Example ISP",
+		}
+		old.db_set("geo_location", json.dumps(full), update_modified=False)
+
+		# The patch commits each batch, which would keep this test's rows
+		with patch.object(frappe.db, "commit"):
+			patch_module.execute()
+
+		stored = frappe.parse_json(frappe.db.get_value("Account Request", old.name, "geo_location"))
+		self.assertEqual(stored, {"country": "India", "timezone": "Asia/Kolkata"})
