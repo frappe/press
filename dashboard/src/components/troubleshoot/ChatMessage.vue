@@ -68,6 +68,12 @@
 				:ticket="message.ticket"
 				:read-only="readOnly"
 			/>
+			<TicketReplyDraft
+				v-if="message.status === 'done' && message.ticket_reply && conversation"
+				:conversation="conversation"
+				:reply="message.ticket_reply"
+				:read-only="readOnly"
+			/>
 		</div>
 	</div>
 </template>
@@ -80,10 +86,11 @@ import ChatSteps from './ChatSteps.vue'
 import type { AccessRequestRow, Message } from './conversation'
 import { renderMarkdown } from './markdown'
 import TicketDraft from './TicketDraft.vue'
+import TicketReplyDraft from './TicketReplyDraft.vue'
 
 const props = defineProps<{
 	message: Message
-	// The conversation's name on the server, which a ticket draft files against
+	// The conversation's name on the server, which a ticket or reply draft is sent against
 	conversation?: string
 	readOnly?: boolean
 	accessRequest?: AccessRequestRow[] | null
