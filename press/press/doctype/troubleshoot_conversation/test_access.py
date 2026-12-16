@@ -1,6 +1,7 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
+import json
 import unittest
 
 import frappe
@@ -13,6 +14,9 @@ from press.press.doctype.press_role.test_press_role import create_test_site_reco
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation import access
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import TroubleshootConversation
+
+# The server create_bench_record puts benches on
+SERVER = "test-server"
 
 
 class TestAccess(FrappeTestCase):
@@ -41,10 +45,10 @@ class TestAccess(FrappeTestCase):
 		frappe.set_user("Administrator")
 		frappe.db.rollback()
 
-	def site_on(self, bench: str, group: str, team: str | None = None) -> str:
+	def site_on(self, bench: str, group: str, team: str | None = None, server: str = SERVER) -> str:
 		site = f"site-{frappe.generate_hash(length=6)}.example.com"
 		create_test_site_record(site, site.split(".")[0], team or self.team.name)
-		frappe.db.set_value("Site", site, {"bench": bench, "group": group})
+		frappe.db.set_value("Site", site, {"bench": bench, "group": group, "server": server})
 		return site
 
 	def grant(self, resource_type: str, resource: str, database: int = 0, bench: int = 0):
@@ -53,6 +57,8 @@ class TestAccess(FrappeTestCase):
 			"access_grants",
 			{"resource_type": resource_type, "resource": resource, "database": database, "bench": bench},
 		)
+		# The test bench's server is a name without a record
+		self.conversation.flags.ignore_links = True
 		self.conversation.save(ignore_permissions=True)
 
 	def test_a_sites_bench_access_covers_the_site_and_its_bench_only(self):
@@ -73,7 +79,7 @@ class TestAccess(FrappeTestCase):
 		self.assertTrue(now.bench("Site", self.site))
 		self.assertFalse(now.bench("Bench", create_bench_record(self.team.name, other_group)))
 
-	def test_the_picked_sites_switches_count_and_a_servers_dont(self):
+	def test_the_picked_resources_switches_cover_what_it_holds(self):
 		self.conversation.db_set(
 			{
 				"resource_type": "Site",
@@ -86,20 +92,41 @@ class TestAccess(FrappeTestCase):
 		self.assertFalse(access.Access(self.conversation.name).any_bench)
 
 		self.conversation.db_set(
-			{"resource_type": "Server", "resource": "f1.example.com", "allow_bench_access": 1}
+			{
+				"resource_type": "Server",
+				"resource": SERVER,
+				"allow_database_queries": 1,
+				"allow_bench_access": 1,
+			}
 		)
-		self.assertFalse(access.Access(self.conversation.name).any_bench)
+		now = access.Access(self.conversation.name)
+		elsewhere = self.site_on(self.bench, self.group, server="other-server")
+		self.assertTrue(now.database(self.site))
+		self.assertTrue(now.bench("Site", self.site))
+		self.assertTrue(now.bench("Bench", self.bench))
+		self.assertFalse(now.database(elsewhere))
 
-	def test_rows_keep_only_the_access_each_resource_can_have(self):
+	def test_a_bench_groups_database_access_covers_its_sites(self):
+		self.grant("Release Group", self.group, database=1)
+		now = access.Access(self.conversation.name)
+		other_group = create_group_record(self.team.name)
+
+		self.assertTrue(now.database(self.site))
+		self.assertFalse(
+			now.database(self.site_on(create_bench_record(self.team.name, other_group), other_group))
+		)
+		self.assertFalse(now.any_bench)
+
+	def test_rows_without_any_access_or_of_another_type_are_dropped(self):
 		rows = access.clean_rows(
 			[
 				{"resource_type": "Release Group", "resource": self.group, "database": 1, "bench": 1},
 				{"resource_type": "Site", "resource": self.site, "database": 0, "bench": 0},
-				{"resource_type": "Server", "resource": "f1.example.com", "bench": 1},
+				{"resource_type": "Bench", "resource": self.bench, "bench": 1},
 			]
 		)
 		self.assertEqual(
-			rows, [{"resource_type": "Release Group", "resource": self.group, "database": 0, "bench": 1}]
+			rows, [{"resource_type": "Release Group", "resource": self.group, "database": 1, "bench": 1}]
 		)
 
 	def test_rows_for_another_teams_site_are_refused(self):
@@ -127,10 +154,38 @@ class TestAccess(FrappeTestCase):
 	def test_a_request_with_no_row_to_ask_for_says_so_rather_than_that_the_chat_has_it(self):
 		for asked in (
 			"not a list",
-			[{"resource_type": "Server", "resource": "any", "bench": 1}],
-			[{"resource_type": "Release Group", "resource": self.group, "database": 1}],
+			[{"resource_type": "Bench", "resource": self.bench, "bench": 1}],
+			[{"resource_type": "Release Group", "resource": self.group, "database": 0, "bench": 0}],
 		):
 			self.assertEqual(access.request(self.conversation.name, asked), access.NOTHING_TO_ASK)
+
+	def test_a_site_its_server_or_group_already_covers_isnt_asked_for_but_the_group_is(self):
+		self.grant("Server", SERVER, bench=1)
+		site = {"resource_type": "Site", "resource": self.site, "bench": 1}
+		group = {"resource_type": "Release Group", "resource": self.group, "bench": 1}
+
+		self.assertEqual(access.request(self.conversation.name, [site]), access.ALREADY_ALLOWED)
+		# A grant covers what it holds, never what holds it
+		with self.assertRaises(access.NeedsAccess) as paused:
+			access.request(self.conversation.name, [site, group])
+		self.assertEqual(paused.exception.resources, [{**group, "database": 0}])
+
+	def test_an_answer_grants_only_what_was_asked(self):
+		asked = {"resource_type": "Site", "resource": self.site, "database": 1, "bench": 0}
+		self.conversation.reload()
+		self.conversation.access_request = json.dumps([asked])
+		ticked = [
+			{**asked, "bench": 1},
+			{"resource_type": "Release Group", "resource": self.group, "database": 1, "bench": 1},
+		]
+
+		result = access.answer(self.conversation, ticked)
+
+		self.assertEqual(
+			[(g.resource_type, g.resource, g.database, g.bench) for g in self.conversation.access_grants],
+			[("Site", self.site, 1, 0)],
+		)
+		self.assertEqual(result, f"Site {self.site}: the user allowed Site Database Access.")
 
 	def test_requests_of_several_calls_make_one_row_per_resource(self):
 		first = {"resource_type": "Site", "resource": self.site, "database": 1, "bench": 0, "reason": "rows"}

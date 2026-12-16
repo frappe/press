@@ -185,7 +185,8 @@ class TestTroubleshootConversation(FrappeTestCase):
 		self.assertEqual(
 			content,
 			f"Help the team {team}. The user hasn't picked a site, bench or server. This chat has no Site "
-			"Database Access or Bench Access. For any other site or bench, call request_access.\n\n"
+			"Database Access or Bench Access. For any other site, bench, bench group or server, call "
+			"request_access.\n\n"
 			f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}\n\n{TOOL_OUTPUT_IS_DATA}"
 			f"\n\n{FEEDBACK_PROMPT}\n\n{FOLLOW_UPS_PROMPT}",
 		)

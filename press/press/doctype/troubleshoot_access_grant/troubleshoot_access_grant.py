@@ -19,7 +19,7 @@ class TroubleshootAccessGrant(Document):
 		parentfield: DF.Data
 		parenttype: DF.Data
 		resource: DF.DynamicLink
-		resource_type: DF.Literal["Site", "Release Group"]
+		resource_type: DF.Literal["Site", "Release Group", "Server"]
 	# end: auto-generated types
 
 	pass

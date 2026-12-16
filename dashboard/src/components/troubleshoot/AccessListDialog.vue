@@ -16,14 +16,19 @@
 					<div
 						class="grid grid-cols-[1fr_7rem_7rem_2rem] items-center gap-2 border-b border-outline-gray-2 px-3 py-2 text-sm text-ink-gray-5"
 					>
-						<span>Site or bench</span>
+						<span>Site, bench or server</span>
 						<span class="flex items-center justify-center gap-1">
 							Database
 							<Tooltip>
 								<template #content>
-									<span class="block max-w-64 py-0.5 leading-snug"
-										>{{ COVERS.database }}</span
+									<span
+										class="flex max-w-64 flex-col gap-1 py-0.5 leading-snug"
 									>
+										<span v-for="kind in KINDS" :key="kind.type"
+											>For a {{ kind.label.toLowerCase() }}:
+											{{ COVERS.database[kind.type] }}</span
+										>
+									</span>
 								</template>
 								<LucideInfo class="size-3.5 cursor-help" />
 							</Tooltip>
@@ -35,8 +40,10 @@
 									<span
 										class="flex max-w-64 flex-col gap-1 py-0.5 leading-snug"
 									>
-										<span>For a site: {{ COVERS.siteBench }}</span>
-										<span>For a bench: {{ COVERS.groupBench }}</span>
+										<span v-for="kind in KINDS" :key="kind.type"
+											>For a {{ kind.label.toLowerCase() }}:
+											{{ COVERS.bench[kind.type] }}</span
+										>
 									</span>
 								</template>
 								<LucideInfo class="size-3.5 cursor-help" />
@@ -53,7 +60,7 @@
 						>
 							<span class="flex min-w-0 items-center gap-2">
 								<component
-									:is="row.resource_type === 'Site' ? LucideGlobe : LucideBoxes"
+									:is="ICONS[row.resource_type]"
 									class="size-4 shrink-0 text-ink-gray-5"
 								/>
 								<span
@@ -70,13 +77,11 @@
 							</span>
 							<span class="flex justify-center">
 								<input
-									v-if="row.resource_type === 'Site'"
 									v-model="row.database"
 									type="checkbox"
 									:aria-label="`Database of ${row.resource}`"
 									class="size-4 rounded-sm border-outline-gray-4 bg-surface-white text-ink-gray-9 focus:ring-0 focus:ring-offset-0"
 								/>
-								<span v-else class="text-ink-gray-4">—</span>
 							</span>
 							<span class="flex justify-center">
 								<input
@@ -125,7 +130,7 @@
 									@click="add(item)"
 								>
 									<component
-										:is="item.doctype === 'Site' ? LucideGlobe : LucideBoxes"
+										:is="ICONS[item.doctype]"
 										class="size-4 shrink-0 text-ink-gray-5"
 									/>
 									<span class="truncate">{{ item.title }}</span>
@@ -170,10 +175,12 @@ import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import LucideBoxes from '~icons/lucide/boxes'
 import LucideGlobe from '~icons/lucide/globe'
+import LucideServer from '~icons/lucide/server'
 import {
 	COVERS,
 	type GrantableType,
 	grantable,
+	KINDS,
 	kindOf,
 	loadResources,
 	titleOf,
@@ -187,6 +194,12 @@ interface Row {
 	bench: boolean
 	// The resource the chat is about: its access is the switches under the chat box
 	picked?: boolean
+}
+
+const ICONS = {
+	Site: LucideGlobe,
+	'Release Group': LucideBoxes,
+	Server: LucideServer,
 }
 
 const props = defineProps<{ conversation: Conversation }>()
@@ -206,18 +219,17 @@ watch(open, (isOpen) => {
 
 function currentRows(): Row[] {
 	const { resource, allowDatabase, allowBench, grants } = props.conversation
-	const picked: Row[] =
-		resource && resource.doctype !== 'Server'
-			? [
-					{
-						resource_type: resource.doctype,
-						resource: resource.name,
-						database: allowDatabase,
-						bench: allowBench,
-						picked: true,
-					},
-				]
-			: []
+	const picked: Row[] = resource
+		? [
+				{
+					resource_type: resource.doctype,
+					resource: resource.name,
+					database: allowDatabase,
+					bench: allowBench,
+					picked: true,
+				},
+			]
+		: []
 	return [
 		...picked,
 		...grants.map((grant) => ({
@@ -229,7 +241,7 @@ function currentRows(): Row[] {
 	]
 }
 
-// The team's sites and bench groups not listed yet whose title has the search text, at most 6
+// The team's sites, bench groups and servers not listed yet whose title has the search text, at most 6
 const matches = computed(() => {
 	const text = search.value.trim().toLowerCase()
 	const listed = new Set(
@@ -263,7 +275,7 @@ async function save() {
 		.map(({ resource_type, resource, database, bench }) => ({
 			resource_type,
 			resource,
-			database: resource_type === 'Site' && database,
+			database,
 			bench,
 		}))
 	saving.value = true
