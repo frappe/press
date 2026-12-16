@@ -30,6 +30,8 @@ from press.press.doctype.alertmanager_webhook_log.alertmanager_webhook_log impor
 from press.press.doctype.alertmanager_webhook_log.test_alertmanager_webhook_log import (
 	create_test_alertmanager_webhook_log,
 )
+from press.press.doctype.bench.bench import Bench
+from press.press.doctype.database_server.database_server import DatabaseServer
 from press.press.doctype.incident.incident import (
 	CALL_REPEAT_INTERVAL_NIGHT,
 	CALL_THRESHOLD_SECONDS_NIGHT,
@@ -856,6 +858,27 @@ class TestIncident(FrappeTestCase):
 			incident.resource, frappe.get_value("Server", incident.server, "database_server")
 		)  # database is checked first because history
 		self.assertEqual(incident.resource_type, "Database Server")
+
+	def test_500_from_sample_site_puts_web_error_log_of_its_bench_in_description_before_screenshots(self):
+		site = create_test_site()
+		create_test_alertmanager_webhook_log(site=site)
+		incident: Incident = frappe.get_last_doc("Incident")
+		incident.description = ""
+		error = "ModuleNotFoundError: No module named 'missing_app' <frozen importlib>"
+		with (
+			patch.object(Incident, "sites_down", new=[site.name]),
+			patch(
+				"press.press.doctype.incident.incident.requests.get",
+				return_value=Mock(status_code=500, reason="Internal Server Error"),
+			),
+			patch.object(Bench, "get_server_log", return_value={"web.error.log": error}),
+			patch.object(DatabaseServer, "is_disk_full", return_value=False),
+			patch.object(Incident, "take_grafana_screenshots", lambda self: self.add_description("<img>")),
+		):
+			incident.diagnose_sites_down()
+		self.assertIn(f"web.error.log for bench {site.bench}", incident.description)
+		self.assertIn("&lt;frozen importlib&gt;", incident.description)
+		self.assertLess(incident.description.index("missing_app"), incident.description.index("<img>"))
 
 	def get_incident_logs(self, incident: Incident, reason: str) -> list[str]:
 		return frappe.get_all(
