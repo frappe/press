@@ -4011,6 +4011,24 @@ class Server(BaseServer):
 			log_error("Server Setup Exception", server=self.as_dict())
 		self.save()
 
+	@frappe.whitelist()
+	def install_build_server_python(self):
+		frappe.enqueue_doc(
+			self.doctype, self.name, "_install_build_server_python", queue="long", timeout=4000
+		)
+
+	def _install_build_server_python(self):
+		"""The agent's pre-build check needs python3.14 for apps that allow it. Ubuntu 22.04 has none."""
+		try:
+			Ansible(
+				playbook="build_server_python.yml",
+				server=self,
+				user=self._ssh_user(),
+				port=self._ssh_port(),
+			).run()
+		except Exception:
+			log_error("Build Server Python Install Exception", doc=self)
+
 	def get_proxy_ip(self):
 		# In case of standalone setup, proxy is not required.
 		if self.is_standalone:
