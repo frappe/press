@@ -30,27 +30,27 @@
 		</TransitionGroup>
 		<div
 			v-if="progress.asking"
-			class="flex flex-wrap items-center gap-2 rounded-md bg-surface-blue-2 px-3 py-2 text-ink-gray-8"
+			class="flex flex-col gap-3 rounded-lg border border-outline-gray-2 p-4"
 		>
-			<LucideShieldQuestion class="size-4 shrink-0 text-ink-blue-3" />
-			<span class="flex flex-col">
-				<span
-					>{{ readOnly
-						? 'Waiting for the user to allow access'
-						: 'Troubleshoot is waiting for you to allow access' }}</span
-				>
-				<span class="text-p-sm text-ink-gray-6">
-					It goes on without it in 2 minutes, or when you ask something else.
-				</span>
-			</span>
-			<Button
-				v-if="!readOnly"
-				size="sm"
-				class="ml-auto"
-				@click="$emit('review')"
+			<div
+				class="flex items-center gap-2 text-base font-medium text-ink-gray-8"
 			>
-				Review
-			</Button>
+				<LucideShieldQuestion class="size-4" />
+				Troubleshoot asks to read more
+			</div>
+			<p v-if="asked" class="text-p-base text-ink-gray-8">{{ asked }}</p>
+			<p v-if="readOnly" class="text-p-sm text-ink-gray-6">
+				Waiting for the user to allow it.
+			</p>
+			<div v-else class="flex items-center justify-between gap-3">
+				<p class="text-p-sm text-ink-gray-6">
+					It goes on without it in 2 minutes, or when you ask something else.
+				</p>
+				<Button variant="solid" @click="$emit('review')">
+					<template #prefix><LucideShieldCheck class="size-4" /></template>
+					Review access
+				</Button>
+			</div>
 		</div>
 		<p class="flex items-center gap-1.5 text-ink-gray-5">
 			<span v-if="status" class="ts-shimmer">{{ status }}</span>
@@ -64,10 +64,16 @@
 import { useNow } from '@vueuse/core'
 import { Button } from 'frappe-ui'
 import { computed } from 'vue'
-import type { Progress, ProgressStep } from './conversation'
+import { titleOf } from './access'
+import type { AccessRequestRow, Progress, ProgressStep } from './conversation'
 import { progressLabel } from './steps'
 
-const props = defineProps<{ progress: Progress; readOnly?: boolean }>()
+const props = defineProps<{
+	progress: Progress
+	readOnly?: boolean
+	// What Troubleshoot asks for, when this page has the request
+	request?: AccessRequestRow[] | null
+}>()
 defineEmits<{ review: [] }>()
 const now = useNow({ interval: 1000 })
 
@@ -78,6 +84,19 @@ const status = computed(() => {
 	const running = props.progress.steps.some((step) => step.state === 'running')
 	return running ? '' : 'Thinking…'
 })
+
+// One line for the card, such as "Bench access to Production Bench"
+const asked = computed(() =>
+	(props.request ?? [])
+		.map((row) => {
+			const kinds = [row.database && 'Database', row.bench && 'Bench'].filter(
+				Boolean,
+			)
+			const what = kinds.join(' and ')
+			return `${what} access to ${titleOf(row.resource_type, row.resource)}`
+		})
+		.join(', '),
+)
 
 function text(step: ProgressStep) {
 	const label = progressLabel(step.label, step.detail)
