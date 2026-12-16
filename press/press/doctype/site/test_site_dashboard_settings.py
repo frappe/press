@@ -154,3 +154,11 @@ class TestSiteDashboardSettings(FrappeTestCase):
 		self.assertEqual(
 			self.last_job_data("Add Database Index"), {"doctype": "Error Log", "columns": ["method"]}
 		)
+
+	def test_tag_is_added_once_and_removed(self):
+		self.call("add_resource_tag", {"tag": "prod"})
+		self.call("add_resource_tag", {"tag": "prod"})
+		self.assertEqual([row.tag_name for row in self.site.reload().tags], ["prod"])
+
+		self.call("remove_resource_tag", {"tag": "prod"})
+		self.assertEqual(self.site.reload().tags, [])
