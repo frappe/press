@@ -108,7 +108,8 @@
 							v-if="!rows.length"
 							class="px-3 py-4 text-center text-sm text-ink-gray-5"
 						>
-							Nothing yet. Add a site or bench to let Troubleshoot read it.
+							Nothing yet. Add a site, bench or server to let Troubleshoot read
+							it.
 						</li>
 					</ul>
 
@@ -116,7 +117,7 @@
 					<div class="flex flex-col gap-1 border-t border-outline-gray-2 p-2">
 						<TextInput
 							v-model="search"
-							placeholder="Add a site or bench"
+							placeholder="Add a site, bench or server"
 							:debounce="0"
 						>
 							<template #prefix
@@ -143,7 +144,7 @@
 								v-if="!matches.length"
 								class="px-2 py-1.5 text-sm text-ink-gray-5"
 							>
-								No other site or bench matches.
+								No other site, bench or server matches.
 							</li>
 						</ul>
 					</div>
