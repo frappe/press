@@ -42,6 +42,11 @@
 								<span class="text-p-sm text-ink-gray-5">{{ line.covers }}</span>
 							</span>
 						</label>
+						<CoveredSites
+							:type="item.row.resource_type"
+							:name="item.row.resource"
+							class="ml-7"
+						/>
 						<p
 							v-if="item.reason"
 							class="ml-7 flex items-start gap-1.5 text-p-sm text-ink-gray-7"
@@ -81,6 +86,7 @@ import { Button, Dialog } from 'frappe-ui'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { COVERS, loadResources, titleOf, VERBS } from './access'
+import CoveredSites from './CoveredSites.vue'
 import type { AccessRequestRow, Conversation, Grant } from './conversation'
 
 interface Line {
