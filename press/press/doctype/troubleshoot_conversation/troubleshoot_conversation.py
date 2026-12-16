@@ -49,6 +49,10 @@ LOST_WAIT_SECONDS = 5 * 60
 SERVER_FETCH_UNTIL_SECONDS = 24 * 60 * 60
 # A note between tool calls is a line or two; a long one is cut for the page
 MAX_NOTE_CHARS = 1000
+LOST_WAIT_ERROR = (
+	"Troubleshoot stopped waiting for this page to read code from GitHub. "
+	"Try again, and keep the page open until it answers."
+)
 # An access request left unanswered this long counts as a no, so the answer goes on without it
 ACCESS_WAIT_SECONDS = 2 * 60
 ACCESS_IGNORED = (
@@ -58,10 +62,6 @@ ACCESS_IGNORED = (
 ACCESS_SKIPPED_FOR_QUESTION = (
 	"The user asked something else instead of answering the access request. Answer their new question "
 	"with the access you have."
-)
-LOST_WAIT_ERROR = (
-	"Troubleshoot stopped waiting for this page to read code from GitHub. "
-	"Try again, and keep the page open until it answers."
 )
 DRAFT_TOOL = "draft_support_ticket"
 FEEDBACK_TOOL = "ask_for_feedback"
@@ -749,16 +749,16 @@ def note_step(message: dict) -> list[dict]:
 	return [{"label": "note", "detail": text, "kind": "note"}] if text else []
 
 
+def call_step(call: dict) -> dict:
+	return {"label": call["function"]["name"], "detail": call["function"]["arguments"]}
+
+
 def arguments_of(call: dict) -> dict:
 	try:
 		arguments = json.loads(call["function"]["arguments"] or "{}")
 	except ValueError:
 		return {}
 	return arguments if isinstance(arguments, dict) else {}
-
-
-def call_step(call: dict) -> dict:
-	return {"label": call["function"]["name"], "detail": call["function"]["arguments"]}
 
 
 def parse_draft(content: str) -> dict | None:
