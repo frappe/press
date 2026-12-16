@@ -1,8 +1,8 @@
 <template>
 	<p
 		v-if="type !== 'Site'"
-		class="flex min-w-0 items-start gap-1.5 text-ink-gray-5"
-		:class="compact ? 'text-xs leading-4' : 'text-p-sm'"
+		class="flex min-w-0 gap-1.5 text-ink-gray-5"
+		:class="compact ? 'items-center text-xs leading-4' : 'items-start text-p-sm'"
 		:title="compact && sites.length ? sites.join('\n') : undefined"
 	>
 		<LucideGlobe
