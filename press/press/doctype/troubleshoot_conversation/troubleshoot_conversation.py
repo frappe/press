@@ -47,6 +47,12 @@ SERVER_FETCH_AFTER_SECONDS = 2 * 60
 LOST_WAIT_SECONDS = 5 * 60
 # A wait older than this is left as it is rather than answered long after the question
 SERVER_FETCH_UNTIL_SECONDS = 24 * 60 * 60
+# A note between tool calls is a line or two; a long one is cut for the page
+MAX_NOTE_CHARS = 1000
+LOST_WAIT_ERROR = (
+	"Troubleshoot stopped waiting for this page to read code from GitHub. "
+	"Try again, and keep the page open until it answers."
+)
 # An access request left unanswered this long counts as a no, so the answer goes on without it
 ACCESS_WAIT_SECONDS = 2 * 60
 ACCESS_IGNORED = (
@@ -56,10 +62,6 @@ ACCESS_IGNORED = (
 ACCESS_SKIPPED_FOR_QUESTION = (
 	"The user asked something else instead of answering the access request. Answer their new question "
 	"with the access you have."
-)
-LOST_WAIT_ERROR = (
-	"Troubleshoot stopped waiting for this page to read code from GitHub. "
-	"Try again, and keep the page open until it answers."
 )
 DRAFT_TOOL = "draft_support_ticket"
 FEEDBACK_TOOL = "ask_for_feedback"
@@ -503,7 +505,7 @@ class TroubleshootConversation(Document):
 				name = message["tool_call_id"]
 				draft = {"draft": name, **drafts[name], "filed": filed.get(name)}
 			elif message["role"] == "assistant" and message.get("tool_calls"):
-				steps += [*thinking.thought_step(message), *(call_step(c) for c in shown_calls(message))]
+				steps += [*note_step(message), *(call_step(call) for call in shown_calls(message))]
 				replies = suggested_replies(message) or replies
 			elif message["role"] == "assistant":
 				content = message.get("content") or ""
@@ -511,7 +513,7 @@ class TroubleshootConversation(Document):
 					{
 						"role": "assistant",
 						"content": content,
-						"steps": [*steps, *thinking.thought_step(message)],
+						"steps": steps,
 						"ticket": draft,
 						# None when the model skipped the call, such as for a question it declined
 						"follow_ups": replies or [],
@@ -521,7 +523,7 @@ class TroubleshootConversation(Document):
 		return view
 
 	def progress_view(self, transcript: list[dict]) -> dict:
-		"""The thinking and tool calls since the last answer, for the chat page while it waits."""
+		"""The notes and tool calls since the last answer, for the chat page while it waits."""
 		answers = [
 			index
 			for index, message in enumerate(transcript)
@@ -534,7 +536,7 @@ class TroubleshootConversation(Document):
 			for message in run
 			if message["role"] == "assistant"
 			for step in [
-				*({**thought, "state": "done"} for thought in thinking.thought_step(message)),
+				*({**note, "state": "done"} for note in note_step(message)),
 				*(
 					{**call_step(call), "state": "done" if call["id"] in done else "running"}
 					for call in shown_calls(message)
@@ -738,16 +740,25 @@ def suggested_replies(message: dict) -> list[str] | None:
 	return follow_ups.from_call(calls[-1]) if calls else None
 
 
+def note_step(message: dict) -> list[dict]:
+	"""The text the model sent with its tool calls, such as what it checks next, as a step; never its reasoning."""
+	content = message.get("content") if message.get("tool_calls") else None
+	text = content.strip() if isinstance(content, str) else ""
+	if len(text) > MAX_NOTE_CHARS:
+		text = text[:MAX_NOTE_CHARS] + "…"
+	return [{"label": "note", "detail": text, "kind": "note"}] if text else []
+
+
+def call_step(call: dict) -> dict:
+	return {"label": call["function"]["name"], "detail": call["function"]["arguments"]}
+
+
 def arguments_of(call: dict) -> dict:
 	try:
 		arguments = json.loads(call["function"]["arguments"] or "{}")
 	except ValueError:
 		return {}
 	return arguments if isinstance(arguments, dict) else {}
-
-
-def call_step(call: dict) -> dict:
-	return {"label": call["function"]["name"], "detail": call["function"]["arguments"]}
 
 
 def parse_draft(content: str) -> dict | None:

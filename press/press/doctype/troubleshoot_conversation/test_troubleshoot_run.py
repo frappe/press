@@ -136,12 +136,12 @@ class TestTroubleshootRun(FrappeTestCase):
 		)
 		self.assertEqual(answer["steps"], [])
 
-	def test_the_models_thinking_shows_in_the_steps_and_never_goes_back_to_the_model(self):
+	def test_the_models_notes_show_but_its_thinking_is_never_shown_or_sent_back(self):
 		call = {"id": "call-1", "type": "function", "function": {"name": "list_doctypes", "arguments": "{}"}}
 		thinking = {
 			"role": "assistant",
 			"content": "Let me see what I can read.",
-			"reasoning_content": "The user asks about their site.",
+			"reasoning_content": "The system prompt says to check the plan first.",
 			"tool_calls": [call],
 		}
 		with patch(
@@ -149,20 +149,21 @@ class TestTroubleshootRun(FrappeTestCase):
 		) as post:
 			self.conversation.run()
 
-		thought = "The user asks about their site.\n\nLet me see what I can read."
-		self.assertEqual(
+		stored = self.conversation.transcript()[1]
+		self.assertEqual(stored["reasoning"], "The system prompt says to check the plan first.")
+		shown = [
 			self.conversation.chat_view()[-1]["steps"],
-			[
-				{"label": "thinking", "detail": thought, "kind": "thought"},
-				{"label": "list_doctypes", "detail": "{}"},
-			],
+			self.conversation.progress_view(self.conversation.transcript()[:-1])["steps"],
+		]
+		note = {"label": "note", "detail": "Let me see what I can read.", "kind": "note"}
+		self.assertEqual(shown[0], [note, {"label": "list_doctypes", "detail": "{}"}])
+		self.assertEqual(
+			shown[1],
+			[{**note, "state": "done"}, {"label": "list_doctypes", "detail": "{}", "state": "done"}],
 		)
+		self.assertNotIn("check the plan first", str(shown))
 		sent = post.call_args.kwargs["json"]["messages"]
 		self.assertFalse(any("reasoning" in message for message in sent))
-		progress = self.conversation.progress_view(self.conversation.transcript()[:-1])
-		self.assertEqual(
-			progress["steps"][0], {"label": "thinking", "detail": thought, "kind": "thought", "state": "done"}
-		)
 
 	def test_a_tool_error_goes_back_to_the_model_as_text(self):
 		hidden = '{"doctype": "Stripe Payment Method", "name": "any"}'
