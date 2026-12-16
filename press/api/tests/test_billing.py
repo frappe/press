@@ -13,6 +13,7 @@ from press.api.billing import (
 	get_processed_balance_transactions,
 	verify_m_pesa_transaction,
 )
+from press.api.regional_payments.mpesa.confirmation import confirm_authorized_callbacks
 from press.press.doctype.site.test_site import create_test_site
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.team.test_team import create_test_team
@@ -287,13 +288,50 @@ class TestVerifyMpesaTransaction(FrappeTestCase):
 		}
 
 	def connector_answering(self, result_code):
+		return self.connector_responding(
+			{
+				"ResultCode": result_code,
+				"ResultDesc": "Test query response",
+				"CheckoutRequestID": self.CHECKOUT_ID,
+			}
+		)
+
+	def connector_still_processing(self):
+		return self.connector_responding(
+			{
+				"requestId": "test-query-request",
+				"errorCode": "500.001.1001",
+				"errorMessage": "The transaction is being processed",
+			}
+		)
+
+	def connector_responding(self, response):
 		connector = MagicMock()
-		connector.stk_push_query.return_value = {
-			"ResultCode": result_code,
-			"ResultDesc": "Test query response",
-			"CheckoutRequestID": self.CHECKOUT_ID,
-		}
+		connector.stk_push_query.return_value = response
 		return MagicMock(return_value=connector)
+
+	def request_log_status(self, status):
+		return frappe.db.exists("Mpesa Request Log", {"request_id": self.CHECKOUT_ID, "status": status})
+
+	def receive_callback_while_mpesa_is_still_processing(self):
+		with patch(
+			"press.api.regional_payments.mpesa.utils.MpesaConnector",
+			new=self.connector_still_processing(),
+		):
+			return verify_m_pesa_transaction(**self.success_callback())
+
+	def run_confirmation_job_with_mpesa_answering(self, result_code):
+		with (
+			patch(
+				"press.api.regional_payments.mpesa.utils.MpesaConnector",
+				new=self.connector_answering(result_code),
+			),
+			patch(
+				"press.api.regional_payments.mpesa.confirmation.create_mpesa_payment_record"
+			) as create_payment_record,
+		):
+			confirm_authorized_callbacks()
+		return create_payment_record
 
 	def test_callback_is_rejected_when_mpesa_says_the_customer_did_not_pay(self):
 		with patch(
@@ -329,6 +367,72 @@ class TestVerifyMpesaTransaction(FrappeTestCase):
 
 		self.assertEqual(response["status"], "Completed")
 		create_payment_record.assert_called_once()
+
+	def test_callback_is_kept_authorized_when_mpesa_is_still_processing_the_payment(self):
+		response = self.receive_callback_while_mpesa_is_still_processing()
+
+		self.assertEqual(response["status"], "Authorized")
+		self.assertTrue(self.request_log_status("Authorized"))
+		self.assertFalse(self.request_log_status("Failed"))
+		self.assertFalse(frappe.db.exists("Mpesa Payment Record", {"transaction_id": self.CHECKOUT_ID}))
+
+	def test_authorized_callback_stores_mpesa_query_answer_for_diagnosis(self):
+		self.receive_callback_while_mpesa_is_still_processing()
+
+		output = frappe.db.get_value("Mpesa Request Log", self.request_log_status("Authorized"), "output")
+		self.assertIn("The transaction is being processed", output)
+
+	def test_callback_is_kept_authorized_when_mpesa_query_cannot_be_reached(self):
+		connector = MagicMock(side_effect=ConnectionError("Mpesa is down"))
+		with patch("press.api.regional_payments.mpesa.utils.MpesaConnector", new=connector):
+			response = verify_m_pesa_transaction(**self.success_callback())
+
+		self.assertEqual(response["status"], "Authorized")
+
+	def test_confirmation_job_credits_authorized_callback_once_mpesa_confirms_payment(self):
+		self.receive_callback_while_mpesa_is_still_processing()
+
+		create_payment_record = self.run_confirmation_job_with_mpesa_answering("0")
+
+		create_payment_record.assert_called_once()
+		callback = create_payment_record.call_args.args[0]
+		self.assertEqual(callback.CheckoutRequestID, self.CHECKOUT_ID)
+		self.assertTrue(self.request_log_status("Completed"))
+		self.assertFalse(self.request_log_status("Authorized"))
+
+	def test_confirmation_job_fails_authorized_callback_when_mpesa_says_customer_did_not_pay(self):
+		self.receive_callback_while_mpesa_is_still_processing()
+
+		create_payment_record = self.run_confirmation_job_with_mpesa_answering("1032")
+
+		create_payment_record.assert_not_called()
+		self.assertTrue(self.request_log_status("Failed"))
+		self.assertFalse(self.request_log_status("Authorized"))
+
+	def test_confirmation_job_keeps_callback_authorized_while_mpesa_is_still_processing(self):
+		self.receive_callback_while_mpesa_is_still_processing()
+
+		with patch(
+			"press.api.regional_payments.mpesa.utils.MpesaConnector",
+			new=self.connector_still_processing(),
+		):
+			confirm_authorized_callbacks()
+
+		self.assertTrue(self.request_log_status("Authorized"))
+
+	def test_confirmation_job_ignores_authorized_callbacks_older_than_a_day(self):
+		self.receive_callback_while_mpesa_is_still_processing()
+		frappe.db.set_value(
+			"Mpesa Request Log",
+			self.request_log_status("Authorized"),
+			"creation",
+			add_days(frappe.utils.now_datetime(), -2),
+		)
+
+		create_payment_record = self.run_confirmation_job_with_mpesa_answering("0")
+
+		create_payment_record.assert_not_called()
+		self.assertTrue(self.request_log_status("Authorized"))
 
 
 class TestValidatePrepaidCredits(FrappeTestCase):
