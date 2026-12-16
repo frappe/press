@@ -221,6 +221,8 @@ class TroubleshootConversation(Document):
 
 	def run(self):
 		"""Background job: answer the latest question, running the tools that the model asks for."""
+		# Act as the chat's user, whoever queued the job: the scheduler queues it as Administrator
+		frappe.set_user(self.user)
 		# Work in the conversation's team, which may not be the user's default team
 		frappe.local._current_team = frappe.get_doc("Team", self.team)
 		frappe.flags.in_team_context = True
