@@ -203,6 +203,16 @@ def get_usage() -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
+def stop_answer(conversation: str) -> dict:
+	"""Stop the answer Troubleshoot is working on, and keep what it did so far."""
+	start_team_context()
+	doc = own_conversation(conversation, for_update=True)
+	if doc.status in ("Running", "Waiting"):
+		doc.stop()
+	return {"status": doc.status}
+
+
+@frappe.whitelist(methods=["POST"])
 def set_database_queries(conversation: str, allow: bool) -> dict:
 	"""Let Troubleshoot run read-only queries on the conversation's site, or stop it."""
 	start_team_context()

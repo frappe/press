@@ -41,6 +41,14 @@
 				</Button>
 			</div>
 
+			<p
+				v-else-if="message.stopped"
+				class="flex items-center gap-2 text-base leading-6 text-ink-gray-5"
+			>
+				<span class="block size-2.5 rounded-[2px] bg-current" />
+				{{ readOnly ? 'The user stopped this answer.' : 'You stopped this answer.' }}
+			</p>
+
 			<!-- Keyed on the content, so a new answer reveals and a redraw of the same one doesn't -->
 			<div
 				v-else

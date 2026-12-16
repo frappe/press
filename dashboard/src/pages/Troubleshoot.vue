@@ -131,7 +131,10 @@
 							@update:allow-bench="setAllowBench"
 							placeholder="Ask a follow-up"
 							:busy="conversation.isBusy || limitReached"
+							:stoppable="conversation.canStop"
+							:stopping="conversation.stopping"
 							@send="(text) => history.send(text)"
+							@stop="conversation.stop()"
 						/>
 						<UsageMeter />
 						<DataNotice />

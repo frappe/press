@@ -24,6 +24,7 @@ from press.api.troubleshoot import (
 	save_feedback,
 	set_bench_access,
 	set_database_queries,
+	stop_answer,
 	submit_browser_fetches,
 )
 from press.mcp.browser_fetch import NeedsBrowser, fetched
@@ -465,6 +466,18 @@ class TestTroubleshootReply(FrappeTestCase):
 		self.assertEqual(self.allowed(without_site["conversation"]), 0)
 		with self.assertRaisesRegex(frappe.ValidationError, "need a site picked"):
 			set_database_queries(without_site["conversation"], True)
+
+	def test_stop_ends_a_running_answer_and_a_new_question_can_follow(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+
+		self.assertEqual(stop_answer(name), {"status": "Idle"})
+		self.assertEqual(stop_answer(name), {"status": "Idle"})
+		messages = get_conversation(name)["messages"]
+		self.assertEqual(messages[-1]["stopped"], True)
+		self.assertEqual(len(messages), 2)
+
+		reply(message="Something else", conversation=name)
+		self.assertEqual(get_conversation(name)["status"], "Running")
 
 	def test_the_user_can_stop_and_restart_database_queries(self, enqueue_doc):
 		site = f"own-{frappe.generate_hash(length=6)}.example.com"
