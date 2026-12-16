@@ -27,6 +27,7 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 	CUT_OFF_SUFFIX,
 	DATABASE_TOOL,
 	SHORTENED_RESULT,
+	STOPPED_ANSWER,
 	STOPPED_CALL,
 	TroubleshootConversation,
 )
@@ -38,6 +39,7 @@ WRAP_UP_PROMPT = TEST_PROMPTS["wrap_up_prompt"]
 POST = "press.press.doctype.troubleshoot_conversation.chat_model.requests.post"
 MAX_ROUNDS = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.MAX_ROUNDS"
 ENQUEUE = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.frappe.enqueue_doc"
+TROUBLESHOOT = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation"
 
 
 def http(status: int = 200, body: dict | None = None, text: str = "") -> MagicMock:
@@ -118,6 +120,7 @@ class TestTroubleshootRun(FrappeTestCase):
 			{
 				"role": "assistant",
 				"content": "Your site looks fine.",
+				"stopped": False,
 				"steps": [{"label": "list_doctypes", "detail": "{}"}],
 				"ticket": None,
 				"follow_ups": [],
@@ -164,6 +167,92 @@ class TestTroubleshootRun(FrappeTestCase):
 		self.assertNotIn("check the plan first", str(shown))
 		sent = post.call_args.kwargs["json"]["messages"]
 		self.assertFalse(any("reasoning" in message for message in sent))
+
+	def stop(self):
+		"""The user's Stop, as the API makes it while the job runs."""
+		TroubleshootConversation("Troubleshoot Conversation", self.conversation.name).stop()
+
+	def test_a_stop_between_rounds_keeps_what_ran_and_drops_the_late_reply(self):
+		replies = iter([calls("list_doctypes"), answers("A late answer.")])
+
+		def stopped_before_the_second(*args, **kwargs):
+			reply = next(replies)
+			if reply.json()["choices"][0]["message"]["content"] == "A late answer.":
+				self.stop()
+			return reply
+
+		with patch(POST, side_effect=stopped_before_the_second):
+			self.conversation.run()
+
+		self.assertEqual(self.status(), ("Idle", None))
+		answer = self.conversation.chat_view()[-1]
+		self.assertEqual((answer["content"], answer["stopped"]), (STOPPED_ANSWER, True))
+		self.assertEqual([step["label"] for step in answer["steps"]], ["list_doctypes"])
+		late = frappe.get_all(
+			"Troubleshoot Message",
+			filters={"conversation": self.conversation.name, "discarded": 1},
+			pluck="message",
+		)
+		self.assertIn("A late answer.", late[0])
+
+	def test_a_stop_during_a_tool_call_keeps_one_result_for_it(self):
+		def stopped_while_running(*args, **kwargs):
+			self.stop()
+			return "The doctypes."
+
+		with (
+			patch(POST, side_effect=[calls("list_doctypes")]) as post,
+			patch(f"{TROUBLESHOOT}.run_allowed", side_effect=stopped_while_running),
+		):
+			self.conversation.run()
+
+		results = [m["content"] for m in self.conversation.transcript() if m["role"] == "tool"]
+		self.assertEqual(results, [STOPPED_CALL])
+		self.assertEqual(post.call_count, 1)
+		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_no_write_is_left_uncommitted_while_the_model_replies(self):
+		replies = iter([calls("list_doctypes"), cut("A long answer"), answers("Your site looks fine.")])
+		pending = []
+
+		def reply(*args, **kwargs):
+			pending.append(frappe.db.transaction_writes)
+			return next(replies)
+
+		def committed():
+			# Tests never commit, so this only counts the writes made since
+			frappe.db.transaction_writes = 0
+
+		committed()
+		with patch(POST, side_effect=reply), patch(f"{TROUBLESHOOT}.commit", side_effect=committed):
+			self.conversation.run()
+
+		# A Stop locks the chat's row, so a write held over a reply would make it wait
+		self.assertEqual(pending, [0, 0, 0])
+		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_a_stop_while_an_access_request_waits_clears_the_request(self):
+		site = f"asked-{frappe.generate_hash(length=6)}.example.com"
+		create_test_site_record(site, site.split(".")[0], self.conversation.team)
+		asked = json.dumps({"resources": [{"resource_type": "Site", "resource": site, "database": True}]})
+		with patch(POST, side_effect=[calls("request_access", asked)]):
+			self.conversation.run()
+
+		self.stop()
+
+		self.conversation.reload()
+		self.assertEqual((self.conversation.status, self.conversation.access_request), ("Idle", None))
+		self.assertEqual(self.conversation.unanswered_calls(), [])
+
+	def test_a_run_a_newer_question_replaced_stops_without_touching_the_chat(self):
+		self.conversation.db_set("run_started", now_datetime())
+		self.conversation.run_started = add_to_date(now_datetime(), seconds=-30)
+
+		with patch(POST) as post:
+			self.conversation.run()
+
+		post.assert_not_called()
+		self.assertEqual(self.status(), ("Running", None))
 
 	def test_a_tool_error_goes_back_to_the_model_as_text(self):
 		hidden = '{"doctype": "Stripe Payment Method", "name": "any"}'
