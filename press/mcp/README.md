@@ -45,10 +45,11 @@ only what the caller sees in the dashboard.
   Prometheus can't replace it: node_exporter measures whole filesystems, not
   folders.
 - `shared_server.py`: `shared_server_analytics` reads one Prometheus metric of
-  the shared application or database server that a site runs on. It needs
-  access to the site, not the server, so it offers only whole-server totals:
-  never the per-site breakdowns, which name other teams' sites. For a site on
-  the team's own server it refuses and points to `server_analytics`.
+  the shared application or database server that a site runs on, with the
+  server's name. It needs access to the site, not the server, so it offers only
+  whole-server totals: never the per-site breakdowns, which name other teams'
+  sites. For a site on the team's own server it refuses and points to
+  `server_analytics`.
 - The tools that read through the Agent (bench code and storage, logs,
   processes, running queries) are `BENCH_TOOLS` in the conversation's
   controller. Each call must name a site or bench that the chat's Bench Access
