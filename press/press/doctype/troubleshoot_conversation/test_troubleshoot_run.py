@@ -211,6 +211,39 @@ class TestTroubleshootRun(FrappeTestCase):
 		self.assertEqual(post.call_count, 1)
 		self.assertEqual(self.status(), ("Idle", None))
 
+	def test_no_write_is_left_uncommitted_while_the_model_replies(self):
+		replies = iter([calls("list_doctypes"), cut("A long answer"), answers("Your site looks fine.")])
+		pending = []
+
+		def reply(*args, **kwargs):
+			pending.append(frappe.db.transaction_writes)
+			return next(replies)
+
+		def committed():
+			# Tests never commit, so this only counts the writes made since
+			frappe.db.transaction_writes = 0
+
+		committed()
+		with patch(POST, side_effect=reply), patch(f"{TROUBLESHOOT}.commit", side_effect=committed):
+			self.conversation.run()
+
+		# A Stop locks the chat's row, so a write held over a reply would make it wait
+		self.assertEqual(pending, [0, 0, 0])
+		self.assertEqual(self.status(), ("Idle", None))
+
+	def test_a_stop_while_an_access_request_waits_clears_the_request(self):
+		site = f"asked-{frappe.generate_hash(length=6)}.example.com"
+		create_test_site_record(site, site.split(".")[0], self.conversation.team)
+		asked = json.dumps({"resources": [{"resource_type": "Site", "resource": site, "database": True}]})
+		with patch(POST, side_effect=[calls("request_access", asked)]):
+			self.conversation.run()
+
+		self.stop()
+
+		self.conversation.reload()
+		self.assertEqual((self.conversation.status, self.conversation.access_request), ("Idle", None))
+		self.assertEqual(self.conversation.unanswered_calls(), [])
+
 	def test_a_run_a_newer_question_replaced_stops_without_touching_the_chat(self):
 		self.conversation.db_set("run_started", now_datetime())
 		self.conversation.run_started = add_to_date(now_datetime(), seconds=-30)
