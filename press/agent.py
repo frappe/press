@@ -2124,7 +2124,9 @@ Response: {reason or getattr(result, "text", "Unknown")}
 			"path": backups_path,
 		}
 
-	def prepare_backup_download(self, request: SiteBackupDownloadRequest, archives: list[dict]) -> AgentJob:
+	def prepare_backup_download(
+		self, request: SiteBackupDownloadRequest, bucket: str, archives: list[dict]
+	) -> AgentJob:
 		from press.press.doctype.backup_bucket.backup_bucket import get_bucket_auth
 
 		return self.create_agent_job(
@@ -2132,7 +2134,7 @@ Response: {reason or getattr(result, "text", "Unknown")}
 			"server/backup-downloads",
 			data={
 				"archives": archives,
-				"auth": get_bucket_auth(request.bucket, read=True),
+				"auth": get_bucket_auth(bucket, read=True),
 				"agent_job_timeout": BACKUP_DOWNLOAD_TIMEOUT,
 			},
 			site=request.site,

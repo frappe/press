@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
@@ -91,7 +93,7 @@ def get_read_client(bucket_name: str):
 	access_key, secret_key = get_bucket_credentials(bucket_name)
 	bucket = get_read_location(bucket_name)
 	# OCI buckets with namespace scope only answer path-style requests
-	addressing_style = "path" if bucket.provider == "OCI" else "auto"
+	addressing_style: Literal["path", "auto"] = "path" if bucket.provider == "OCI" else "auto"
 	return client(
 		"s3",
 		aws_access_key_id=access_key,

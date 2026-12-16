@@ -51,7 +51,7 @@ class SiteBackupDownloadRequest(Document):
 		public_file_size: DF.Data | None
 		ready_on: DF.Datetime | None
 		requested_by: DF.Link | None
-		server: DF.Link | None
+		server: DF.Link
 		site: DF.Link
 		site_backup: DF.Link
 		status: DF.Literal["Pending", "Preparing", "Ready", "Failed", "Expired"]
@@ -87,9 +87,9 @@ class SiteBackupDownloadRequest(Document):
 			return
 
 		manifests = get_manifests(self.site_backup)
-		self.bucket = next(iter(manifests.values())).bucket
+		bucket = self.bucket = next(iter(manifests.values())).bucket
 		# Read and write where downloads already read from: the replica, if the bucket has one
-		read_bucket = get_read_location(self.bucket).name
+		read_bucket = get_read_location(bucket).name
 		archives = []
 		for archive, manifest in manifests.items():
 			path = f"{DOWNLOADS_PREFIX}/{self.site}/{self.name}/{archive_file_name(manifest.file_path)}"
@@ -101,7 +101,7 @@ class SiteBackupDownloadRequest(Document):
 					"destination": {"bucket": read_bucket, "key": path},
 				}
 			)
-		self.agent_job = Agent(self.server).prepare_backup_download(self, archives).name
+		self.agent_job = Agent(self.server).prepare_backup_download(self, bucket, archives).name
 		self.status = "Preparing"
 		self.save(ignore_permissions=True)
 
@@ -165,7 +165,7 @@ class SiteBackupDownloadRequest(Document):
 		if is_outside_employee(self.team):
 			refuse_backup_download()
 		path = self.get(f"{archive}_file_path") if archive in ARCHIVES else None
-		if not path or self.status != "Ready" or now_datetime() >= self.expires_on:
+		if not (path and self.bucket) or self.status != "Ready" or now_datetime() >= self.expires_on:
 			frappe.throw(_("This download is not ready or has expired"))
 
 		log_site_activity(site=self.site, action="Access Offsite Backups")
