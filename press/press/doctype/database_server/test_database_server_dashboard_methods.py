@@ -103,6 +103,19 @@ class TestDatabaseServerDashboardMethods(FrappeTestCase):
 
 		self.assertEqual(self.mariadb_variable("max_connections"), "50")
 
+	def test_emptied_innodb_buffer_pool_size_field_is_refused_with_the_limit(self):
+		# parseInt of an empty field is NaN, which JSON sends as null
+		with self.assertRaisesRegex(frappe.ValidationError, "InnoDB Buffer Size cannot be less than"):
+			self.call("update_innodb_buffer_pool_size", {"size_mb": None})
+
+	def test_emptied_max_db_connections_field_is_refused_with_the_limit(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "Max connections must be at least 10"):
+			self.call("update_max_db_connections", {"max_connections": None})
+
+	def test_emptied_binlog_retention_field_asks_for_a_number(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "binlog retention as a whole number"):
+			self.call("update_binlog_retention", {"days": None})
+
 	def test_binlog_indexing_on_demand_needs_indexing_enabled(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "Binlog indexing isn't enabled"):
 			self.call("index_binlogs_on_demand", {"binlog_file_names": ["mysql-bin.000123"]})
