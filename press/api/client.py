@@ -372,7 +372,7 @@ def run_doc_method(dt: str, dn: str, method: str, args: dict | None = None):
 		dt=dt,
 		dn=dn,
 		method=method,
-		args=fix_args(method, args),
+		args=fix_args(dt, dn, method, args),
 	)
 
 	frappe.response.docs = [get(dt, dn)]
@@ -681,11 +681,12 @@ def dashboard_whitelist(allow_guest=False, xss_safe=False, methods=None):
 	return wrapper
 
 
-def fix_args(method, args):
-	# This is a fixer function. Certain callers of `run_doc_method`
-	# pass duplicates of the passed kwargs in the `args` arg.
-	#
-	# This causes "got multiple values for argument 'method'"
+def fix_args(dt, dn, method, args):
+	# frappe-ui's `submit()` with no params re-sends the last request, so `args`
+	# arrives as `{dt, dn, method, args}`, once more for each repeat call.
+	while isinstance(args, dict) and args.get("dt") == dt and args.get("dn") == dn:
+		args = args.get("args")
+
 	if not isinstance(args, dict):
 		return args
 
