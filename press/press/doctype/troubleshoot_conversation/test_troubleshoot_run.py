@@ -135,7 +135,7 @@ class TestTroubleshootRun(FrappeTestCase):
 		)
 		self.assertEqual(answer["steps"], [])
 
-	def test_the_models_thinking_is_kept_but_never_shown_or_sent_back(self):
+	def test_the_models_notes_show_but_its_thinking_is_never_shown_or_sent_back(self):
 		call = {"id": "call-1", "type": "function", "function": {"name": "list_doctypes", "arguments": "{}"}}
 		thinking = {
 			"role": "assistant",
@@ -154,10 +154,13 @@ class TestTroubleshootRun(FrappeTestCase):
 			self.conversation.chat_view()[-1]["steps"],
 			self.conversation.progress_view(self.conversation.transcript()[:-1])["steps"],
 		]
-		self.assertEqual(shown[0], [{"label": "list_doctypes", "detail": "{}"}])
-		self.assertEqual(shown[1], [{"label": "list_doctypes", "detail": "{}", "state": "done"}])
+		note = {"label": "note", "detail": "Let me see what I can read.", "kind": "note"}
+		self.assertEqual(shown[0], [note, {"label": "list_doctypes", "detail": "{}"}])
+		self.assertEqual(
+			shown[1],
+			[{**note, "state": "done"}, {"label": "list_doctypes", "detail": "{}", "state": "done"}],
+		)
 		self.assertNotIn("check the plan first", str(shown))
-		self.assertNotIn("Let me see", str(shown))
 		sent = post.call_args.kwargs["json"]["messages"]
 		self.assertFalse(any("reasoning" in message for message in sent))
 

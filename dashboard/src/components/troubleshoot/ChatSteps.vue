@@ -11,7 +11,13 @@
 			class="flex flex-col gap-2 border-l border-outline-gray-2 py-1 pl-3 pt-2"
 		>
 			<li v-for="(step, index) in steps" :key="index">
-				<p class="break-words font-mono text-xs leading-5">
+				<p
+					v-if="step.kind === 'note'"
+					class="whitespace-pre-wrap break-words text-sm leading-5 text-ink-gray-7"
+				>
+					{{ step.detail }}
+				</p>
+				<p v-else class="break-words font-mono text-xs leading-5">
 					<span class="font-semibold text-ink-gray-8"
 						>{{ view(step).label }}</span
 					>
@@ -29,8 +35,9 @@ import { stepView } from './steps'
 
 const props = defineProps<{ steps: Step[] }>()
 
+// Counts the tool calls, not the notes between them
 const summary = computed(() => {
-	const sources = props.steps.length
+	const sources = props.steps.filter((step) => step.kind !== 'note').length
 	return `Checked ${sources} ${sources === 1 ? 'source' : 'sources'}`
 })
 
