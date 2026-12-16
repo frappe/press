@@ -11,7 +11,9 @@ from frappe.utils import add_to_date, now_datetime
 
 from press.api.tests.test_troubleshoot import configure_model, enable_troubleshoot, sign_in
 from press.mcp import frappe_mcp
+from press.mcp.test_bench_code import create_bench_record, create_group_record
 from press.mcp.test_github_code import TREE, tree_url
+from press.press.doctype.press_role.test_press_role import create_test_site_record
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversation import (
@@ -19,7 +21,6 @@ from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversatio
 	openai_response,
 )
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
-	BENCH_OFF,
 	BENCH_TOOLS,
 	CHAT_TOO_LONG,
 	CUT_OFF_NOTE,
@@ -344,31 +345,44 @@ class TestTroubleshootRun(FrappeTestCase):
 	def test_a_short_chat_takes_a_question(self):
 		self.conversation.check_room(ChatModel(), "Is my site up?")
 
-	def test_the_database_query_is_offered_only_for_a_site_with_site_database_access(self):
-		def offered() -> bool:
-			return DATABASE_TOOL in [tool["function"]["name"] for tool in self.conversation.chat_tools()]
+	def pick(self, resource_type: str, resource: str, **switches):
+		self.conversation.db_set({"resource_type": resource_type, "resource": resource, **switches})
 
-		self.assertFalse(offered())
-		self.conversation.update({"resource_type": "Site", "resource": "a.example.com"})
-		self.assertFalse(offered())
-		self.conversation.allow_database_queries = 1
-		self.assertTrue(offered())
-		self.conversation.update({"resource_type": "Server", "resource": "f1.example.com"})
-		self.assertFalse(offered())
+	def offered(self) -> set[str]:
+		return {tool["function"]["name"] for tool in self.conversation.chat_tools()}
 
-	def test_bench_access_off_withholds_the_agent_tools_and_says_so_in_the_prompt(self):
-		self.conversation.db_set("allow_bench_access", 0)
+	def test_the_database_query_is_offered_only_with_site_database_access_on(self):
+		self.assertNotIn(DATABASE_TOOL, self.offered())
+		self.pick("Site", "a.example.com")
+		self.assertNotIn(DATABASE_TOOL, self.offered())
+		self.pick("Site", "a.example.com", allow_database_queries=1)
+		self.assertIn(DATABASE_TOOL, self.offered())
+		self.pick("Server", "f1.example.com", allow_database_queries=1)
+		self.assertIn(DATABASE_TOOL, self.offered())
+
+	def test_with_nothing_to_read_the_bench_tools_arent_offered_and_the_prompt_says_to_ask(self):
 		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
 			self.conversation.run()
 
 		request = post.call_args.kwargs["json"]
 		names = {tool["function"]["name"] for tool in request["tools"]}
 		self.assertFalse(names & BENCH_TOOLS)
-		self.assertIn("list_doctypes", names)
-		self.assertIn(BENCH_OFF, request["messages"][0]["content"])
+		self.assertIn("request_access", names)
+		self.assertIn(
+			"This chat has no Site Database Access or Bench Access. For any other site, bench, bench group or "
+			"server, call request_access.",
+			request["messages"][0]["content"],
+		)
+
+	def test_a_picked_bench_group_or_server_offers_the_bench_tools_with_bench_access_on(self):
+		self.pick("Release Group", "group-1", allow_bench_access=1)
+		self.assertLessEqual(BENCH_TOOLS, self.offered())
+		self.pick("Server", "f1.example.com", allow_bench_access=1)
+		self.assertLessEqual(BENCH_TOOLS, self.offered())
+		self.pick("Server", "f1.example.com", allow_bench_access=0)
+		self.assertFalse(self.offered() & BENCH_TOOLS)
 
 	def test_a_call_to_a_withheld_bench_tool_is_refused_without_running_it(self):
-		self.conversation.db_set("allow_bench_access", 0)
 		arguments = '{"bench": "bench-1", "tool": "ls", "args": ["frappe"]}'
 		with (
 			patch(POST, side_effect=[calls("read_bench_code", arguments), answers("I can't read it.")]),
@@ -380,8 +394,31 @@ class TestTroubleshootRun(FrappeTestCase):
 		result = next(m for m in self.conversation.transcript() if m["role"] == "tool")
 		self.assertEqual(result["content"], "Error: the user hasn't allowed read_bench_code in this chat.")
 
-	def test_unticking_bench_access_mid_answer_refuses_the_next_bench_call(self):
-		arguments = '{"bench": "bench-1", "tool": "ls", "args": ["frappe"]}'
+	def test_a_bench_outside_the_chats_access_is_refused_and_points_to_request_access(self):
+		team = self.conversation.team
+		group, other = create_group_record(team), create_group_record(team)
+		self.pick("Release Group", group, allow_bench_access=1)
+		elsewhere = create_bench_record(team, other)
+		arguments = json.dumps({"bench": elsewhere, "tool": "ls", "args": ["frappe"]})
+		with (
+			patch(POST, side_effect=[calls("read_bench_code", arguments), answers("I can't read it.")]),
+			patch("press.mcp.runner.call_tool") as call_tool,
+		):
+			self.conversation.run()
+
+		call_tool.assert_not_called()
+		result = next(m for m in self.conversation.transcript() if m["role"] == "tool")
+		self.assertEqual(
+			result["content"],
+			f"Error: this chat has no Bench Access to Bench {elsewhere}. Call request_access to ask the user.",
+		)
+
+	def test_turning_bench_access_off_mid_answer_refuses_the_next_bench_call(self):
+		team = self.conversation.team
+		group = create_group_record(team)
+		bench = create_bench_record(team, group)
+		self.pick("Release Group", group, allow_bench_access=1)
+		arguments = json.dumps({"bench": bench, "tool": "ls", "args": ["frappe"]})
 
 		def model(*args, **kwargs):
 			# The user turns Bench Access off after the first round
@@ -407,10 +444,58 @@ class TestTroubleshootRun(FrappeTestCase):
 		results = [m["content"] for m in self.conversation.transcript() if m["role"] == "tool"]
 		self.assertEqual(results, ["[]", "Error: the user hasn't allowed read_bench_code in this chat."])
 
-	def test_bench_access_is_on_by_default_and_offers_the_agent_tools(self):
-		names = {tool["function"]["name"] for tool in self.conversation.chat_tools()}
-		self.assertTrue(self.conversation.allow_bench_access)
-		self.assertLessEqual(BENCH_TOOLS, names)
+	def test_a_request_for_access_pauses_the_answer_and_its_wait_is_never_lost(self):
+		site = f"asked-{frappe.generate_hash(length=6)}.example.com"
+		create_test_site_record(site, site.split(".")[0], self.conversation.team)
+		asked = json.dumps(
+			{
+				"resources": [
+					{"resource_type": "Site", "resource": site, "database": True, "reason": "Error Log"}
+				]
+			}
+		)
+		with patch(POST, side_effect=[calls("request_access", asked)]):
+			self.conversation.run()
+
+		self.conversation.reload()
+		self.assertEqual(self.conversation.status, "Waiting")
+		self.assertEqual(
+			json.loads(self.conversation.access_request),
+			[{"resource_type": "Site", "resource": site, "database": 1, "bench": 0, "reason": "Error Log"}],
+		)
+		frappe.db.set_value(
+			"Troubleshoot Conversation",
+			self.conversation.name,
+			"modified",
+			add_to_date(now_datetime(), hours=-3),
+			update_modified=False,
+		)
+		self.conversation.reload()
+		self.assertEqual(self.conversation.current_status(), ("Waiting", None))
+
+	def test_two_access_requests_in_one_reply_make_one_request(self):
+		sites = [f"asked-{frappe.generate_hash(length=6)}.example.com" for _ in range(2)]
+		for site in sites:
+			create_test_site_record(site, site.split(".")[0], self.conversation.team)
+		requests = [
+			{
+				"id": f"call-{index}",
+				"type": "function",
+				"function": {
+					"name": "request_access",
+					"arguments": json.dumps(
+						{"resources": [{"resource_type": "Site", "resource": site, "database": True}]}
+					),
+				},
+			}
+			for index, site in enumerate(sites)
+		]
+		reply = {"role": "assistant", "content": None, "tool_calls": requests}
+		with patch(POST, side_effect=[http(body=openai_response(reply, "tool_calls"))]):
+			self.conversation.run()
+
+		self.conversation.reload()
+		self.assertEqual([row["resource"] for row in json.loads(self.conversation.access_request)], sites)
 
 	def test_a_run_without_site_database_access_doesnt_send_the_database_query(self):
 		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
