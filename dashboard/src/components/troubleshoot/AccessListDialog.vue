@@ -58,21 +58,29 @@
 							:key="`${row.resource_type}:${row.resource}`"
 							class="grid grid-cols-[1fr_7rem_7rem_2rem] items-center gap-2 px-3 py-2.5"
 						>
-							<span class="flex min-w-0 items-center gap-2">
-								<component
-									:is="ICONS[row.resource_type]"
-									class="size-4 shrink-0 text-ink-gray-5"
-								/>
-								<span
-									class="truncate text-base text-ink-gray-9"
-									:title="titleOf(row.resource_type, row.resource)"
-								>
-									{{ titleOf(row.resource_type, row.resource) }}
+							<span class="flex min-w-0 flex-col gap-0.5">
+								<span class="flex min-w-0 items-center gap-2">
+									<component
+										:is="ICONS[row.resource_type]"
+										class="size-4 shrink-0 text-ink-gray-5"
+									/>
+									<span
+										class="truncate text-base text-ink-gray-9"
+										:title="titleOf(row.resource_type, row.resource)"
+									>
+										{{ titleOf(row.resource_type, row.resource) }}
+									</span>
+									<Badge
+										:label="row.picked ? 'Picked' : kindOf(row.resource_type)"
+										:theme="row.picked ? 'blue' : 'gray'"
+										size="sm"
+									/>
 								</span>
-								<Badge
-									:label="row.picked ? 'Picked' : kindOf(row.resource_type)"
-									:theme="row.picked ? 'blue' : 'gray'"
-									size="sm"
+								<CoveredSites
+									:type="row.resource_type"
+									:name="row.resource"
+									compact
+									class="pl-6"
 								/>
 							</span>
 							<span class="flex justify-center">
@@ -186,6 +194,7 @@ import {
 	loadResources,
 	titleOf,
 } from './access'
+import CoveredSites from './CoveredSites.vue'
 import type { Conversation, Grant } from './conversation'
 
 interface Row {

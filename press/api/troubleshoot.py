@@ -24,6 +24,7 @@ from press.press.doctype.troubleshoot_settings.troubleshoot_settings import chec
 
 # The picker searches what it loaded, so a team with more of a kind sees the first ones only
 RESOURCE_LIMIT = 500
+SITE_PLACES = ["group", "server"]
 # The sidebar lists the most recent ones
 PAST_CONVERSATION_LIMIT = 50
 MAX_FEEDBACK_CHARS = 2000
@@ -291,10 +292,17 @@ def get_resources() -> list[dict]:
 	start_team_context()
 	groups = []
 	for doctype, (label, title_field) in RESOURCE_TYPES.items():
-		fields = ["name", title_field] if title_field else ["name"]
+		# A site's bench group and server, so the access dialogs can list what a group or server covers
+		places = SITE_PLACES if doctype == "Site" else []
+		fields = ["name", *([title_field] if title_field else []), *places]
 		rows = client.get_list(doctype, fields=fields, limit=RESOURCE_LIMIT)
 		items = [
-			{"name": row["name"], "title": (title_field and row[title_field]) or row["name"]} for row in rows
+			{
+				"name": row["name"],
+				"title": (title_field and row[title_field]) or row["name"],
+				**{field: row[field] for field in places},
+			}
+			for row in rows
 		]
 		groups.append({"doctype": doctype, "label": label, "items": items})
 	return groups
