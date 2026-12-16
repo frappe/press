@@ -15,6 +15,13 @@ from press.utils import disposable_emails, get_country_info, is_valid_email_addr
 from press.utils import otp as otp_purpose
 from press.utils.otp import OneTimePassword
 
+# The keys of the IP lookup that Press reads later. The precise location, the ISP and the network are left out.
+GEO_LOCATION_KEYS = ("continent", "country", "countryCode", "mobile", "regionName", "timezone")
+
+
+def minimize_geo_location(geo_location: dict) -> dict:
+	return {key: geo_location[key] for key in GEO_LOCATION_KEYS if key in geo_location}
+
 
 class AccountRequest(Document):
 	# begin: auto-generated types
@@ -90,7 +97,7 @@ class AccountRequest(Document):
 
 		self.ip_address = frappe.local.request_ip
 		geo_location = self.get_country_info() or {}
-		self.geo_location = json.dumps(geo_location, indent=1, sort_keys=True)
+		self.geo_location = json.dumps(minimize_geo_location(geo_location), indent=1, sort_keys=True)
 		self.state = geo_location.get("regionName")
 		self.country = geo_location.get("country")
 		self.is_mobile = geo_location.get("mobile", False)
