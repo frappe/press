@@ -29,9 +29,9 @@ export interface Progress {
 	asking: boolean
 }
 
-// A site or bench group besides the picked one that the chat may read
+// A site, bench group or server besides the picked one that the chat may read
 export interface Grant {
-	resource_type: 'Site' | 'Release Group'
+	resource_type: 'Site' | 'Release Group' | 'Server'
 	resource: string
 	database: boolean | number
 	bench: boolean | number

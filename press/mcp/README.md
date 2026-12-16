@@ -46,12 +46,18 @@ only what the caller sees in the dashboard.
   folders.
 - The tools that read through the Agent (bench code and storage, logs,
   processes, running queries) are `BENCH_TOOLS` in the conversation's
-  controller. The chat offers them only while the user leaves Bench Access on.
-- `site_database.py`: `run_read_only_query` runs one read-only SQL query on
-  the conversation's site, through the Agent's read-only mode. It works only
-  when the user allowed database queries in that conversation, whatever the
-  plan, as SQL Playground does: the plan's Database Access is for database
-  users. Each query goes into SQL Playground Log.
+  controller. Each call must name a site or bench that the chat's Bench Access
+  covers.
+- `site_database.py`: `run_read_only_query` runs one read-only SQL query on a
+  site, through the Agent's read-only mode. It works only on a site that the
+  chat's Site Database Access covers, whatever the plan, as SQL Playground
+  does: the plan's Database Access is for database users. Each query goes into
+  SQL Playground Log.
+- Both kinds of access come from the switches of the picked site, bench group
+  or server, and from rows the user allows later (`access.py`). Access to a
+  bench group or server covers its sites and benches. For anything else the
+  model calls `request_access` (`access_request.py`), which pauses the answer
+  until the user decides, or for 2 minutes.
 - `browser_fetch.py`: fetches the tools leave to the user's browser, so GitHub
   counts them against the user. A tool that needs one pauses the answer until the
   browser sends it. `server_fetch.py` fetches instead when the chat page has left.

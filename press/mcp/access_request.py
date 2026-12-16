@@ -11,19 +11,20 @@ from press.press.doctype.troubleshoot_conversation import access
 
 @troubleshoot_mcp.tool(annotations=READ_ONLY)
 def request_access(resources: list[dict]) -> dict:
-	"""Ask the user for Site Database Access or Bench Access to sites or bench groups this chat can't read yet.
+	"""Ask the user for Site Database Access or Bench Access to sites, bench groups or servers this chat can't read yet.
 
 	Call it only when the answer needs a site or bench the chat has no access to, after you used the access it
 	has. Ask once per answer, for everything you need, and never again for what the user declined. The answer
 	pauses until the user decides, and the result says what they allowed.
-	Site Database Access is for sites only: read-only SQL queries on the site's database. Bench Access for a
-	site covers its logs and running queries, and its bench's code, disk usage, logs and processes; for a
-	bench group, the same for each of its benches and their sites.
+	Site Database Access is read-only SQL queries on a site's database. Bench Access for a site covers its
+	logs and running queries, and its bench's code, disk usage, logs and processes. Either access for a bench
+	group or a server covers every site and bench in it, so don't ask for a site the chat already has
+	through its bench group or server.
 
 	Args:
 		resources: One item per site or bench group, such as {"resource_type": "Site", "resource": "a.frappe.cloud",
 			"database": true, "bench": false, "reason": "to read the failed rows in its Error Log"}. resource_type is
-			"Site" or "Release Group" (a bench group); reason is one short sentence the user reads.
+			"Site", "Release Group" (a bench group) or "Server"; reason is one short sentence the user reads.
 	"""
 	name = frappe.flags.get("troubleshoot_conversation")
 	if not name:

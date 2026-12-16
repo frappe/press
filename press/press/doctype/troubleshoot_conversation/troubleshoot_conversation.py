@@ -349,7 +349,7 @@ class TroubleshootConversation(Document):
 		withheld: set[str] = set()
 		if not (now and now.any_bench):
 			withheld |= BENCH_TOOLS
-		if not (now and now.databases):
+		if not (now and now.any_database):
 			withheld.add(DATABASE_TOOL)
 		return withheld
 

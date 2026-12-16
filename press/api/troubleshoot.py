@@ -216,12 +216,12 @@ def get_usage() -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def set_database_queries(conversation: str, allow: bool) -> dict:
-	"""Let Troubleshoot run read-only queries on the conversation's site, or stop it."""
+	"""Let Troubleshoot run read-only queries on the picked site's databases, or those it holds, or stop it."""
 	start_team_context()
 	doc = own_conversation(conversation)
-	if doc.resource_type != "Site":
+	if doc.resource_type not in access.GRANTABLE:
 		frappe.throw(
-			"Database queries need a site picked for the conversation. Start a new conversation with a site picked."
+			"Site Database Access is for a picked site, bench group or server. Allow other ones from the chat's Access list."
 		)
 	doc.db_set("allow_database_queries", int(bool(allow)))
 	return {"allow_database_queries": doc.allow_database_queries}
@@ -229,12 +229,12 @@ def set_database_queries(conversation: str, allow: bool) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def set_bench_access(conversation: str, allow: bool) -> dict:
-	"""Let Troubleshoot read the picked site's or bench group's code, logs and processes, or stop it."""
+	"""Let Troubleshoot read the picked resource's benches and logs, or those it holds, or stop it."""
 	start_team_context()
 	doc = own_conversation(conversation)
 	if doc.resource_type not in access.GRANTABLE:
 		frappe.throw(
-			"Bench Access is for a picked site or bench. Allow other ones from the chat's Access list."
+			"Bench Access is for a picked site, bench group or server. Allow other ones from the chat's Access list."
 		)
 	doc.db_set("allow_bench_access", int(bool(allow)))
 	return {"allow_bench_access": doc.allow_bench_access}
@@ -242,7 +242,7 @@ def set_bench_access(conversation: str, allow: bool) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def set_access(conversation: str, grants: list | str) -> dict:
-	"""Replace the sites and bench groups besides the picked one that the chat may read."""
+	"""Replace the sites, bench groups and servers besides the picked one that the chat may read."""
 	start_team_context()
 	doc = own_conversation(conversation, for_update=True)
 	rows = access.clean_rows(frappe.parse_json(grants) if isinstance(grants, str) else grants)
@@ -345,8 +345,10 @@ def start_conversation(
 			"user": frappe.session.user,
 			"resource_type": resource_type if resource else None,
 			"resource": resource,
-			"allow_database_queries": bool(allow_database_queries and resource and resource_type == "Site"),
-			# The switches belong to a picked site, and Bench Access to a picked bench group too
+			# The switches cover the picked resource, and what a bench group or server holds
+			"allow_database_queries": bool(
+				allow_database_queries and resource and resource_type in access.GRANTABLE
+			),
 			"allow_bench_access": bool(allow_bench_access and resource and resource_type in access.GRANTABLE),
 			"access_grants": [
 				without_reason(row)
