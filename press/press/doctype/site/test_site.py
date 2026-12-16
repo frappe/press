@@ -1260,15 +1260,13 @@ class TestSiteConfigJSONValidation(FrappeTestCase):
 		)
 
 	@patch("press.api.server.prometheus_instant_value", new=Mock(return_value=1))
-	@patch.object(
-		Site, "ping", new=Mock(return_value=Mock(status_code=200, json=lambda: {"message": "pong"}))
-	)
-	def test_restore_tables_is_rejected_when_site_responds_to_ping(self):
+	@patch.object(Agent, "get_site_info", new=Mock(return_value={"config": {"maintenance_mode": 0}}))
+	def test_restore_tables_is_rejected_when_site_is_out_of_maintenance_mode(self):
 		# The user may have activated the site by hand. A restore would overwrite the
 		# data they entered since.
 		site = self._broken_site_with_fatal_update()
 
-		self.assertRaisesRegex(frappe.ValidationError, "may already be active", site.restore_tables)
+		self.assertRaisesRegex(frappe.ValidationError, "out of maintenance mode", site.restore_tables)
 		self.assertFalse(
 			frappe.db.exists("Agent Job", {"site": site.name, "job_type": "Restore Site Tables"}),
 			"The refused restore must not have created a job",
@@ -1348,6 +1346,25 @@ class TestSiteConfigJSONValidation(FrappeTestCase):
 
 	@patch("press.api.server.prometheus_instant_value", new=Mock(return_value=1))
 	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch.object(
+		Site, "ping", new=Mock(return_value=Mock(status_code=200, json=lambda: {"message": "pong"}))
+	)
+	@patch.object(Agent, "get_site_info", new=Mock(return_value={"config": {"maintenance_mode": 1}}))
+	def test_restore_tables_runs_for_a_site_in_read_only_maintenance_that_answers_ping(self):
+		# Read-only maintenance still serves reads, so the site answers ping. No data
+		# can be written, so the restore is safe.
+		site = self._broken_site_with_fatal_update()
+
+		site.restore_tables()
+
+		self.assertTrue(
+			frappe.db.exists("Agent Job", {"site": site.name, "job_type": "Restore Site Tables"}),
+			"A site still in maintenance mode must be restorable, even when it answers ping",
+		)
+
+	@patch("press.api.server.prometheus_instant_value", new=Mock(return_value=1))
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch.object(Agent, "get_site_info", new=Mock(return_value={"config": {"maintenance_mode": 1}}))
 	def test_restore_tables_creates_restore_job_when_database_is_up(self):
 		site = self._broken_site_with_fatal_update()
 
