@@ -327,6 +327,8 @@ def check_domain_proxied(domain) -> str | None:
 
 def _check_dns_cname_a(name, domain, ignore_proxying=False):
 	check_domain_allows_letsencrypt_certs(domain)
+	if ignore_proxying and check_domain_proxied(domain):  # the proxy's own A/AAAA records hide ours
+		return {"CNAME": {}, "A": {}, "matched": True, "type": "A"}  # assume A
 	ensure_dns_aaaa_record_doesnt_exist(domain)
 	cname = check_dns_cname(name, domain)
 	result = {"CNAME": cname} | cname
@@ -349,10 +351,7 @@ def _check_dns_cname_a(name, domain, ignore_proxying=False):
 			ConflictingDNSRecord,
 		)
 
-	proxy = check_domain_proxied(domain)
-	if proxy:
-		if ignore_proxying:  # no point checking the rest if proxied
-			return {"CNAME": {}, "A": {}, "matched": True, "type": "A"}  # assume A
+	if not ignore_proxying and (proxy := check_domain_proxied(domain)):
 		frappe.throw(
 			f"""Domain <b>{domain}</b> appears to be proxied (server: <b>{proxy}</b>). Please <a class='underline' href="https://docs.frappe.io/cloud/sites/custom-domains#dns-verification-failed-even-after-adding-dns-record-on-cloudflare">turn off proxying</a>{get_dns_provider_link_substr(domain)} and try again in some time.
 			<br>You may enable it once the domain is verified.""",
