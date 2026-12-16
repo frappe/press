@@ -93,6 +93,8 @@ TIME_SHARE = 0.8
 QUESTION_SHARE = 0.4
 SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
 STOPPED_CALL = "Error: Troubleshoot stopped before this call finished."
+# The answer a stop leaves in the chat, so the model knows on the next question
+STOPPED_ANSWER = "The user stopped this answer before it finished."
 CUT_OFF_NOTE = "Your last reply was cut off because it was too long. Reply again, shorter."
 CUT_OFF_SUFFIX = "\n\n*This answer was cut off because it was too long.*"
 DATABASE_TOOL = "run_read_only_query"
@@ -116,6 +118,10 @@ RESOURCE_TYPES = {
 	"Release Group": ("bench", "title"),
 	"Server": ("server", "title"),
 }
+
+
+class Stopped(Exception):
+	"""The user stopped the answer, or a newer question started, while this job ran."""
 
 
 class TroubleshootConversation(Document):
@@ -229,9 +235,19 @@ class TroubleshootConversation(Document):
 		# Tools that need the user's leave in this chat, like database queries, read it from here
 		frappe.flags.troubleshoot_conversation = self.name
 		try:
+<<<<<<< HEAD
 			waits = self.answer()
+=======
+			fetches = self.answer()
+			self.check_current(lock=True)
+		except Stopped:
+			# The stop already left the chat as the user sees it
+			rollback()
+			return
+>>>>>>> fe8d179 (feat(troubleshoot): Stop an answer while Troubleshoot works on it)
 		except Exception as error:
-			self.mark_failed(error)
+			if self.is_current(lock=True):
+				self.mark_failed(error)
 			raise
 		if not waits:
 			self.db_set("status", "Idle")
@@ -247,6 +263,24 @@ class TroubleshootConversation(Document):
 			}
 		)
 
+	def is_current(self, lock: bool = False) -> bool:
+		"""Whether this job's run still goes on: the user didn't stop it, and no newer question started."""
+		status, started = frappe.db.get_value(
+			self.doctype, self.name, ["status", "run_started"], for_update=lock
+		)
+		return status == "Running" and started == self.run_started
+
+	def check_current(self, lock: bool = False):
+		"""Raise Stopped once the run no longer goes on. With lock, it holds until the next commit."""
+		if not self.is_current(lock):
+			raise Stopped
+
+	def stop(self):
+		"""End the answer that runs or waits, keeping what it did. Its job stops at its next step."""
+		self.close_paused_calls()
+		self.add_message({"role": "assistant", "content": STOPPED_ANSWER})
+		self.db_set({"status": "Idle", "error": None, "browser_fetches": None})
+
 	def mark_failed(self, error: Exception):
 		"""Keep the failure for the chat page; the job's own rollback would undo it."""
 		rollback()
@@ -260,6 +294,7 @@ class TroubleshootConversation(Document):
 		if fetches := self.finish_paused_round():
 			return fetches
 		while self.current_round <= MAX_ROUNDS:
+			self.check_current()
 			# Wrap up while there is still room, and time, for a draft and an answer
 			if self.current_round < MAX_ROUNDS - 1 and (
 				self.near_window(model, tools) or self.near_timeout()
@@ -312,6 +347,13 @@ class TroubleshootConversation(Document):
 				)
 			except ContextTooLong:
 				frappe.throw(CHAT_TOO_LONG)
+		try:
+			self.check_current(lock=True)
+		except Stopped:
+			# Kept for its cost, out of the chat
+			self.add_response(response, discarded=True)
+			commit()
+			raise
 		self.add_response(response)
 		# The chat page shows the calls while they run; a retry runs again those left without a result
 		commit()
@@ -324,14 +366,25 @@ class TroubleshootConversation(Document):
 		"""
 		waits: list[dict] = []
 		for call in calls:
+			self.check_current()
 			try:
-				self.add_message(tool_result(call, self.run_call(call, allowed)))
+				result = self.run_call(call, allowed)
 			except NeedsBrowser as need:
+<<<<<<< HEAD
 				waits.extend(fetch for fetch in need.fetches if fetch not in waits)
 			except access.NeedsAccess as need:
 				waits.append({"access": need.resources})
 		commit()
 		return waits
+=======
+				fetches.extend(fetch for fetch in need.fetches if fetch not in fetches)
+				continue
+			# A stop gives the calls left a result of its own; one saved here too would repeat it
+			self.check_current(lock=True)
+			self.add_message(tool_result(call, result))
+			commit()
+		return fetches
+>>>>>>> fe8d179 (feat(troubleshoot): Stop an answer while Troubleshoot works on it)
 
 	def run_call(self, call: dict, allowed: set[str] | None) -> str:
 		"""Run a tool call, unless this chat's access doesn't cover what it reads."""
@@ -515,7 +568,12 @@ class TroubleshootConversation(Document):
 					{
 						"role": "assistant",
 						"content": content,
+<<<<<<< HEAD
 						"steps": steps,
+=======
+						"stopped": content == STOPPED_ANSWER,
+						"steps": [*steps, *thinking.thought_step(message)],
+>>>>>>> fe8d179 (feat(troubleshoot): Stop an answer while Troubleshoot works on it)
 						"ticket": draft,
 						# None when the model skipped the call, such as for a question it declined
 						"follow_ups": replies or [],

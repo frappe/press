@@ -59,7 +59,22 @@
 			</Tooltip>
 			<div class="ml-auto flex shrink-0 items-center gap-2">
 				<ContextMeter v-if="context?.used" :context="context" />
+				<!-- While Troubleshoot answers, Stop takes Send's place -->
+				<Tooltip v-if="stoppable" text="Stop answering">
+					<Button
+						variant="solid"
+						class="!rounded-full"
+						aria-label="Stop"
+						:loading="stopping"
+						@click="$emit('stop')"
+					>
+						<template #icon>
+							<span class="block size-2.5 rounded-[2px] bg-current" />
+						</template>
+					</Button>
+				</Tooltip>
 				<Button
+					v-else
 					variant="solid"
 					class="!rounded-full"
 					aria-label="Send"
@@ -92,9 +107,13 @@ const props = defineProps<{
 	grants?: number
 	// Shown once the chat has an answer, next to Send
 	context?: ContextUsage
+	// An answer is running: Stop shows in Send's place
+	stoppable?: boolean
+	stopping?: boolean
 }>()
 const emit = defineEmits<{
 	send: [text: string]
+	stop: []
 	'update:allowDatabase': [allow: boolean]
 	'update:allowBench': [allow: boolean]
 	openAccess: []
