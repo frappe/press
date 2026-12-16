@@ -36,8 +36,8 @@ def shared_server_analytics(
 	"""Shared server: one Prometheus metric of the shared application or database server a site runs on.
 
 	The metric covers the whole server, so it includes the load of other teams' sites on it, which this
-	tool can't name or split out. Use it to tell whether a slow site matches a busy server. For a site on
-	the team's own server, use server_analytics.
+	tool can't name or split out. Use it to tell whether a slow site matches a busy server. The result names
+	the server. For a site on the team's own server, use server_analytics.
 
 	Args:
 		site: The site's name, such as "example.frappe.cloud".
@@ -49,7 +49,8 @@ def shared_server_analytics(
 	"""
 	host = SharedHost(site, server)
 	host.check_query(query)
-	return server_metrics(host.name, query, timezone, start, end, host.doctype_label)
+	metrics = server_metrics(host.name, query, timezone, start, end, host.doctype_label)
+	return {"server": host.name, **metrics}
 
 
 class SharedHost:

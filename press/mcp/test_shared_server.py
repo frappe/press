@@ -73,16 +73,18 @@ class TestSharedServerAnalytics(FrappeTestCase):
 		site = self.site_on()
 		server = frappe.db.get_value("Site", site, "server")
 		self.sign_in()
-		shared_server_analytics(site, "cpu", *WINDOW)
+		result = shared_server_analytics(site, "cpu", *WINDOW)
 		metrics.assert_called_once_with(server, "cpu", *WINDOW, "Application Server")
+		self.assertEqual(result, {"server": server, "datasets": [], "labels": []})
 
 	def test_reads_the_shared_database_server_under_the_site(self, metrics):
 		site = self.site_on()
 		server = frappe.db.get_value("Site", site, "server")
 		database = frappe.db.get_value("Server", server, "database_server")
 		self.sign_in()
-		shared_server_analytics(site, "database_connections", *WINDOW, server="database")
+		result = shared_server_analytics(site, "database_connections", *WINDOW, server="database")
 		metrics.assert_called_once_with(database, "database_connections", *WINDOW, "Database Server")
+		self.assertEqual(result["server"], database)
 
 	def test_refuses_another_teams_site(self, metrics):
 		site = self.site_on(team=self.public_team)
