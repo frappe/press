@@ -1914,11 +1914,11 @@
 		]
 	},
 	{
-		"disabled_auto_retry": 1,
+		"disabled_auto_retry": 0,
 		"docstatus": 0,
 		"doctype": "Agent Job Type",
 		"max_retry_count": 6,
-		"modified": "2024-02-27 13:51:17.142316",
+		"modified": "2026-12-16 12:00:00.000000",
 		"name": "Patch App",
 		"request_method": "POST",
 		"request_path": "/bench/{bench}/patch/{app}",
