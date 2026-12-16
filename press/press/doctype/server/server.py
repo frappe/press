@@ -2811,6 +2811,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				server=self,
 				user=self._ssh_user(),
 				port=self._ssh_port(),
+				variables={"prune_old_images": bool(getattr(self, "use_for_build", False))},
 			)
 			play = ansible.run()
 			if play.status != "Success" and throw_on_failure:

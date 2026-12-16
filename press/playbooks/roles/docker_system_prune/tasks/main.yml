@@ -1,4 +1,13 @@
 ---
+# Only on build servers: an image built here is pushed within minutes and never runs here.
+# The 10h window below keeps a day's worth of them (over 1 TB on a busy build server).
+# On other servers, an image pulled for a deploy can be older than 2h before its container starts.
+- name: Prune docker images older than 2h
+  command: 'docker image prune -af --filter "until=2h"'
+  async: 7200
+  poll: 30
+  when: prune_old_images | default(false) | bool
+
 - name: Prune docker system older than 10h
   command: 'docker system prune -af --filter "until=10h"'
   async: 7200
