@@ -1,3 +1,4 @@
+import { toast } from 'vue-sonner'
 import { dayjsLocal } from '@/utils/dayjs'
 import { fetchAll } from './browserFetch'
 import { call } from './call'
@@ -60,6 +61,8 @@ export interface Message {
 	ticket?: Ticket | null
 	// Replies the user can send next with a click
 	follow_ups?: string[]
+	// The user stopped this answer before it finished
+	stopped?: boolean
 	error?: string
 	progress?: Progress
 }
@@ -153,6 +156,8 @@ export class Conversation {
 	private wait = 0
 	// Frappe Cloud staff reading a customer's chat: they see it, and change nothing
 	readOnly = false
+	// The user asked to stop the answer; the next poll brings it back stopped
+	stopping = false
 	// Whose chat staff are reading
 	owner: string | null = null
 	context: ContextUsage | undefined = undefined
@@ -294,6 +299,28 @@ export class Conversation {
 		return (this.isReplying && !this.isAsking) || this.refreshing
 	}
 
+	// The answer can be stopped once the server has the chat
+	get canStop() {
+		return this.isReplying && Boolean(this.name) && !this.readOnly
+	}
+
+	async stop() {
+		if (!this.canStop || this.stopping) return
+		this.stopping = true
+		try {
+			await call('press.api.troubleshoot.stop_answer', {
+				conversation: this.name,
+			})
+		} catch (error: any) {
+			this.stopping = false
+			toast.error(
+				error?.messages?.join('\n') ||
+					error?.message ||
+					"Couldn't stop the answer",
+			)
+		}
+	}
+
 	send(content: string) {
 		const text = content.trim()
 		if (!text || this.isBusy) return
@@ -366,6 +393,8 @@ export class Conversation {
 			if (error instanceof Superseded) return
 			reply.status = 'error'
 			reply.error = error?.messages?.join('\n') || error?.message
+		} finally {
+			this.stopping = false
 		}
 	}
 
@@ -399,6 +428,7 @@ export class Conversation {
 			reply.error = error?.messages?.join('\n') || error?.message
 			if (isConsentError(reply.error)) loadConsent()
 		} finally {
+			this.stopping = false
 			// Each answer spends some of the team's monthly limit
 			loadUsage()
 		}
