@@ -59,25 +59,25 @@
 			</Tooltip>
 			<div class="ml-auto flex shrink-0 items-center gap-2">
 				<ContextMeter v-if="context?.used" :context="context" />
-				<!-- While Troubleshoot answers, Stop takes Send's place -->
-				<Tooltip v-if="stoppable" text="Stop answering">
-					<Button
-						variant="solid"
-						class="!rounded-full"
-						aria-label="Stop"
-						:loading="stopping"
-						@click="$emit('stop')"
-					>
-						<template #icon>
-							<span class="block size-2.5 rounded-[2px] bg-current" />
-						</template>
-					</Button>
-				</Tooltip>
+				<!-- While Troubleshoot answers, Stop takes Send's place. Button reads its name from label -->
+				<Button
+					v-if="stoppable"
+					variant="solid"
+					class="!rounded-full"
+					label="Stop"
+					tooltip="Stop answering"
+					:loading="stopping"
+					@click="$emit('stop')"
+				>
+					<template #icon>
+						<span class="block size-2.5 rounded-[2px] bg-current" />
+					</template>
+				</Button>
 				<Button
 					v-else
 					variant="solid"
 					class="!rounded-full"
-					aria-label="Send"
+					label="Send"
 					:disabled="!canSend"
 					@click="submit"
 				>
