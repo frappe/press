@@ -467,7 +467,6 @@ def calculate_swap(name):
 @mcp_whitelist()
 @frappe.whitelist()
 @protected(["Server", "Database Server"])
-@redis_cache(ttl=10 * 60)
 def analytics(name, query, timezone, start, end, server_type=None):
 	"""Server: one Prometheus metric of an application or database server.
 
@@ -479,6 +478,12 @@ def analytics(name, query, timezone, start, end, server_type=None):
 		end: End of the window, ISO 8601.
 		server_type: "Application Server", "Database Server" or "Replication Server". Leave it empty to guess from the name.
 	"""
+	return server_metrics(name, query, timezone, start, end, server_type)
+
+
+@redis_cache(ttl=10 * 60)
+def server_metrics(name, query, timezone, start, end, server_type=None):
+	"""One Prometheus metric of a server, without the team check: callers check access first."""
 	# If the server type is of unified server, then just show server's metrics as application server
 	server_type = "Application Server" if server_type == "Unified Server" else server_type
 	mount_point = get_mount_point(name, server_type)

@@ -67,6 +67,7 @@ const PROGRESS_LABELS: Record<string, Phrase> = {
 	log_histogram_request_logs: "Counting the site's requests over time",
 	nginx_logs_get: "Checking the site's request logs",
 	server_analytics: "Checking the server's metrics",
+	shared_server_analytics: "Checking the shared server's metrics",
 	server_get_request_by_site: 'Comparing requests across the server',
 	server_get_slow_logs_by_site: 'Comparing slow queries across the server',
 	log_browser_list_logs: 'Listing the logs',
