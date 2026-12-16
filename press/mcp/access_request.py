@@ -28,5 +28,4 @@ def request_access(resources: list[dict]) -> dict:
 	name = frappe.flags.get("troubleshoot_conversation")
 	if not name:
 		frappe.throw("Access is asked for only in a Troubleshoot conversation. Use it from the chat.")
-	access.request(name, resources)
-	return {"note": "This chat already has that access. Go on with the tools."}
+	return {"note": access.request(name, resources)}

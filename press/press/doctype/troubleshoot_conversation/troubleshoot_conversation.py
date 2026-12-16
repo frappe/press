@@ -238,7 +238,8 @@ class TroubleshootConversation(Document):
 			self.db_set("status", "Idle")
 			return
 		fetches = [wait for wait in waits if "access" not in wait]
-		asked = next((wait["access"] for wait in waits if "access" in wait), None)
+		# Two request_access calls in one reply make one request; each call gets the whole outcome
+		asked = access.merged([row for wait in waits if "access" in wait for row in wait["access"]])
 		self.db_set(
 			{
 				"status": "Waiting",
@@ -787,12 +788,20 @@ def continue_ignored_access_requests():
 		limit=20,
 	)
 	for name in names:
-		doc = TroubleshootConversation("Troubleshoot Conversation", name, for_update=True)
-		# The user may have answered between the list and the lock
-		if doc.status == "Waiting" and doc.access_request:
-			doc.skip_access_request(ACCESS_IGNORED)
-			doc.start_run(first_round=False)
-		commit()
+		try:
+			doc = TroubleshootConversation("Troubleshoot Conversation", name, for_update=True)
+			# The user may have answered between the list and the lock
+			if doc.status == "Waiting" and doc.access_request:
+				doc.skip_access_request(ACCESS_IGNORED)
+				doc.start_run(first_round=False)
+			commit()
+		except Exception:
+			rollback()
+			frappe.log_error(
+				"Troubleshoot couldn't go on after an ignored access request",
+				reference_doctype="Troubleshoot Conversation",
+				reference_name=name,
+			)
 
 
 def fetch_for_left_waits():
