@@ -1,0 +1,54 @@
+{
+	"actions": [],
+	"creation": "2026-12-15 16:00:00.000000",
+	"doctype": "DocType",
+	"editable_grid": 1,
+	"engine": "InnoDB",
+	"field_order": ["resource_type", "resource", "database", "bench"],
+	"fields": [
+		{
+			"fieldname": "resource_type",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"label": "Resource Type",
+			"options": "Site\nRelease Group\nServer",
+			"reqd": 1
+		},
+		{
+			"fieldname": "resource",
+			"fieldtype": "Dynamic Link",
+			"in_list_view": 1,
+			"label": "Resource",
+			"options": "resource_type",
+			"reqd": 1
+		},
+		{
+			"default": "0",
+			"description": "Read-only SQL queries on the site's database",
+			"fieldname": "database",
+			"fieldtype": "Check",
+			"in_list_view": 1,
+			"label": "Site Database Access"
+		},
+		{
+			"default": "0",
+			"description": "The bench's code, disk usage, log files, processes and running queries",
+			"fieldname": "bench",
+			"fieldtype": "Check",
+			"in_list_view": 1,
+			"label": "Bench Access"
+		}
+	],
+	"istable": 1,
+	"links": [],
+	"modified": "2026-12-16 18:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Press",
+	"name": "Troubleshoot Access Grant",
+	"owner": "Administrator",
+	"permissions": [],
+	"row_format": "Dynamic",
+	"sort_field": "creation",
+	"sort_order": "DESC",
+	"states": []
+}

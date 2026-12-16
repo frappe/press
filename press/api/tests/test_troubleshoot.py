@@ -2,7 +2,7 @@
 # See license.txt
 
 import json
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.model.document import clear_document_cache
@@ -13,6 +13,7 @@ from frappe.utils.password import set_encrypted_password
 from press.api.troubleshoot import (
 	MAX_FEEDBACK_CHARS,
 	agree_to_consent,
+	answer_access_request,
 	dismiss_feedback,
 	get_consent,
 	get_conversation,
@@ -22,6 +23,7 @@ from press.api.troubleshoot import (
 	rate_conversation,
 	reply,
 	save_feedback,
+	set_access,
 	set_bench_access,
 	set_database_queries,
 	stop_answer,
@@ -46,10 +48,12 @@ from press.press.doctype.troubleshoot_consent.test_troubleshoot_consent import (
 	configure_consent,
 	give_consent,
 )
+from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversation import openai_response
 from press.press.doctype.troubleshoot_conversation.test_usage_limit import add_reply
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
-	DATABASE_OFF,
-	DATABASE_ON,
+	ACCESS_IGNORED,
+	ACCESS_SKIPPED_FOR_QUESTION,
+	ACCESS_WAIT_SECONDS,
 	FEEDBACK_TOOL,
 	JOB_TIMEOUT_SECONDS,
 	LOST_RUN_ERROR,
@@ -59,12 +63,15 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 	SERVER_FETCH_AFTER_SECONDS,
 	SERVER_FETCH_UNTIL_SECONDS,
 	TroubleshootConversation,
+	continue_ignored_access_requests,
 	fetch_for_left_waits,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import configure_settings
 
 QUESTION = "My site is slow since 11am"
 ARGUMENTS = '{"name": "a.example.com"}'
+RUN_TOOL = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.run_allowed"
+POST = "press.press.doctype.troubleshoot_conversation.chat_model.requests.post"
 
 
 def configure_model(**settings):
@@ -455,7 +462,7 @@ class TestTroubleshootReply(FrappeTestCase):
 	def allowed(self, conversation: str) -> int:
 		return frappe.db.get_value("Troubleshoot Conversation", conversation, "allow_database_queries")
 
-	def test_database_queries_are_allowed_only_with_a_picked_site(self, enqueue_doc):
+	def test_database_queries_are_allowed_only_with_a_picked_resource(self, enqueue_doc):
 		site = f"own-{frappe.generate_hash(length=6)}.example.com"
 		create_test_site_record(site, site.split(".")[0], self.team.name)
 
@@ -464,7 +471,7 @@ class TestTroubleshootReply(FrappeTestCase):
 
 		self.assertEqual(self.allowed(with_site["conversation"]), 1)
 		self.assertEqual(self.allowed(without_site["conversation"]), 0)
-		with self.assertRaisesRegex(frappe.ValidationError, "need a site picked"):
+		with self.assertRaisesRegex(frappe.ValidationError, "is for a picked site, bench group or server"):
 			set_database_queries(without_site["conversation"], True)
 
 	def test_stop_ends_a_running_answer_and_a_new_question_can_follow(self, enqueue_doc):
@@ -488,19 +495,199 @@ class TestTroubleshootReply(FrappeTestCase):
 		self.assertEqual(set_database_queries(name, False), {"allow_database_queries": 0})
 		self.assertEqual(get_conversation(name)["allow_database_queries"], 0)
 
-	def test_bench_access_is_on_unless_the_first_question_turns_it_off(self, enqueue_doc):
-		on = reply(message=QUESTION)["conversation"]
-		off = reply(message=QUESTION, allow_bench_access=False)["conversation"]
+	def own_site(self, prefix: str = "own") -> str:
+		site = f"{prefix}-{frappe.generate_hash(length=6)}.example.com"
+		create_test_site_record(site, site.split(".")[0], self.team.name)
+		return site
+
+	def test_bench_access_is_on_for_a_picked_site_unless_the_first_question_turns_it_off(self, enqueue_doc):
+		site = self.own_site()
+		on = reply(message=QUESTION, resource_type="Site", resource=site)["conversation"]
+		off = reply(message=QUESTION, resource_type="Site", resource=site, allow_bench_access=False)
+		nothing_picked = reply(message=QUESTION)["conversation"]
 
 		self.assertEqual(get_conversation(on)["allow_bench_access"], 1)
-		self.assertEqual(get_conversation(off)["allow_bench_access"], 0)
+		self.assertEqual(get_conversation(off["conversation"])["allow_bench_access"], 0)
+		self.assertEqual(get_conversation(nothing_picked)["allow_bench_access"], 0)
 
-	def test_the_user_can_stop_and_restart_bench_access(self, enqueue_doc):
-		name = reply(message=QUESTION)["conversation"]
+	def test_the_user_can_stop_and_restart_bench_access_only_on_a_picked_resource(self, enqueue_doc):
+		name = reply(message=QUESTION, resource_type="Site", resource=self.own_site())["conversation"]
+		unpicked = reply(message=QUESTION)["conversation"]
 
 		self.assertEqual(set_bench_access(name, False), {"allow_bench_access": 0})
 		self.assertEqual(set_bench_access(name, True), {"allow_bench_access": 1})
-		self.assertEqual(get_conversation(name)["allow_bench_access"], 1)
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "Bench Access is for a picked site, bench group or server"
+		):
+			set_bench_access(unpicked, True)
+
+	def test_access_to_other_sites_is_saved_only_for_the_teams_own_and_as_each_allows(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		site, elsewhere = self.own_site(), f"elsewhere-{frappe.generate_hash(length=6)}.example.com"
+		create_test_site_record(elsewhere, elsewhere.split(".")[0], create_test_team().name)
+
+		saved = set_access(name, [{"resource_type": "Site", "resource": site, "database": 1, "bench": 0}])
+		self.assertEqual(
+			saved["grants"], [{"resource_type": "Site", "resource": site, "database": 1, "bench": 0}]
+		)
+		with self.assertRaisesRegex(frappe.PermissionError, f"You don't have access to Site {elsewhere}"):
+			set_access(name, [{"resource_type": "Site", "resource": elsewhere, "database": 1}])
+		self.assertEqual(get_conversation(name)["grants"], saved["grants"])
+
+	def test_answering_an_access_request_saves_the_ticked_access_and_goes_on(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		site = self.own_site()
+		asked = [
+			{"resource_type": "Site", "resource": site, "database": 1, "bench": 1, "reason": "Error Log"}
+		]
+		call = {
+			"id": "call-access",
+			"type": "function",
+			"function": {"name": "request_access", "arguments": "{}"},
+		}
+		doc = TroubleshootConversation("Troubleshoot Conversation", name)
+		doc.add_message({"role": "assistant", "content": None, "tool_calls": [call]})
+		doc.db_set({"status": "Waiting", "access_request": json.dumps(asked)})
+		enqueue_doc.reset_mock()
+
+		answer_access_request(name, [{"resource_type": "Site", "resource": site, "database": 1, "bench": 0}])
+
+		conversation = get_conversation(name)
+		self.assertEqual(
+			conversation["grants"], [{"resource_type": "Site", "resource": site, "database": 1, "bench": 0}]
+		)
+		self.assertEqual(conversation["status"], "Running")
+		result = TroubleshootConversation("Troubleshoot Conversation", name).transcript()[-1]
+		self.assertEqual(
+			result,
+			{
+				"role": "tool",
+				"tool_call_id": "call-access",
+				"content": f"Site {site}: the user allowed Site Database Access, and declined Bench Access.",
+			},
+		)
+		enqueue_doc.assert_called_once()
+
+	def waiting_for_access(self) -> str:
+		"""A chat whose answer waits on the user's answer to an access request."""
+		name = reply(message=QUESTION)["conversation"]
+		asked = [{"resource_type": "Site", "resource": self.own_site(), "database": 1, "bench": 0}]
+		call = {
+			"id": "call-access",
+			"type": "function",
+			"function": {"name": "request_access", "arguments": "{}"},
+		}
+		doc = TroubleshootConversation("Troubleshoot Conversation", name)
+		doc.add_message({"role": "assistant", "content": None, "tool_calls": [call]})
+		doc.db_set({"status": "Waiting", "access_request": json.dumps(asked)})
+		return name
+
+	def test_a_new_question_while_access_is_asked_for_declines_it_and_goes_on(self, enqueue_doc):
+		name = self.waiting_for_access()
+
+		reply(message="Never mind, why is it slow?", conversation=name)
+
+		doc = TroubleshootConversation("Troubleshoot Conversation", name)
+		self.assertEqual(
+			[(m["role"], m.get("content")) for m in doc.transcript()[-2:]],
+			[("tool", ACCESS_SKIPPED_FOR_QUESTION), ("user", "Never mind, why is it slow?")],
+		)
+		self.assertEqual((doc.status, doc.access_request), ("Running", None))
+
+	def test_an_access_request_left_unanswered_goes_on_without_it(self, enqueue_doc):
+		name = self.waiting_for_access()
+		fresh = self.waiting_for_access()
+		frappe.db.set_value(
+			"Troubleshoot Conversation",
+			name,
+			"modified",
+			add_to_date(now_datetime(), seconds=-ACCESS_WAIT_SECONDS - 5),
+			update_modified=False,
+		)
+
+		continue_ignored_access_requests()
+
+		doc = TroubleshootConversation("Troubleshoot Conversation", name)
+		self.assertEqual(doc.transcript()[-1]["content"], ACCESS_IGNORED)
+		self.assertEqual((doc.status, doc.access_request), ("Running", None))
+		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", fresh, "status"), "Waiting")
+
+	def test_a_run_the_scheduler_resumes_acts_as_the_chats_user(self, enqueue_doc):
+		name = self.waiting_for_access()
+		frappe.db.set_value(
+			"Troubleshoot Conversation",
+			name,
+			"modified",
+			add_to_date(now_datetime(), seconds=-ACCESS_WAIT_SECONDS - 5),
+			update_modified=False,
+		)
+		# As the scheduler, and then the job it queues, run: as Administrator, outside a request
+		del frappe.local.request
+		frappe.flags.in_team_context = False
+		frappe.set_user("Administrator")
+		continue_ignored_access_requests()
+
+		call = {
+			"id": "call-tool",
+			"type": "function",
+			"function": {"name": "list_doctypes", "arguments": "{}"},
+		}
+		replies = [
+			{"role": "assistant", "content": None, "tool_calls": [call]},
+			{"role": "assistant", "content": "Your site looks fine."},
+		]
+		responses = [
+			MagicMock(ok=True, status_code=200, json=MagicMock(return_value=openai_response(message, reason)))
+			for message, reason in zip(replies, ["tool_calls", "stop"], strict=True)
+		]
+		users = []
+
+		def as_whom(call, allowed):
+			users.append(frappe.session.user)
+			return "[]"
+
+		with (
+			patch(RUN_TOOL, side_effect=as_whom),
+			patch(POST, side_effect=responses),
+		):
+			TroubleshootConversation("Troubleshoot Conversation", name).run()
+
+		self.assertEqual(users, [self.team.user])
+		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", name, "status"), "Idle")
+
+	def test_a_conversation_that_fails_to_go_on_doesnt_hold_up_the_others(self, enqueue_doc):
+		names = [self.waiting_for_access() for _ in range(2)]
+		for name in names:
+			frappe.db.set_value(
+				"Troubleshoot Conversation",
+				name,
+				"modified",
+				add_to_date(now_datetime(), seconds=-ACCESS_WAIT_SECONDS - 5),
+				update_modified=False,
+			)
+		skip = TroubleshootConversation.skip_access_request
+
+		def broken_first(doc, result):
+			if doc.name == names[0]:
+				raise frappe.ValidationError("A broken transcript row")
+			skip(doc, result)
+
+		with (
+			patch.object(
+				TroubleshootConversation, "skip_access_request", autospec=True, side_effect=broken_first
+			),
+			patch("frappe.log_error") as log_error,
+		):
+			continue_ignored_access_requests()
+
+		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", names[0], "status"), "Waiting")
+		self.assertEqual(frappe.db.get_value("Troubleshoot Conversation", names[1], "status"), "Running")
+		self.assertEqual(log_error.call_args.kwargs["reference_name"], names[0])
+
+	def test_an_access_answer_without_a_waiting_request_is_refused(self, enqueue_doc):
+		name = reply(message=QUESTION)["conversation"]
+		with self.assertRaisesRegex(frappe.ValidationError, "isn't waiting for access"):
+			answer_access_request(name, [])
 
 	def test_reply_refuses_a_site_of_another_team(self, enqueue_doc):
 		elsewhere = f"elsewhere-{frappe.generate_hash(length=6)}.example.com"
@@ -524,20 +711,20 @@ class TestTroubleshootReply(FrappeTestCase):
 
 		conversation = TroubleshootConversation("Troubleshoot Conversation", name)
 		self.assertEqual(
-			conversation.picked_resource(),
-			f'The user picked the bench "{group.title}" (Release Group {group.name}).',
+			conversation.picked(), f'The user picked the bench "{group.title}" (Release Group {group.name}).'
 		)
 
-	def test_a_picked_sites_prompt_says_whether_site_database_access_is_on(self, enqueue_doc):
-		site = {"doctype": "Troubleshoot Conversation", "resource_type": "Site", "resource": "a.example.com"}
+	def test_the_prompt_says_what_the_chat_may_read_and_to_ask_for_more(self, enqueue_doc):
+		site = self.own_site()
+		name = reply(message=QUESTION, resource_type="Site", resource=site, allow_database_queries=True)[
+			"conversation"
+		]
 
 		self.assertEqual(
-			TroubleshootConversation({**site, "allow_database_queries": 1}).picked_resource(),
-			f"The user picked the site a.example.com. {DATABASE_ON}",
-		)
-		self.assertEqual(
-			TroubleshootConversation({**site, "allow_database_queries": 0}).picked_resource(),
-			f"The user picked the site a.example.com. {DATABASE_OFF}",
+			TroubleshootConversation("Troubleshoot Conversation", name).picked_resource(),
+			f"The user picked the site {site}. This chat has Site Database Access to the sites {site} and "
+			f"Bench Access to the sites {site}. Access to a bench group or server covers its benches and "
+			"sites. For any other site, bench, bench group or server, call request_access.",
 		)
 
 	def test_resources_list_the_teams_sites_benches_and_servers(self, enqueue_doc):
@@ -546,6 +733,17 @@ class TestTroubleshootReply(FrappeTestCase):
 		self.assertEqual([group["doctype"] for group in groups], ["Site", "Release Group", "Server"])
 		self.assertEqual([group["label"] for group in groups], ["site", "bench", "server"])
 		self.assertTrue(groups[0]["items"])
+
+	def test_each_listed_site_says_its_bench_group_and_server(self, enqueue_doc):
+		site = self.own_site()
+		frappe.db.set_value("Site", site, {"group": "group-1", "server": "f1.example.com"})
+
+		sites = get_resources()[0]["items"]
+
+		listed = next(item for item in sites if item["name"] == site)
+		self.assertEqual(
+			listed, {"name": site, "title": site, "group": "group-1", "server": "f1.example.com"}
+		)
 
 	def test_past_conversations_list_the_users_own_in_this_team_newest_first(self, enqueue_doc):
 		frappe.set_user("Administrator")

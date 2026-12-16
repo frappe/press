@@ -12,9 +12,10 @@ from press.api import client
 from press.guards import role_guard
 from press.mcp import check_troubleshoot_enabled
 from press.press.doctype.troubleshoot_consent import troubleshoot_consent as consent
-from press.press.doctype.troubleshoot_conversation import staff_view, ticket_form, usage_limit
-from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
+from press.press.doctype.troubleshoot_conversation import access, staff_view, ticket_form, usage_limit
+from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel, tool_result
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
+	ACCESS_SKIPPED_FOR_QUESTION,
 	RESOURCE_TYPES,
 	TroubleshootConversation,
 	known_time_zone,
@@ -23,6 +24,7 @@ from press.press.doctype.troubleshoot_settings.troubleshoot_settings import chec
 
 # The picker searches what it loaded, so a team with more of a kind sees the first ones only
 RESOURCE_LIMIT = 500
+SITE_PLACES = ["group", "server"]
 # The sidebar lists the most recent ones
 PAST_CONVERSATION_LIMIT = 50
 MAX_FEEDBACK_CHARS = 2000
@@ -37,10 +39,12 @@ def reply(
 	allow_database_queries: bool = False,
 	allow_bench_access: bool = True,
 	time_zone: str | None = None,
+	grants: list | str | None = None,
 ) -> dict:
 	"""Ask a question, in a new conversation or an existing one, or retry an answer that failed.
 
 	`time_zone` is the browser's, such as "Asia/Kolkata", so the model reads the user's times in it.
+	`grants` are the sites and bench groups besides the picked one that a new chat may read.
 	"""
 	start_team_context()
 	model = ChatModel()  # Refuses now, not in the job, when the model isn't set up
@@ -51,9 +55,15 @@ def reply(
 		# Locked, so a second request waits for this one and then sees it Running
 		own_conversation(conversation, for_update=True)
 		if conversation
-		else start_conversation(message, resource_type, resource, allow_database_queries, allow_bench_access)
+		else start_conversation(
+			message, resource_type, resource, allow_database_queries, allow_bench_access, grants
+		)
 	)
 	status, _ = doc.current_status()
+	if status == "Waiting" and message and doc.access_request:
+		# Asking something else is a no to the access request, and the chat goes on with the question
+		doc.skip_access_request(ACCESS_SKIPPED_FOR_QUESTION)
+		status = "Idle"
 	if status == "Running" or (status == "Waiting" and message):
 		frappe.throw(
 			"Troubleshoot is still answering the last question. Wait for its answer, then send yours."
@@ -102,6 +112,9 @@ def get_conversation(name: str) -> dict:
 		"context": doc.context_usage(),
 		# What the browser must fetch from GitHub before the answer goes on
 		"browser_fetches": json.loads(doc.browser_fetches or "[]") if status == "Waiting" else [],
+		# The other sites and bench groups the chat may read, and what Troubleshoot asks for
+		"grants": grant_rows(doc),
+		"access_request": json.loads(doc.access_request or "null") if status == "Waiting" else None,
 	}
 
 
@@ -214,12 +227,12 @@ def stop_answer(conversation: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def set_database_queries(conversation: str, allow: bool) -> dict:
-	"""Let Troubleshoot run read-only queries on the conversation's site, or stop it."""
+	"""Let Troubleshoot run read-only queries on the picked site's databases, or those it holds, or stop it."""
 	start_team_context()
 	doc = own_conversation(conversation)
-	if doc.resource_type != "Site":
+	if doc.resource_type not in access.GRANTABLE:
 		frappe.throw(
-			"Database queries need a site picked for the conversation. Start a new conversation with a site picked."
+			"Site Database Access is for a picked site, bench group or server. Allow other ones from the chat's Access list."
 		)
 	doc.db_set("allow_database_queries", int(bool(allow)))
 	return {"allow_database_queries": doc.allow_database_queries}
@@ -227,11 +240,60 @@ def set_database_queries(conversation: str, allow: bool) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def set_bench_access(conversation: str, allow: bool) -> dict:
-	"""Let Troubleshoot read bench code, logs and processes through the server's Agent, or stop it."""
+	"""Let Troubleshoot read the picked resource's benches and logs, or those it holds, or stop it."""
 	start_team_context()
 	doc = own_conversation(conversation)
+	if doc.resource_type not in access.GRANTABLE:
+		frappe.throw(
+			"Bench Access is for a picked site, bench group or server. Allow other ones from the chat's Access list."
+		)
 	doc.db_set("allow_bench_access", int(bool(allow)))
 	return {"allow_bench_access": doc.allow_bench_access}
+
+
+@frappe.whitelist(methods=["POST"])
+def set_access(conversation: str, grants: list | str) -> dict:
+	"""Replace the sites, bench groups and servers besides the picked one that the chat may read."""
+	start_team_context()
+	doc = own_conversation(conversation, for_update=True)
+	rows = access.clean_rows(frappe.parse_json(grants) if isinstance(grants, str) else grants)
+	doc.set("access_grants", [without_reason(row) for row in rows])
+	doc.save(ignore_permissions=True)
+	return {"grants": grant_rows(doc)}
+
+
+@frappe.whitelist(methods=["POST"])
+def answer_access_request(conversation: str, grants: list | str) -> dict:
+	"""Allow what the user ticked of Troubleshoot's request, an empty list for none, and go on with the answer."""
+	start_team_context()
+	doc = own_conversation(conversation, for_update=True)
+	if doc.status != "Waiting" or not doc.access_request:
+		frappe.throw(
+			"Troubleshoot isn't waiting for access in this chat. Refresh the page to see its answer."
+		)
+	result = access.answer(doc, frappe.parse_json(grants) if isinstance(grants, str) else grants)
+	doc.save(ignore_permissions=True)
+	for call in doc.unanswered_calls():
+		if call["function"]["name"] == access.REQUEST_TOOL:
+			doc.add_message(tool_result(call, result))
+	doc.start_run(first_round=False)
+	return {"conversation": doc.name, "grants": grant_rows(doc)}
+
+
+def grant_rows(doc: TroubleshootConversation) -> list[dict]:
+	return [
+		{
+			"resource_type": row.resource_type,
+			"resource": row.resource,
+			"database": row.database,
+			"bench": row.bench,
+		}
+		for row in doc.access_grants
+	]
+
+
+def without_reason(row: dict) -> dict:
+	return {key: row[key] for key in ("resource_type", "resource", "database", "bench")}
 
 
 @frappe.whitelist()
@@ -240,10 +302,17 @@ def get_resources() -> list[dict]:
 	start_team_context()
 	groups = []
 	for doctype, (label, title_field) in RESOURCE_TYPES.items():
-		fields = ["name", title_field] if title_field else ["name"]
+		# A site's bench group and server, so the access dialogs can list what a group or server covers
+		places = SITE_PLACES if doctype == "Site" else []
+		fields = ["name", *([title_field] if title_field else []), *places]
 		rows = client.get_list(doctype, fields=fields, limit=RESOURCE_LIMIT)
 		items = [
-			{"name": row["name"], "title": (title_field and row[title_field]) or row["name"]} for row in rows
+			{
+				"name": row["name"],
+				"title": (title_field and row[title_field]) or row["name"],
+				**{field: row[field] for field in places},
+			}
+			for row in rows
 		]
 		groups.append({"doctype": doctype, "label": label, "items": items})
 	return groups
@@ -279,6 +348,7 @@ def start_conversation(
 	resource: str | None,
 	allow_database_queries: bool = False,
 	allow_bench_access: bool = True,
+	grants: list | str | None = None,
 ) -> TroubleshootConversation:
 	question = (message or "").strip()
 	if not question:
@@ -293,8 +363,15 @@ def start_conversation(
 			"user": frappe.session.user,
 			"resource_type": resource_type if resource else None,
 			"resource": resource,
-			"allow_database_queries": bool(allow_database_queries and resource and resource_type == "Site"),
-			"allow_bench_access": bool(allow_bench_access),
+			# The switches cover the picked resource, and what a bench group or server holds
+			"allow_database_queries": bool(
+				allow_database_queries and resource and resource_type in access.GRANTABLE
+			),
+			"allow_bench_access": bool(allow_bench_access and resource and resource_type in access.GRANTABLE),
+			"access_grants": [
+				without_reason(row)
+				for row in access.clean_rows(frappe.parse_json(grants) if isinstance(grants, str) else grants)
+			],
 			"provider": frappe.db.get_single_value("Press Settings", "troubleshoot_provider"),
 			"title": question[:140],
 		}
