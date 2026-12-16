@@ -2811,7 +2811,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				server=self,
 				user=self._ssh_user(),
 				port=self._ssh_port(),
-				variables={"prune_old_images": bool(getattr(self, "use_for_build", False))},
+				variables={"prune_old_images": self.prunes_old_images()},
 			)
 			play = ansible.run()
 			if play.status != "Success" and throw_on_failure:
@@ -2822,6 +2822,12 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			if throw_on_failure:
 				frappe.throw("Failed to prune docker system")  # nosemgrep
 			return None
+
+	def prunes_old_images(self) -> bool:
+		"""A server without benches runs no image. Not use_for_build: a full build server is out of rotation."""
+		return self.doctype == "Server" and not frappe.db.exists(
+			"Bench", {"server": self.name, "status": ("!=", "Archived")}
+		)
 
 	def get_nat_gateway_ip(self):
 		if hasattr(self, "nat_server") and self.nat_server:

@@ -1,7 +1,7 @@
 ---
-# Only on build servers: an image built here is pushed within minutes and never runs here.
-# The 10h window below keeps a day's worth of them (over 1 TB on a busy build server).
-# On other servers, an image pulled for a deploy can be older than 2h before its container starts.
+# Only on servers without benches: an image built on a build server is pushed within minutes
+# and never runs there. The 10h window below keeps a day's worth of them (over 1 TB on a busy
+# build server). On an app server, a deploy can pull an image built more than 2h ago.
 - name: Prune docker images older than 2h
   command: 'docker image prune -af --filter "until=2h"'
   async: 7200
