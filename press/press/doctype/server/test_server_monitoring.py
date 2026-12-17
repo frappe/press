@@ -605,12 +605,31 @@ class TestPublicServerPoolHealthAlert(FrappeTestCase):
 		in_pool = create_test_server(public=True)
 
 		_send_public_server_pool_health_alert(
-			{excluded.name: ["Disk utilization: 95.00%"], in_pool.name: ["RAM utilization: 91.00%"]}
+			{
+				excluded.name: ["Disk utilization: 95.00%"],
+				in_pool.name: ["RAM utilization: 91.00%", "CPU utilization: 55.00%"],
+			}
 		)
 
 		message = send_raven_message.call_args[0][0]
-		self.assertIn(f"| {excluded.name} | Disk utilization: 95.00% | Yes |", message)
-		self.assertIn(f"| {in_pool.name} | RAM utilization: 91.00% | No |", message)
+		self.assertIn(f"| {excluded.name} | - | - | 95.00% | - | Yes |", message)
+		self.assertIn(f"| {in_pool.name} | 91.00% | 55.00% | - | - | No |", message)
+
+	def test_alert_groups_rows_by_metric_highest_first(self, send_raven_message):
+		_send_public_server_pool_health_alert(
+			{
+				"disk-low.fc.dev": ["Disk utilization: 91.00%"],
+				"disk-high.fc.dev": ["Disk utilization: 97.00%"],
+				"cpu.fc.dev": ["CPU utilization: 60.00%", "Disk utilization: 99.00%"],
+				"ram.fc.dev": ["RAM utilization: 92.00%"],
+			}
+		)
+
+		rows = [line for line in send_raven_message.call_args[0][0].splitlines() if ".fc.dev" in line]
+		self.assertEqual(
+			[row.split(" | ")[0].lstrip("| ") for row in rows],
+			["ram.fc.dev", "cpu.fc.dev", "disk-high.fc.dev", "disk-low.fc.dev"],
+		)
 
 
 class TestDeployFailureRates(FrappeTestCase):
