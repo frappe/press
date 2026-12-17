@@ -11,7 +11,7 @@
         <p class="mb-2">Your site uses more than your plan allows:</p>
         <ul class="mb-4">
             {% if current_disk_usage > 100 %}
-            <li>Disk usage is <strong>{{ current_disk_usage }}%</strong> of the plan limit.</li>
+            <li>Disk usage (the files of your site) is <strong>{{ current_disk_usage }}%</strong> of the plan limit.</li>
             {% endif %}
             {% if current_database_usage > 100 %}
             <li>Database usage is <strong>{{ current_database_usage }}%</strong> of the plan limit.</li>
@@ -20,33 +20,51 @@
 
         <p class="mb-2 font-bold">What happens next</p>
         <p class="mb-4">
-            We monitor the usage of your site for 14 days, and we send you this alert one time each day.
-            If the usage goes back within the plan limits during this period, the alerts stop.
-            If the usage stays above the limits and you do not upgrade the plan, we suspend your site automatically
+            We send you this alert one time each day.
+            If the usage stays above the limits for {{ suspend_after_days }} days and you do not upgrade the plan,
+            we suspend your site automatically.
             {% if no_of_days_left_to_suspend > 1 %}
-            in <strong>{{ no_of_days_left_to_suspend }} days</strong>.
+            Your site will be suspended in <strong>{{ no_of_days_left_to_suspend }} days</strong>.
             {% else %}
-            within <strong>one day</strong>.
+            Your site will be suspended within <strong>one day</strong>.
             {% endif %}
+            If the usage goes back within the plan limits, the alerts stop.
         </p>
 
         <p class="mb-2 font-bold">How to prevent the suspension</p>
-        <p class="mb-2">Do one of these:</p>
+        <p class="mb-2">Do one or more of these:</p>
         <ul class="mb-4">
             <li>
-                Upgrade to a higher plan. For the steps, read
+                <strong>Upgrade to a higher plan.</strong> Open your site in the dashboard and click Change Plan.
+                For the steps, read
                 {{ utils.link('How to change a site plan', 'https://docs.frappe.io/cloud/how-to-change-a-site-plan') }}.
             </li>
+            {% if current_database_usage > 100 %}
             <li>
-                Reduce the storage of your site so that it fits your current plan.
+                <strong>Delete old logs.</strong> Use the
+                {{ utils.link('Prune old logs', prune_logs_link) }} action in the Actions tab of your site.
+                It permanently deletes old document versions, error logs and other logs.
                 To find the tables that use the most space, use
                 {{ utils.link('Database Analyzer', 'https://docs.frappe.io/cloud/database-analyzer') }}.
-                To find the tables that you can clear, read
-                {{ utils.link('Clearing logs', 'https://docs.frappe.io/cloud/faq/site#clearing-logs') }}.
             </li>
+            {% endif %}
+            {% if current_disk_usage > 100 %}
+            <li>
+                <strong>Delete files that you do not need.</strong> Open the File list on your site and delete
+                old attachments and uploads. Backups do not count toward the disk usage.
+            </li>
+            {% endif %}
+            {% if troubleshoot_link %}
+            <li>
+                <strong>Ask Troubleshoot.</strong> Ask
+                {{ utils.link('Troubleshoot', troubleshoot_link) }}, the assistant in your dashboard,
+                what uses the most storage on your site and how to reduce it.
+            </li>
+            {% endif %}
         </ul>
         <p class="mb-4">
-            If we suspend your site, we reactivate it when its usage is within the plan limits again.
+            If we suspend your site, we reactivate it when you upgrade the plan or when its usage is within the
+            plan limits again.
         </p>
         <p class="mb-4">
             If you need help, contact {{ utils.link('Frappe Cloud Support', 'https://support.frappe.io') }}.
