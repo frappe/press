@@ -374,6 +374,7 @@ export default {
 						'sticky right-0 -mr-2 pr-2 rounded-r bg-surface-white',
 						(this.options.onRowClick || this.options.route) &&
 							'group-hover/row:bg-surface-menu-bar',
+						this.options.rowActionsClass,
 					],
 					actions: (row) => this.options.rowActions({ ...this.context, row }),
 				})
