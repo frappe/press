@@ -690,8 +690,8 @@ def get_partner_leads(
 ) -> list[dict] | None:
 	team = get_current_team()
 	filters: dict = {"partner_team": team}
-	if lead_name:
-		filters["lead_name"] = ("like", f"%{lead_name}%")
+	if lead_name and lead_name.strip():
+		filters["lead_name"] = ("like", f"%{lead_name.strip()}%")
 	if status and status != "All":
 		filters["status"] = status
 	if source and source != "All":
