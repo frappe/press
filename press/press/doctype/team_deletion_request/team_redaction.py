@@ -110,7 +110,6 @@ class TeamRedaction:
 		"""Change history keeps old values. Records that are only personal data lose all of it."""
 		delete_versions("Team", [str(self.team.name)])
 		delete_versions("Address", self.addresses)
-		delete_versions("Account Request", self.account_requests)
 		secrets = self.secrets()
 		for doctype in get_tracked_team_doctypes():
 			for names in create_batch(get_team_documents(doctype, self.team.name), BATCH_SIZE):
@@ -166,12 +165,7 @@ class TeamRedaction:
 		delete_or_unlink_addresses(self.addresses, [str(self.team.name), *self.payment_methods])
 
 	def redact_account_requests(self):
-		for request in self.account_requests:
-			frappe.db.set_value("Account Request", request, ACCOUNT_REQUEST_VALUES, update_modified=False)
-		# A signup, and an invitation to a legacy team, carry the owner's email as the team
-		if self.account_requests:
-			filters = {"name": ("in", self.account_requests), "team": ("like", "%@%")}
-			frappe.db.set_value("Account Request", filters, "team", None, update_modified=False)
+		redact_account_requests(self.account_requests)
 
 	def redact_team_records(self):
 		for doctype, values in TEAM_RECORD_VALUES.items():
@@ -229,6 +223,19 @@ def get_account_requests(team: Team, users: list[str]) -> list[str]:
 	)
 
 
+def redact_account_requests(names: list[str]):
+	"""Signups and invitations are only personal data, so their change history goes too."""
+	if not names:
+		return
+	delete_versions("Account Request", names)
+	frappe.db.set_value(
+		"Account Request", {"name": ("in", names)}, ACCOUNT_REQUEST_VALUES, update_modified=False
+	)
+	# A signup, and an invitation to a legacy team, carry the owner's email as the team
+	filters = {"name": ("in", names), "team": ("like", "%@%")}
+	frappe.db.set_value("Account Request", filters, "team", None, update_modified=False)
+
+
 def delete_or_unlink_addresses(addresses: list[str], own_links: list[str]):
 	"""The name holds the address title, so delete instead of redact. Keep addresses others link to."""
 	for address in addresses:
@@ -257,13 +264,19 @@ def delete_versions(doctype: str, names: list[str]):
 		frappe.db.delete("Version", {"ref_doctype": doctype, "docname": ("in", names)})
 
 
-def redact_versions(doctype: str, names: list[str], secrets: list[tuple[str, str]]):
+def redact_versions(
+	doctype: str, names: list[str], secrets: list[tuple[str, str]], containing: str | None = None
+):
+	"""With `containing`, only the rows that hold it are rewritten."""
 	version = frappe.qb.DocType("Version")
 	data = version.data
 	for secret, replacement in secrets:
 		data = Replace(data, secret, replacement)
 	query = frappe.qb.update(version).set(version.data, data)
-	query.where(version.ref_doctype == doctype).where(version.docname.isin(names)).run()
+	query = query.where(version.ref_doctype == doctype).where(version.docname.isin(names))
+	if containing:
+		query = query.where(version.data.like(f"%{containing}%"))
+	query.run()
 
 
 def get_team_addresses(team: Team, payment_methods: list[str]) -> list[str]:

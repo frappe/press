@@ -35,6 +35,7 @@ from press.press.doctype.team_deletion_request.user_erasure import (
 	get_audit_columns,
 	get_columns,
 )
+from press.press.doctype.team_deletion_request.user_records import UserRecordRedaction
 from press.utils.user import as_administrator
 
 if TYPE_CHECKING:
@@ -208,6 +209,7 @@ def erase_user(request: PersonalDataDeletionRequest):
 	teams = get_teams(request)
 	owned_teams.disable()
 	owned_teams.erase_billing_data()
+	UserRecordRedaction(request.email, [*owned_teams.teams, *teams]).redact()
 	end_sessions(request.email)
 	leave_all_teams(request.email)
 	SingleUserErasure(request.email, teams).erase()
