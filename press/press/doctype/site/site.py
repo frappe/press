@@ -3769,6 +3769,22 @@ class Site(Document, TagHelpers):
 	@dashboard_whitelist()
 	@safe_for_readers
 	@action_guard(SiteActions.DevTools)
+	def get_prunable_files(self):
+		from press.press.doctype.site.file_pruning import get_prunable_files
+
+		return get_prunable_files(self)
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Inactive", "Suspended", "Broken"])
+	@action_guard(SiteActions.DevTools)
+	def prune_files(self, file_types: list[str], older_than_days: int):
+		from press.press.doctype.site.file_pruning import prune_files
+
+		return prune_files(self, file_types, older_than_days)
+
+	@dashboard_whitelist()
+	@safe_for_readers
+	@action_guard(SiteActions.DevTools)
 	def get_database_performance_report(self):
 		from press.press.report.mariadb_slow_queries.mariadb_slow_queries import get_data as get_slow_queries
 
@@ -4218,6 +4234,13 @@ class Site(Document, TagHelpers):
 				"description": "Delete old document versions, error logs and other logs to free up database space",
 				"button_label": "Prune",
 				"doc_method": "prune_logs",
+				"group": "Dangerous Actions",
+			},
+			{
+				"action": "Prune old files",
+				"description": "Delete old public files, private files and onsite backups to free up disk space",
+				"button_label": "Prune",
+				"doc_method": "prune_files",
 				"group": "Dangerous Actions",
 			},
 			{

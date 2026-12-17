@@ -1241,6 +1241,10 @@ def process_job_updates(job_name: str, response_data: dict | None = None):  # no
 			from press.press.doctype.site.log_pruning import process_prune_logs_job_update
 
 			process_prune_logs_job_update(job)
+		elif job.job_type == "Prune Files":
+			from press.press.doctype.site.file_pruning import process_prune_files_job_update
+
+			process_prune_files_job_update(job)
 		elif job.job_type == "Fetch Backup Jobs":
 			from press.press.doctype.site_backup.backup_history import (
 				process_fetch_backup_jobs_update,
