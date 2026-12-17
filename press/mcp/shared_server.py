@@ -58,7 +58,7 @@ class SharedHost:
 
 	def __init__(self, site: str, server: str):
 		if server not in ("application", "database"):
-			frappe.throw('server must be "application" or "database"')
+			frappe.throw(f'Unknown server "{server}". Use "application" or "database".')
 		check_site(site)
 		self.site = site
 		self.database = server == "database"

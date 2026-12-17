@@ -118,6 +118,6 @@ class TestSharedServerAnalytics(FrappeTestCase):
 	def test_refuses_an_unknown_server_kind(self, metrics):
 		site = self.site_on()
 		self.sign_in()
-		with self.assertRaisesRegex(frappe.ValidationError, 'server must be "application" or "database"'):
+		with self.assertRaisesRegex(frappe.ValidationError, 'Use "application" or "database"'):
 			shared_server_analytics(site, "cpu", *WINDOW, server="proxy")
 		metrics.assert_not_called()
