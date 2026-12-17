@@ -16,13 +16,13 @@
             To reactivate your site, upgrade to a higher plan.
             <strong>When you upgrade the plan, we reactivate your site immediately.</strong>
             For the steps, read
-            {{ utils.link('How to change a site plan', 'https://docs.frappe.io/cloud/how-to-change-a-site-plan') }}.
+            <a class="text-blue-600 underline" href="https://docs.frappe.io/cloud/how-to-change-a-site-plan">How to change a site plan</a>.
         </p>
         <p class="mb-4">
             If you want to reduce the storage of your site instead, contact
-            {{ utils.link('Frappe Cloud Support', 'https://support.frappe.io') }}.
+            <a class="text-blue-600 underline" href="https://support.frappe.io">Frappe Cloud Support</a>.
             {% if troubleshoot_link %}
-            You can also ask {{ utils.link('Troubleshoot', troubleshoot_link) }}, the assistant in your dashboard,
+            You can also ask <a class="text-blue-600 underline" href="{{ troubleshoot_link }}">Troubleshoot</a>, the assistant in your dashboard,
             for tips on how to reduce storage.
             {% endif %}
             We reactivate your site when its usage is within the plan limits again.
