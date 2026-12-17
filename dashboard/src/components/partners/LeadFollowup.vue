@@ -1,7 +1,5 @@
 <template>
-	<div
-		class="mx-auto w-full max-w-5xl [&_.group\/row_.grid]:items-start [&_.group\/row_.grid]:py-3"
-	>
+	<div class="mx-auto w-full max-w-5xl">
 		<ObjectList :options="leadfollowups">
 			<template #header-left>
 				<h2 class="text-lg font-semibold text-ink-gray-9">Follow-ups</h2>
@@ -18,6 +16,7 @@ import { getTeam } from '../../data/team'
 import { confirmDialog, renderDialog } from '../../utils/components'
 import { date } from '../../utils/format'
 import ObjectList from '../ObjectList.vue'
+import FollowupNote from './FollowupNote.vue'
 import UpdateFollowupDialog from './UpdateFollowupDialog.vue'
 
 const route = useRoute()
@@ -30,6 +29,9 @@ getTeam()
 			members.map((member) => [member.name, member.full_name]),
 		)
 	})
+	.catch(() => {}) // the column falls back to emails
+
+const cellClass = 'self-start py-3'
 
 function twoLineCell(title, subtitle) {
 	return h('div', { class: 'min-w-0 text-base leading-5' }, [
@@ -61,11 +63,13 @@ const leadfollowups = computed(() => {
 		},
 		fields: ['communication_type', 'designation'],
 		rowHeight: 'auto',
+		rowActionsClass: cellClass,
 		columns: [
 			{
 				label: 'Date',
 				fieldname: 'date',
 				width: '110px',
+				cellClass,
 				type: 'Component',
 				component: ({ row }) =>
 					twoLineCell(date(row.date, 'll'), row.communication_type),
@@ -74,20 +78,23 @@ const leadfollowups = computed(() => {
 				label: 'Spoke To',
 				fieldname: 'spoke_to',
 				width: '140px',
+				cellClass,
 				type: 'Component',
 				component: ({ row }) => twoLineCell(row.spoke_to, row.designation),
 			},
 			{
 				label: 'Notes',
 				fieldname: 'discussion',
-				// w-0 min-w-full stops a long note from stretching the table
-				class: 'w-0 min-w-full whitespace-pre-line break-words leading-5',
+				type: 'Component',
+				component: ({ row }) => h(FollowupNote, { note: row.discussion || '' }),
 				width: 'minmax(240px, 1fr)',
+				cellClass,
 			},
 			{
 				label: 'Followup By',
 				fieldname: 'followup_by',
 				width: '140px',
+				cellClass,
 				class: 'leading-5',
 				format: (email) => memberNames.value[email] || email,
 			},
