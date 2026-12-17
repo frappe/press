@@ -357,6 +357,30 @@ class TestReleaseGroup(FrappeTestCase):
 		self.assertEqual(new_app_source.repository_url, previous_app_source.repository_url)
 		self.assertEqual(new_app_source.app, app.name)
 
+	@mock_frappe_branch_major_version
+	@patch.object(AppSource, "sync_versions", new=Mock())
+	def test_branch_change_new_app_source_covers_only_release_group_version(self):
+		app = create_test_app()
+		rg = create_test_release_group([app])
+		previous_app_source = frappe.get_doc("App Source", rg.apps[0].source)
+		# Another version shares the same repository and branch, so it is listed on the same source
+		create_test_app_source(
+			"Version 15",
+			app,
+			previous_app_source.repository_url,
+			previous_app_source.branch,
+		)
+
+		rg.change_app_branch(app.name, "develop")
+		rg.reload()
+
+		new_app_source = frappe.get_doc("App Source", rg.apps[0].source)
+		self.assertEqual([row.version for row in new_app_source.versions], ["Version 14"])
+
+		# Version 15 must still be on the previous source, not moved to the new branch
+		previous_app_source.reload()
+		self.assertIn("Version 15", [row.version for row in previous_app_source.versions])
+
 	@patch.object(AppSource, "sync_versions", autospec=True)
 	def test_branch_change_syncs_versions_for_non_public_source(self, mock_sync_versions):
 		app = create_test_app("erpnext", "ERPNext")

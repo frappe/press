@@ -1757,17 +1757,15 @@ class ReleaseGroup(Document, TagHelpers):
 		required_app_source = required_app_source[0] if required_app_source else None
 
 		if not required_app_source:
-			versions = frappe.get_all(
-				"App Source Version", filters={"parent": current_app_source.name}, pluck="version"
-			)
 			required_apps = frappe.get_all(
 				"Required Apps",
 				filters={"parent": current_app_source.name},
 				fields=["repository_url"],
 				pluck="repository_url",
 			)
+			# Only this bench group's version moves to the new branch; other versions keep the old source
 			required_app_source = create_app_source(
-				app, current_app_source.repository_url, to_branch, versions, required_apps
+				app, current_app_source.repository_url, to_branch, [self.version], required_apps
 			)
 			required_app_source.reload()
 			required_app_source.github_installation_id = current_app_source.github_installation_id
