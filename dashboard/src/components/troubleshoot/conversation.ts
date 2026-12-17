@@ -52,6 +52,16 @@ export interface Ticket {
 	filed: string | null
 }
 
+// A reply the assistant drafted to one of the user's tickets; the user edits and sends it
+export interface TicketReply {
+	draft: string
+	ticket: number
+	subject: string
+	url: string
+	message: string
+	sent: string | null
+}
+
 export interface Message {
 	id: number
 	role: Role
@@ -59,6 +69,7 @@ export interface Message {
 	status: MessageStatus
 	steps?: Step[]
 	ticket?: Ticket | null
+	ticket_reply?: TicketReply | null
 	// Replies the user can send next with a click
 	follow_ups?: string[]
 	// The user stopped this answer before it finished
@@ -129,6 +140,7 @@ interface Answer {
 	content: string
 	steps: Step[]
 	ticket: Ticket | null
+	ticket_reply: TicketReply | null
 	follow_ups: string[]
 }
 
