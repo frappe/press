@@ -430,10 +430,6 @@ jobs:
     needs: [changes, install]
     name: Server
     runs-on: ${{ vars.SELF_HOSTED_RUNNERS == 'true' && !github.event.pull_request.head.repo.fork && 'press' || 'ubuntu-24.04' }} # Same as install, which builds bench-dir
-    strategy:
-      fail-fast: false
-      matrix:
-        container: [1, 2, 3]
     if: needs.changes.outputs.changed-python == 'true' || needs.changes.outputs.changed-json == 'true' || needs.changes.outputs.changed-build == 'true'
 
     steps:
@@ -526,7 +522,9 @@ jobs:
         working-directory: /home/runner/frappe-bench
         run: |
           bench --site test_site set-config allow_tests true
-          bench --site test_site run-parallel-tests --app press --with-coverage --total-builds 3 --build-number ${{ matrix.container }}
+          # 4 workers, one site each, on one runner. GitHub-hosted runners of
+          # public repositories have 4 vCPUs.
+          bash ${GITHUB_WORKSPACE}/.github/helper/run-test-workers.sh test_site 4 /home/runner/test-worker-logs
         env:
           TYPE: server
           COVERAGE_RCFILE: /home/runner/frappe-bench/apps/press/.coveragerc
@@ -534,14 +532,14 @@ jobs:
       - name: Upload coverage reports to Codecov
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-${{ matrix.container }}
+          name: coverage
           path: /home/runner/frappe-bench/sites/coverage.xml
         if: always()
 
       - name: Upload bench start logs
         uses: actions/upload-artifact@v7
         with:
-          name: bench-start-logs-${{ matrix.container }}
+          name: bench-start-logs
           path: /home/runner/frappe-bench/bench_start_logs.txt
         if: always()
 
