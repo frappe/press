@@ -51,7 +51,7 @@ pids=()
 for n in $(seq 1 "$workers"); do
 	worker_site=$site
 	[ "$n" -gt 1 ] && worker_site=${site}_$n
-	# Each worker saves its own coverage data file; "coverage combine" joins them.
+	# Each worker saves its own coverage data file, and the report combines them.
 	# The prefix tells the workers apart in the live log of the job.
 	(
 		cd sites && PYTHONUNBUFFERED=1 COVERAGE_FILE=.coverage.worker-$n ../env/bin/python "$worker" \
@@ -66,10 +66,14 @@ for pid in "${pids[@]}"; do
 	wait "$pid" || status=1
 done
 
-(
-	cd sites &&
-		../env/bin/python -m coverage combine &&
-		../env/bin/python -m coverage xml -o coverage.xml
-) || echo "::warning::Could not combine the coverage of the workers"
+# The report needs the source and omit settings of frappe.coverage, which the
+# coverage command does not know.
+(cd sites && ../env/bin/python -c '
+from frappe.coverage import CodeCoverage
+coverage = CodeCoverage(True, "press").__enter__().coverage
+coverage.stop()
+coverage.combine()
+coverage.xml_report(outfile="coverage.xml")
+') || echo "::warning::Could not combine the coverage of the workers"
 
 exit "$status"
