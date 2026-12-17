@@ -140,6 +140,9 @@ DOCTYPE_SERVER_TYPE_MAP = {
 }
 
 ARCHIVE_AFTER_SUSPEND_DAYS = 21
+# Disk and database usage are percentages of the plan limit. A site above this value exceeds its plan.
+SITE_USAGE_LIMIT_PERCENT = 100
+SUSPEND_AFTER_USAGE_EXCEEDED_DAYS = 14
 # A move between shared servers costs the site downtime, so it is rationed
 SHARED_SERVER_MOVE_COOLDOWN_DAYS = 60
 NOTIFY_BEFORE_ARCHIVAL_DAYS = 2
@@ -3825,7 +3828,10 @@ class Site(Document, TagHelpers):
 			return
 
 		# Check if disk usage exceeded
-		disk_usage_exceeded = self.current_database_usage > 120 or self.current_disk_usage > 120
+		disk_usage_exceeded = (
+			self.current_database_usage > SITE_USAGE_LIMIT_PERCENT
+			or self.current_disk_usage > SITE_USAGE_LIMIT_PERCENT
+		)
 		# If disk usage not exceeded, and site
 		if not disk_usage_exceeded and self.site_usage_exceeded:
 			# Reset site usage exceeded flags
@@ -6135,7 +6141,10 @@ def send_warning_mail_regarding_sites_exceeding_disk_usage():
 				["current_disk_usage", "current_database_usage", "site_usage_exceeded_on"],
 				as_dict=True,
 			)
-			if site_info.current_disk_usage < 120 and site_info.current_database_usage < 120:
+			if (
+				site_info.current_disk_usage <= SITE_USAGE_LIMIT_PERCENT
+				and site_info.current_database_usage <= SITE_USAGE_LIMIT_PERCENT
+			):
 				# Final check if site is still exceeding limits
 				continue
 			frappe.sendmail(
@@ -6146,8 +6155,15 @@ def send_warning_mail_regarding_sites_exceeding_disk_usage():
 					"site": site,
 					"current_disk_usage": site_info.current_disk_usage,
 					"current_database_usage": site_info.current_database_usage,
-					"no_of_days_left_to_suspend": 14
-					- (frappe.utils.date_diff(frappe.utils.nowdate(), site_info.site_usage_exceeded_on) or 0),
+					"no_of_days_left_to_suspend": max(
+						SUSPEND_AFTER_USAGE_EXCEEDED_DAYS
+						- (
+							frappe.utils.date_diff(frappe.utils.nowdate(), site_info.site_usage_exceeded_on)
+							or 0
+						),
+						0,
+					),
+					"plan_link": f"{frappe.utils.get_url()}/dashboard/sites/{site}",
 				},
 			)
 			frappe.db.set_value("Site", site, "last_site_usage_warning_mail_sent_on", frappe.utils.now())
@@ -6174,13 +6190,19 @@ def suspend_sites_exceeding_disk_usage_for_last_14_days():
 			"free": False,
 			"team": ("not in", free_teams),
 			"site_usage_exceeded": 1,
-			"site_usage_exceeded_on": ("<", frappe.utils.add_to_date(frappe.utils.now(), days=-14)),
+			"site_usage_exceeded_on": (
+				"<",
+				frappe.utils.add_to_date(frappe.utils.now(), days=-SUSPEND_AFTER_USAGE_EXCEEDED_DAYS),
+			),
 		},
 		fields=["name", "team", "current_database_usage", "current_disk_usage"],
 	)
 
 	for site in active_sites:
-		if site.current_database_usage > 120 or site.current_disk_usage > 120:
+		if (
+			site.current_database_usage > SITE_USAGE_LIMIT_PERCENT
+			or site.current_disk_usage > SITE_USAGE_LIMIT_PERCENT
+		):
 			# Check once again and suspend if still exceeds limits
 			site: Site = frappe.get_doc("Site", site.name)
 			site.suspend(reason="Site Usage Exceeds Plan limits", skip_reload=True)

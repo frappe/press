@@ -43,6 +43,7 @@ from press.press.doctype.site.site import (
 	process_archive_site_job_update,
 	process_new_site_job_update,
 	process_rename_site_job_update,
+	send_warning_mail_regarding_sites_exceeding_disk_usage,
 	suspend_sites_exceeding_disk_usage_for_last_14_days,
 )
 from press.press.doctype.site_activity.site_activity import log_site_activity
@@ -788,6 +789,46 @@ class TestSite(FrappeTestCase):
 		self.assertTrue(site.site_usage_exceeded)
 		self.assertIsNotNone(site.site_usage_exceeded_on)
 		self.assertEqual(site.status, "Active")
+
+	def test_site_usage_exceeds_plan_above_100_percent(self):
+		team = create_test_team()
+		site = create_test_site(public_server=True, team=team.name)
+
+		site.current_disk_usage = 100
+		site.check_if_disk_usage_exceeded()
+		site.reload()
+		self.assertFalse(site.site_usage_exceeded)
+
+		site.current_database_usage = 101
+		site.check_if_disk_usage_exceeded()
+		site.reload()
+		self.assertTrue(site.site_usage_exceeded)
+
+		site.current_database_usage = 100
+		site.check_if_disk_usage_exceeded()
+		site.reload()
+		self.assertFalse(site.site_usage_exceeded)
+		self.assertIsNone(site.site_usage_exceeded_on)
+
+	def test_warning_mail_is_sent_once_a_day_for_site_above_100_percent(self):
+		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 1)
+		team = create_test_team()
+		site = create_test_site(public_server=True, team=team.name)
+		site.current_disk_usage = 110
+		site.check_if_disk_usage_exceeded()
+
+		with (
+			patch("press.press.doctype.site.site.frappe.sendmail") as sendmail,
+			patch("press.press.doctype.site.site.frappe.db.commit"),
+		):
+			send_warning_mail_regarding_sites_exceeding_disk_usage()
+			send_warning_mail_regarding_sites_exceeding_disk_usage()
+
+		sendmail.assert_called_once()
+		args = sendmail.call_args.kwargs["args"]
+		self.assertEqual(args["current_disk_usage"], 110)
+		self.assertEqual(args["no_of_days_left_to_suspend"], 14)
+		self.assertTrue(args["plan_link"].endswith(f"/dashboard/sites/{site.name}"))
 
 	def test_sync_info_database_only_refreshes_db_size_and_carries_files_forward(self):
 		site = create_test_site()
