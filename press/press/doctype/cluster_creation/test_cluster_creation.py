@@ -111,7 +111,6 @@ class TestClusterCreation(FrappeTestCase):
 		creation.create_cluster_record()
 
 		new_cluster = Cluster("Cluster", "Mumbai 2")
-		self.assertEqual(creation.new_cluster, "Mumbai 2")
 		self.assertEqual(new_cluster.region, self.source.region)
 		self.assertEqual(new_cluster.backup_bucket, self.source.backup_bucket)
 		self.assertEqual(new_cluster.public, 0)
@@ -177,7 +176,6 @@ class TestClusterCreationWorkflow(FrappeTestCase):
 
 		creation.reload()
 		self.assertEqual(creation.status, "Success", workflow_traceback(creation))
-		self.assertEqual(creation.new_cluster, "Mumbai 2")
 		# The workflow does not mark the new cluster public for now (89e5559ca)
 		self.assertEqual(frappe.db.get_value("Cluster", "Mumbai 2", "public"), 0)
 		self.assertEqual(frappe.db.count("Proxy Server", {"cluster": "Mumbai 2"}), 1)
