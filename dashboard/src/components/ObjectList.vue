@@ -125,8 +125,8 @@
 				>
 					Loading...
 				</div>
-				<div v-else-if="$list?.list?.error" class="py-4 text-center">
-					<ErrorMessage :message="$list.list.error" />
+				<div v-else-if="listError" class="py-4 text-center">
+					<ErrorMessage :message="listError" />
 				</div>
 				<component
 					v-else-if="options.emptyState"
@@ -162,6 +162,7 @@
 </template>
 <script>
 import {
+	debounce,
 	ErrorMessage,
 	ListHeader,
 	ListRow,
@@ -211,6 +212,7 @@ export default {
 			searchQuery: '',
 			selectionMode: false,
 			selectedNames: [],
+			reloadPending: false,
 		}
 	},
 	watch: {
@@ -291,6 +293,11 @@ export default {
 			}
 			return this.options.count
 		},
+	},
+	created() {
+		this.reloadAfterTyping = debounce(this.reloadWhenIdle, 300)
+		// Watched here because the list resource does not exist before created
+		this.$watch('isLoading', this.runPendingReload)
 	},
 	beforeUpdate() {
 		if (this.$list?.list) {
@@ -447,7 +454,7 @@ export default {
 			return controls
 				.filter((control) => control.fieldname)
 				.map((control) => {
-					return reactive({ ...control, value: control.default || undefined })
+					return reactive({ ...control, value: this.filterValue(control) })
 				})
 		},
 		actions() {
@@ -497,6 +504,9 @@ export default {
 			if (this.options.data)
 				return this.options.isLoading?.(this.context) || false
 			return this.$list?.list?.loading || this.$list?.loading
+		},
+		listError() {
+			return this.$list?.list?.error || this.$list?.error
 		},
 		totalCount() {
 			return this.$resources.count?.data
@@ -552,6 +562,24 @@ export default {
 			}
 			return false
 		},
+		reloadWhenIdle() {
+			// One request at a time, so a slow old answer cannot replace a newer one
+			if (this.isLoading) this.reloadPending = true
+			else this.$list.reload()
+		},
+		runPendingReload(loading) {
+			if (loading || !this.reloadPending) return
+			this.reloadPending = false
+			this.$list.reload()
+		},
+		filterValue(control) {
+			// Controls are rebuilt on every load, so read back what the resource was sent
+			const params = this.options.resource && this.$list?.params
+			if (params && control.fieldname in params) {
+				return params[control.fieldname]
+			}
+			return control.default || undefined
+		},
 		onFilterControlChange(control) {
 			// update params directly if resource is provided
 			// else update filters in list resource
@@ -574,7 +602,8 @@ export default {
 					[control.fieldname]: control.value,
 				}
 				this.$list.update({ params })
-				this.$list.reload()
+				if (control.type === 'data') this.reloadAfterTyping()
+				else this.reloadWhenIdle()
 				return
 			}
 			if (this.options.updateFilters) {
