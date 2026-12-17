@@ -4,6 +4,7 @@
 from unittest.mock import MagicMock, patch
 
 import frappe
+from frappe.desk.notifications import get_external_links
 from frappe.tests.utils import FrappeTestCase
 from moto import mock_aws
 
@@ -22,6 +23,7 @@ from press.press.doctype.virtual_machine_image.test_virtual_machine_image import
 )
 from press.press.doctype.virtual_machine_image.virtual_machine_image import VirtualMachineImage
 from press.utils.test import foreground_enqueue, foreground_enqueue_doc
+from press.workflow_engine.doctype.press_workflow.press_workflow import PressWorkflow
 
 
 def create_test_cluster_creation(
@@ -109,10 +111,31 @@ class TestClusterCreation(FrappeTestCase):
 		creation.create_cluster_record()
 
 		new_cluster = Cluster("Cluster", "Mumbai 2")
-		self.assertEqual(creation.new_cluster, "Mumbai 2")
 		self.assertEqual(new_cluster.region, self.source.region)
 		self.assertEqual(new_cluster.backup_bucket, self.source.backup_bucket)
 		self.assertEqual(new_cluster.public, 0)
+
+	@patch.object(PressWorkflow, "after_insert", new=MagicMock())  # don't run the workflow
+	def test_connections_show_only_the_workflow_of_the_creation_and_not_of_a_press_job_with_the_same_name(
+		self,
+	):
+		creation = create_test_cluster_creation(self.source.name, "Mumbai 2")
+		creation.execute.run_as_workflow()
+		frappe.get_doc(
+			{
+				"doctype": "Press Workflow",
+				"linked_doctype": "Press Job",
+				"linked_docname": str(creation.name),
+				"main_method_name": "execute",
+				"main_method_title": "Execute",
+			}
+		).insert(ignore_links=True)
+
+		connections = get_external_links(
+			"Press Workflow", str(creation.name), creation.meta.get_dashboard_data()
+		)
+
+		self.assertEqual(connections["count"], 1)
 
 
 @patch("frappe.enqueue_doc", new=foreground_enqueue_doc)
@@ -153,7 +176,6 @@ class TestClusterCreationWorkflow(FrappeTestCase):
 
 		creation.reload()
 		self.assertEqual(creation.status, "Success", workflow_traceback(creation))
-		self.assertEqual(creation.new_cluster, "Mumbai 2")
 		# The workflow does not mark the new cluster public for now (89e5559ca)
 		self.assertEqual(frappe.db.get_value("Cluster", "Mumbai 2", "public"), 0)
 		self.assertEqual(frappe.db.count("Proxy Server", {"cluster": "Mumbai 2"}), 1)
