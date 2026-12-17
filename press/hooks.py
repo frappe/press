@@ -541,6 +541,8 @@ default_log_clearing_doctypes = {
 	"Mpesa Request Log": 365,
 	"Razorpay Webhook Log": 365,
 	"Stripe Webhook Log": 365,
+	# The query text of a log can hold personal data from the customer's site.
+	"SQL Playground Log": 365,
 }
 
 
