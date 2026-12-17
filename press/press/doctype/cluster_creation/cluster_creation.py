@@ -30,7 +30,6 @@ class ClusterCreation(WorkflowBuilder):
 		app_server_count: DF.Int
 		duration: DF.Duration | None
 		end: DF.Datetime | None
-		new_cluster: DF.Link | None
 		new_cluster_name: DF.Data
 		source_cluster: DF.Link
 		start: DF.Datetime | None
@@ -86,7 +85,7 @@ class ClusterCreation(WorkflowBuilder):
 	@task
 	def create_cluster_record(self):
 		"""Create Cluster"""
-		if self.new_cluster:
+		if frappe.db.exists("Cluster", self.new_cluster_name):
 			return
 
 		source: Cluster = self.source_cluster_doc
@@ -139,13 +138,12 @@ class ClusterCreation(WorkflowBuilder):
 			cluster_data["frappe_compute_api_key"] = source.frappe_compute_api_key
 			cluster_data["frappe_compute_api_secret"] = source.get_password("frappe_compute_api_secret")
 
-		new_cluster = frappe.get_doc(cluster_data).insert(ignore_permissions=True)
-		self.db_set("new_cluster", new_cluster.name)
+		frappe.get_doc(cluster_data).insert(ignore_permissions=True)
 
 	@task(queue="long", timeout=3600)
 	def copy_images_if_needed(self):
 		"""Copy VM Images"""
-		cluster: Cluster = frappe.get_doc("Cluster", self.new_cluster)
+		cluster: Cluster = frappe.get_doc("Cluster", self.new_cluster_name)
 		if cluster.images_available >= 1:
 			return
 		cluster._add_images()
@@ -153,7 +151,7 @@ class ClusterCreation(WorkflowBuilder):
 	@task
 	def create_proxy_server(self):
 		"""Create Proxy Server"""
-		cluster: Cluster = frappe.get_doc("Cluster", self.new_cluster)
+		cluster: Cluster = frappe.get_doc("Cluster", self.new_cluster_name)
 		proxy, proxy_job = cluster.create_server("Proxy Server", _DEFAULT_SERVER_TITLE)
 		self.kv.set("proxy_server", proxy.name)
 		self.kv.set("proxy_job_name", proxy_job.name)
@@ -161,7 +159,7 @@ class ClusterCreation(WorkflowBuilder):
 	@task
 	def create_server_pairs(self, pair_index=1):
 		"""Create DB and App Server Pairs"""
-		cluster: Cluster = frappe.get_doc("Cluster", self.new_cluster)
+		cluster: Cluster = frappe.get_doc("Cluster", self.new_cluster_name)
 		cluster.proxy_server = self.kv.get("proxy_server")
 
 		app_plan = (
@@ -224,12 +222,12 @@ class ClusterCreation(WorkflowBuilder):
 	def clone_server_plans(self):
 		"""Clone Server Plans to New Cluster"""
 		for plan_name in frappe.get_all("Server Plan", {"cluster": self.source_cluster}, pluck="name"):
-			new_name = f"{plan_name} - {self.new_cluster}"
+			new_name = f"{plan_name} - {self.new_cluster_name}"
 			if frappe.db.exists("Server Plan", new_name):
 				continue
 			plan = frappe.copy_doc(frappe.get_doc("Server Plan", plan_name))
 			plan.name = None
-			plan.cluster = self.new_cluster
+			plan.cluster = self.new_cluster_name
 			plan.insert(set_name=new_name, ignore_permissions=True, ignore_if_duplicate=True)
 
 	@task(queue="long", timeout=1800)
@@ -313,4 +311,4 @@ class ClusterCreation(WorkflowBuilder):
 	@task
 	def mark_new_cluster_public(self):
 		"""Mark New Cluster as Public"""
-		frappe.db.set_value("Cluster", self.new_cluster, "public", 1)
+		frappe.db.set_value("Cluster", self.new_cluster_name, "public", 1)
