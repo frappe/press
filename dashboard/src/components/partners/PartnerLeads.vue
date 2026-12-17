@@ -157,6 +157,7 @@ export default {
 							type: 'select',
 							fieldname: 'status',
 							label: 'Status',
+							class: 'sm:w-48',
 							options: [
 								'All',
 								'Open',
@@ -176,6 +177,7 @@ export default {
 							type: 'select',
 							fieldname: 'source',
 							label: 'Lead Source',
+							class: 'sm:w-44',
 							options: [
 								{ label: 'All', value: 'All' },
 								{ label: 'Partner Owned', value: 'Partner Owned' },
@@ -187,6 +189,7 @@ export default {
 							type: 'select',
 							fieldname: 'lead_owner',
 							label: 'Lead Owner',
+							class: 'sm:w-44',
 							options: [
 								{ label: 'All', value: 'All' },
 								...leadOwners.map((owner) => ({
@@ -199,6 +202,7 @@ export default {
 							type: 'checkbox',
 							fieldname: 'is_starter_pack',
 							label: 'Starter Pack',
+							class: 'whitespace-nowrap',
 						},
 					]
 				},

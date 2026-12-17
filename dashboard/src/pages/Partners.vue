@@ -1,5 +1,8 @@
 <template>
-	<div class="flex h-full flex-col">
+	<!-- Reserve scrollbar space, so the page does not shift when a list gets shorter -->
+	<div
+		class="flex h-full flex-col [&_[role=tabpanel]]:[scrollbar-gutter:stable]"
+	>
 		<div class="sticky top-0 z-10 shrink-0">
 			<Header>
 				<FBreadcrumbs
