@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import json
+from collections.abc import Callable
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -12,7 +13,7 @@ from frappe.utils import add_to_date, now_datetime, time_diff_in_seconds
 
 from press.mcp import browser_fetch, follow_ups, runner, server_fetch
 from press.mcp.browser_fetch import NeedsBrowser
-from press.press.doctype.troubleshoot_conversation import access, thinking, ticket_form
+from press.press.doctype.troubleshoot_conversation import access, thinking, ticket_form, ticket_reply
 from press.press.doctype.troubleshoot_conversation.chat_model import (
 	ChatModel,
 	ContextTooLong,
@@ -64,6 +65,7 @@ ACCESS_SKIPPED_FOR_QUESTION = (
 	"with the access you have."
 )
 DRAFT_TOOL = "draft_support_ticket"
+REPLY_TOOL = "draft_ticket_reply"
 FEEDBACK_TOOL = "ask_for_feedback"
 # Most people leave after the first answer, so the ask comes with it rather than at a chat's end
 FEEDBACK_PROMPT = (
@@ -543,16 +545,20 @@ class TroubleshootConversation(Document):
 		}
 
 	def chat_view(self, transcript: list[dict] | None = None) -> list[dict]:
-		"""The questions and answers that the chat page shows, with the tool calls and ticket draft behind each."""
+		"""The questions and answers that the chat page shows, with the tool calls and drafts behind each."""
 		transcript = self.transcript() if transcript is None else transcript
 		drafts, filed = self.drafts(transcript), self.filed_tickets()
-		view, steps, draft, replies = [], [], None, None
+		reply_drafts = self.drafts(transcript, REPLY_TOOL)
+		view, steps, draft, reply, replies = [], [], None, None, None
 		for message in transcript:
 			if message["role"] == "user":
 				view.append({"role": "user", "content": message["content"]})
 			elif message["role"] == "tool" and message["tool_call_id"] in drafts:
 				name = message["tool_call_id"]
 				draft = {"draft": name, **drafts[name], "filed": filed.get(name)}
+			elif message["role"] == "tool" and message["tool_call_id"] in reply_drafts:
+				name = message["tool_call_id"]
+				reply = {"draft": name, **reply_drafts[name], "sent": filed.get(name)}
 			elif message["role"] == "assistant" and message.get("tool_calls"):
 				steps += [*note_step(message), *(call_step(call) for call in shown_calls(message))]
 				replies = suggested_replies(message) or replies
@@ -565,11 +571,12 @@ class TroubleshootConversation(Document):
 						"stopped": content == STOPPED_ANSWER,
 						"steps": steps,
 						"ticket": draft,
+						"ticket_reply": reply,
 						# None when the model skipped the call, such as for a question it declined
 						"follow_ups": replies or [],
 					}
 				)
-				steps, draft, replies = [], None, None
+				steps, draft, reply, replies = [], None, None, None
 		return view
 
 	def progress_view(self, transcript: list[dict]) -> dict:
@@ -595,14 +602,14 @@ class TroubleshootConversation(Document):
 		]
 		return {"steps": steps, "run_started": self.run_started}
 
-	def drafts(self, transcript: list[dict]) -> dict[str, dict]:
-		"""The ticket drafts the model made, by the id of the call that made each one."""
+	def drafts(self, transcript: list[dict], tool: str = DRAFT_TOOL) -> dict[str, dict]:
+		"""The ticket or reply drafts the model made, by the id of the call that made each one."""
 		calls = {
 			call["id"]
 			for message in transcript
 			if message["role"] == "assistant"
 			for call in message.get("tool_calls") or []
-			if call["function"]["name"] == DRAFT_TOOL
+			if call["function"]["name"] == tool
 		}
 		results = [
 			message
@@ -629,8 +636,21 @@ class TroubleshootConversation(Document):
 			)
 		submitted = ticket(subject, description, fields)
 		submitted["description"] += ticket_form.resource_line(self.resource_type, self.resource)
-		if filed := self.filed_tickets().get(draft):
-			return filed
+		return self.send_once(draft, submitted["subject"], lambda: Helpdesk().file_ticket(submitted))
+
+	def send_ticket_reply(self, draft: str, message: str) -> str:
+		"""Add the user's version of a reply draft to their ticket, once per draft, and return its page."""
+		reply = self.drafts(self.transcript(), REPLY_TOOL).get(draft) or {}
+		if not reply:
+			frappe.throw(
+				"Troubleshoot didn't draft that reply in this conversation. Send it from the conversation where it was drafted."
+			)
+		return self.send_once(draft, reply["subject"], lambda: ticket_reply.send(reply["ticket"], message))
+
+	def send_once(self, draft: str, subject: str, send: Callable[[], str]) -> str:
+		"""Run `send` once per draft, and return the ticket page it gave."""
+		if sent := self.filed_tickets().get(draft):
+			return sent
 		try:
 			# The unique (conversation, draft) row makes a second click wait, then fail here
 			record = TroubleshootSupportTicket(
@@ -641,7 +661,7 @@ class TroubleshootConversation(Document):
 			# A locking read sees the row the first click committed, which this request's snapshot predates
 			filters = {"conversation": self.name, "draft": draft}
 			return frappe.db.get_value("Troubleshoot Support Ticket", filters, "ticket", for_update=True)
-		record.db_set({"subject": submitted["subject"], "ticket": Helpdesk().file_ticket(submitted)})
+		record.db_set({"subject": subject, "ticket": send()})
 		return record.ticket
 
 	def on_trash(self):

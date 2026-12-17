@@ -336,6 +336,14 @@ def create_ticket(
 	return {"ticket": doc.file_support_ticket(draft, subject, description, values)}
 
 
+@frappe.whitelist(methods=["POST"])
+def send_ticket_reply(conversation: str, draft: str, message: str) -> dict:
+	"""Add the user's version of one of Troubleshoot's reply drafts to their ticket on Helpdesk."""
+	start_team_context()
+	doc = own_conversation(conversation)
+	return {"ticket": doc.send_ticket_reply(draft, message)}
+
+
 def start_team_context():
 	check_troubleshoot_enabled()
 	# Staff act as a member of the team picked in the dashboard, as the Troubleshoot banner says

@@ -123,6 +123,7 @@ class TestTroubleshootRun(FrappeTestCase):
 				"stopped": False,
 				"steps": [{"label": "list_doctypes", "detail": "{}"}],
 				"ticket": None,
+				"ticket_reply": None,
 				"follow_ups": [],
 			},
 		)
