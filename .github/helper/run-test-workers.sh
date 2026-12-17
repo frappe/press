@@ -52,9 +52,12 @@ for n in $(seq 1 "$workers"); do
 	worker_site=$site
 	[ "$n" -gt 1 ] && worker_site=${site}_$n
 	# Each worker saves its own coverage data file; "coverage combine" joins them.
-	(cd sites && COVERAGE_FILE=.coverage.worker-$n ../env/bin/python "$worker" \
-		--app press --site "$worker_site" --queue "$counter" --chunks "$chunks" --coverage) \
-		>"$log_dir/worker-$n.log" 2>&1 &
+	# The prefix tells the workers apart in the live log of the job.
+	(
+		cd sites && PYTHONUNBUFFERED=1 COVERAGE_FILE=.coverage.worker-$n ../env/bin/python "$worker" \
+			--app press --site "$worker_site" --queue "$counter" --chunks "$chunks" --coverage 2>&1 |
+			sed -u "s/^/[worker $n] /" | tee "$log_dir/worker-$n.log"
+	) &
 	pids+=("$!")
 done
 
@@ -62,7 +65,6 @@ status=0
 for pid in "${pids[@]}"; do
 	wait "$pid" || status=1
 done
-cat "$log_dir"/worker-*.log
 
 (
 	cd sites &&

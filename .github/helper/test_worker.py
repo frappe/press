@@ -13,6 +13,7 @@ import argparse
 import fcntl
 import os
 import sys
+import time
 import traceback
 
 
@@ -31,7 +32,8 @@ def take_chunk(queue_path):
 
 def run_chunk(runner, chunk, chunks):
 	"""Runs one chunk like `run-parallel-tests` does, but does not exit. Returns True if it passed."""
-	print(f"::group::Chunk {chunk}/{chunks} on {runner.site}", flush=True)
+	print(f"Chunk {chunk}/{chunks}: start", flush=True)
+	start = time.monotonic()
 	try:
 		runner.build_number = chunk
 		runner.setup_test_file_list()
@@ -43,7 +45,7 @@ def run_chunk(runner, chunk, chunks):
 		traceback.print_exc()
 		return False
 	finally:
-		print("::endgroup::", flush=True)
+		print(f"Chunk {chunk}/{chunks}: end in {time.monotonic() - start:.0f}s", flush=True)
 
 
 def main(options):

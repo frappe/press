@@ -430,6 +430,7 @@ jobs:
     needs: [changes, install]
     name: Server
     runs-on: ${{ vars.SELF_HOSTED_RUNNERS == 'true' && !github.event.pull_request.head.repo.fork && 'press' || 'ubuntu-24.04' }} # Same as install, which builds bench-dir
+    timeout-minutes: 40 # A hung worker must not hold the runner for GitHub's 6 hours.
     if: needs.changes.outputs.changed-python == 'true' || needs.changes.outputs.changed-json == 'true' || needs.changes.outputs.changed-build == 'true'
 
     steps:
