@@ -17,6 +17,7 @@ from frappe.utils.synchronization import filelock
 
 from press.exceptions import AlertRuleNotEnabled
 from press.press.doctype.incident.incident import (
+	BUILD_SERVER_DISK_FULL_ALERT,
 	DISK_FULL_ALERT,
 	INCIDENT_ALERT,
 	INCIDENT_SCOPE,
@@ -114,7 +115,7 @@ class AlertmanagerWebhookLog(Document):
 		return self.parsed_group_labels.get(INCIDENT_SCOPE)
 
 	def after_insert(self):
-		if self.alert in (INCIDENT_ALERT, DISK_FULL_ALERT):
+		if self.alert in (INCIDENT_ALERT, DISK_FULL_ALERT, BUILD_SERVER_DISK_FULL_ALERT):
 			enqueue_doc(
 				self.doctype,
 				self.name,
@@ -218,6 +219,8 @@ class AlertmanagerWebhookLog(Document):
 			return
 		if self.alert == DISK_FULL_ALERT:
 			self.create_disk_full_incidents()
+		elif self.alert == BUILD_SERVER_DISK_FULL_ALERT:
+			self.create_build_server_disk_full_incidents()
 		elif self.alert == INCIDENT_ALERT and not self.is_ignored_on(self.server) and self.is_enough_firing:
 			self.create_incident(self.server)
 
@@ -225,6 +228,15 @@ class AlertmanagerWebhookLog(Document):
 		for server in app_servers_of(instances_in_payload(self.payload)):
 			if frappe.db.get_value("Server", server, "public") and not self.is_ignored_on(server):
 				self.create_incident(server)
+
+	def create_build_server_disk_full_incidents(self):
+		"""A full server out of rotation fails no build, so only servers in rotation get one."""
+		for server in frappe.get_all(
+			"Server",
+			{"name": ("in", list(instances_in_payload(self.payload))), "use_for_build": 1},
+			pluck="name",
+		):
+			self.create_incident(server)
 
 	def is_ignored_on(self, server: str) -> bool:
 		cluster = frappe.get_value("Server", server, "cluster")
@@ -340,7 +352,7 @@ def instances_in_payload(payload: str) -> set[str]:
 	return {alert["labels"]["instance"] for alert in json.loads(payload)["alerts"]}
 
 
-def disk_full_servers() -> set[str]:
+def disk_full_servers(alert: str = DISK_FULL_ALERT) -> set[str]:
 	"""App servers whose disk is currently full, as of the alerts we've been sent.
 
 	Derived from the webhook log on every read instead of kept as state, so a
@@ -349,7 +361,7 @@ def disk_full_servers() -> set[str]:
 	logs = frappe.get_all(
 		"Alertmanager Webhook Log",
 		filters={
-			"alert": DISK_FULL_ALERT,
+			"alert": alert,
 			"creation": (">", add_to_date(frappe.utils.now(), hours=-DISK_FULL_ALERT_WINDOW_HOURS)),
 		},
 		fields=["status", "payload"],

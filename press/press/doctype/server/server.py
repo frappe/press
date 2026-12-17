@@ -2811,6 +2811,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				server=self,
 				user=self._ssh_user(),
 				port=self._ssh_port(),
+				variables={"prune_old_images": self.prunes_old_images()},
 			)
 			play = ansible.run()
 			if play.status != "Success" and throw_on_failure:
@@ -2821,6 +2822,12 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			if throw_on_failure:
 				frappe.throw("Failed to prune docker system")  # nosemgrep
 			return None
+
+	def prunes_old_images(self) -> bool:
+		"""A server without benches runs no image. Not use_for_build: a full build server is out of rotation."""
+		return self.doctype == "Server" and not frappe.db.exists(
+			"Bench", {"server": self.name, "status": ("!=", "Archived")}
+		)
 
 	def get_nat_gateway_ip(self):
 		if hasattr(self, "nat_server") and self.nat_server:
@@ -4003,6 +4010,24 @@ class Server(BaseServer):
 			self.status = "Broken"
 			log_error("Server Setup Exception", server=self.as_dict())
 		self.save()
+
+	@frappe.whitelist()
+	def install_build_server_python(self):
+		frappe.enqueue_doc(
+			self.doctype, self.name, "_install_build_server_python", queue="long", timeout=4000
+		)
+
+	def _install_build_server_python(self):
+		"""The agent's pre-build check needs python3.14 for apps that allow it. Ubuntu 22.04 has none."""
+		try:
+			Ansible(
+				playbook="build_server_python.yml",
+				server=self,
+				user=self._ssh_user(),
+				port=self._ssh_port(),
+			).run()
+		except Exception:
+			log_error("Build Server Python Install Exception", doc=self)
 
 	def get_proxy_ip(self):
 		# In case of standalone setup, proxy is not required.
