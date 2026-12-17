@@ -27,6 +27,11 @@ OWN_SERVER = (
 	"Site {site} runs on this team's own {kind} {host}, not a shared one. "
 	'Use server_analytics with name "{host}" for its metrics.'
 )
+NO_HOST = 'Site {site} has no {kind} on record. Use server="application" for the server that runs its bench.'
+# A private server of another team: don't name it, server_analytics would refuse it too
+UNAVAILABLE = (
+	"Metrics for the {kind} under Site {site} aren't available. Check the site's own metrics instead."
+)
 
 
 @dashboard_mcp.tool(annotations=READ_ONLY)
@@ -70,6 +75,10 @@ class SharedHost:
 	def doctype_label(self) -> str:
 		return "Database Server" if self.database else "Application Server"
 
+	@property
+	def kind(self) -> str:
+		return "database server" if self.database else "server"
+
 	def find(self) -> str:
 		application = frappe.db.get_value("Site", self.site, "server")
 		if not self.database:
@@ -77,9 +86,14 @@ class SharedHost:
 		return frappe.db.get_value("Server", application, "database_server")
 
 	def check_shared(self):
-		if not frappe.db.get_value(self.doctype, self.name, "public"):
-			kind = "database server" if self.database else "server"
-			frappe.throw(OWN_SERVER.format(site=self.site, kind=kind, host=self.name))
+		if not self.name:
+			frappe.throw(NO_HOST.format(site=self.site, kind=self.kind))
+		public, team = frappe.db.get_value(self.doctype, self.name, ("public", "team")) or (0, None)
+		if public:
+			return
+		if team == frappe.local.team().name:
+			frappe.throw(OWN_SERVER.format(site=self.site, kind=self.kind, host=self.name))
+		frappe.throw(UNAVAILABLE.format(site=self.site, kind=self.kind))
 
 	def check_query(self, query: str):
 		queries = DATABASE_QUERIES if self.database else SERVER_QUERIES
