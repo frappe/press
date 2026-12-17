@@ -101,6 +101,7 @@ const countryList = computed(() => {
 	}));
 });
 
+const emit = defineEmits(['success']);
 const errorMessage = ref('');
 const newLeadInfo = createResource({
 	url: 'press.api.partner.add_new_lead',
@@ -119,6 +120,7 @@ const newLeadInfo = createResource({
 	onSuccess: () => {
 		toast.success('New Lead created successfully');
 		show.value = false;
+		emit('success');
 	},
 	onError: (e) => {
 		errorMessage.value = e.messages[0] || 'Failed to create lead';

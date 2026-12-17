@@ -77,6 +77,10 @@ export default {
 						url: 'press.api.partner.get_partner_leads',
 						auto: true,
 						initialData: [],
+						onError() {
+							// Drop the old rows, they do not match the new filters
+							this.$resources.list.setData([])
+						},
 						transform(data) {
 							return data.map((d) => {
 								return {
@@ -204,7 +208,7 @@ export default {
 						params: { leadId: row.name },
 					})
 				},
-				primaryAction: () => {
+				primaryAction: ({ listResource: leads }) => {
 					return {
 						label: 'Add Lead',
 						variant: 'solid',
@@ -215,6 +219,10 @@ export default {
 							return renderDialog(
 								h(NewPartnerLead, {
 									modelValue: true,
+									onSuccess: () => {
+										leads.reload()
+										this.$resources.leadStats.reload()
+									},
 								}),
 							)
 						},
