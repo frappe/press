@@ -35,10 +35,12 @@
 					</div>
 				</div>
 				<div>
+					<ErrorMessage class="mb-2" :message="updateFollowup.error" />
 					<Button
 						class="w-full"
 						variant="solid"
 						label="Update Followup Details"
+						:loading="updateFollowup.loading"
 						@click="updateFollowup.submit()"
 					/>
 				</div>
@@ -47,7 +49,13 @@
 	</Dialog>
 </template>
 <script setup>
-import { createResource, DatePicker, Dialog, FormControl } from 'frappe-ui'
+import {
+	createResource,
+	DatePicker,
+	Dialog,
+	ErrorMessage,
+	FormControl,
+} from 'frappe-ui'
 import { computed, reactive, ref } from 'vue'
 import { getTeam } from '../../data/team'
 
@@ -77,10 +85,10 @@ createResource({
 		return { id: props.id, lead: props.leadId }
 	},
 	onSuccess: (data) => {
-		if (!data) return ''
+		if (!data?.length) return
 		let res = data[0]
 		Object.assign(followup_details, {
-			followup_date: new Date(res.date).toISOString() || '',
+			followup_date: res.date ? new Date(res.date).toISOString() : '',
 			followup_by: res.followup_by || '',
 			communication_type: res.communication_type || '',
 			spoke_to: res.spoke_to || '',
