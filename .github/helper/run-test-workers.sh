@@ -24,7 +24,7 @@ for n in $(seq 2 "$workers"); do
 	clone=${site}_$n
 	rm -rf "sites/$clone"
 	cp -a "sites/$site" "sites/$clone"
-	./env/bin/python -c 'import json, sys; p = sys.argv[1]; c = json.load(open(p)); c["db_name"] = sys.argv[2]; json.dump(c, open(p, "w"), indent=1)' "sites/$clone/site_config.json" "${db}_$n"
+	./env/bin/python -c 'import json, sys; p = sys.argv[1]; c = json.load(open(p)); c["db_name"] = c["db_user"] = sys.argv[2]; json.dump(c, open(p, "w"), indent=1)' "sites/$clone/site_config.json" "${db}_$n"
 	(
 		docker exec -i mariadb mariadb --user=root --password=root <<-SQL &&
 			DROP DATABASE IF EXISTS \`${db}_$n\`;
@@ -68,7 +68,7 @@ done
 
 (
 	cd sites &&
-		../env/bin/python -m coverage combine .coverage.worker-* &&
+		../env/bin/python -m coverage combine &&
 		../env/bin/python -m coverage xml -o coverage.xml
 ) || echo "::warning::Could not combine the coverage of the workers"
 
