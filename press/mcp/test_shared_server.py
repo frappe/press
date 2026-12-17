@@ -24,7 +24,7 @@ def create_database_server_record(team: str, public: int) -> str:
 	return name
 
 
-def create_server_record(team: str, public: int, database_server: str) -> str:
+def create_server_record(team: str, public: int, database_server: str | None) -> str:
 	"""Insert a bare Server row without running any hooks. For use in tests only."""
 	name = f"f{frappe.generate_hash(length=6)}.example.com"
 	Server = frappe.qb.DocType("Server")
@@ -106,6 +106,27 @@ class TestSharedServerAnalytics(FrappeTestCase):
 		self.sign_in()
 		with self.assertRaisesRegex(frappe.ValidationError, "own database server"):
 			shared_server_analytics(site, "memory", *WINDOW, server="database")
+		metrics.assert_not_called()
+
+	def test_doesnt_name_a_private_server_of_another_team(self, metrics):
+		other_team = create_test_press_admin_team().name
+		database = create_database_server_record(other_team, 0)
+		server = create_server_record(other_team, 0, database)
+		site = create_site_record(self.team.name, server)
+		self.sign_in()
+		for kind, host in (("application", server), ("database", database)):
+			with self.assertRaisesRegex(frappe.ValidationError, "aren't available") as raised:
+				shared_server_analytics(site, "cpu", *WINDOW, server=kind)
+			self.assertNotIn(host, str(raised.exception))
+			self.assertNotIn("server_analytics", str(raised.exception))
+		metrics.assert_not_called()
+
+	def test_says_when_the_site_has_no_database_server(self, metrics):
+		server = create_server_record(self.public_team, 1, None)
+		site = create_site_record(self.team.name, server)
+		self.sign_in()
+		with self.assertRaisesRegex(frappe.ValidationError, f"Site {site} has no database server on record"):
+			shared_server_analytics(site, "cpu", *WINDOW, server="database")
 		metrics.assert_not_called()
 
 	def test_refuses_a_database_metric_on_the_application_server(self, metrics):
