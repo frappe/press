@@ -291,6 +291,15 @@ class Agent:
 			site=site.name,
 		)
 
+	def prune_files(self, site, file_types: list[str], older_than_days: int):
+		return self.create_agent_job(
+			"Prune Files",
+			f"benches/{site.bench}/sites/{site.name}/files/prune",
+			data={"file_types": file_types, "older_than_days": older_than_days},
+			bench=site.bench,
+			site=site.name,
+		)
+
 	def rename_upstream_site(self, server: str, site, new_name: str, domains: list[str]):
 		_server = frappe.get_doc("Server", server)
 		ip = _server.ip if _server.is_self_hosted else _server.private_ip
