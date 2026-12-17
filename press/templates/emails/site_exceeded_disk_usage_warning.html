@@ -9,12 +9,12 @@
             Site <strong>{{ site }}</strong> exceeds its plan limits
         </p>
         <p class="mb-2">Your site uses more than your plan allows:</p>
-        <ul class="mb-4">
+        <ul class="mb-4 list-disc" style="padding-left: 1.5rem;">
             {% if current_disk_usage > 100 %}
-            <li>Disk usage (the files of your site) is <strong>{{ current_disk_usage }}%</strong> of the plan limit.</li>
+            <li class="mb-2">Disk usage (the files of your site) is <strong>{{ current_disk_usage }}%</strong> of the plan limit.</li>
             {% endif %}
             {% if current_database_usage > 100 %}
-            <li>Database usage is <strong>{{ current_database_usage }}%</strong> of the plan limit.</li>
+            <li class="mb-2">Database usage is <strong>{{ current_database_usage }}%</strong> of the plan limit.</li>
             {% endif %}
         </ul>
 
@@ -33,31 +33,31 @@
 
         <p class="mb-2 font-bold">How to prevent the suspension</p>
         <p class="mb-2">Do one or more of these:</p>
-        <ul class="mb-4">
-            <li>
+        <ul class="mb-4 list-disc" style="padding-left: 1.5rem;">
+            <li class="mb-2">
                 <strong>Upgrade to a higher plan.</strong> Open your site in the dashboard and click Change Plan.
                 For the steps, read
-                {{ utils.link('How to change a site plan', 'https://docs.frappe.io/cloud/how-to-change-a-site-plan') }}.
+                <a class="text-blue-600 underline" href="https://docs.frappe.io/cloud/how-to-change-a-site-plan">How to change a site plan</a>.
             </li>
             {% if current_database_usage > 100 %}
-            <li>
+            <li class="mb-2">
                 <strong>Delete old logs.</strong> Use the
-                {{ utils.link('Prune old logs', prune_logs_link) }} action in the Actions tab of your site.
+                <a class="text-blue-600 underline" href="{{ prune_logs_link }}">Prune old logs</a> action in the Actions tab of your site.
                 It permanently deletes old document versions, error logs and other logs.
                 To find the tables that use the most space, use
-                {{ utils.link('Database Analyzer', 'https://docs.frappe.io/cloud/database-analyzer') }}.
+                <a class="text-blue-600 underline" href="https://docs.frappe.io/cloud/database-analyzer">Database Analyzer</a>.
             </li>
             {% endif %}
             {% if current_disk_usage > 100 %}
-            <li>
+            <li class="mb-2">
                 <strong>Delete files that you do not need.</strong> Open the File list on your site and delete
                 old attachments and uploads. Backups do not count toward the disk usage.
             </li>
             {% endif %}
             {% if troubleshoot_link %}
-            <li>
+            <li class="mb-2">
                 <strong>Ask Troubleshoot.</strong> Ask
-                {{ utils.link('Troubleshoot', troubleshoot_link) }}, the assistant in your dashboard,
+                <a class="text-blue-600 underline" href="{{ troubleshoot_link }}">Troubleshoot</a>, the assistant in your dashboard,
                 what uses the most storage on your site and how to reduce it.
             </li>
             {% endif %}
@@ -67,7 +67,7 @@
             plan limits again.
         </p>
         <p class="mb-4">
-            If you need help, contact {{ utils.link('Frappe Cloud Support', 'https://support.frappe.io') }}.
+            If you need help, contact <a class="text-blue-600 underline" href="https://support.frappe.io">Frappe Cloud Support</a>.
         </p>
 
         {{ utils.button('Change Plan', plan_link, true) }}
