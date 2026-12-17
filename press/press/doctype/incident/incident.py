@@ -61,6 +61,7 @@ if TYPE_CHECKING:
 
 INCIDENT_ALERT = "Sites Down"  # TODO: make it a field or child table somewhere #
 DISK_FULL_ALERT = "Disk Full"
+BUILD_SERVER_DISK_FULL_ALERT = "Build Server Disk Full"
 INCIDENT_SCOPE = (
 	"server"  # can be bench, cluster, server, etc. Not site, minor code changes required for that
 )
@@ -146,10 +147,18 @@ class Incident(WebsiteGenerator):
 		if self.is_disk_full:
 			self.subtype = "Disk full"
 			self.categorize_disk_full_issue()
+		elif self.is_build_server_disk_full:
+			self.subject = f"Build server disk full: {self.server}"
+			self.likely_cause = "Docker images and build cache filled the build disk"
+			self.add_corrective_suggestion("Run Prune Docker system on the server")
 
 	@property
 	def is_disk_full(self) -> bool:
 		return self.alert == DISK_FULL_ALERT
+
+	@property
+	def is_build_server_disk_full(self) -> bool:
+		return self.alert == BUILD_SERVER_DISK_FULL_ALERT
 
 	@property
 	def is_deploy_failure(self) -> bool:
@@ -162,7 +171,12 @@ class Incident(WebsiteGenerator):
 	@property
 	def has_known_cause(self) -> bool:
 		"""Needs no diagnosis, and affects no one customer"""
-		return self.is_disk_full or self.is_deploy_failure or self.is_stuck_builds
+		return (
+			self.is_disk_full
+			or self.is_build_server_disk_full
+			or self.is_deploy_failure
+			or self.is_stuck_builds
+		)
 
 	@property
 	def global_phone_call_enabled(self) -> bool:
@@ -945,6 +959,8 @@ class Incident(WebsiteGenerator):
 
 		if self.is_disk_full:
 			return self.server in disk_full_servers()
+		if self.is_build_server_disk_full:
+			return self.server in disk_full_servers(BUILD_SERVER_DISK_FULL_ALERT)
 		if self.is_deploy_failure:
 			return any(self.subject == deploy_failure_subject(rate) for rate in failing_deploy_rates())
 		if self.is_stuck_builds:
