@@ -1,0 +1,22 @@
+{% import "templates/emails/macros.html" as utils %}
+{% extends "templates/emails/base.html" %}
+
+{% block content %}
+
+<td class="text-base leading-6 text-gray-900">
+    <div class="p-8 bg-white from-markdown">
+        <p>Hello {{ partner_name }},</p>
+        <p>
+            {{ customer_name }} ({{ customer_email }}) unlinked your partner account from their
+            Frappe Cloud team on {{ date }}.
+        </p>
+        <p>
+            You have been removed from their team and no longer have access to their sites and servers.
+            Their billing no longer counts toward your partner contribution.
+        </p>
+        {{ utils.separator() }}
+        {{ utils.signature() }}
+    </div>
+</td>
+
+{% endblock %}
