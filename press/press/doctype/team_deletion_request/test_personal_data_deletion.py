@@ -27,7 +27,7 @@ from press.press.doctype.team_deletion_request.personal_data_erasure import (
 	erase,
 )
 from press.press.doctype.team_deletion_request.user_erasure import Column
-from press.utils.deleted_user import DELETED_USER
+from press.utils.deleted_user import DELETED_USER, REDACTED
 
 FRAPPE_CONFIRMATION = (
 	"frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request.confirm_deletion"
@@ -446,6 +446,56 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 		self.assertEqual(self.last_comment(), FAILURE_COMMENT)
 		log_error.assert_called_once()
 		sendmail.assert_not_called()
+
+	def steps(self) -> dict[str, str]:
+		rows = frappe.get_all(
+			"Personal Data Deletion Step",
+			{"parent": self.request.name},
+			["document_type", "status"],
+			order_by="idx",
+		)
+		return {row.document_type: row.status for row in rows}
+
+	def fail_the_user_erasure(self):
+		with (
+			patch.object(SingleUserErasure, "erase", side_effect=Exception("boom")),
+			patch("frappe.db.rollback"),
+			patch("frappe.log_error"),
+		):
+			self.erase()
+
+	def test_deletion_records_each_step_and_only_the_replacement_values(self):
+		create_test_team(email=self.email)
+		self.confirm()
+
+		self.erase()
+
+		self.assertEqual(len(self.steps()), 6)
+		self.assertEqual(set(self.steps().values()), {"Deleted"})
+		matrix = str(frappe.db.get_value(self.request.doctype, self.request.name, "anonymization_matrix"))
+		self.assertEqual(json.loads(matrix), {"Email": DELETED_USER, "Name": REDACTED})
+
+	def test_failed_deletion_shows_the_step_where_it_stopped(self):
+		create_test_team(email=self.email)
+		self.confirm()
+
+		self.fail_the_user_erasure()
+
+		steps = self.steps()
+		self.assertEqual(self.status(), "Pending Approval")
+		self.assertEqual(steps.pop("User Erased"), "Pending")
+		self.assertEqual(set(steps.values()), {"Deleted"})
+
+	def test_retry_completes_the_steps_of_the_failed_run_without_new_rows(self):
+		create_test_team(email=self.email)
+		self.confirm()
+		self.fail_the_user_erasure()
+
+		self.erase()
+
+		self.assertEqual(self.status(), "Deleted")
+		self.assertEqual(len(self.steps()), 6)
+		self.assertEqual(set(self.steps().values()), {"Deleted"})
 
 	def test_used_link_changes_nothing(self):
 		self.confirm()

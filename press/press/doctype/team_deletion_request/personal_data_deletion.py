@@ -16,14 +16,21 @@
 
 from __future__ import annotations
 
+import json
+
 import frappe
 from frappe import _
 from frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request import (
 	PersonalDataDeletionRequest,
 )
 
+from press.utils.deleted_user import DELETED_USER, REDACTED
+
 WEB_FORM = "request-to-delete-data"
 UNVERIFIED_DAYS = 7
+
+# The values that take the place of the personal data, never the data itself
+ANONYMIZATION_MATRIX = {"Email": DELETED_USER, "Name": REDACTED}
 
 WEB_FORM_COPY = {
 	"introduction_text": (
@@ -72,6 +79,25 @@ class PressPersonalDataDeletionRequest(PersonalDataDeletionRequest):
 
 	def notify_system_managers(self):
 		"""Frappe emails every System Manager. On Frappe Cloud the deletion needs no approval."""
+
+	def add_erasure_steps(self, steps: list[str]):
+		"""Frappe's steps follow `user_data_fields`, which the Press erasure does not use.
+
+		A retry keeps the rows of the failed run.
+		"""
+		existing = {row.document_type for row in self.deletion_steps}
+		for step in steps:
+			if step not in existing:
+				self.append("deletion_steps", {"document_type": step, "status": "Pending"})
+		self.anonymization_matrix = json.dumps(ANONYMIZATION_MATRIX, indent=4)
+		# Only the erasure job calls this, and it runs as Administrator
+		self.save(ignore_permissions=True)
+		frappe.db.commit()  # nosemgrep
+
+	def complete_step(self, step: str):
+		"""Commit with the work of the step, so that a failed run shows where it stopped."""
+		row = next(row for row in self.deletion_steps if row.document_type == step)
+		row.db_set("status", "Deleted", commit=True)
 
 	def notify_user_after_deletion(self, account: bool = True):
 		frappe.sendmail(
