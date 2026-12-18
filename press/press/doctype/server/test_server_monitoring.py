@@ -631,6 +631,21 @@ class TestPublicServerPoolHealthAlert(FrappeTestCase):
 			["ram.fc.dev", "cpu.fc.dev", "disk-high.fc.dev", "disk-low.fc.dev"],
 		)
 
+	def test_alert_lists_excluded_servers_first_within_a_group(self, send_raven_message):
+		excluded = create_test_server(public=True)
+		frappe.db.set_value("Server", excluded.name, "exclude_for_scheduling", 1)
+		in_pool = create_test_server(public=True)
+
+		_send_public_server_pool_health_alert(
+			{
+				in_pool.name: ["Disk utilization: 97.00%"],
+				excluded.name: ["Disk utilization: 91.00%"],
+			}
+		)
+
+		message = send_raven_message.call_args[0][0]
+		self.assertLess(message.index(f"| {excluded.name} |"), message.index(f"| {in_pool.name} |"))
+
 
 class TestDeployFailureRates(FrappeTestCase):
 	def test_outage_of_one_registry_alerts_while_the_overall_rate_stays_normal(self):
