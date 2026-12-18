@@ -9,6 +9,7 @@ from press.access import ownership
 from press.api.server import server_metrics
 from press.guards import role_guard
 from press.mcp import READ_ONLY, dashboard_mcp
+from press.mcp.dashboard import to_result
 
 # Whole-server totals only: nothing here names or splits out another team's sites
 SERVER_QUERIES = ("cpu", "network", "iops", "space", "loadavg", "memory", "oom_kills")
@@ -55,7 +56,7 @@ def shared_server_analytics(
 	host = SharedHost(site, server)
 	host.check_query(query)
 	metrics = server_metrics(host.name, query, timezone, start, end, host.doctype_label)
-	return {"server": host.name, **metrics}
+	return to_result({"server": host.name, **metrics})
 
 
 class SharedHost:

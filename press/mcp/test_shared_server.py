@@ -1,6 +1,7 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
+import datetime
 from unittest.mock import patch
 
 import frappe
@@ -76,6 +77,13 @@ class TestSharedServerAnalytics(FrappeTestCase):
 		result = shared_server_analytics(site, "cpu", *WINDOW)
 		metrics.assert_called_once_with(server, "cpu", *WINDOW, "Application Server")
 		self.assertEqual(result, {"server": server, "datasets": [], "labels": []})
+
+	def test_returns_the_metrics_dates_as_text(self, metrics):
+		metrics.return_value = {"datasets": [], "labels": [datetime.datetime(2026, 12, 7, 10, 30)]}
+		site = self.site_on()
+		self.sign_in()
+		result = shared_server_analytics(site, "cpu", *WINDOW)
+		self.assertEqual(result["labels"], ["2026-12-07 10:30:00"])
 
 	def test_reads_the_shared_database_server_under_the_site(self, metrics):
 		site = self.site_on()
