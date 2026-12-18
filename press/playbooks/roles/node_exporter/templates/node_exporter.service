@@ -4,7 +4,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/opt/node_exporter/node_exporter --web.listen-address=127.0.0.1:9100
+ExecStart=/opt/node_exporter/node_exporter --web.listen-address=127.0.0.1:9100 --collector.textfile.directory=/var/lib/node_exporter/textfile
 
 SyslogIdentifier=node_exporter
 Restart=always

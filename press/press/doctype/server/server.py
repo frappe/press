@@ -4004,6 +4004,24 @@ class Server(BaseServer):
 			log_error("Server Setup Exception", server=self.as_dict())
 		self.save()
 
+	@frappe.whitelist()
+	def install_build_server_egress_probe(self):
+		frappe.enqueue_doc(
+			self.doctype, self.name, "_install_build_server_egress_probe", queue="long", timeout=1200
+		)
+
+	def _install_build_server_egress_probe(self):
+		"""Time requests to GitHub, PyPI and npm from this server, for the alert on bad routes."""
+		try:
+			Ansible(
+				playbook="build_server_egress_probe.yml",
+				server=self,
+				user=self._ssh_user(),
+				port=self._ssh_port(),
+			).run()
+		except Exception:
+			log_error("Build Server Egress Probe Install Exception", doc=self)
+
 	def get_proxy_ip(self):
 		# In case of standalone setup, proxy is not required.
 		if self.is_standalone:

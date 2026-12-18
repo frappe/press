@@ -1,0 +1,6 @@
+---
+# One small request (under 100 KB) to each host that every build downloads from.
+egress_probe_urls:
+  - https://github.com/frappe/bench.git/info/refs?service=git-upload-pack
+  - https://pypi.org/simple/frappe-bench/
+  - https://registry.yarnpkg.com/is-number
