@@ -789,6 +789,7 @@ def remove_partner() -> None:
 	if member_to_remove:
 		team.remove(member_to_remove)
 	team.partner_email = ""
+	team.partnership_date = None
 	team.save(ignore_permissions=True)
 	send_partner_removed_email(partner_email, partner.billing_name if partner else None, team)
 

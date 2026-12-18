@@ -68,6 +68,7 @@ class TestRemovePartner(FrappeTestCase):
 		)
 		self.customer = create_test_press_admin_team()
 		self.customer.partner_email = self.partner.user
+		self.customer.partnership_date = "2026-01-01"
 		self.customer.append("team_members", {"user": self.partner.user})
 		self.customer.save()
 		sendmail = patch("frappe.sendmail")
@@ -102,10 +103,11 @@ class TestRemovePartner(FrappeTestCase):
 		self.assertIn(f"{self.customer.billing_name} ({self.customer.user}) unlinked your partner account", html)
 		self.assertIn("no longer have access to their sites and servers", html)
 
-	def test_unlinking_the_partner_removes_the_partner_member_and_partner_email(self):
+	def test_unlinking_the_partner_removes_the_partner_member_partner_email_and_partnership_date(self):
 		self.remove_partner_as_customer()
 		self.customer.reload()
 		self.assertFalse(self.customer.partner_email)
+		self.assertIsNone(self.customer.partnership_date)
 		self.assertNotIn(self.partner.user, [member.user for member in self.customer.team_members])
 
 	def test_paid_by_partner_team_cannot_unlink_and_no_email_is_sent(self):
@@ -137,3 +139,21 @@ class TestRemovePartner(FrappeTestCase):
 		frappe.db.set_value("Team", self.customer.name, "billing_name", "Acme Customer Ltd")
 		self.remove_partner_as_customer()
 		self.assertEqual(self.sendmail.call_args.kwargs["args"]["customer_name"], "Acme Customer Ltd")
+
+	def test_relinking_after_unlink_sets_a_fresh_partnership_date(self):
+		self.remove_partner_as_customer()
+		request = frappe.get_doc(
+			{
+				"doctype": "Partner Approval Request",
+				"partner": self.partner.name,
+				"requested_by": self.customer.name,
+				"status": "Pending",
+				"approved_by_partner": 1,
+				"approved_by_frappe": 1,
+			}
+		).insert(ignore_permissions=True)
+		customer = frappe.db.get_value(
+			"Team", self.customer.name, ["partner_email", "partnership_date"], as_dict=True
+		)
+		self.assertEqual(customer.partner_email, self.partner.user)
+		self.assertEqual(customer.partnership_date, frappe.utils.getdate(request.creation))
