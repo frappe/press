@@ -11,7 +11,7 @@
 		<div class="flex items-center justify-between text-base text-ink-gray-7">
 			<span>Monthly limit</span>
 			<Tooltip
-				text="Troubleshoot can use a share of your team's paid plans each month"
+				text="Each month Troubleshoot can use a set amount, which grows with your team's paid plans"
 			>
 				<LucideHelpCircle class="size-4 text-ink-gray-5" />
 			</Tooltip>
