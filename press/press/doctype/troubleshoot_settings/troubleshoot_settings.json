@@ -19,6 +19,7 @@
 		"consent_releases",
 		"usage_section",
 		"monthly_limit_percent",
+		"min_monthly_allowance",
 		"column_break_prices",
 		"input_token_price",
 		"cached_input_token_price",
@@ -115,7 +116,7 @@
 			"options": "Troubleshoot Consent Release"
 		},
 		{
-			"description": "Each team may spend a share of its paid plans' monthly price on the model. A question is refused once the team has used all of it, until the next month.",
+			"description": "Each month a team may spend on the model the higher of a share of its paid plans' monthly price and a minimum allowance. A question is refused once the team has used all of it, until the next month.",
 			"fieldname": "usage_section",
 			"fieldtype": "Section Break",
 			"label": "Usage Limit"
@@ -124,7 +125,18 @@
 			"description": "Share of the monthly price in USD of the team's paid site and server plans",
 			"fieldname": "monthly_limit_percent",
 			"fieldtype": "Percent",
-			"label": "Monthly Limit",
+			"label": "Share of Paid Plans",
+			"reqd": 1,
+			"default": "20"
+		},
+		{
+			"default": "10",
+			"description": "USD a team may spend each month when its share of paid plans is less. A team without paid plans gets this much",
+			"fieldname": "min_monthly_allowance",
+			"fieldtype": "Float",
+			"label": "Minimum Monthly Allowance",
+			"non_negative": 1,
+			"precision": "2",
 			"reqd": 1
 		},
 		{
@@ -158,7 +170,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-15 12:00:00.000000",
+	"modified": "2026-12-18 14:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Settings",

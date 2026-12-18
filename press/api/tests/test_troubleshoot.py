@@ -89,7 +89,7 @@ def configure_model(**settings):
 
 
 def enable_troubleshoot(team: str, plan: str | None = None):
-	"""Turn Troubleshoot on for a team, and give it the paid site it needs to use it."""
+	"""Turn Troubleshoot on for a team, and give it a paid site, which sets its monthly limit."""
 	frappe.db.set_value("Team", team, "troubleshoot_enabled", 1)
 	site = f"paid-{frappe.generate_hash(length=6)}.example.com"
 	plan = plan or create_test_plan("Site").name
