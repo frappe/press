@@ -14,7 +14,7 @@ from frappe.model.naming import make_autoname
 from frappe.tests.utils import FrappeTestCase
 
 from press.agent import MAXIMUM_AGENT_JOB_TIMEOUT, MINIMUM_RESTORE_TIMEOUT, Agent
-from press.exceptions import InsufficientSpaceOnServer
+from press.exceptions import CannotChangePlan, InsufficientSpaceOnServer
 from press.press.doctype.agent_job.agent_job import AgentJob, poll_pending_jobs
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.app_source.app_source import AppSource
@@ -251,6 +251,36 @@ class TestSite(FrappeTestCase):
 			site.deactivate()
 
 		self.assertIn(f"The site {site.name} is currently on a trial plan", str(context.exception))
+
+	def test_upi_autopay_team_with_active_mandate_can_change_from_trial_plan(self):
+		site = create_test_site("upi-trial-site")
+		site.db_set("plan", create_test_plan("Site", is_trial_plan=True).name)
+		team = frappe.get_doc("Team", site.team)
+		team.db_set("payment_mode", "UPI Autopay")
+		team.db_set("razorpay_customer_id", "cust_test_upi_trial")
+		team_user = team.user
+		frappe.db.set_value("User", team_user, "user_type", "Website User")
+		frappe.clear_cache(doctype="User")
+
+		frappe.set_user(team_user)
+		self.assertRaises(CannotChangePlan, site.can_change_plan, False)
+
+		frappe.set_user("Administrator")
+		frappe.get_doc(
+			{
+				"doctype": "Razorpay Mandate",
+				"team": team.name,
+				"token_id": "token_test_upi_trial",
+				"status": "Active",
+				"method": "emandate",
+				"auth_type": "upi",
+				"max_amount": 5000,
+				"is_default": 1,
+			}
+		).insert(ignore_permissions=True)
+
+		frappe.set_user(team_user)
+		site.can_change_plan(False)
 
 	def test_db_server_restore_space_includes_app_space_on_unified_server(self):
 		"""On a unified server (shared disk) the db requirement must include app space."""
