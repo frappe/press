@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
-"""Each month a team may spend a share of its paid plans' price on Troubleshoot's model."""
+"""Each month a team may spend a share of its paid plans' price on Troubleshoot's model, or a minimum allowance."""
 
 import datetime
 
@@ -33,9 +33,10 @@ def resets_on() -> datetime.date:
 
 
 def monthly_limit(team: str) -> float:
-	"""The share of the team's paid plans' monthly price, in USD, set in Troubleshoot Settings."""
-	percent = frappe.get_cached_doc("Troubleshoot Settings").monthly_limit_percent
-	return paid_plans_price(team) * flt(percent) / 100
+	"""The set share of the team's paid plans' monthly price in USD, or the minimum allowance if that's higher."""
+	settings = frappe.get_cached_doc("Troubleshoot Settings")
+	share = paid_plans_price(team) * flt(settings.monthly_limit_percent) / 100
+	return max(share, flt(settings.min_monthly_allowance))
 
 
 def paid_plans_price(team: str) -> float:

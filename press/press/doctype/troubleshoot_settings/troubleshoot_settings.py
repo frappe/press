@@ -40,6 +40,7 @@ class TroubleshootSettings(Document):
 		consent_version: DF.Int
 		final_round_prompt: DF.LongText
 		input_token_price: DF.Float
+		min_monthly_allowance: DF.Float
 		monthly_limit_percent: DF.Percent
 		output_token_price: DF.Float
 		press_map_prompt: DF.LongText
