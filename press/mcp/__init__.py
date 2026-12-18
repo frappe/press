@@ -61,12 +61,10 @@ def handler():
 
 
 def check_troubleshoot_enabled():
-	"""Refuse the assistant and its tools unless the team's switch is on and it pays for a site or server."""
+	"""Refuse the assistant and its tools unless the team's switch is on and the user's role allows it."""
 	team = frappe.local.team()
 	if not team.troubleshoot_enabled:
 		frappe.throw("Troubleshoot is not enabled for this team", frappe.PermissionError)
-	if not team.has_paid_subscription():
-		frappe.throw("Troubleshoot is for teams with a paid site or server", frappe.PermissionError)
 	if not role_guard.allows("allow_troubleshoot"):
 		frappe.throw(
 			"Your role in this team doesn't include Troubleshoot. Ask the team owner to turn on Troubleshoot in your role.",

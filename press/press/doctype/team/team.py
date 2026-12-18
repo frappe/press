@@ -1471,8 +1471,8 @@ class Team(Document):
 		)
 
 	def can_use_troubleshoot(self) -> bool:
-		"""The assistant spends LLM credits, so it's for flagged teams that pay for a site or server."""
-		return bool(self.troubleshoot_enabled) and self.has_paid_subscription()
+		"""The team's switch is on. Troubleshoot Settings cap what each team spends on the model."""
+		return bool(self.troubleshoot_enabled)
 
 	def has_paid_subscription(self):
 		paid_plan_filters = {
