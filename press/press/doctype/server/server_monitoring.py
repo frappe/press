@@ -631,11 +631,11 @@ def _send_public_server_pool_health_alert(server_issues: dict[str, list[str]]) -
 	}
 
 	def sort_key(server: str) -> tuple:
-		"""Group rows by their first metric in column order, highest value first."""
+		"""Group rows by their first metric in column order, excluded servers first, then highest value."""
 		values = values_by_server[server]
 		column = next((i for i, label in enumerate(labels) if label in values), len(labels))
 		value = float(values[labels[column]].rstrip("%")) if column < len(labels) else 0
-		return column, -value, server
+		return column, server not in excluded_servers, -value, server
 
 	table_rows = []
 	for server in sorted(affected_servers, key=sort_key):
