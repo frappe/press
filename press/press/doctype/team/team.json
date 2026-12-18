@@ -474,7 +474,7 @@
 			"label": "Use GitHub App Access Tokens"
 		},
 		{
-			"default": "0",
+			"default": "1",
 			"description": "Master switch for the AI Troubleshoot assistant: shows it in the dashboard and serves its MCP tools",
 			"fieldname": "troubleshoot_enabled",
 			"fieldtype": "Check",
@@ -811,7 +811,7 @@
 			"link_fieldname": "team"
 		}
 	],
-	"modified": "2026-12-17 12:00:00.000000",
+	"modified": "2026-12-18 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Team",
