@@ -69,3 +69,30 @@ class TestRootDomain(FrappeTestCase):
 
 		self.assertIn(new_site_name, root_domain.get_active_domains())
 		self.assertNotIn(old_site_name, root_domain.get_active_domains())
+
+	def test_cname_cleanup_deletes_only_in_own_hosted_zone(self):
+		from press.press.doctype.proxy_server.test_proxy_server import create_test_proxy_server
+
+		proxy = create_test_proxy_server(cluster="Mumbai")
+		root_domain = create_test_root_domain("sub.parent.test")
+		client = root_domain._boto3_client = Mock()
+		stale = {"Name": "gone.sub.parent.test.", "Type": "CNAME", "ResourceRecords": [{"Value": proxy.name}]}
+		client.get_paginator.return_value.paginate.return_value = [{"ResourceRecordSets": [stale]}]
+
+		# Only the parent zone exists: every record in it would look unused
+		client.list_hosted_zones_by_name.return_value = {
+			"HostedZones": [{"Name": "parent.test.", "Id": "/hostedzone/PARENT"}]
+		}
+		root_domain.remove_unused_cname_records()
+		client.change_resource_record_sets.assert_not_called()
+
+		client.list_hosted_zones_by_name.return_value = {
+			"HostedZones": [{"Name": "sub.parent.test.", "Id": "/hostedzone/OWN"}]
+		}
+		root_domain.remove_unused_cname_records()
+		client.change_resource_record_sets.assert_called_once()
+		kwargs = client.change_resource_record_sets.call_args.kwargs
+		self.assertEqual(kwargs["HostedZoneId"], "/hostedzone/OWN")
+		self.assertEqual(
+			kwargs["ChangeBatch"]["Changes"][0]["ResourceRecordSet"]["Name"], "gone.sub.parent.test"
+		)
