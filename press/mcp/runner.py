@@ -6,6 +6,7 @@
 import json
 
 import frappe
+from frappe.utils.response import json_handler
 
 from press.mcp import dashboard_mcp, frappe_mcp, troubleshoot_mcp
 from press.mcp.browser_fetch import NeedsBrowser
@@ -39,7 +40,8 @@ def call_tool(name: str, arguments: str) -> str:
 	except Exception as error:
 		# The model reads the error and can fix its arguments or try another tool
 		return f"Error: {error}"
-	return truncate(json.dumps(result))
+	# Metrics and documents carry datetimes; the default json.dumps would fail the whole answer
+	return truncate(json.dumps(result, default=json_handler))
 
 
 def registry() -> dict:
