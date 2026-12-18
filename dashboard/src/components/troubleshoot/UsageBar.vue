@@ -1,7 +1,8 @@
 <template>
+	<!-- Its bottom padding, not the list's, ends the column: a sticky bar stops at its scroller's padding -->
 	<div
 		v-if="usage.loaded"
-		class="sticky bottom-0 mt-auto border-t bg-surface-white px-2 pb-1 pt-3"
+		class="sticky bottom-0 mt-auto border-t bg-surface-white px-2 pb-3 pt-3"
 	>
 		<!-- Fades the chats scrolling under the bar. --surface-white is a hex, so color-mix sets its opacity -->
 		<div
