@@ -20,6 +20,7 @@ from press.press.doctype.site_backup_download_request.site_backup_download_reque
 	expire_requests,
 	get_manifests,
 )
+from press.press.doctype.team.test_team import create_test_team
 
 BUCKET = "backups.test"
 AUTH = {"ACCESS_KEY": "a", "SECRET_KEY": "s", "REGION": "ap-south-1", "PROVIDER": "AWS S3"}
@@ -134,9 +135,9 @@ class TestSiteBackupDownloadRequest(FrappeTestCase):
 
 	def test_successful_job_keeps_the_archives_for_three_days(self):
 		request = create_request(self.site.name, self.create_backup())
-		# Administrator gets no email, the team's owner does
-		owner = frappe.db.get_value("Team", self.site.team, "user")
-		frappe.db.set_value("Site Backup Download Request", request, "requested_by", owner)
+		# Administrator gets no email, so a real user asks
+		requester = create_test_team().user
+		frappe.db.set_value("Site Backup Download Request", request, "requested_by", requester)
 
 		with patch("frappe.sendmail") as sendmail:
 			request = self.finish_job(request)

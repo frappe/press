@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import frappe
 from frappe import _
@@ -173,9 +173,10 @@ class SiteBackupDownloadRequest(Document):
 		# A link must not outlive the archive it points to
 		seconds_left = int(time_diff_in_seconds(self.expires_on, now_datetime()))
 		link_expiry = frappe.db.get_single_value("Press Settings", "remote_link_expiry") or 3600
-		return get_read_client(self.bucket).generate_presigned_url(
+		bucket = cast("str", self.bucket)  # checked above
+		return get_read_client(bucket).generate_presigned_url(
 			"get_object",
-			Params={"Bucket": get_read_location(self.bucket).name, "Key": path},
+			Params={"Bucket": get_read_location(bucket).name, "Key": path},
 			ExpiresIn=min(int(link_expiry), seconds_left),
 		)
 
