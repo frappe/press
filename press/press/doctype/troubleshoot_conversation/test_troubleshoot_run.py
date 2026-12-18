@@ -17,6 +17,7 @@ from press.press.doctype.press_role.test_press_role import create_test_site_reco
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversation import (
+	NO_ACCESS,
 	QUESTION,
 	openai_response,
 )
@@ -30,6 +31,7 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 	STOPPED_ANSWER,
 	STOPPED_CALL,
 	TroubleshootConversation,
+	access_tools,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import TEST_PROMPTS
 
@@ -93,14 +95,15 @@ class TestTroubleshootRun(FrappeTestCase):
 	def status(self) -> tuple:
 		return frappe.db.get_value("Troubleshoot Conversation", self.conversation.name, ["status", "error"])
 
-	def test_every_round_starts_alike_and_ends_with_the_time(self):
+	def test_every_round_starts_alike_and_ends_with_the_access_and_the_time(self):
 		with patch(POST, side_effect=[calls("list_doctypes"), answers("Your site looks fine.")]) as post:
 			self.conversation.run()
 
 		first, second = (call.kwargs["json"]["messages"] for call in post.call_args_list)
 		# Only what changes goes last, so the gateway can cache everything before it
-		self.assertEqual(second[: len(first) - 1], first[:-1])
+		self.assertEqual(second[: len(first) - 2], first[:-2])
 		for messages in (first, second):
+			self.assertEqual(messages[-2], {"role": "system", "content": NO_ACCESS})
 			self.assertEqual(messages[-1]["role"], "system")
 			self.assertRegex(messages[-1]["content"], r"^The time is \d{4}-\d\d-\d\dT")
 
@@ -441,38 +444,44 @@ class TestTroubleshootRun(FrappeTestCase):
 	def offered(self) -> set[str]:
 		return {tool["function"]["name"] for tool in self.conversation.chat_tools()}
 
-	def test_the_database_query_is_offered_only_with_site_database_access_on(self):
-		self.assertNotIn(DATABASE_TOOL, self.offered())
-		self.pick("Site", "a.example.com")
-		self.assertNotIn(DATABASE_TOOL, self.offered())
-		self.pick("Site", "a.example.com", allow_database_queries=1)
-		self.assertIn(DATABASE_TOOL, self.offered())
-		self.pick("Server", "f1.example.com", allow_database_queries=1)
-		self.assertIn(DATABASE_TOOL, self.offered())
+	def test_every_tool_is_offered_whatever_the_access(self):
+		self.assertLessEqual({*BENCH_TOOLS, DATABASE_TOOL, "request_access"}, self.offered())
+		self.pick("Site", "a.example.com", allow_database_queries=0, allow_bench_access=0)
+		self.assertLessEqual({*BENCH_TOOLS, DATABASE_TOOL}, self.offered())
 
-	def test_with_nothing_to_read_the_bench_tools_arent_offered_and_the_prompt_says_to_ask(self):
+	def test_a_run_without_access_sends_every_tool_and_a_note_after_the_chat_saying_to_ask(self):
 		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
 			self.conversation.run()
 
 		request = post.call_args.kwargs["json"]
 		names = {tool["function"]["name"] for tool in request["tools"]}
-		self.assertFalse(names & BENCH_TOOLS)
-		self.assertIn("request_access", names)
+		self.assertLessEqual({*BENCH_TOOLS, DATABASE_TOOL}, names)
 		self.assertIn(
-			"This chat has no Site Database Access or Bench Access. For any other site, bench, bench group or "
-			"server, call request_access.",
-			request["messages"][0]["content"],
+			"- read_bench_code, with Bench Access: Read the app code", request["messages"][0]["content"]
+		)
+		self.assertEqual(request["messages"][-2], {"role": "system", "content": NO_ACCESS})
+
+	def test_the_system_prompt_stays_the_same_when_access_changes_and_the_note_follows_it(self):
+		self.pick("Site", "a.example.com", allow_database_queries=0, allow_bench_access=0)
+		prompt = self.conversation.system_message()
+		self.pick("Site", "a.example.com", allow_database_queries=1, allow_bench_access=0)
+
+		self.assertEqual(self.conversation.system_message(), prompt)
+		self.assertIn(
+			"This chat now has Site Database Access to the sites a.example.com.",
+			self.conversation.access_note()["content"],
 		)
 
-	def test_a_picked_bench_group_or_server_offers_the_bench_tools_with_bench_access_on(self):
-		self.pick("Release Group", "group-1", allow_bench_access=1)
-		self.assertLessEqual(BENCH_TOOLS, self.offered())
-		self.pick("Server", "f1.example.com", allow_bench_access=1)
-		self.assertLessEqual(BENCH_TOOLS, self.offered())
-		self.pick("Server", "f1.example.com", allow_bench_access=0)
-		self.assertFalse(self.offered() & BENCH_TOOLS)
+	def test_the_prompt_names_each_tool_that_needs_access_with_its_description(self):
+		tools = access_tools()
+		self.assertIn(
+			"- run_read_only_query, with Site Database Access: Run one read-only SQL query on the site's "
+			"database (MariaDB), and get at most 50 rows back.\n",
+			tools,
+		)
+		self.assertIn("- bench_get_processes, with Bench Access: Bench: the status of each process", tools)
 
-	def test_a_call_to_a_withheld_bench_tool_is_refused_without_running_it(self):
+	def test_a_bench_call_without_bench_access_is_refused_and_points_to_request_access(self):
 		arguments = '{"bench": "bench-1", "tool": "ls", "args": ["frappe"]}'
 		with (
 			patch(POST, side_effect=[calls("read_bench_code", arguments), answers("I can't read it.")]),
@@ -482,7 +491,10 @@ class TestTroubleshootRun(FrappeTestCase):
 
 		call_tool.assert_not_called()
 		result = next(m for m in self.conversation.transcript() if m["role"] == "tool")
-		self.assertEqual(result["content"], "Error: the user hasn't allowed read_bench_code in this chat.")
+		self.assertEqual(
+			result["content"],
+			"Error: this chat has no Bench Access to Bench bench-1. Call request_access to ask the user.",
+		)
 
 	def test_a_bench_outside_the_chats_access_is_refused_and_points_to_request_access(self):
 		team = self.conversation.team
@@ -532,7 +544,13 @@ class TestTroubleshootRun(FrappeTestCase):
 
 		call_tool.assert_called_once()
 		results = [m["content"] for m in self.conversation.transcript() if m["role"] == "tool"]
-		self.assertEqual(results, ["[]", "Error: the user hasn't allowed read_bench_code in this chat."])
+		self.assertEqual(
+			results,
+			[
+				"[]",
+				f"Error: this chat has no Bench Access to Bench {bench}. Call request_access to ask the user.",
+			],
+		)
 
 	def test_a_request_for_access_pauses_the_answer_and_its_wait_is_never_lost(self):
 		site = f"asked-{frappe.generate_hash(length=6)}.example.com"
@@ -586,14 +604,6 @@ class TestTroubleshootRun(FrappeTestCase):
 
 		self.conversation.reload()
 		self.assertEqual([row["resource"] for row in json.loads(self.conversation.access_request)], sites)
-
-	def test_a_run_without_site_database_access_doesnt_send_the_database_query(self):
-		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
-			self.conversation.run()
-
-		names = [tool["function"]["name"] for tool in post.call_args.kwargs["json"]["tools"]]
-		self.assertNotIn(DATABASE_TOOL, names)
-		self.assertIn("list_doctypes", names)
 
 	def test_the_time_note_gives_the_time_in_the_users_time_zone(self):
 		self.conversation.db_set("time_zone", "Asia/Kolkata")

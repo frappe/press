@@ -23,6 +23,30 @@ BENCH_TOOL_TARGETS = {
 LOG_TYPES = {"site": "Site", "bench": "Bench"}
 GRANTABLE = ("Site", "Release Group", "Server")
 REQUEST_TOOL = "request_access"
+# Each kind of access, and what it lets the model read: the prompt names both, so the model knows to ask
+ACCESS_KINDS = (
+	(
+		"databases",
+		"Site Database Access",
+		"read-only SQL queries on a site's database, such as a count of its DocTypes or its Error Log rows",
+	),
+	(
+		"benches",
+		"Bench Access",
+		"a site's logs and running queries, and its bench's code, disk usage, logs and processes",
+	),
+)
+# The same all chat long, so the system prompt stays cached; the access itself goes in a note after the chat
+GUIDE = " ".join(
+	[
+		"Two kinds of access let you read more:",
+		*(f"{label} gives {reads}." for _, label, reads in ACCESS_KINDS),
+		"Access to a bench group or server covers its benches and sites. A note after the chat says which "
+		"access this chat has now. When an answer needs access the chat doesn't have, for the picked site or "
+		f"any other, call {REQUEST_TOOL} to ask the user. Never tell the user you can't check something that "
+		"this access would let you check.",
+	]
+)
 ALREADY_ALLOWED = "This chat already has that access. Go on with the tools."
 NOTHING_TO_ASK = (
 	"Error: nothing to ask for. Give rows with resource_type Site, Release Group or Server, and database "
@@ -112,28 +136,18 @@ class Access:
 		"""Bench Access to a Site, Bench, Release Group or Server, given for it or for what holds it."""
 		return self.benches.covers(doctype, name)
 
-	@property
-	def any_bench(self) -> bool:
-		return bool(self.benches)
-
-	@property
-	def any_database(self) -> bool:
-		return bool(self.databases)
-
 	def summary(self) -> str:
-		"""The access as a sentence for the system prompt."""
-		parts = []
-		if self.databases:
-			parts.append(f"Site Database Access to {self.databases.describe()}")
-		if self.benches:
-			parts.append(f"Bench Access to {self.benches.describe()}")
-		have = (
-			f"This chat has {' and '.join(parts)}. Access to a bench group or server covers its benches and "
-			"sites."
-			if parts
-			else "This chat has no Site Database Access or Bench Access."
+		"""The access the chat has now, as sentences for the note after the chat."""
+		return " ".join(self.kind_summary(scope, label) for scope, label, _ in ACCESS_KINDS)
+
+	def kind_summary(self, scope: str, label: str) -> str:
+		given: Scope = getattr(self, scope)
+		if given:
+			return f"This chat now has {label} to {given.describe()}."
+		return (
+			f"This chat has no {label} now: the user hasn't allowed it. Ask for it with {REQUEST_TOOL} if an "
+			"answer needs it."
 		)
-		return f"{have} For any other site, bench, bench group or server, call {REQUEST_TOOL}."
 
 
 def bench_target(tool: str, arguments: dict) -> tuple[str, str] | None:

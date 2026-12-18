@@ -5,11 +5,13 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from press.press.doctype.team.test_team import create_test_team
+from press.press.doctype.troubleshoot_conversation.access import GUIDE
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	FEEDBACK_PROMPT,
 	FOLLOW_UPS_PROMPT,
 	TOOL_OUTPUT_IS_DATA,
 	TroubleshootConversation,
+	access_tools,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import (
 	TEST_PROMPTS,
@@ -50,6 +52,14 @@ def openai_response(message: dict, finish_reason: str, usage: dict | None = None
 		"choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
 		"usage": usage or {},
 	}
+
+
+# The note after the chat, for a chat without any access
+NO_ACCESS = (
+	"This chat has no Site Database Access now: the user hasn't allowed it. Ask for it with request_access if "
+	"an answer needs it. This chat has no Bench Access now: the user hasn't allowed it. Ask for it with "
+	"request_access if an answer needs it."
+)
 
 
 class TestTroubleshootConversation(FrappeTestCase):
@@ -184,9 +194,8 @@ class TestTroubleshootConversation(FrappeTestCase):
 		team = f"{self.team.user}'s team"
 		self.assertEqual(
 			content,
-			f"Help the team {team}. The user hasn't picked a site, bench or server. This chat has no Site "
-			"Database Access or Bench Access. For any other site, bench, bench group or server, call "
-			"request_access.\n\n"
+			f"Help the team {team}. The user hasn't picked a site, bench or server. {GUIDE}\n\n"
+			f"{access_tools()}\n\n"
 			f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}\n\n{TOOL_OUTPUT_IS_DATA}"
 			f"\n\n{FEEDBACK_PROMPT}\n\n{FOLLOW_UPS_PROMPT}",
 		)

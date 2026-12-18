@@ -108,6 +108,9 @@ TOOL_OUTPUT_IS_DATA = (
 )
 # Tools that read code, logs, processes and live queries on a server through its Agent
 BENCH_TOOLS = frozenset(access.BENCH_TOOL_TARGETS)
+# The access each tool needs: the prompt names it, so the model knows what to ask for
+NEEDED_ACCESS = {DATABASE_TOOL: "Site Database Access", **dict.fromkeys(BENCH_TOOLS, "Bench Access")}
+ACCESS_TOOLS_INTRO = "These tools work only on what the chat's access covers:"
 CHAT_TOO_LONG_FOR_QUESTION = (
 	"This chat is too long for another question. Start a new chat, and say in it what you found here."
 )
@@ -384,24 +387,12 @@ class TroubleshootConversation(Document):
 	def run_call(self, call: dict, allowed: set[str] | None) -> str:
 		"""Run a tool call, unless this chat's access doesn't cover what it reads."""
 		name = call["function"]["name"]
-		if name in self.withheld_tools():
-			return f"Error: the user hasn't allowed {name} in this chat."
 		# Read as saved now: the user may change access while an answer runs
 		if name in BENCH_TOOLS and (
 			refused := access.refusal(name, arguments_of(call), access.Access(self.name))
 		):
 			return refused
 		return run_allowed(call, allowed)
-
-	def withheld_tools(self) -> set[str]:
-		"""The tools this chat's access leaves out: no database or bench to read at all."""
-		now = access.Access(self.name) if self.name else None
-		withheld: set[str] = set()
-		if not (now and now.any_bench):
-			withheld |= BENCH_TOOLS
-		if not (now and now.any_database):
-			withheld.add(DATABASE_TOOL)
-		return withheld
 
 	def unanswered_calls(self) -> list[dict]:
 		"""The calls of the last reply that have no result yet, because the round paused on them."""
@@ -456,7 +447,11 @@ class TroubleshootConversation(Document):
 			transcript = [
 				{**m, "content": SHORTENED_RESULT} if m["role"] == "tool" else m for m in transcript
 			]
-		return [self.system_message(), *transcript, time_note(self.time_zone), *nudge]
+		return [self.system_message(), *transcript, self.access_note(), time_note(self.time_zone), *nudge]
+
+	def access_note(self) -> dict:
+		"""The access the chat has now, sent after the chat so that a change keeps the cached prompt."""
+		return {"role": "system", "content": access.Access(self.name).summary()}
 
 	def near_window(self, model, tools: list[dict]) -> bool:
 		return estimate_tokens(self.request_messages([]), tools) > model.context_tokens * WINDOW_SHARE
@@ -468,9 +463,8 @@ class TroubleshootConversation(Document):
 		return time_diff_in_seconds(now_datetime(), self.run_started) > JOB_TIMEOUT_SECONDS * TIME_SHARE
 
 	def chat_tools(self) -> list[dict]:
-		"""Every tool, except those the user's Site Database Access and Bench Access switches leave out."""
-		withheld = self.withheld_tools()
-		return tool_definitions([tool for tool in runner.list_tools() if tool["name"] not in withheld])
+		"""Every tool, whatever the access, so the list stays cached. A call outside the access is refused."""
+		return tool_definitions(runner.list_tools())
 
 	def context_usage(self) -> dict:
 		"""How much of the model's context window the chat fills: the last reply's input and output tokens."""
@@ -516,8 +510,8 @@ class TroubleshootConversation(Document):
 		return f"{owner}'s team" if owner else self.team
 
 	def picked_resource(self) -> str:
-		"""The resource the user picked, and what the chat may read, as sentences for the system prompt."""
-		return f"{self.picked()} {access.Access(self.name).summary()}" if self.name else self.picked()
+		"""The picked resource, the kinds of access and the tools that need them: the same all chat long."""
+		return f"{self.picked()} {access.GUIDE}\n\n{access_tools()}"
 
 	def picked(self) -> str:
 		if not self.resource:
@@ -717,6 +711,21 @@ def openai_response(response: dict) -> tuple[dict, dict]:
 
 
 RESPONSE_PARSERS = {"Anthropic": anthropic_response, "OpenAI": openai_response}
+
+
+def access_tools() -> str:
+	"""Each tool that needs access, from its own description, and the access it needs."""
+	lines = [
+		f"- {tool['name']}, with {NEEDED_ACCESS[tool['name']]}: {first_paragraph(tool['description'])}"
+		for tool in runner.list_tools()
+		if tool["name"] in NEEDED_ACCESS
+	]
+	return "\n".join([ACCESS_TOOLS_INTRO, *lines])
+
+
+def first_paragraph(text: str) -> str:
+	"""A tool description's first paragraph, on one line: what the tool does, without its arguments."""
+	return " ".join((text or "").strip().split("\n\n")[0].split())
 
 
 def draft_hint() -> list[dict]:
