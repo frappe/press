@@ -133,6 +133,7 @@ class TestDashboardTools(FrappeTestCase):
 		self.assertIn("steps", list_doctypes()["Agent Job"])
 
 	def test_troubleshoot_is_refused_while_the_team_flag_is_off(self):
+		frappe.db.set_value("Team", self.team.name, "troubleshoot_enabled", 0)
 		self.sign_in(self.team.user)
 		with self.assertRaisesRegex(frappe.PermissionError, "Troubleshoot is not enabled for this team"):
 			check_troubleshoot_enabled()
