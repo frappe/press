@@ -195,7 +195,7 @@ class TestTroubleshootConversation(FrappeTestCase):
 		team = f"{self.team.user}'s team"
 		self.assertEqual(
 			content,
-			f"Help the team {team}. The user hasn't picked a site, bench or server. {GUIDE}\n\n"
+			f"Help the team {team}. The user hasn't picked a site, bench or server.\n\n{GUIDE}\n\n"
 			f"{access_tools()}\n\n"
 			f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}\n\n{TOOL_OUTPUT_IS_DATA}"
 			f"\n\n{SENT_STAMP_NOTE}"

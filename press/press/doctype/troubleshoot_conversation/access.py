@@ -165,7 +165,20 @@ def refusal(tool: str, arguments: dict, access: Access) -> str | None:
 		return f"Error: {tool} must name the site or bench it reads."
 	if access.bench(*target):
 		return None
-	return f"Error: this chat has no Bench Access to {target[0]} {target[1]}. Call {REQUEST_TOOL} to ask the user."
+	return no_access("Bench Access", *target)
+
+
+def database_refusal(arguments: dict, access: Access) -> str | None:
+	"""Why a database query is refused in this chat, or None to run it, or to let the tool say what's wrong."""
+	site = arguments.get("site")
+	if not isinstance(site, str) or not site or access.database(site):
+		return None
+	return no_access("Site Database Access", "Site", site)
+
+
+def no_access(label: str, doctype: str, name: str) -> str:
+	# Not "Error:": a refusal is no fault, and the prompt treats errors as reported to the team
+	return f"No access: this chat has no {label} to {doctype} {name}. Call {REQUEST_TOOL} to ask the user."
 
 
 def grants_of(conversation: str) -> list:
