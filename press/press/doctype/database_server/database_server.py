@@ -28,7 +28,7 @@ from press.press.doctype.database_server_mariadb_variable.database_server_mariad
 	DatabaseServerMariaDBVariable,
 )
 from press.press.doctype.s3_storage_plan.s3_storage_plan import AUDIT_LOG_STORAGE_PLAN
-from press.press.doctype.server.server import PUBLIC_SERVER_AUTO_ADD_STORAGE_MIN, Agent, BaseServer, Server
+from press.press.doctype.server.server import Agent, BaseServer, Server
 from press.runner import Ansible
 from press.security import fail2ban
 from press.utils import get_press_base_url, log_error
@@ -205,6 +205,7 @@ class DatabaseServer(BaseServer):
 		self.validate_server_team()
 		self.validate_mariadb_system_variables()
 		self.validate_physical_backup()
+		self.set_public_storage_minimum()
 
 	def validate_physical_backup(self):
 		if self.is_unified_server and self.enable_physical_backup:
@@ -278,9 +279,6 @@ class DatabaseServer(BaseServer):
 		if self.has_value_changed("team") and not self.is_unified_server:
 			# subscription for unified server is handled via the server doc
 			self.update_subscription()
-
-		if self.public:
-			self.auto_add_storage_min = max(self.auto_add_storage_min, PUBLIC_SERVER_AUTO_ADD_STORAGE_MIN)
 
 	def dashboard_page_server(self) -> str | None:
 		"""The app server whose dashboard page shows this database server, or its replica."""
