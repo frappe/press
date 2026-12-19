@@ -30,7 +30,7 @@ const PROGRESS_LABELS: Record<string, Phrase> = {
 	read_bench_code: (args) =>
 		['grep', 'find'].includes(String(args.tool))
 			? "Searching the bench's code"
-			: readingPath(args.args),
+			: readingPath(String(args.tool), args.args),
 	get_bench_storage_breakdown: "Checking the bench's disk space",
 	list_doctypes: 'Listing what it can look up',
 	list_documents: (args) =>
@@ -106,11 +106,17 @@ function readableName(name: string): string {
 	return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-function readingPath(args: unknown): string {
-	const path = Array.isArray(args)
+// Paths are relative to the bench's apps folder, so "." is that folder
+function readingPath(tool: string, args: unknown): string {
+	const last = Array.isArray(args)
 		? args.filter((arg) => !String(arg).startsWith('-')).at(-1)
 		: undefined
-	return path ? `Reading ${path}` : "Reading the bench's code"
+	const path = String(last ?? '')
+		.replace(/^\.\/+/, '')
+		.replace(/\/+$/, '')
+	const verb = tool === 'ls' ? 'Listing' : 'Reading'
+	if (path && path !== '.') return `${verb} ${path}`
+	return tool === 'ls' ? "Listing the bench's apps" : "Reading the bench's code"
 }
 
 function parseArguments(detail?: string): Arguments {
