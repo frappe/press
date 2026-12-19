@@ -714,17 +714,16 @@ class TestTroubleshootReply(FrappeTestCase):
 			conversation.picked(), f'The user picked the bench "{group.title}" (Release Group {group.name}).'
 		)
 
-	def test_the_prompt_says_what_the_chat_may_read_and_to_ask_for_more(self, enqueue_doc):
+	def test_the_note_after_the_chat_says_what_the_chat_may_read_now(self, enqueue_doc):
 		site = self.own_site()
 		name = reply(message=QUESTION, resource_type="Site", resource=site, allow_database_queries=True)[
 			"conversation"
 		]
 
 		self.assertEqual(
-			TroubleshootConversation("Troubleshoot Conversation", name).picked_resource(),
-			f"The user picked the site {site}. This chat has Site Database Access to the sites {site} and "
-			f"Bench Access to the sites {site}. Access to a bench group or server covers its benches and "
-			"sites. For any other site, bench, bench group or server, call request_access.",
+			TroubleshootConversation("Troubleshoot Conversation", name).access_note()["content"],
+			f"This chat now has Site Database Access to the sites {site}. This chat now has Bench Access to "
+			f"the sites {site}.",
 		)
 
 	def test_resources_list_the_teams_sites_benches_and_servers(self, enqueue_doc):

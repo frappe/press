@@ -44,10 +44,11 @@ def draft_ticket_reply(ticket: int, message: str) -> dict:
 
 	Use it when the user already has a ticket about this problem, from list_my_support_tickets, and you
 	found something support should know: evidence, what you checked and ruled out, or what changed since
-	the ticket was filed. Prefer it to a new ticket for the same problem. Read the ticket's thread with
-	read_my_support_ticket first, so the reply doesn't repeat it. Nothing is sent: the user sees the draft,
-	changes it, and sends it if they want. It goes on the ticket's thread from Troubleshoot's support
-	account, naming the user, and reopens the ticket for support.
+	the ticket was filed. Prefer it to a new ticket for the same problem. You must read the ticket's thread
+	with read_my_support_ticket before you draft, so the reply doesn't repeat it and fits what support last
+	said. Nothing is sent: the user sees the draft, changes it, and sends it if they want. It goes on the
+	ticket's thread from Troubleshoot's support account, and reopens the ticket for support. A line after
+	the user's text names them and links to this chat, so don't add a sign-off or a link of your own.
 
 	Args:
 		ticket: The number of a ticket that isn't closed, from list_my_support_tickets.
