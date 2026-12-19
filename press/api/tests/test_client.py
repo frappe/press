@@ -22,12 +22,19 @@ from press.api.client import (
 	values_being_set,
 	writable_values,
 )
+from press.marketplace.doctype.marketplace_app_plan.test_marketplace_app_plan import (
+	create_test_marketplace_app_plan,
+)
+from press.marketplace.doctype.marketplace_app_subscription.test_marketplace_app_subscription import (
+	create_test_marketplace_app_subscription,
+)
 from press.overrides import before_request
 from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.agent_job.test_agent_job import create_test_agent_job
 from press.press.doctype.ansible_play.test_ansible_play import create_test_ansible_play
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.cluster.test_cluster import create_test_cluster
+from press.press.doctype.marketplace_app.test_marketplace_app import create_test_marketplace_app
 from press.press.doctype.release_group.release_group import ReleaseGroup
 from press.press.doctype.release_group.test_release_group import create_test_release_group
 from press.press.doctype.server.test_server import create_test_server
@@ -709,3 +716,47 @@ class TestRunDocMethod(FrappeTestCase):
 		self.addCleanup(delattr, frappe.local, "request")
 		with self.assertRaisesRegex(frappe.ValidationError, "This site has no failed update"):
 			run_doc_method(**repeat_call)
+
+
+class TestSubscriptionList(FrappeTestCase):
+	"""Subscriptions are listed only as the subscribers of the team's own Marketplace App."""
+
+	def setUp(self):
+		super().setUp()
+		self.publisher = create_test_press_admin_team()
+		app = create_test_app(frappe.mock("name"), frappe.mock("name")).name
+		self.app = create_test_marketplace_app(app, team=self.publisher.name).name
+		plan = create_test_marketplace_app_plan(self.app)
+		self.subscriber_site = create_test_marketplace_app_subscription(app=self.app, plan=plan.name).site
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def subscribers(self, **filters) -> list[str]:
+		return [row.site for row in get_list("Subscription", filters=filters)]
+
+	def test_publisher_lists_the_subscribers_of_their_own_marketplace_app(self):
+		sign_in_as(self.publisher)
+
+		sites = self.subscribers(document_type="Marketplace App", document_name=self.app)
+
+		self.assertEqual(sites, [self.subscriber_site])
+
+	def test_another_team_cannot_list_the_subscribers_of_a_marketplace_app(self):
+		sign_in_as(create_test_press_admin_team())
+
+		with self.assertRaisesRegex(frappe.PermissionError, "subscribers of your own Marketplace App"):
+			self.subscribers(document_type="Marketplace App", document_name=self.app)
+
+	def test_subscriptions_cannot_be_listed_without_naming_a_marketplace_app(self):
+		sign_in_as(self.publisher)
+
+		with self.assertRaisesRegex(frappe.PermissionError, "subscribers of your own Marketplace App"):
+			self.subscribers()
+
+	def test_an_operator_filter_on_the_app_cannot_widen_the_subscriber_list(self):
+		sign_in_as(self.publisher)
+
+		with self.assertRaisesRegex(frappe.PermissionError, "subscribers of your own Marketplace App"):
+			self.subscribers(document_name=["like", "%"])
