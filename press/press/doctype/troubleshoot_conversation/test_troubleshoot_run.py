@@ -32,6 +32,7 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 	SHORTENED_RESULT,
 	STOPPED_ANSWER,
 	STOPPED_CALL,
+	UNCOUNTED_TOKENS,
 	TroubleshootConversation,
 	access_tools,
 	in_utc,
@@ -453,6 +454,17 @@ class TestTroubleshootRun(FrappeTestCase):
 
 		with self.assertRaisesRegex(frappe.ValidationError, "can't take questions right now"):
 			self.conversation.check_room(ChatModel(), "Is my site up?")
+
+	def test_a_question_leaves_room_for_the_notes_and_stamps_it_doesnt_count(self):
+		# 40% of 100k is 40k; the chat estimate fits it only without the allowance
+		configure_model(troubleshoot_context_tokens=100_000)
+		estimate = 40_000 - UNCOUNTED_TOKENS // 2
+
+		with (
+			patch(f"{CONTROLLER}.estimate_tokens", side_effect=[estimate, 100]),
+			self.assertRaisesRegex(frappe.ValidationError, "Start a new chat"),
+		):
+			self.conversation.check_room(ChatModel(), "And now?")
 
 	def test_a_short_chat_takes_a_question(self):
 		self.conversation.check_room(ChatModel(), "Is my site up?")

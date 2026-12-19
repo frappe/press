@@ -94,6 +94,8 @@ WINDOW_SHARE = 0.95
 TIME_SHARE = 0.8
 # A question is taken only while its first request fills less than this, leaving rounds to investigate
 QUESTION_SHARE = 0.4
+# A rough ceiling for what check_room can't build before the question is saved: notes and [Sent] stamps
+UNCOUNTED_TOKENS = 1000
 SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
 STOPPED_CALL = "Error: Troubleshoot stopped before this call finished."
 # The answer a stop leaves in the chat, so the model knows on the next question
@@ -500,7 +502,7 @@ class TroubleshootConversation(Document):
 	def check_room(self, model, question: str):
 		"""Refuse a question whose first request would leave too little of the context window to investigate."""
 		tools = self.chat_tools()
-		limit = model.context_tokens * QUESTION_SHARE
+		limit = model.context_tokens * QUESTION_SHARE - UNCOUNTED_TOKENS
 		asked = [self.system_message(), *self.transcript(), {"role": "user", "content": question}]
 		if estimate_tokens(asked, tools) <= limit:
 			return
