@@ -8,6 +8,9 @@ from urllib.parse import urlparse, urlunparse
 import frappe
 import requests
 
+from press.api.client import run_doc_method
+from press.overrides import before_request
+
 _workflow_log_buffer: list[str] = []
 
 
@@ -179,3 +182,23 @@ def request_locally_with_host_rewrite(deletion_url: str, **kwargs) -> requests.R
 		headers = kwargs.pop("headers", {})
 
 	return requests.get(rewritten_url, headers=headers, **kwargs)
+
+
+def call_from_dashboard(
+	team, doctype: str, name: str, method: str, args: dict | list | None = None, user: str | None = None
+):
+	"""Call a `@dashboard_whitelist` method in `team`, through the same `run_doc_method` the dashboard calls.
+
+	`user` is a member of the team. Leave it out to call as the team owner."""
+	frappe.set_user(user or team.user)
+	before_request()
+	frappe.local.request = frappe._dict(method="POST", headers={"X-Press-Team": team.name})
+	frappe.local.request_ip = frappe.mock("ipv4")  # A new one each call, so rate limits do not add up
+	frappe.response.pop("message", None)
+	try:
+		run_doc_method(dt=doctype, dn=name, method=method, args=args)
+		return frappe.response.get("message")
+	finally:
+		del frappe.local.request
+		frappe.local.request_ip = None
+		frappe.set_user("Administrator")
