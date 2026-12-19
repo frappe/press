@@ -46,3 +46,31 @@ class TestRedactTracebacks(unittest.TestCase):
 
 	def test_an_encryption_key_field_is_redacted(self):
 		self.assertEqual(redact({"encryption_key": "abc"}), {"encryption_key": REDACTED})
+
+
+FAKE = "Q7v2Lk9Pz"  # pragma: allowlist secret
+
+
+class TestRedactWellKnownSecrets(unittest.TestCase):
+	def test_secret_names_are_redacted_as_keys_and_in_text(self):
+		for name in ("authorization_code", "webhook_url", "signing_key", "passphrase", "credentials", "auth"):
+			with self.subTest(name=name):
+				self.assertEqual(redact({name: FAKE}), {name: REDACTED})
+				self.assertNotIn(FAKE, redact(f'{{"{name}": "{FAKE}"}}'))
+				self.assertNotIn(FAKE, redact(f"{{'{name}': '{FAKE}'}}"))
+
+	def test_words_that_only_contain_a_secret_name_stay(self):
+		for text in ('{"author": "Jane"}', '"oauth_provider": "google"', "compass: north", "mysql -u root"):
+			with self.subTest(text=text):
+				self.assertEqual(redact(text), text)
+
+	def test_secrets_in_well_known_text_formats_are_redacted(self):
+		for text in (
+			f"-----BEGIN PRIVATE KEY-----\n{FAKE}\n-----END PRIVATE KEY-----",  # pragma: allowlist secret
+			f'{{"Authorization": "token abc123:{FAKE}"}}',
+			f"CREATE USER 'u'@'%' IDENTIFIED BY '{FAKE}';",
+			f"curl -u admin:{FAKE} https://example.com",
+			f"https://hooks.slack.com/services/T0001/B0001/{FAKE}",
+		):
+			with self.subTest(text=text):
+				self.assertNotIn(FAKE, redact(text))
