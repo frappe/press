@@ -707,3 +707,43 @@ def get_dependant_apps_with_versions(
 	# In case of failures as well we want to cache the result to avoid hitting GitHub
 	frappe.cache().set_value(cache_key, dependency_data, expires_in_sec=60 * 60)
 	return dependency_data
+
+
+def extract_apt_dependencies(pyproject: dict | None) -> list[str]:
+	if not pyproject:
+		return []
+
+	deploy_apt = ((pyproject.get("deploy") or {}).get("dependencies") or {}).get("apt") or {}
+	legacy_packages = deploy_apt.get("packages")
+	tool_packages = ((pyproject.get("tool") or {}).get("frappe-cloud") or {}).get("apt-dependencies")
+	raw_packages = [
+		*(legacy_packages if isinstance(legacy_packages, list) else []),
+		*(tool_packages if isinstance(tool_packages, list) else []),
+	]
+
+	return list(
+		dict.fromkeys(
+			package.strip() for package in raw_packages if isinstance(package, str) and package.strip()
+		)
+	)
+
+
+def get_apt_dependencies_from_commit(
+	app_source: str,
+	commit: str,
+	cache: bool = True,
+) -> list[str]:
+	"""Return APT dependencies declared in pyproject.toml for a repository at a commit."""
+	cache_key = f"app_apt_deps:{app_source}:{commit}"
+
+	if cache and (cached := frappe.cache().get_value(cache_key)) is not None:
+		return cached
+
+	try:
+		pyproject = _get_pyproject_from_commit(app_source, commit)
+	except requests.RequestException as e:
+		raise frappe.ValidationError("Error fetching app info from github") from e
+
+	apt_dependencies = extract_apt_dependencies(pyproject)
+	frappe.cache().set_value(cache_key, apt_dependencies, expires_in_sec=60 * 60)
+	return apt_dependencies

@@ -28,6 +28,27 @@ class TestCompatibleFrappeVersionFromPyproject(FrappeTestCase):
 			return _get_compatible_frappe_version_from_pyproject("owner", "app", {"name": "develop"}, {})
 
 
+class TestAptDependenciesFromPyproject(FrappeTestCase):
+	def test_extract_apt_dependencies_merges_legacy_and_tool_keys_without_duplicates(self):
+		from press.api.github import extract_apt_dependencies
+
+		pyproject = {
+			"deploy": {"dependencies": {"apt": {"packages": [" libxml2-dev ", "libxslt1-dev", ""]}}},
+			"tool": {"frappe-cloud": {"apt-dependencies": ["libxslt1-dev", "ffmpeg"]}},
+		}
+		self.assertEqual(extract_apt_dependencies(pyproject), ["libxml2-dev", "libxslt1-dev", "ffmpeg"])
+
+	def test_get_apt_dependencies_from_commit_caches_successful_fetch(self):
+		from press.api.github import get_apt_dependencies_from_commit
+
+		commit = frappe.mock("sha1")
+		pyproject = {"tool": {"frappe-cloud": {"apt-dependencies": ["ffmpeg"]}}}
+		with patch("press.api.github._get_pyproject_from_commit", return_value=pyproject) as fetch:
+			self.assertEqual(get_apt_dependencies_from_commit("app-source", commit), ["ffmpeg"])
+			self.assertEqual(get_apt_dependencies_from_commit("app-source", commit), ["ffmpeg"])
+			fetch.assert_called_once_with("app-source", commit)
+
+
 class TestGitHubAuthorization(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
