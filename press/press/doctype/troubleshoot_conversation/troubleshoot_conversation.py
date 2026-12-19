@@ -649,7 +649,9 @@ class TroubleshootConversation(Document):
 			)
 		submitted = ticket(subject, description, fields)
 		submitted["description"] += ticket_form.resource_line(self.resource_type, self.resource)
-		return self.send_once(draft, submitted["subject"], lambda: Helpdesk().file_ticket(submitted))
+		return self.send_once(
+			draft, submitted["subject"], lambda: Helpdesk().file_ticket(submitted, self.name)
+		)
 
 	def send_ticket_reply(self, draft: str, message: str) -> str:
 		"""Add the user's version of a reply draft to their ticket, once per draft, and return its page."""
@@ -658,7 +660,9 @@ class TroubleshootConversation(Document):
 			frappe.throw(
 				"Troubleshoot didn't draft that reply in this conversation. Send it from the conversation where it was drafted."
 			)
-		return self.send_once(draft, reply["subject"], lambda: ticket_reply.send(reply["ticket"], message))
+		return self.send_once(
+			draft, reply["subject"], lambda: ticket_reply.send(reply["ticket"], message, self.name)
+		)
 
 	def send_once(self, draft: str, subject: str, send: Callable[[], str]) -> str:
 		"""Run `send` once per draft, and return the ticket page it gave."""
