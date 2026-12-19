@@ -283,7 +283,7 @@
 						:isPrivateBenchSite="!!bench"
 						:isDedicatedServerSite="isDedicatedServerSite"
 						:serverPlanPrice="serverPriceUsd"
-						:serverserverSupportQuotaAvailable="serverSupportQuotaAvailable"
+						:serverSupportQuotaAvailable="serverSupportQuotaAvailable"
 						:selectedCluster="cluster"
 						:selectedApps="apps"
 						:selectedVersion="version"
