@@ -16,11 +16,12 @@ from press.utils.deleted_user import DELETED_USER, REDACTED
 if TYPE_CHECKING:
 	from press.press.doctype.team.team import Team
 
+# No country: Stripe refuses to unset it, and alone it does not identify the card holder
 BLANK_BILLING_DETAILS = {
 	"name": "",
 	"email": "",
 	"phone": "",
-	"address": {"city": "", "country": "", "line1": "", "line2": "", "postal_code": "", "state": ""},
+	"address": {"city": "", "line1": "", "line2": "", "postal_code": "", "state": ""},
 }
 
 
