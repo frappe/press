@@ -20,6 +20,7 @@ import { renderDialog } from '../../utils/components';
 import router from '../../router';
 import ObjectList from '../ObjectList.vue';
 import { getToastErrorMessage } from '../../utils/toast';
+import { isMobile } from '../../utils/device';
 
 export default {
 	props: {
@@ -132,12 +133,14 @@ export default {
 						fieldname: 'repository_owner',
 						class: 'text-ink-gray-6',
 						width: '10rem',
+						condition: () => !isMobile(),
 					},
 					{
 						label: 'Branch',
 						fieldname: 'branch',
 						class: 'text-ink-gray-6',
 						width: '10rem',
+						condition: () => !isMobile(),
 					},
 					{
 						label: '',
