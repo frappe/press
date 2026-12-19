@@ -118,6 +118,25 @@ class TestTeam(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 
+	def test_disabling_a_team_with_upi_autopay_cancels_its_mandate(self):
+		team = create_test_team()
+		mandate = frappe.get_doc(
+			{"doctype": "Razorpay Mandate", "team": team.name, "status": "Active", "is_default": 1}
+		)
+		mandate.db_insert()
+		team.db_set({"payment_mode": "UPI Autopay", "default_razorpay_mandate": mandate.name})
+		team.reload()
+
+		# Cancelling the default mandate sends a mail, and test sites have no outgoing mail account
+		with patch.object(Team, "send_email_for_failed_upi_payment"):
+			team.disable_account(keep_cards=True)
+
+		values = frappe.db.get_value(
+			"Team", team.name, ["enabled", "payment_mode", "default_razorpay_mandate"]
+		)
+		self.assertEqual(values, (0, "", None))
+		self.assertEqual(frappe.db.get_value("Razorpay Mandate", mandate.name, "status"), "Cancelled")
+
 	def test_new_team_cannot_skip_ssh_wait_with_card_and_paid_trial_site_plan(self):
 		from press.press.doctype.site.test_site import create_test_site
 		from press.press.doctype.site_plan.test_site_plan import create_test_plan
