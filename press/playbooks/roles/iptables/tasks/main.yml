@@ -1,5 +1,5 @@
 ---
-- name: Block metadata server from docker containers (AWS)
+- name: Remove metadata server rule from FORWARD chain
   iptables:
     chain: FORWARD
     in_interface: docker0
@@ -7,6 +7,23 @@
     destination: 169.254.169.254
     destination_port: '80, 443'
     match: multiport
+    jump: DROP
+    state: absent
+
+- name: Check if DOCKER-USER chain exists
+  command: iptables -L DOCKER-USER -n
+  register: docker_user_chain
+  failed_when: false
+  changed_when: false
+
+- name: Create DOCKER-USER chain
+  command: iptables -N DOCKER-USER
+  when: docker_user_chain.rc != 0
+
+- name: Block metadata server from docker containers
+  iptables:
+    chain: DOCKER-USER
+    destination: 169.254.169.254
     action: insert
     rule_num: 1
     jump: DROP
