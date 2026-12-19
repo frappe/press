@@ -22,9 +22,12 @@
 
 <script setup>
 import { getCachedDocumentResource } from 'frappe-ui'
+import { h } from 'vue'
 import { toast } from 'vue-sonner'
 import router from '../../router'
-import { confirmDialog } from '../../utils/components'
+import { confirmDialog, renderDialog } from '../../utils/components'
+import { getToastErrorMessage } from '../../utils/toast'
+import SSHCertificateDialog from './SSHCertificateDialog.vue'
 
 const props = defineProps({
 	benchName: { type: String, required: true },
@@ -41,6 +44,7 @@ const releaseGroup = getCachedDocumentResource('Release Group', props.benchName)
 function getBenchActionHandler(action) {
 	const actionHandlers = {
 		'Rename Bench': onRenameBench,
+		'SSH Access': onSSHAccess,
 		'Transfer Bench': onTransferBench,
 		'Cancel transfer request': onCancelTransfer,
 		'Drop Bench': onDropBench,
@@ -83,6 +87,24 @@ function onRenameBench() {
 			}
 		},
 	})
+}
+
+async function onSSHAccess() {
+	const benches = await releaseGroup.deployedVersions
+		.submit()
+		.catch((error) => {
+			toast.error(getToastErrorMessage(error))
+		})
+	if (!benches) return
+
+	const bench = benches.find((row) => row.status === 'Active')
+	if (!bench) {
+		toast.error('This bench group has no active bench. Deploy it first.')
+		return
+	}
+	renderDialog(
+		h(SSHCertificateDialog, { bench: bench.name, releaseGroup: props.benchName }),
+	)
 }
 
 function privateAppsWarning(apps) {
