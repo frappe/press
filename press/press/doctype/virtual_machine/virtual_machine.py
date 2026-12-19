@@ -746,6 +746,11 @@ class VirtualMachine(Document):
 			"KeyName": self.ssh_key,
 			"MaxCount": 1,
 			"MinCount": 1,
+			"MetadataOptions": {
+				"HttpEndpoint": "enabled",
+				"HttpTokens": "required",
+				"HttpPutResponseHopLimit": 1,
+			},
 			"Monitoring": {"Enabled": False},
 			"Placement": {
 				"AvailabilityZone": self.availability_zone,
