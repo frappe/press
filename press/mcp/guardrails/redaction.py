@@ -262,7 +262,7 @@ def redact(value: Any, depth: int = 0) -> Any:
 
 	if isinstance(value, dict):
 		return {
-			key: REDACTED if _is_sensitive_key(key) and item is not None else redact(item, depth=depth + 1)
+			key: REDACTED if is_sensitive_key(key) and item is not None else redact(item, depth=depth + 1)
 			for key, item in value.items()
 		}
 
@@ -282,7 +282,7 @@ def _normalize_key(key: str) -> str:
 	return key.strip().lower().replace("-", "_").replace(" ", "_").replace(".", "_")
 
 
-def _is_sensitive_key(key: Any) -> bool:
+def is_sensitive_key(key: Any) -> bool:
 	if not isinstance(key, str):
 		return False
 
