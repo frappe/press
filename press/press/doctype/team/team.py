@@ -416,9 +416,10 @@ class Team(Document):
 
 	def disable_account(self, keep_cards: bool = False):
 		self.suspend_sites("Account disabled")
-		self.cancel_razorpay_mandates()
 		self.enabled = False
 		self.save()
+		# After the save: cancelling the default mandate writes to the team, and the save then fails
+		self.cancel_razorpay_mandates()
 		if not keep_cards:
 			# After the save: deleting a card saves the team too
 			self.remove_cards()
