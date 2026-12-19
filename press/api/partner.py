@@ -778,14 +778,35 @@ def remove_partner() -> None:
 			"Cannot remove partner from the team. Please change the payment mode to Prepaid Credits or Card"
 		)
 
-	partner_user = frappe.get_value(
-		"Team", {"partner_email": team.partner_email, "erpnext_partner": 1}, "user"
+	partner_email = team.partner_email
+	if not partner_email:
+		return
+
+	partner = frappe.db.get_value(
+		"Team", {"partner_email": partner_email, "erpnext_partner": 1}, ["user", "billing_name"], as_dict=True
 	)
-	member_to_remove = find(team.team_members, lambda x: x.user == partner_user)
+	member_to_remove = partner and find(team.team_members, lambda x: x.user == partner.user)
 	if member_to_remove:
 		team.remove(member_to_remove)
 	team.partner_email = ""
+	team.partnership_date = None
 	team.save(ignore_permissions=True)
+	send_partner_removed_email(partner_email, partner.billing_name if partner else None, team)
+
+
+def send_partner_removed_email(partner_email: str, partner_name: str | None, customer) -> None:
+	"""Tell the partner that a customer unlinked them, since they lose access without warning."""
+	frappe.sendmail(
+		subject="A customer has unlinked your partner account",
+		recipients=partner_email,
+		template="partner_removed",
+		args={
+			"partner_name": partner_name or partner_email,
+			"customer_name": customer.billing_name,
+			"customer_email": customer.user,
+			"date": frappe.utils.formatdate(frappe.utils.today()),
+		},
+	)
 
 
 @frappe.whitelist()
