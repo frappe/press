@@ -67,6 +67,16 @@ only what the caller sees in the dashboard.
   bench group or server covers its sites and benches. For anything else the
   model calls `request_access` (`access_request.py`), which pauses the answer
   until the user decides, or for 2 minutes.
+- The tools and the system prompt stay the same all chat long, so the
+  provider's prompt cache holds when access changes. The model gets every
+  tool, and the system prompt lists each tool that needs access, with the
+  first paragraph of its description. The access the chat has now goes in a
+  note after the chat, as the time does. A call outside the access is refused,
+  and the error tells the model to call `request_access`.
+- Each question goes to the model with `[Sent <time> UTC]` before it, from
+  when its message was saved. It's added for the request only, never saved or
+  shown. UTC keeps it the same when the user's time zone changes, so the
+  cached chat holds.
 - `browser_fetch.py`: fetches the tools leave to the user's browser, so GitHub
   counts them against the user. A tool that needs one pauses the answer until the
   browser sends it. `server_fetch.py` fetches instead when the chat page has left.

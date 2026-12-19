@@ -5,11 +5,14 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from press.press.doctype.team.test_team import create_test_team
+from press.press.doctype.troubleshoot_conversation.access import GUIDE
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	FEEDBACK_PROMPT,
 	FOLLOW_UPS_PROMPT,
+	SENT_STAMP_NOTE,
 	TOOL_OUTPUT_IS_DATA,
 	TroubleshootConversation,
+	access_tools,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import (
 	TEST_PROMPTS,
@@ -50,6 +53,14 @@ def openai_response(message: dict, finish_reason: str, usage: dict | None = None
 		"choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
 		"usage": usage or {},
 	}
+
+
+# The note after the chat, for a chat without any access
+NO_ACCESS = (
+	"This chat has no Site Database Access now: the user hasn't allowed it. Ask for it with request_access if "
+	"an answer needs it. This chat has no Bench Access now: the user hasn't allowed it. Ask for it with "
+	"request_access if an answer needs it."
+)
 
 
 class TestTroubleshootConversation(FrappeTestCase):
@@ -150,10 +161,15 @@ class TestTroubleshootConversation(FrappeTestCase):
 			conversation.add_message(message)
 		configure_settings()
 
-		sent = conversation.request_messages([])
+		# Between the system prompt, and the access and time notes
+		sent = conversation.request_messages([])[1:-2]
 
 		# A follow-up such as "yes" needs what the earlier tools found, not only the answer
-		self.assertEqual(sent[1:-1], [QUESTION, earlier_call, TOOL_MESSAGE, earlier_answer, follow_up])
+		self.assertEqual(
+			[message["role"] for message in sent], ["user", "assistant", "tool", "assistant", "user"]
+		)
+		self.assertEqual(sent[1:4], [earlier_call, TOOL_MESSAGE, earlier_answer])
+		self.assertTrue(sent[4]["content"].endswith(follow_up["content"]))
 
 	def test_provider_cannot_change_once_the_conversation_exists(self):
 		conversation = self.create_conversation("Anthropic")
@@ -184,9 +200,9 @@ class TestTroubleshootConversation(FrappeTestCase):
 		team = f"{self.team.user}'s team"
 		self.assertEqual(
 			content,
-			f"Help the team {team}. The user hasn't picked a site, bench or server. This chat has no Site "
-			"Database Access or Bench Access. For any other site, bench, bench group or server, call "
-			"request_access.\n\n"
+			f"Help the team {team}. The user hasn't picked a site, bench or server.\n\n{GUIDE}\n\n"
+			f"{access_tools()}\n\n"
 			f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}\n\n{TOOL_OUTPUT_IS_DATA}"
+			f"\n\n{SENT_STAMP_NOTE}"
 			f"\n\n{FEEDBACK_PROMPT}\n\n{FOLLOW_UPS_PROMPT}",
 		)

@@ -31,7 +31,7 @@ def fake_desk(status: str = "Open") -> MagicMock:
 		{"name": 81234, "subject": "Site is slow", "status": status} if ticket == 81234 else None
 	)
 	desk.page.side_effect = PAGE.format
-	desk.add_reply.side_effect = lambda ticket, message: PAGE.format(ticket)
+	desk.add_reply.side_effect = lambda ticket, message, conversation: PAGE.format(ticket)
 	return desk
 
 
@@ -114,7 +114,7 @@ class TestTicketReply(TicketFormTestCase):
 
 		url = self.conversation.send_ticket_reply("call-1", "Edited by the user.")
 
-		self.desk.add_reply.assert_called_once_with(81234, "Edited by the user.")
+		self.desk.add_reply.assert_called_once_with(81234, "Edited by the user.", self.conversation.name)
 		self.assertEqual(self.conversation.chat_view()[-1]["ticket_reply"]["sent"], url)
 
 	def test_a_second_click_adds_the_reply_only_once(self):
@@ -161,7 +161,7 @@ class TestHelpdeskReply(FrappeTestCase):
 	def test_reply_goes_on_the_thread_as_a_customer_reply_naming_the_user(self):
 		response = MagicMock(ok=True, json=MagicMock(return_value={"message": None}))
 		with patch(f"{helpdesk.__name__}.requests.request", return_value=response) as request:
-			url = helpdesk.Helpdesk().add_reply(81234, "**Checked** the logs")
+			url = helpdesk.Helpdesk().add_reply(81234, "**Checked** the logs", "abc123")
 
 		method, endpoint = request.call_args.args
 		body = request.call_args.kwargs["json"]
@@ -171,4 +171,7 @@ class TestHelpdeskReply(FrappeTestCase):
 		self.assertEqual(body["run_method"], "create_communication_via_contact")
 		self.assertIn("<strong>Checked</strong>", body["message"])
 		self.assertIn(f"sent by {self.team.user}", body["message"])
+		# Support opens the chat from the line added after what the user wrote
+		self.assertIn(f'<a href="{helpdesk.chat_link("abc123")}">Troubleshoot</a>', body["message"])
+		self.assertTrue(helpdesk.chat_link("abc123").endswith("/dashboard/troubleshoot/abc123"))
 		self.assertEqual(url, "https://support.frappe.io/helpdesk/my-tickets/81234")

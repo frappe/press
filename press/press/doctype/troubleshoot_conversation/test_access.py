@@ -89,7 +89,7 @@ class TestAccess(FrappeTestCase):
 			}
 		)
 		self.assertTrue(access.Access(self.conversation.name).database(self.site))
-		self.assertFalse(access.Access(self.conversation.name).any_bench)
+		self.assertFalse(access.Access(self.conversation.name).bench("Site", self.site))
 
 		self.conversation.db_set(
 			{
@@ -115,7 +115,7 @@ class TestAccess(FrappeTestCase):
 		self.assertFalse(
 			now.database(self.site_on(create_bench_record(self.team.name, other_group), other_group))
 		)
-		self.assertFalse(now.any_bench)
+		self.assertFalse(now.bench("Site", self.site))
 
 	def test_rows_without_any_access_or_of_another_type_are_dropped(self):
 		rows = access.clean_rows(

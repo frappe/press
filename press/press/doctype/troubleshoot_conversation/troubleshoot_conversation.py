@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import frappe
 import requests
 from frappe.model.document import Document
-from frappe.utils import add_to_date, now_datetime, time_diff_in_seconds
+from frappe.utils import add_to_date, get_system_timezone, now_datetime, time_diff_in_seconds
 
 from press.mcp import browser_fetch, follow_ups, runner, server_fetch
 from press.mcp.browser_fetch import NeedsBrowser
@@ -77,9 +77,10 @@ FEEDBACK_PROMPT = (
 FOLLOW_UPS_TOOL = "suggest_follow_ups"
 FOLLOW_UPS_PROMPT = (
 	f"Before every answer you give while you have tools, call {FOLLOW_UPS_TOOL} with 3 short replies the "
-	"user may want to send next, in their own voice. Most of the time, make one of them ask for a support "
-	"ticket, unless the user said no to one, and always when your answer offers to draft one: then one "
-	'reply accepts it, such as "Yes, draft the ticket". '
+	"user may want to send next, in their own voice. Make one of them ask for a support ticket only when "
+	"you would offer one: the user is still stuck, the problem is on the Frappe Cloud side, or they "
+	"sound unhappy, and never after they said no to one. When your answer offers to draft one, one reply "
+	'accepts it, such as "Yes, draft the ticket". '
 	"Call it with your last tool calls when you can, so it costs no extra round. "
 	"Don't call it when you decline a question that isn't about Frappe Cloud, so the chat offers no replies."
 )
@@ -93,6 +94,8 @@ WINDOW_SHARE = 0.95
 TIME_SHARE = 0.8
 # A question is taken only while its first request fills less than this, leaving rounds to investigate
 QUESTION_SHARE = 0.4
+# A rough ceiling for what check_room can't build before the question is saved: notes and [Sent] stamps
+UNCOUNTED_TOKENS = 1000
 SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
 STOPPED_CALL = "Error: Troubleshoot stopped before this call finished."
 # The answer a stop leaves in the chat, so the model knows on the next question
@@ -108,6 +111,14 @@ TOOL_OUTPUT_IS_DATA = (
 )
 # Tools that read code, logs, processes and live queries on a server through its Agent
 BENCH_TOOLS = frozenset(access.BENCH_TOOL_TARGETS)
+# The access each tool needs: the prompt names it, so the model knows what to ask for
+NEEDED_ACCESS = {DATABASE_TOOL: "Site Database Access", **dict.fromkeys(BENCH_TOOLS, "Bench Access")}
+ACCESS_TOOLS_INTRO = "These tools work only on what the chat's access covers:"
+# Each question is sent with when it was asked; in UTC, so a changed time zone keeps the cached chat
+SENT_STAMP_NOTE = (
+	"Each user message starts with [Sent <time> UTC]: when the user sent it. Troubleshoot adds it, not the "
+	"user, so don't quote it back."
+)
 CHAT_TOO_LONG_FOR_QUESTION = (
 	"This chat is too long for another question. Start a new chat, and say in it what you found here."
 )
@@ -183,13 +194,22 @@ class TroubleshootConversation(Document):
 
 	def transcript(self) -> list[dict]:
 		"""The messages to send back to the provider's API, oldest first."""
-		messages = frappe.get_all(
+		return [json.loads(row.message) for row in self.message_rows()]
+
+	def request_transcript(self) -> list[dict]:
+		"""The transcript as a request sends it: each question stamped with when it was sent."""
+		return [
+			stamped(thinking.for_request(json.loads(row.message)), row.creation)
+			for row in self.message_rows()
+		]
+
+	def message_rows(self) -> list:
+		return frappe.get_all(
 			"Troubleshoot Message",
 			filters={"conversation": self.name, "discarded": 0},
+			fields=["message", "creation"],
 			order_by="creation asc",
-			pluck="message",
 		)
-		return [json.loads(message) for message in messages]
 
 	def start_run(self, first_round: bool = True):
 		"""Queue the job that answers the latest question, or that goes on with an answer that paused."""
@@ -384,24 +404,16 @@ class TroubleshootConversation(Document):
 	def run_call(self, call: dict, allowed: set[str] | None) -> str:
 		"""Run a tool call, unless this chat's access doesn't cover what it reads."""
 		name = call["function"]["name"]
-		if name in self.withheld_tools():
-			return f"Error: the user hasn't allowed {name} in this chat."
 		# Read as saved now: the user may change access while an answer runs
 		if name in BENCH_TOOLS and (
 			refused := access.refusal(name, arguments_of(call), access.Access(self.name))
 		):
 			return refused
+		if name == DATABASE_TOOL and (
+			refused := access.database_refusal(arguments_of(call), access.Access(self.name))
+		):
+			return refused
 		return run_allowed(call, allowed)
-
-	def withheld_tools(self) -> set[str]:
-		"""The tools this chat's access leaves out: no database or bench to read at all."""
-		now = access.Access(self.name) if self.name else None
-		withheld: set[str] = set()
-		if not (now and now.any_bench):
-			withheld |= BENCH_TOOLS
-		if not (now and now.any_database):
-			withheld.add(DATABASE_TOOL)
-		return withheld
 
 	def unanswered_calls(self) -> list[dict]:
 		"""The calls of the last reply that have no result yet, because the round paused on them."""
@@ -451,12 +463,16 @@ class TroubleshootConversation(Document):
 
 	def request_messages(self, nudge: list[dict], shorten: bool = False) -> list[dict]:
 		"""What a round sends: the whole chat, tool results included. `shorten` leaves the results out."""
-		transcript = [thinking.for_request(message) for message in self.transcript()]
+		transcript = self.request_transcript()
 		if shorten:
 			transcript = [
 				{**m, "content": SHORTENED_RESULT} if m["role"] == "tool" else m for m in transcript
 			]
-		return [self.system_message(), *transcript, time_note(self.time_zone), *nudge]
+		return [self.system_message(), *transcript, self.access_note(), time_note(self.time_zone), *nudge]
+
+	def access_note(self) -> dict:
+		"""The access the chat has now, sent after the chat so that a change keeps the cached prompt."""
+		return {"role": "system", "content": access.Access(self.name).summary()}
 
 	def near_window(self, model, tools: list[dict]) -> bool:
 		return estimate_tokens(self.request_messages([]), tools) > model.context_tokens * WINDOW_SHARE
@@ -468,9 +484,8 @@ class TroubleshootConversation(Document):
 		return time_diff_in_seconds(now_datetime(), self.run_started) > JOB_TIMEOUT_SECONDS * TIME_SHARE
 
 	def chat_tools(self) -> list[dict]:
-		"""Every tool, except those the user's Site Database Access and Bench Access switches leave out."""
-		withheld = self.withheld_tools()
-		return tool_definitions([tool for tool in runner.list_tools() if tool["name"] not in withheld])
+		"""Every tool, whatever the access, so the list stays cached. A call outside the access is refused."""
+		return tool_definitions(runner.list_tools())
 
 	def context_usage(self) -> dict:
 		"""How much of the model's context window the chat fills: the last reply's input and output tokens."""
@@ -487,7 +502,7 @@ class TroubleshootConversation(Document):
 	def check_room(self, model, question: str):
 		"""Refuse a question whose first request would leave too little of the context window to investigate."""
 		tools = self.chat_tools()
-		limit = model.context_tokens * QUESTION_SHARE
+		limit = model.context_tokens * QUESTION_SHARE - UNCOUNTED_TOKENS
 		asked = [self.system_message(), *self.transcript(), {"role": "user", "content": question}]
 		if estimate_tokens(asked, tools) <= limit:
 			return
@@ -499,12 +514,14 @@ class TroubleshootConversation(Document):
 		frappe.throw(CHAT_TOO_LONG_FOR_QUESTION)
 
 	def system_message(self) -> dict:
-		prompt = get_prompt("system_prompt", team=self.team_label(), resource=self.picked_resource())
+		prompt = get_prompt("system_prompt", team=self.team_label(), resource=self.picked())
 		sections = [
 			prompt,
+			f"{access.GUIDE}\n\n{access_tools()}",
 			get_prompt("press_map_prompt"),
 			get_prompt("ticket_prompt"),
 			TOOL_OUTPUT_IS_DATA,
+			SENT_STAMP_NOTE,
 			FEEDBACK_PROMPT,
 			FOLLOW_UPS_PROMPT,
 		]
@@ -514,10 +531,6 @@ class TroubleshootConversation(Document):
 		"""The team as its owner's email names it: most teams keep the default title, Parent Team."""
 		owner = frappe.db.get_value("Team", self.team, "user")
 		return f"{owner}'s team" if owner else self.team
-
-	def picked_resource(self) -> str:
-		"""The resource the user picked, and what the chat may read, as sentences for the system prompt."""
-		return f"{self.picked()} {access.Access(self.name).summary()}" if self.name else self.picked()
 
 	def picked(self) -> str:
 		if not self.resource:
@@ -636,7 +649,9 @@ class TroubleshootConversation(Document):
 			)
 		submitted = ticket(subject, description, fields)
 		submitted["description"] += ticket_form.resource_line(self.resource_type, self.resource)
-		return self.send_once(draft, submitted["subject"], lambda: Helpdesk().file_ticket(submitted))
+		return self.send_once(
+			draft, submitted["subject"], lambda: Helpdesk().file_ticket(submitted, self.name)
+		)
 
 	def send_ticket_reply(self, draft: str, message: str) -> str:
 		"""Add the user's version of a reply draft to their ticket, once per draft, and return its page."""
@@ -645,7 +660,9 @@ class TroubleshootConversation(Document):
 			frappe.throw(
 				"Troubleshoot didn't draft that reply in this conversation. Send it from the conversation where it was drafted."
 			)
-		return self.send_once(draft, reply["subject"], lambda: ticket_reply.send(reply["ticket"], message))
+		return self.send_once(
+			draft, reply["subject"], lambda: ticket_reply.send(reply["ticket"], message, self.name)
+		)
 
 	def send_once(self, draft: str, subject: str, send: Callable[[], str]) -> str:
 		"""Run `send` once per draft, and return the ticket page it gave."""
@@ -719,6 +736,21 @@ def openai_response(response: dict) -> tuple[dict, dict]:
 RESPONSE_PARSERS = {"Anthropic": anthropic_response, "OpenAI": openai_response}
 
 
+def access_tools() -> str:
+	"""Each tool that needs access, from its own description, and the access it needs."""
+	lines = [
+		f"- {tool['name']}, with {NEEDED_ACCESS[tool['name']]}: {first_paragraph(tool['description'])}"
+		for tool in runner.list_tools()
+		if tool["name"] in NEEDED_ACCESS
+	]
+	return "\n".join([ACCESS_TOOLS_INTRO, *lines])
+
+
+def first_paragraph(text: str) -> str:
+	"""A tool description's first paragraph, on one line: what the tool does, without its arguments."""
+	return " ".join((text or "").strip().split("\n\n")[0].split())
+
+
 def draft_hint() -> list[dict]:
 	"""The ticket form's values and choices for the draft round, which gets one draft."""
 	try:
@@ -736,6 +768,19 @@ def mark_cut_off(response: dict):
 	message = response["choices"][0]["message"]
 	message.pop("tool_calls", None)
 	message["content"] = (message.get("content") or "") + CUT_OFF_SUFFIX
+
+
+def stamped(message: dict, sent: datetime) -> dict:
+	"""A question with when it was sent before it, kept out of the saved chat. Other messages as they are."""
+	if message["role"] != "user" or not isinstance(message.get("content"), str):
+		return message
+	return {**message, "content": f"[Sent {in_utc(sent)}] {message['content']}"}
+
+
+def in_utc(moment: datetime) -> str:
+	"""A saved time, which is in the system time zone, as UTC."""
+	local = moment.replace(tzinfo=ZoneInfo(get_system_timezone()))
+	return f"{local.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC"
 
 
 def time_note(time_zone: str | None) -> dict:
