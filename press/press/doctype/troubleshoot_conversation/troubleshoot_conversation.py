@@ -77,9 +77,10 @@ FEEDBACK_PROMPT = (
 FOLLOW_UPS_TOOL = "suggest_follow_ups"
 FOLLOW_UPS_PROMPT = (
 	f"Before every answer you give while you have tools, call {FOLLOW_UPS_TOOL} with 3 short replies the "
-	"user may want to send next, in their own voice. Most of the time, make one of them ask for a support "
-	"ticket, unless the user said no to one, and always when your answer offers to draft one: then one "
-	'reply accepts it, such as "Yes, draft the ticket". '
+	"user may want to send next, in their own voice. Make one of them ask for a support ticket only when "
+	"you would offer one: the user is still stuck, the problem is on the Frappe Cloud side, or they "
+	"sound unhappy, and never after they said no to one. When your answer offers to draft one, one reply "
+	'accepts it, such as "Yes, draft the ticket". '
 	"Call it with your last tool calls when you can, so it costs no extra round. "
 	"Don't call it when you decline a question that isn't about Frappe Cloud, so the chat offers no replies."
 )
@@ -114,7 +115,7 @@ ACCESS_TOOLS_INTRO = "These tools work only on what the chat's access covers:"
 # Each question is sent with when it was asked; in UTC, so a changed time zone keeps the cached chat
 SENT_STAMP_NOTE = (
 	"Each user message starts with [Sent <time> UTC]: when the user sent it. Troubleshoot adds it, not the "
-	"user, so don't quote it back. The time note at the end gives the user's time zone."
+	"user, so don't quote it back."
 )
 CHAT_TOO_LONG_FOR_QUESTION = (
 	"This chat is too long for another question. Start a new chat, and say in it what you found here."
@@ -406,6 +407,10 @@ class TroubleshootConversation(Document):
 			refused := access.refusal(name, arguments_of(call), access.Access(self.name))
 		):
 			return refused
+		if name == DATABASE_TOOL and (
+			refused := access.database_refusal(arguments_of(call), access.Access(self.name))
+		):
+			return refused
 		return run_allowed(call, allowed)
 
 	def unanswered_calls(self) -> list[dict]:
@@ -507,9 +512,10 @@ class TroubleshootConversation(Document):
 		frappe.throw(CHAT_TOO_LONG_FOR_QUESTION)
 
 	def system_message(self) -> dict:
-		prompt = get_prompt("system_prompt", team=self.team_label(), resource=self.picked_resource())
+		prompt = get_prompt("system_prompt", team=self.team_label(), resource=self.picked())
 		sections = [
 			prompt,
+			f"{access.GUIDE}\n\n{access_tools()}",
 			get_prompt("press_map_prompt"),
 			get_prompt("ticket_prompt"),
 			TOOL_OUTPUT_IS_DATA,
@@ -523,10 +529,6 @@ class TroubleshootConversation(Document):
 		"""The team as its owner's email names it: most teams keep the default title, Parent Team."""
 		owner = frappe.db.get_value("Team", self.team, "user")
 		return f"{owner}'s team" if owner else self.team
-
-	def picked_resource(self) -> str:
-		"""The picked resource, the kinds of access and the tools that need them: the same all chat long."""
-		return f"{self.picked()} {access.GUIDE}\n\n{access_tools()}"
 
 	def picked(self) -> str:
 		if not self.resource:

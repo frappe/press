@@ -512,7 +512,23 @@ class TestTroubleshootRun(FrappeTestCase):
 		result = next(m for m in self.conversation.transcript() if m["role"] == "tool")
 		self.assertEqual(
 			result["content"],
-			"Error: this chat has no Bench Access to Bench bench-1. Call request_access to ask the user.",
+			"No access: this chat has no Bench Access to Bench bench-1. Call request_access to ask the user.",
+		)
+
+	def test_a_database_query_without_access_is_refused_without_running_it(self):
+		arguments = json.dumps({"site": "elsewhere.example.com", "query": "SELECT 1"})
+		with (
+			patch(POST, side_effect=[calls(DATABASE_TOOL, arguments), answers("I can't read it.")]),
+			patch("press.mcp.runner.call_tool") as call_tool,
+		):
+			self.conversation.run()
+
+		call_tool.assert_not_called()
+		result = next(m for m in self.conversation.transcript() if m["role"] == "tool")
+		self.assertEqual(
+			result["content"],
+			"No access: this chat has no Site Database Access to Site elsewhere.example.com. Call "
+			"request_access to ask the user.",
 		)
 
 	def test_a_bench_outside_the_chats_access_is_refused_and_points_to_request_access(self):
@@ -531,7 +547,7 @@ class TestTroubleshootRun(FrappeTestCase):
 		result = next(m for m in self.conversation.transcript() if m["role"] == "tool")
 		self.assertEqual(
 			result["content"],
-			f"Error: this chat has no Bench Access to Bench {elsewhere}. Call request_access to ask the user.",
+			f"No access: this chat has no Bench Access to Bench {elsewhere}. Call request_access to ask the user.",
 		)
 
 	def test_turning_bench_access_off_mid_answer_refuses_the_next_bench_call(self):
@@ -567,7 +583,7 @@ class TestTroubleshootRun(FrappeTestCase):
 			results,
 			[
 				"[]",
-				f"Error: this chat has no Bench Access to Bench {bench}. Call request_access to ask the user.",
+				f"No access: this chat has no Bench Access to Bench {bench}. Call request_access to ask the user.",
 			],
 		)
 
