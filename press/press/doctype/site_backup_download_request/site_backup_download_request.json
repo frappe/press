@@ -1,0 +1,210 @@
+{
+	"actions": [],
+	"autoname": "hash",
+	"creation": "2026-12-14 12:00:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"status",
+		"site",
+		"site_backup",
+		"column_break_request",
+		"team",
+		"server",
+		"requested_by",
+		"agent_job",
+		"section_break_archive",
+		"bucket",
+		"public_file_path",
+		"private_file_path",
+		"column_break_archive",
+		"public_file_size",
+		"private_file_size",
+		"ready_on",
+		"expires_on",
+		"section_break_error",
+		"error"
+	],
+	"fields": [
+		{
+			"default": "Pending",
+			"fieldname": "status",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Status",
+			"options": "Pending\nPreparing\nReady\nFailed\nExpired",
+			"read_only": 1,
+			"reqd": 1,
+			"search_index": 1
+		},
+		{
+			"fieldname": "site",
+			"fieldtype": "Link",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Site",
+			"options": "Site",
+			"reqd": 1,
+			"search_index": 1,
+			"set_only_once": 1
+		},
+		{
+			"fieldname": "site_backup",
+			"fieldtype": "Link",
+			"label": "Site Backup",
+			"options": "Site Backup",
+			"reqd": 1,
+			"set_only_once": 1,
+			"description": "A backup whose public and private files are in the shared store, so its fields hold manifests"
+		},
+		{
+			"fieldname": "column_break_request",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "team",
+			"fieldtype": "Link",
+			"label": "Team",
+			"options": "Team",
+			"read_only": 1,
+			"search_index": 1
+		},
+		{
+			"description": "Builds the archive. One request at a time per server.",
+			"fieldname": "server",
+			"fieldtype": "Link",
+			"label": "Server",
+			"options": "Server",
+			"read_only": 1,
+			"reqd": 1,
+			"search_index": 1
+		},
+		{
+			"fieldname": "requested_by",
+			"fieldtype": "Link",
+			"label": "Requested By",
+			"options": "User",
+			"read_only": 1
+		},
+		{
+			"fieldname": "agent_job",
+			"fieldtype": "Link",
+			"label": "Agent Job",
+			"options": "Agent Job",
+			"read_only": 1
+		},
+		{
+			"fieldname": "section_break_archive",
+			"fieldtype": "Section Break",
+			"label": "Archives"
+		},
+		{
+			"fieldname": "bucket",
+			"fieldtype": "Data",
+			"label": "Bucket",
+			"read_only": 1,
+			"description": "The manifests' bucket. The archives are written next to them, under downloads/."
+		},
+		{
+			"fieldname": "public_file_path",
+			"fieldtype": "Small Text",
+			"label": "Public Files Path",
+			"read_only": 1
+		},
+		{
+			"fieldname": "private_file_path",
+			"fieldtype": "Small Text",
+			"label": "Private Files Path",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_archive",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "public_file_size",
+			"fieldtype": "Data",
+			"label": "Public Files Size",
+			"read_only": 1,
+			"description": "In bytes"
+		},
+		{
+			"fieldname": "private_file_size",
+			"fieldtype": "Data",
+			"label": "Private Files Size",
+			"read_only": 1,
+			"description": "In bytes"
+		},
+		{
+			"fieldname": "ready_on",
+			"fieldtype": "Datetime",
+			"label": "Ready On",
+			"read_only": 1
+		},
+		{
+			"fieldname": "expires_on",
+			"fieldtype": "Datetime",
+			"in_list_view": 1,
+			"label": "Expires On",
+			"read_only": 1,
+			"search_index": 1
+		},
+		{
+			"collapsible": 1,
+			"depends_on": "error",
+			"fieldname": "section_break_error",
+			"fieldtype": "Section Break",
+			"label": "Error"
+		},
+		{
+			"fieldname": "error",
+			"fieldtype": "Small Text",
+			"label": "Error",
+			"read_only": 1
+		}
+	],
+	"in_create": 1,
+	"index_web_pages_for_search": 1,
+	"links": [],
+	"modified": "2026-12-17 12:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Press",
+	"name": "Site Backup Download Request",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"delete": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"delete": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Support Engineer",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Support L1"
+		}
+	],
+	"row_format": "Dynamic",
+	"sort_field": "creation",
+	"sort_order": "DESC",
+	"states": [],
+	"title_field": "site",
+	"track_changes": 1
+}

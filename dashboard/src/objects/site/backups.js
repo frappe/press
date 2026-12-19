@@ -1,6 +1,11 @@
 import { createResource, Tooltip } from 'frappe-ui'
 import { defineAsyncComponent, h } from 'vue'
 import { toast } from 'vue-sonner'
+import {
+	ARCHIVE_LIFETIME_DAYS,
+	isManifestBackup,
+	reloadBackupDownloadRequests,
+} from '../../components/site/backups/backupDownloadRequests'
 import router from '../../router'
 import { confirmDialog, icon, renderDialog } from '../../utils/components'
 import dayjs from '../../utils/dayjs'
@@ -18,6 +23,15 @@ export function getBackupsTab() {
 		// Keeps the tab lit while the audit trail is open, since that is a page of its own
 		childrenRoutes: ['Site Backup Audit Trail'],
 		list: backupRecordsOptions(),
+		// Only for servers with the flag, so other sites get the list exactly as before
+		listHeader: {
+			component: defineAsyncComponent(
+				() =>
+					import('../../components/site/backups/BackupDownloadRequests.vue'),
+			),
+			condition: (site) => site.doc?.backup_download_requests_enabled,
+			props: (site) => ({ site }),
+		},
 	}
 }
 
@@ -178,6 +192,32 @@ export function backupRecordsOptions() {
 				})
 			}
 
+			function confirmPrepare(backup) {
+				confirmDialog({
+					title: 'Prepare backup download',
+					message: `This backup keeps its public and private files in a shared store, so they are put together into archives first. That usually takes a few minutes for the backup created on ${date(
+						backup.creation,
+						'llll',
+					)}.<br><br>We'll email you when they're ready, and they stay downloadable for ${ARCHIVE_LIFETIME_DAYS} days.`,
+					primaryAction: { label: 'Prepare download' },
+					onSuccess({ hide }) {
+						return site.requestBackupDownload.submit(
+							{ backup: backup.name },
+							{
+								onSuccess() {
+									hide()
+									reloadBackupDownloadRequests(site.name)
+									toast.success('Preparing your backup files')
+								},
+								onError(e) {
+									toast.error(getToastErrorMessage(e))
+								},
+							},
+						)
+					},
+				})
+			}
+
 			async function downloadBackup(backup, file, hide) {
 				// file: database, public, or private
 				if (backup.offsite) {
@@ -234,14 +274,14 @@ export function backupRecordsOptions() {
 							onClick() {
 								return confirmDownload(row, 'public')
 							},
-							condition: () => row.public_url,
+							condition: () => row.public_url && !isManifestBackup(row),
 						},
 						{
 							label: 'Download Private',
 							onClick() {
 								return confirmDownload(row, 'private')
 							},
-							condition: () => row.private_url,
+							condition: () => row.private_url && !isManifestBackup(row),
 						},
 						{
 							label: 'Download Config',
@@ -249,6 +289,16 @@ export function backupRecordsOptions() {
 								return confirmDownload(row, 'config')
 							},
 							condition: () => row.config_file_url,
+						},
+						{
+							// Its files are manifests, so the tars are built on request
+							label: 'Prepare Download',
+							onClick() {
+								return confirmPrepare(row)
+							},
+							condition: () =>
+								isManifestBackup(row) &&
+								site.doc?.backup_download_requests_enabled,
 						},
 					],
 				},
