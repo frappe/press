@@ -113,7 +113,7 @@
 				</div>
 
 				<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
-					<!-- The chat doesn't follow new messages, so this takes the user down when they want -->
+					<!-- Shown once the user scrolls up, when the chat stops following new messages -->
 					<Transition
 						enter-active-class="transition duration-150 ease-out"
 						enter-from-class="translate-y-1 opacity-0"
@@ -121,7 +121,7 @@
 						leave-to-class="translate-y-1 opacity-0"
 					>
 						<div
-							v-if="!atBottom"
+							v-if="!following"
 							class="absolute -top-12 left-1/2 -translate-x-1/2"
 						>
 							<Tooltip text="Jump to the latest message">
@@ -129,7 +129,7 @@
 									variant="outline"
 									class="!rounded-full bg-surface-white shadow-sm"
 									label="Jump to the latest message"
-									@click="scrollToBottom('smooth')"
+									@click="follow('smooth')"
 								>
 									<template #icon><LucideArrowDown class="size-4" /></template>
 								</Button>
@@ -269,7 +269,7 @@ watch(
 	},
 )
 
-// Opening a chat shows its end once its messages load; after that only the user scrolls
+// Opening a chat shows its end once its messages load
 let jumpOnLoad = true
 watch(
 	() => conversation.value.id,
@@ -282,27 +282,39 @@ watch(
 	() => {
 		if (!jumpOnLoad || !conversation.value.messages.length) return
 		jumpOnLoad = false
-		scrollToBottom('auto')
+		follow('auto')
 	},
 	{ flush: 'post' },
 )
 
 function send(text: string) {
 	history.send(text)
-	// The user's own question shows, and the answer stays where they are reading
-	nextTick(() => scrollToBottom('smooth'))
+	nextTick(() => follow('smooth'))
 }
 
-const column = ref<HTMLElement>()
-const atBottom = ref(true)
-function updateAtBottom() {
+// The chat follows new activity until the user scrolls up, and again once they're back at the end
+const following = ref(true)
+let lastTop = 0
+function follow(behavior: ScrollBehavior) {
+	following.value = true
+	scrollToBottom(behavior)
+}
+function onScroll() {
 	const container = document.getElementById('scrollContainer')
 	if (!container) return
-	atBottom.value =
-		container.scrollHeight - container.scrollTop - container.clientHeight < 80
+	const top = container.scrollTop
+	if (container.scrollHeight - top - container.clientHeight < 80) {
+		following.value = true
+	} else if (top < lastTop) {
+		following.value = false
+	}
+	lastTop = top
 }
-// An answer that grows below the fold moves the end without a scroll
-const resizes = new ResizeObserver(updateAtBottom)
+const column = ref<HTMLElement>()
+// A growing answer moves the end without a scroll event
+const resizes = new ResizeObserver(() => {
+	if (following.value) scrollToBottom('auto')
+})
 watch(column, (element, previous) => {
 	if (previous) resizes.unobserve(previous)
 	if (element) resizes.observe(element)
@@ -310,13 +322,13 @@ watch(column, (element, previous) => {
 onMounted(() =>
 	document
 		.getElementById('scrollContainer')
-		?.addEventListener('scroll', updateAtBottom, { passive: true }),
+		?.addEventListener('scroll', onScroll, { passive: true }),
 )
 onBeforeUnmount(() => {
 	resizes.disconnect()
 	document
 		.getElementById('scrollContainer')
-		?.removeEventListener('scroll', updateAtBottom)
+		?.removeEventListener('scroll', onScroll)
 })
 
 // Back on this tab, show what other tabs asked and answered meanwhile
