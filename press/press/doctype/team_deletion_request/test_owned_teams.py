@@ -87,6 +87,22 @@ class TestOwnedTeamBillingErasure(IntegrationTestCase):
 		self.assertNotIn("country", details["address"])
 
 	@patch("frappe.log_error", new=Mock())
+	def test_owner_deletion_detaches_a_declined_card_that_stripe_refuses_to_blank(
+		self, get_stripe: Mock, get_razorpay_client: Mock
+	):
+		card = self.add_payment_data(get_stripe, get_razorpay_client)
+		get_stripe.return_value.error.CardError = stripe.error.CardError
+		declined = stripe.error.CardError("Your card was declined.", None, "card_declined")
+		get_stripe.return_value.PaymentMethod.modify.side_effect = declined
+
+		self.erase()
+
+		self.assertEqual(self.status(), "Deleted")
+		get_stripe.return_value.PaymentMethod.detach.assert_called_once_with("pm_owner")
+		get_stripe.return_value.Customer.delete.assert_called_once_with("cus_owner")
+		self.assertFalse(frappe.db.exists("Stripe Payment Method", card))
+
+	@patch("frappe.log_error", new=Mock())
 	@patch("frappe.db.rollback", new=Mock())
 	def test_stripe_failure_keeps_the_account_until_a_retry(
 		self, get_stripe: Mock, get_razorpay_client: Mock
