@@ -87,10 +87,27 @@ const PROGRESS_LABELS: Record<string, Phrase> = {
 				: 'Comparing server plans',
 	log_histogram_request_logs: "Counting the site's requests over time",
 	nginx_logs_get: "Checking the site's request logs",
-	server_analytics: "Checking the server's metrics",
-	shared_server_analytics: "Checking the shared server's metrics",
-	server_get_request_by_site: 'Comparing requests across the server',
-	server_get_slow_logs_by_site: 'Comparing slow queries across the server',
+	server_analytics: (args) =>
+		args.name
+			? `Checking ${metricOf(args.query)} on ${args.name}`
+			: "Checking the server's metrics",
+	// A shared server goes unnamed: it isn't the user's, and its name says nothing to them
+	shared_server_analytics: (args) =>
+		`Checking the shared ${args.server === 'database' ? 'database server' : 'server'}'s ${metricOf(args.query)}`,
+	server_get_request_by_site: (args) =>
+		rankedSites(
+			args.name,
+			args.query,
+			REQUEST_RANKS,
+			'Comparing requests across the server',
+		),
+	server_get_slow_logs_by_site: (args) =>
+		rankedSites(
+			args.name,
+			args.query,
+			SLOW_QUERY_RANKS,
+			'Comparing slow queries across the server',
+		),
 	log_browser_list_logs: (args) =>
 		args.log_type === 'bench'
 			? "Listing the bench's logs"
@@ -175,6 +192,51 @@ function benchPath(words: string[]): string {
 		.replace(/^\.\/+/, '')
 		.replace(/\/+$/, '')
 	return path === '.' ? '' : path
+}
+
+// Prometheus query names, as the user would say them
+const METRICS: Record<string, string> = {
+	cpu: 'CPU usage',
+	network: 'network traffic',
+	iops: 'disk reads and writes',
+	space: 'disk space',
+	loadavg: 'load',
+	memory: 'memory usage',
+	oom_kills: 'out-of-memory kills',
+	database_uptime: 'database uptime',
+	database_commands_count: 'database commands',
+	database_connections: 'database connections',
+	database_connections_refused: 'refused database connections',
+	innodb_bp_size: 'buffer pool size',
+	innodb_bp_size_of_total_ram: 'buffer pool share of memory',
+	innodb_bp_miss_percent: 'buffer pool misses',
+	innodb_avg_row_lock_time: 'row lock waits',
+}
+
+function metricOf(query: unknown): string {
+	return METRICS[String(query)] || 'metrics'
+}
+
+const REQUEST_RANKS: Record<string, string> = {
+	count: 'requests',
+	duration: 'request time',
+	average_duration: 'time per request',
+}
+const SLOW_QUERY_RANKS: Record<string, string> = {
+	count: 'slow queries',
+	duration: 'slow query time',
+	average_duration: 'time per slow query',
+}
+
+function rankedSites(
+	server: unknown,
+	query: unknown,
+	ranks: Record<string, string>,
+	fallback: string,
+): string {
+	const rank = ranks[String(query)]
+	if (!server || !rank) return fallback
+	return `Comparing the sites on ${server} by ${rank}`
 }
 
 function withName(phrase: string, name: unknown, word = 'of'): string {
