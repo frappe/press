@@ -1,12 +1,44 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
+from contextlib import contextmanager
 from unittest.mock import MagicMock, Mock, patch
 
-from dns.resolver import Resolver
+from dns.rdatatype import AAAA, A
+from dns.resolver import NoAnswer, Resolver
 from frappe.tests.utils import FrappeTestCase
 
-from press.utils.dns import _change_dns_record, check_dns_cname
+from press.exceptions import AAAARecordExists
+from press.utils.dns import _change_dns_record, check_dns_cname, check_dns_cname_a
+
+
+def dns_answer(*values):
+	answer = MagicMock()
+	answer.__len__.return_value = len(values)
+	answer.__iter__.side_effect = lambda: iter([Mock(to_text=Mock(return_value=v)) for v in values])
+	answer.__getitem__.side_effect = lambda i: Mock(to_text=Mock(return_value=values[i]))
+	answer.rrset.to_text.return_value = "\n".join(values)
+	return answer
+
+
+@contextmanager
+def cloudflare_proxied_dns():
+	"""Resolve every domain the way Cloudflare's proxy does: two A and two AAAA anycast records."""
+	records = {
+		A: dns_answer("104.21.0.1", "172.67.0.1"),
+		AAAA: dns_answer("2606:4700:3030::1", "2606:4700:3031::1"),
+	}
+
+	def query(self, domain, rdtype):
+		if rdtype in records:
+			return records[rdtype]
+		raise NoAnswer
+
+	with (
+		patch.object(Resolver, "query", new=query),
+		patch("press.utils.dns.requests.head", return_value=Mock(headers={"server": "cloudflare"})),
+	):
+		yield
 
 
 def route53_client(existing_records=()):
@@ -64,3 +96,12 @@ class TestCheckDNS(FrappeTestCase):
 		with patch.object(Resolver, "query", return_value=answer):  # patch the real class, no mock attributes
 			result = check_dns_cname("site.fc.dev", "custom.example.com")
 		self.assertTrue(result["matched"], result["answer"])
+
+	def test_renewal_dns_check_passes_for_a_cloudflare_proxied_domain(self):
+		with cloudflare_proxied_dns():
+			result = check_dns_cname_a("site.fc.dev", "erp.example.com", ignore_proxying=True)
+		self.assertTrue(result["matched"])
+
+	def test_verification_dns_check_still_rejects_the_aaaa_records_of_a_proxied_domain(self):
+		with cloudflare_proxied_dns(), self.assertRaisesRegex(AAAARecordExists, "has an AAAA record"):
+			check_dns_cname_a("site.fc.dev", "erp.example.com")
