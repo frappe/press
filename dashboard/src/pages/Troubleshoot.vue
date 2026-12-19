@@ -81,7 +81,10 @@
 			<template v-else>
 				<!-- Same column as the composer below, so both share their edges -->
 				<div class="flex-1 px-4 py-8">
-					<div class="mx-auto flex w-full max-w-2xl flex-col gap-8">
+					<div
+						ref="column"
+						class="mx-auto flex w-full max-w-2xl flex-col gap-8"
+					>
 						<ChatMessage
 							v-for="message in conversation.messages"
 							:key="message.id"
@@ -99,18 +102,40 @@
 								!conversation.readOnly
 							"
 							:replies="conversation.lastAnswer.follow_ups"
-							@pick="(text) => history.send(text)"
+							@pick="send"
 						/>
 						<!-- After the last answer, so it never covers what the user reads -->
 						<FeedbackCard
 							v-if="!conversation.readOnly"
 							:conversation="conversation"
-							@grow="scrollToBottom"
 						/>
 					</div>
 				</div>
 
 				<div class="sticky bottom-0 bg-surface-white px-4 pb-3 pt-2">
+					<!-- Shown once the user scrolls up, when the chat stops following new messages -->
+					<Transition
+						enter-active-class="transition duration-150 ease-out"
+						enter-from-class="translate-y-1 opacity-0"
+						leave-active-class="transition duration-100 ease-in"
+						leave-to-class="translate-y-1 opacity-0"
+					>
+						<div
+							v-if="!following"
+							class="absolute -top-12 left-1/2 -translate-x-1/2"
+						>
+							<Tooltip text="Jump to the latest message">
+								<Button
+									variant="outline"
+									class="!rounded-full bg-surface-white shadow-sm"
+									label="Jump to the latest message"
+									@click="follow('smooth')"
+								>
+									<template #icon><LucideArrowDown class="size-4" /></template>
+								</Button>
+							</Tooltip>
+						</div>
+					</Transition>
 					<!-- Where the chat box would be, so staff see it wherever they scroll -->
 					<div
 						v-if="conversation.readOnly"
@@ -139,7 +164,7 @@
 							:busy="conversation.isBusy || limitReached"
 							:stoppable="conversation.canStop"
 							:stopping="conversation.stopping"
-							@send="(text) => history.send(text)"
+							@send="send"
 							@stop="conversation.stop()"
 						/>
 						<UsageMeter />
@@ -159,7 +184,7 @@
 </template>
 
 <script setup lang="ts">
-import { Badge, Breadcrumbs, Button } from 'frappe-ui'
+import { Badge, Breadcrumbs, Button, Tooltip } from 'frappe-ui'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
@@ -244,15 +269,67 @@ watch(
 	},
 )
 
+// Opening a chat shows its end once its messages load
+let jumpOnLoad = true
 watch(
-	() => [
-		conversation.value.id,
-		conversation.value.messages.length,
-		conversation.value.feedback.requested,
-	],
-	scrollToBottom,
+	() => conversation.value.id,
+	() => {
+		jumpOnLoad = true
+	},
+)
+watch(
+	() => [conversation.value.id, conversation.value.messages.length],
+	() => {
+		if (!jumpOnLoad || !conversation.value.messages.length) return
+		jumpOnLoad = false
+		follow('auto')
+	},
 	{ flush: 'post' },
 )
+
+function send(text: string) {
+	history.send(text)
+	nextTick(() => follow('smooth'))
+}
+
+// The chat follows new activity until the user scrolls up, and again once they're back at the end
+const following = ref(true)
+let lastTop = 0
+function follow(behavior: ScrollBehavior) {
+	following.value = true
+	scrollToBottom(behavior)
+}
+function onScroll() {
+	const container = document.getElementById('scrollContainer')
+	if (!container) return
+	const top = container.scrollTop
+	if (container.scrollHeight - top - container.clientHeight < 80) {
+		following.value = true
+	} else if (top < lastTop) {
+		following.value = false
+	}
+	lastTop = top
+}
+const column = ref<HTMLElement>()
+// A growing answer moves the end without a scroll event
+const resizes = new ResizeObserver(() => {
+	if (following.value) scrollToBottom('auto')
+})
+watch(column, (element, previous) => {
+	if (previous) resizes.unobserve(previous)
+	if (element) resizes.observe(element)
+})
+onMounted(() =>
+	document
+		.getElementById('scrollContainer')
+		?.addEventListener('scroll', onScroll, { passive: true }),
+)
+onBeforeUnmount(() => {
+	resizes.disconnect()
+	document
+		.getElementById('scrollContainer')
+		?.removeEventListener('scroll', onScroll)
+})
 
 // Back on this tab, show what other tabs asked and answered meanwhile
 function onVisible() {
@@ -308,8 +385,8 @@ function open(past: Conversation) {
 	router.push({ name: 'Troubleshoot', params: { conversation: past.name } })
 }
 
-function scrollToBottom() {
+function scrollToBottom(behavior: ScrollBehavior) {
 	const container = document.getElementById('scrollContainer')
-	container?.scrollTo({ top: container.scrollHeight, behavior: 'smooth' })
+	container?.scrollTo({ top: container.scrollHeight, behavior })
 }
 </script>
