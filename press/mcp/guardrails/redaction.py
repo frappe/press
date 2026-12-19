@@ -4,6 +4,8 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
+from press.utils.redact import redact_secrets
+
 REDACTED = "[REDACTED]"
 MAX_DEPTH = 20
 
@@ -32,6 +34,7 @@ SENSITIVE_KEYS = {
 	"root_password",
 	"admin_password",
 	"mariadb_root_password",
+	"encryption_key",
 	# press / infra
 	"ssh_private_key",
 	"private_key",
@@ -63,6 +66,7 @@ SENSITIVE_KEY_PARTS = {
 	"public_key",
 	"private_key",
 	"access_key",
+	"encryption_key",
 	"csrf",
 	"sid",
 }
@@ -93,10 +97,10 @@ PATTERNS = [
 		),
 		keep_prefix=True,
 	),
-	# JSON / config values
+	# JSON / config values, and Python dicts as printed in a traceback: 'db_password': '...'
 	RedactionPattern(
 		re.compile(
-			r'("?(?:password|passwd|pwd|secret|token|api_?key|sid|csrf_token|db_password|root_password|admin_password|secret_access_key|private_key)"?\s*[":=]\s*)["\']?[^"\'}\s,\n]+',
+			r'(["\']?(?:password|passwd|pwd|secret|token|api_?key|sid|csrf_token|db_password|root_password|admin_password|secret_access_key|private_key|encryption_key)["\']?\s*[":=]\s*)["\']?[^"\'}\s,\n]+',
 			re.IGNORECASE,
 		),
 		keep_prefix=True,
@@ -244,6 +248,8 @@ def _looks_like_secret(value: str) -> bool:
 
 
 def _redact_string(value: str) -> str:
+	# The dashboard's job output masker also knows CLI flags such as `-p<password>`
+	value = redact_secrets(value)
 	for item in PATTERNS:
 
 		def replace(match):
