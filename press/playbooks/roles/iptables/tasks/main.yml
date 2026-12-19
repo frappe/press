@@ -10,6 +10,16 @@
     jump: DROP
     state: absent
 
+- name: Check if DOCKER-USER chain exists
+  command: iptables -L DOCKER-USER -n
+  register: docker_user_chain
+  failed_when: false
+  changed_when: false
+
+- name: Create DOCKER-USER chain
+  command: iptables -N DOCKER-USER
+  when: docker_user_chain.rc != 0
+
 - name: Block metadata server from docker containers
   iptables:
     chain: DOCKER-USER
