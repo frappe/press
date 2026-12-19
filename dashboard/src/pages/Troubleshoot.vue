@@ -128,7 +128,7 @@
 								<Button
 									variant="outline"
 									class="!rounded-full bg-surface-white shadow-sm"
-									aria-label="Jump to the latest message"
+									label="Jump to the latest message"
 									@click="scrollToBottom('smooth')"
 								>
 									<template #icon><LucideArrowDown class="size-4" /></template>
