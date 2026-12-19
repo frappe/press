@@ -158,3 +158,62 @@ class TestProcessPatchApp(FrappeTestCase):
 		app_patch = self._create_patch_in_process()
 
 		self.assertEqual(self._process(app_patch, "Delivery Failure", revert=True), "Applied")
+
+
+@patch.object(AppPatch, "apply_patch", new=Mock())
+class TestAppPatchDuplicateAndDelete(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def _create_patch(self, status: str) -> AppPatch:
+		bench = create_test_bench()
+		app, release = frappe.db.get_value(
+			"Deploy Candidate App", {"parent": bench.candidate}, ["app", "release"]
+		)
+		return frappe.get_doc(
+			{
+				"doctype": "App Patch",
+				"bench": bench.name,
+				"group": bench.group,
+				"app": app,
+				"app_release": release,
+				"team": frappe.db.get_value("Release Group", bench.group, "team"),
+				"patch": GIT_DIFF,
+				"filename": "fix.patch",
+				"status": status,
+			}
+		).insert()
+
+	def _copy_for_app(self, existing: AppPatch, app: str) -> AppPatch:
+		return frappe.get_doc(
+			{
+				"doctype": "App Patch",
+				"bench": existing.bench,
+				"group": existing.group,
+				"app": app,
+				"team": existing.team,
+				"patch": existing.patch,
+				"filename": "fix.patch",
+			}
+		)
+
+	def test_same_patch_for_another_app_is_not_blocked(self):
+		existing = self._create_patch("Failed")
+		self._copy_for_app(existing, "some-other-app").before_insert()
+
+	def test_same_patch_for_same_app_names_the_blocking_patch(self):
+		existing = self._create_patch("Failed")
+		with self.assertRaises(frappe.ValidationError) as caught:
+			self._copy_for_app(existing, existing.app).before_insert()
+		self.assertIn(str(existing.name), str(caught.exception))
+		self.assertIn("Failed", str(caught.exception))
+
+	def test_failed_patch_can_be_deleted(self):
+		existing = self._create_patch("Failed")
+		existing.delete_patch()
+		self.assertFalse(frappe.db.exists("App Patch", existing.name))
+
+	def test_applied_patch_cannot_be_deleted(self):
+		existing = self._create_patch("Applied")
+		with self.assertRaises(frappe.ValidationError):
+			existing.delete_patch()
