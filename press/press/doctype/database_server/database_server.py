@@ -22,6 +22,7 @@ from frappe.utils.password import get_decrypted_password
 from press.access.staff_roles import safe_for_readers
 from press.api.client import dashboard_whitelist
 from press.exceptions import MonitorServerDown
+from press.guards.role_guard import database_server as database_server_guard
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.ansible_console.ansible_console import AnsibleAdHoc
 from press.press.doctype.database_server_mariadb_variable.database_server_mariadb_variable import (
@@ -160,6 +161,14 @@ class DatabaseServer(BaseServer):
 		wazuh_agent_status: DF.Data | None
 		wazuh_install_last_attempt: DF.Datetime | None
 	# end: auto-generated types
+
+	@staticmethod
+	def get_list_query(query, **list_args):
+		# Same scope as opening one: the team's, and only behind app servers the Press Roles permit
+		DatabaseServer = frappe.qb.DocType("Database Server")
+		query = query.where(DatabaseServer.team == frappe.local.team().name)
+		permitted = database_server_guard.permitted_condition(DatabaseServer.name)
+		return query if permitted is None else query.where(permitted)
 
 	"""
 	`dynamic` is used to indicate if the variable can be applied on running server

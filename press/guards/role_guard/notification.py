@@ -3,6 +3,7 @@ from typing import Any
 import frappe
 
 from press.guards import role_guard
+from press.guards.role_guard import database_server
 
 # Any team member can answer a support access request, so its notification is for everyone.
 UNRESTRICTED_TYPES = ("Support Access",)
@@ -48,23 +49,5 @@ def permitted_database_server():
 	"""A database server takes the grants of its app servers, as in `role_guard.database_server`."""
 	PressNotification = frappe.qb.DocType("Press Notification")
 	is_type = PressNotification.reference_doctype == "Database Server"
-	Server = frappe.qb.DocType("Server")
-	permitted = role_guard.permitted_condition("Server", Server.name)
-	if permitted is None:
-		return is_type
-	primaries, replicas = granted_database_servers(Server, permitted)
-	return is_type & (
-		PressNotification.reference_name.isin(primaries) | PressNotification.reference_name.isin(replicas)
-	)
-
-
-def granted_database_servers(Server, permitted):
-	"""Subqueries for the primaries of the permitted app servers, and for the replicas of those primaries."""
-	DatabaseServer = frappe.qb.DocType("Database Server")
-	primaries = frappe.qb.from_(Server).select(Server.database_server).where(permitted)
-	replicas = (
-		frappe.qb.from_(DatabaseServer)
-		.select(DatabaseServer.name)
-		.where(DatabaseServer.primary.isin(primaries))
-	)
-	return primaries, replicas
+	permitted = database_server.permitted_condition(PressNotification.reference_name)
+	return is_type if permitted is None else is_type & permitted

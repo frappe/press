@@ -237,6 +237,48 @@ class TestRoleRestrictedLists(FrappeTestCase):
 		with self.as_user(self.member):
 			self.assertEqual(get_unread_count(), 1)
 
+	def database_server_of_team(self, **values) -> str:
+		database_server = create_test_database_server()
+		database_server.db_set({"team": self.team.name, **values})
+		return database_server.name
+
+	def listed_database_servers(self, user: str) -> set[str]:
+		with self.as_user(user):
+			return {row.name for row in get_list("Database Server", limit=100)}
+
+	def test_restricted_member_lists_only_database_servers_behind_app_servers_their_role_grants(self):
+		granted = self.database_server_of_team()
+		hidden = self.database_server_of_team()
+		server = create_test_server(database_server=granted, team=self.team.name)
+		create_test_server(database_server=hidden, team=self.team.name)
+		self.role.add_resource([{"document_type": "Server", "document_name": server.name}])
+
+		self.assertEqual(self.listed_database_servers(self.member), {granted})
+
+	def test_restricted_member_lists_the_replica_of_a_database_server_their_role_grants(self):
+		primary = self.database_server_of_team()
+		replica = self.database_server_of_team(primary=primary)
+		server = create_test_server(database_server=primary, team=self.team.name)
+		self.role.add_resource([{"document_type": "Server", "document_name": server.name}])
+
+		self.assertEqual(self.listed_database_servers(self.member), {primary, replica})
+
+	def test_restricted_member_lists_no_database_server_when_the_role_grants_no_app_server(self):
+		database_server = self.database_server_of_team()
+		create_test_server(database_server=database_server, team=self.team.name)
+
+		self.assertEqual(self.listed_database_servers(self.member), set())
+
+	def test_team_owner_lists_every_database_server_of_the_team_and_none_of_another_team(self):
+		mine = self.database_server_of_team()
+		theirs = create_test_database_server()
+		theirs.db_set("team", create_test_team().name)
+
+		listed = self.listed_database_servers(self.team.user)
+
+		self.assertIn(mine, listed)
+		self.assertNotIn(theirs.name, listed)
+
 	def test_restricted_member_get_list_returns_only_notifications_their_role_grants(self):
 		granted = self.notify_about_site(self.granted_site)
 		self.notify_about_site(self.hidden_site)
