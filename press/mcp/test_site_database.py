@@ -8,6 +8,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.access.test_employee_consent import create_test_employee
 from press.api.tests.test_troubleshoot import enable_troubleshoot, sign_in
+from press.mcp.guardrails.redaction import REDACTED
 from press.mcp.site_database import (
 	MAX_ROWS,
 	MAX_STATEMENT_TIME_SECONDS,
@@ -81,6 +82,19 @@ class TestRunReadOnlyQuery(FrappeTestCase):
 			del frappe.local.request
 		frappe.set_user("Administrator")
 		frappe.db.rollback()
+
+	@patch(AGENT)
+	def test_a_querys_secret_columns_are_masked_before_the_model_sees_them(self, agent):
+		token = "3f9c1a7e0b"  # pragma: allowlist secret
+		output = {"columns": ["name", "access_token"], "data": [["oauth-1", token]]}
+		agent.return_value.run_sql_query_in_database.return_value = {
+			"success": True,
+			"data": [{"output": output}],
+		}
+
+		result = run_read_only_query(self.site, "SELECT name, access_token FROM `tabOAuth Bearer Token`")
+
+		self.assertEqual(result["data"][0]["output"]["data"], [["oauth-1", REDACTED]])
 
 	@patch(AGENT)
 	def test_an_allowed_query_runs_read_only_and_is_logged(self, agent):
