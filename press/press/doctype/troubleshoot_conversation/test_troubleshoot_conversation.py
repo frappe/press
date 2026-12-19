@@ -9,6 +9,7 @@ from press.press.doctype.troubleshoot_conversation.access import GUIDE
 from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation import (
 	FEEDBACK_PROMPT,
 	FOLLOW_UPS_PROMPT,
+	SENT_STAMP_NOTE,
 	TOOL_OUTPUT_IS_DATA,
 	TroubleshootConversation,
 	access_tools,
@@ -197,5 +198,6 @@ class TestTroubleshootConversation(FrappeTestCase):
 			f"Help the team {team}. The user hasn't picked a site, bench or server. {GUIDE}\n\n"
 			f"{access_tools()}\n\n"
 			f"{TEST_PROMPTS['press_map_prompt']}\n\n{TEST_PROMPTS['ticket_prompt']}\n\n{TOOL_OUTPUT_IS_DATA}"
+			f"\n\n{SENT_STAMP_NOTE}"
 			f"\n\n{FEEDBACK_PROMPT}\n\n{FOLLOW_UPS_PROMPT}",
 		)

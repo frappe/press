@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import frappe
 import requests
 from frappe.model.document import Document
-from frappe.utils import add_to_date, now_datetime, time_diff_in_seconds
+from frappe.utils import add_to_date, get_system_timezone, now_datetime, time_diff_in_seconds
 
 from press.mcp import browser_fetch, follow_ups, runner, server_fetch
 from press.mcp.browser_fetch import NeedsBrowser
@@ -111,6 +111,11 @@ BENCH_TOOLS = frozenset(access.BENCH_TOOL_TARGETS)
 # The access each tool needs: the prompt names it, so the model knows what to ask for
 NEEDED_ACCESS = {DATABASE_TOOL: "Site Database Access", **dict.fromkeys(BENCH_TOOLS, "Bench Access")}
 ACCESS_TOOLS_INTRO = "These tools work only on what the chat's access covers:"
+# Each question is sent with when it was asked; in UTC, so a changed time zone keeps the cached chat
+SENT_STAMP_NOTE = (
+	"Each user message starts with [Sent <time> UTC]: when the user sent it. Troubleshoot adds it, not the "
+	"user, so don't quote it back. The time note at the end gives the user's time zone."
+)
 CHAT_TOO_LONG_FOR_QUESTION = (
 	"This chat is too long for another question. Start a new chat, and say in it what you found here."
 )
@@ -186,13 +191,22 @@ class TroubleshootConversation(Document):
 
 	def transcript(self) -> list[dict]:
 		"""The messages to send back to the provider's API, oldest first."""
-		messages = frappe.get_all(
+		return [json.loads(row.message) for row in self.message_rows()]
+
+	def request_transcript(self) -> list[dict]:
+		"""The transcript as a request sends it: each question stamped with when it was sent."""
+		return [
+			stamped(thinking.for_request(json.loads(row.message)), row.creation)
+			for row in self.message_rows()
+		]
+
+	def message_rows(self) -> list:
+		return frappe.get_all(
 			"Troubleshoot Message",
 			filters={"conversation": self.name, "discarded": 0},
+			fields=["message", "creation"],
 			order_by="creation asc",
-			pluck="message",
 		)
-		return [json.loads(message) for message in messages]
 
 	def start_run(self, first_round: bool = True):
 		"""Queue the job that answers the latest question, or that goes on with an answer that paused."""
@@ -442,7 +456,7 @@ class TroubleshootConversation(Document):
 
 	def request_messages(self, nudge: list[dict], shorten: bool = False) -> list[dict]:
 		"""What a round sends: the whole chat, tool results included. `shorten` leaves the results out."""
-		transcript = [thinking.for_request(message) for message in self.transcript()]
+		transcript = self.request_transcript()
 		if shorten:
 			transcript = [
 				{**m, "content": SHORTENED_RESULT} if m["role"] == "tool" else m for m in transcript
@@ -499,6 +513,7 @@ class TroubleshootConversation(Document):
 			get_prompt("press_map_prompt"),
 			get_prompt("ticket_prompt"),
 			TOOL_OUTPUT_IS_DATA,
+			SENT_STAMP_NOTE,
 			FEEDBACK_PROMPT,
 			FOLLOW_UPS_PROMPT,
 		]
@@ -745,6 +760,19 @@ def mark_cut_off(response: dict):
 	message = response["choices"][0]["message"]
 	message.pop("tool_calls", None)
 	message["content"] = (message.get("content") or "") + CUT_OFF_SUFFIX
+
+
+def stamped(message: dict, sent: datetime) -> dict:
+	"""A question with when it was sent before it, kept out of the saved chat. Other messages as they are."""
+	if message["role"] != "user" or not isinstance(message.get("content"), str):
+		return message
+	return {**message, "content": f"[Sent {in_utc(sent)}] {message['content']}"}
+
+
+def in_utc(moment: datetime) -> str:
+	"""A saved time, which is in the system time zone, as UTC."""
+	local = moment.replace(tzinfo=ZoneInfo(get_system_timezone()))
+	return f"{local.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC"
 
 
 def time_note(time_zone: str | None) -> dict:

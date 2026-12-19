@@ -2,7 +2,9 @@
 # See license.txt
 
 import json
+import re
 import unittest
+from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -32,12 +34,14 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 	STOPPED_CALL,
 	TroubleshootConversation,
 	access_tools,
+	in_utc,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import TEST_PROMPTS
 
 FINAL_ROUND_PROMPT = TEST_PROMPTS["final_round_prompt"]
 WRAP_UP_PROMPT = TEST_PROMPTS["wrap_up_prompt"]
 
+CONTROLLER = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation"
 POST = "press.press.doctype.troubleshoot_conversation.chat_model.requests.post"
 MAX_ROUNDS = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.MAX_ROUNDS"
 ENQUEUE = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.frappe.enqueue_doc"
@@ -106,6 +110,21 @@ class TestTroubleshootRun(FrappeTestCase):
 			self.assertEqual(messages[-2], {"role": "system", "content": NO_ACCESS})
 			self.assertEqual(messages[-1]["role"], "system")
 			self.assertRegex(messages[-1]["content"], r"^The time is \d{4}-\d\d-\d\dT")
+
+	def test_a_question_goes_out_stamped_with_when_it_was_sent_and_is_saved_without_it(self):
+		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		sent = next(m for m in post.call_args.kwargs["json"]["messages"] if m["role"] == "user")
+		self.assertRegex(
+			sent["content"], rf"^\[Sent \d{{4}}-\d\d-\d\d \d\d:\d\d UTC\] {re.escape(QUESTION['content'])}$"
+		)
+		self.assertEqual(self.conversation.transcript()[0], QUESTION)
+		self.assertEqual(self.conversation.chat_view()[0]["content"], QUESTION["content"])
+
+	def test_a_saved_time_is_stamped_in_utc_whatever_the_system_time_zone(self):
+		with patch(f"{CONTROLLER}.get_system_timezone", return_value="Asia/Kolkata"):
+			self.assertEqual(in_utc(datetime(2026, 12, 19, 10, 30)), "2026-12-19 05:00 UTC")
 
 	def test_run_calls_the_tools_the_model_asks_for_then_stores_its_answer(self):
 		with patch(POST, side_effect=[calls("list_doctypes"), answers("Your site looks fine.")]) as post:
