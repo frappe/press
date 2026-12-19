@@ -26,11 +26,11 @@ def draft(ticket: int, message: str) -> dict:
 	}
 
 
-def send(ticket: int, message: str) -> str:
+def send(ticket: int, message: str, conversation: str) -> str:
 	"""Add the user's version of a reply to their ticket, and return the ticket's page."""
 	helpdesk = Helpdesk()
 	found = open_ticket(helpdesk, cint(ticket))
-	return helpdesk.add_reply(found["name"], check_message(message))
+	return helpdesk.add_reply(found["name"], check_message(message), conversation)
 
 
 def open_ticket(helpdesk: Helpdesk, ticket: int) -> dict:

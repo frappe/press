@@ -95,7 +95,8 @@ class TestSupportTicket(TicketFormTestCase):
 				"custom_app": "Frappe Cloud",
 				"custom_reference_module": "Custom",
 				"ticket_type": "Bug",
-			}
+			},
+			self.conversation.name,
 		)
 		self.assertEqual(self.conversation.chat_view()[-1]["ticket"]["filed"], url)
 
@@ -141,7 +142,7 @@ class TestHelpdeskFiling(FrappeTestCase):
 		response = MagicMock(ok=True, json=MagicMock(return_value={"data": {"name": "81234"}}))
 		ticket = {"subject": "Slow", "description": "**Checked**", "custom_app": "Frappe Cloud"}
 		with patch(f"{helpdesk.__name__}.requests.request", return_value=response) as request:
-			url = helpdesk.Helpdesk().file_ticket(ticket)
+			url = helpdesk.Helpdesk().file_ticket(ticket, "abc123")
 
 		method, endpoint = request.call_args.args
 		doc = request.call_args.kwargs["json"]
@@ -150,6 +151,7 @@ class TestHelpdeskFiling(FrappeTestCase):
 			(doc["raised_by"], doc["source"], doc["custom_app"]), (self.team.user, "Portal", "Frappe Cloud")
 		)
 		self.assertIn("<strong>Checked</strong>", doc["description"])
+		self.assertIn(f'<a href="{helpdesk.chat_link("abc123")}">Troubleshoot</a>', doc["description"])
 		self.assertEqual(url, "https://support.frappe.io/helpdesk/my-tickets/81234")
 
 	def test_a_refusal_names_helpdesks_reason(self):
@@ -161,7 +163,7 @@ class TestHelpdeskFiling(FrappeTestCase):
 			patch(f"{helpdesk.__name__}.requests.request", return_value=response),
 			self.assertRaisesRegex(frappe.ValidationError, "returned 403 for /api/resource/HD Ticket: User"),
 		):
-			helpdesk.Helpdesk().file_ticket(ticket)
+			helpdesk.Helpdesk().file_ticket(ticket, "abc123")
 
 
 @unittest.skipUnless(frappe_mcp, "the tool registry needs frappe-mcp")

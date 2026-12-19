@@ -47,7 +47,8 @@
 					/>
 					<p class="text-p-sm text-ink-gray-6">
 						It goes on the ticket's thread from Troubleshoot's support account,
-						with your email, and reopens the ticket for support.
+						and reopens the ticket for support. A line after it gives your email
+						and a link to this chat, so support can read it.
 					</p>
 					<p v-if="sendError" role="alert" class="text-p-sm text-ink-red-4">
 						{{ sendError }}
