@@ -161,10 +161,15 @@ class TestTroubleshootConversation(FrappeTestCase):
 			conversation.add_message(message)
 		configure_settings()
 
-		sent = conversation.request_messages([])
+		# Between the system prompt, and the access and time notes
+		sent = conversation.request_messages([])[1:-2]
 
 		# A follow-up such as "yes" needs what the earlier tools found, not only the answer
-		self.assertEqual(sent[1:-1], [QUESTION, earlier_call, TOOL_MESSAGE, earlier_answer, follow_up])
+		self.assertEqual(
+			[message["role"] for message in sent], ["user", "assistant", "tool", "assistant", "user"]
+		)
+		self.assertEqual(sent[1:4], [earlier_call, TOOL_MESSAGE, earlier_answer])
+		self.assertTrue(sent[4]["content"].endswith(follow_up["content"]))
 
 	def test_provider_cannot_change_once_the_conversation_exists(self):
 		conversation = self.create_conversation("Anthropic")

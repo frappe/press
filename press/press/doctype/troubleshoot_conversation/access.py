@@ -36,15 +36,18 @@ ACCESS_KINDS = (
 		"a site's logs and running queries, and its bench's code, disk usage, logs and processes",
 	),
 )
+ASK_RULE = (
+	"Access to a bench group or server covers its benches and sites. A note after the chat says which "
+	"access this chat has now. When an answer needs access the chat doesn't have, for the picked site or "
+	f"any other, call {REQUEST_TOOL} to ask the user. Never tell the user you can't check something that "
+	"this access would let you check."
+)
 # The same all chat long, so the system prompt stays cached; the access itself goes in a note after the chat
 GUIDE = " ".join(
 	[
 		"Two kinds of access let you read more:",
 		*(f"{label} gives {reads}." for _, label, reads in ACCESS_KINDS),
-		"Access to a bench group or server covers its benches and sites. A note after the chat says which "
-		"access this chat has now. When an answer needs access the chat doesn't have, for the picked site or "
-		f"any other, call {REQUEST_TOOL} to ask the user. Never tell the user you can't check something that "
-		"this access would let you check.",
+		ASK_RULE,
 	]
 )
 ALREADY_ALLOWED = "This chat already has that access. Go on with the tools."
