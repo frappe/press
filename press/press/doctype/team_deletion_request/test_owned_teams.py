@@ -73,6 +73,19 @@ class TestOwnedTeamBillingErasure(IntegrationTestCase):
 		self.assertTrue(frappe.db.exists("Invoice", invoice.name))
 		self.assertTrue(frappe.db.exists("Team Member", {"parent": self.team.name, "user": member}))
 
+	def test_owner_deletion_blanks_the_card_without_the_country_that_stripe_cannot_unset(
+		self, get_stripe: Mock, get_razorpay_client: Mock
+	):
+		self.add_payment_data(get_stripe, get_razorpay_client)
+
+		self.erase()
+
+		self.assertEqual(self.status(), "Deleted")
+		details = get_stripe.return_value.PaymentMethod.modify.call_args.kwargs["billing_details"]
+		self.assertEqual(details["name"], "")
+		self.assertEqual(details["address"]["line1"], "")
+		self.assertNotIn("country", details["address"])
+
 	@patch("frappe.log_error", new=Mock())
 	@patch("frappe.db.rollback", new=Mock())
 	def test_stripe_failure_keeps_the_account_until_a_retry(
