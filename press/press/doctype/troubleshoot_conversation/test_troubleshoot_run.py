@@ -29,6 +29,7 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 	CUT_OFF_NOTE,
 	CUT_OFF_SUFFIX,
 	DATABASE_TOOL,
+	REPEATED_FAILURE,
 	SHORTENED_RESULT,
 	STOPPED_ANSWER,
 	STOPPED_CALL,
@@ -288,6 +289,39 @@ class TestTroubleshootRun(FrappeTestCase):
 			"Error: Stripe Payment Method is not available to the assistant",
 		)
 
+	def test_a_call_that_failed_twice_in_an_answer_is_not_run_again(self):
+		hidden = '{"doctype": "Stripe Payment Method", "name": "any"}'
+		reordered = '{"name": "any", "doctype": "Stripe Payment Method"}'
+		replies = [
+			calls("get_document", hidden),
+			calls("get_document", reordered),
+			calls("get_document", hidden),
+		]
+		with patch(POST, side_effect=[*replies, answers("I can't read that.")]):
+			self.conversation.run()
+
+		results = [m["content"] for m in self.conversation.transcript() if m["role"] == "tool"]
+		error = "Error: Stripe Payment Method is not available to the assistant"
+		self.assertEqual(results, [error, error, REPEATED_FAILURE])
+
+	def test_failures_of_an_earlier_answer_dont_stop_a_call_in_the_next_one(self):
+		hidden = '{"doctype": "Stripe Payment Method", "name": "any"}'
+		replies = [
+			calls("get_document", hidden),
+			calls("get_document", hidden),
+			answers("I can't read that."),
+		]
+		with patch(POST, side_effect=replies):
+			self.conversation.run()
+		self.conversation.add_message({"role": "user", "content": "Try again"})
+		with patch(ENQUEUE):
+			self.conversation.start_run()
+		with patch(POST, side_effect=[calls("get_document", hidden), answers("Still no.")]):
+			self.conversation.run()
+
+		results = [m["content"] for m in self.conversation.transcript() if m["role"] == "tool"]
+		self.assertNotIn(REPEATED_FAILURE, results)
+
 	def test_run_marks_the_conversation_failed_when_the_model_endpoint_fails(self):
 		with (
 			patch(POST, return_value=http(500, text="upstream down")),
@@ -499,7 +533,7 @@ class TestTroubleshootRun(FrappeTestCase):
 
 		self.assertEqual(self.conversation.system_message(), prompt)
 		self.assertIn(
-			"This chat now has Site Database Access to the sites a.example.com.",
+			"Site Database Access: the sites a.example.com.",
 			self.conversation.access_note()["content"],
 		)
 
