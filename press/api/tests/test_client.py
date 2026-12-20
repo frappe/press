@@ -565,3 +565,34 @@ class TestRunDocMethod(FrappeTestCase):
 		self.addCleanup(delattr, frappe.local, "request")
 		with self.assertRaisesRegex(frappe.ValidationError, "This site has no failed update"):
 			run_doc_method(**repeat_call)
+
+
+@patch("frappe.sendmail", new=Mock())
+class TestGetListPaging(FrappeTestCase):
+	"""Start and limit go into the SQL text, so get_list accepts only whole numbers."""
+
+	def setUp(self):
+		super().setUp()
+		self.team = create_test_press_admin_team()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def test_get_list_accepts_start_and_limit_sent_as_digit_strings(self):
+		create_test_site(team=self.team.name)
+		sign_in_as(self.team)
+
+		rows = get_list("Site", start="0", limit="10")
+
+		self.assertEqual(len(rows), 1)
+
+	def test_get_list_rejects_sql_in_start_before_it_reaches_the_query(self):
+		sign_in_as(self.team)
+		with self.assertRaisesRegex(frappe.ValidationError, "start must be a non-negative integer"):
+			get_list("Site", start="AND extractvalue(1,CONCAT(0x7e,(SELECT version())))-- -")
+
+	def test_get_list_rejects_a_negative_limit(self):
+		sign_in_as(self.team)
+		with self.assertRaisesRegex(frappe.ValidationError, "limit must be a non-negative integer"):
+			get_list("Site", limit=-1)
