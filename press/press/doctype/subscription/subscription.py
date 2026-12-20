@@ -12,7 +12,9 @@ from frappe.model.document import Document
 from frappe.query_builder.functions import Coalesce, Count
 from frappe.utils import cint, flt
 
+from press.access import ownership
 from press.access.staff_roles import needs_staff_role
+from press.guards import role_guard
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.database_server.database_server import DatabaseServer
 from press.press.doctype.s3_storage_plan.s3_storage_plan import AUDIT_LOG_STORAGE_PLAN
@@ -22,6 +24,16 @@ from press.utils.jobs import has_job_timeout_exceeded
 
 if TYPE_CHECKING:
 	from frappe.types import DF
+
+
+def check_subscriber_list_access(app) -> None:
+	"""The dashboard lists subscriptions only as the subscribers of the team's own Marketplace App."""
+	if not (
+		isinstance(app, str)
+		and ownership.has_document_access("Marketplace App", app)
+		and role_guard.permits("Marketplace App", app)
+	):
+		frappe.throw("You can only list the subscribers of your own Marketplace App", frappe.PermissionError)
 
 
 class Subscription(Document):
@@ -61,6 +73,8 @@ class Subscription(Document):
 		Plan = frappe.qb.DocType("Marketplace App Plan")
 		price_field = Plan.price_inr if frappe.local.team().currency == "INR" else Plan.price_usd
 		filters = list_args.get("filters", {})
+		app = filters.get("document_name")
+		check_subscriber_list_access(app)
 
 		query = (
 			frappe.qb.from_(Subscription)
@@ -77,7 +91,7 @@ class Subscription(Document):
 			)
 			.where(
 				(Subscription.document_type == "Marketplace App")
-				& (Subscription.document_name == filters["document_name"])
+				& (Subscription.document_name == app)
 				& (Subscription.site != "")
 				& (price_field > 0)
 			)
