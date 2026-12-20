@@ -1717,7 +1717,11 @@ class BaseServer(Document, TagHelpers):
 				"Cannot change plan: please add a card or prepaid credits to your billing account on Frappe Cloud."
 			)
 
-		if is_limits_exceeded(new_plan.price_usd):
+		# The current plan is already in the team's subscribed amount, so only the increase counts
+		price_increase = new_plan.price_usd - (
+			frappe.db.get_value("Server Plan", self.plan, "price_usd") or 0
+		)
+		if is_limits_exceeded(price_increase):
 			frappe.throw(
 				f"Changing to this plan would push your subscriptions over your team's spending limit. Please raise your spending limit in billing, or choose a cheaper plan. {docs.doc_link(docs.SERVER_PLAN)}."
 			)
