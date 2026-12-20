@@ -14,13 +14,8 @@ from frappe.tests.utils import FrappeTestCase
 from moto import mock_aws
 
 from press.agent import Agent
-<<<<<<< HEAD
-from press.api.client import get_list
-from press.exceptions import ArchiveBenchError
-=======
 from press.api.client import get_list, run_doc_method
-from press.exceptions import ArchiveBenchError, OngoingAgentJob
->>>>>>> 68479a9 (fix(server): Count only the price increase against the spending limit)
+from press.exceptions import ArchiveBenchError
 from press.overrides import before_request
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.cluster.cluster import Cluster
