@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import json
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -98,6 +99,12 @@ QUESTION_SHARE = 0.4
 UNCOUNTED_TOKENS = 1000
 SHORTENED_RESULT = "Left out: the chat grew too long for the model. Answer from what the other results show."
 STOPPED_CALL = "Error: Troubleshoot stopped before this call finished."
+# A call that failed this often in one answer isn't run again, so a retry loop can't fill the rounds
+MAX_SAME_FAILURES = 2
+REPEATED_FAILURE = (
+	"Error: this same call already failed twice in this answer, so it wasn't run again. Don't repeat it: "
+	"try another way, or answer with what you have and say what you couldn't check."
+)
 # The answer a stop leaves in the chat, so the model knows on the next question
 STOPPED_ANSWER = "The user stopped this answer before it finished."
 CUT_OFF_NOTE = "Your last reply was cut off because it was too long. Reply again, shorter."
@@ -385,21 +392,46 @@ class TroubleshootConversation(Document):
 		Fetches for the user's browser, or {"access": rows} for the user's answer to an access request.
 		"""
 		waits: list[dict] = []
+		failures = self.failed_calls()
 		for call in calls:
 			self.check_current()
 			try:
-				result = self.run_call(call, allowed)
+				if failures[call_key(call)] >= MAX_SAME_FAILURES:
+					result = REPEATED_FAILURE
+				else:
+					result = self.run_call(call, allowed)
 			except NeedsBrowser as need:
 				waits.extend(fetch for fetch in need.fetches if fetch not in waits)
 				continue
 			except access.NeedsAccess as need:
 				waits.append({"access": need.resources})
 				continue
+			if result.startswith("Error:"):
+				failures[call_key(call)] += 1
 			# A stop gives the calls left a result of its own; one saved here too would repeat it
 			self.check_current(lock=True)
 			self.add_message(tool_result(call, result))
 			commit()
 		return waits
+
+	def failed_calls(self) -> Counter:
+		"""How often each call, by tool and arguments, failed in the answer that runs: since the last question."""
+		transcript = self.transcript()
+		questions = [index for index, message in enumerate(transcript) if message["role"] == "user"]
+		answer = transcript[questions[-1] :] if questions else transcript
+		keys = {
+			call["id"]: call_key(call)
+			for message in answer
+			if message["role"] == "assistant"
+			for call in message.get("tool_calls") or []
+		}
+		return Counter(
+			keys[message["tool_call_id"]]
+			for message in answer
+			if message["role"] == "tool"
+			and message.get("tool_call_id") in keys
+			and str(message.get("content")).startswith("Error:")
+		)
 
 	def run_call(self, call: dict, allowed: set[str] | None) -> str:
 		"""Run a tool call, unless this chat's access doesn't cover what it reads."""
@@ -866,6 +898,11 @@ def note_step(message: dict) -> list[dict]:
 
 def call_step(call: dict) -> dict:
 	return {"label": call["function"]["name"], "detail": call["function"]["arguments"]}
+
+
+def call_key(call: dict) -> str:
+	"""The tool and its arguments, the same however the model orders the arguments."""
+	return json.dumps([call["function"]["name"], arguments_of(call)], sort_keys=True)
 
 
 def arguments_of(call: dict) -> dict:
