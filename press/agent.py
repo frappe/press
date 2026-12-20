@@ -1059,6 +1059,9 @@ class Agent:
 			raise AgentRequestSkippedException(f"Previous {failures} requests have failed. Try again later.")
 
 	def log_request_failure(self, exc):
+		if frappe.flags.get("troubleshoot_conversation"):
+			# A slow Troubleshoot read would pause every request to this server, jobs included
+			return
 		filters = {
 			"server": self.server,
 		}
