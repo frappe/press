@@ -87,6 +87,26 @@ class TestAgent(FrappeTestCase):
 		self.assertEqual(agent.should_skip_requests(), True)
 
 	@responses.activate
+	def test_troubleshoot_request_failure_doesnt_create_failure_record(self):
+		"""A slow Troubleshoot read shouldn't pause every other request to the server."""
+		server = create_test_server()
+		responses.add(
+			responses.GET,
+			f"https://{server.name}:443/agent/ping",
+			body=requests.ReadTimeout(),
+		)
+
+		agent = Agent(server.name, server.doctype)
+		frappe.flags.troubleshoot_conversation = "test-conversation"
+		try:
+			self.assertRaises(requests.ReadTimeout, agent.request, "GET", "ping")
+		finally:
+			frappe.flags.troubleshoot_conversation = None
+
+		self.assertEqual(frappe.db.count("Agent Request Failure", {"server": server.name}), 0)
+		self.assertEqual(agent.should_skip_requests(), False)
+
+	@responses.activate
 	def test_non_json_endpoint_error_doesnt_create_failure_record(self):
 		"""A broken endpoint shouldn't block every other job on the server."""
 		for status in (417, 500):
