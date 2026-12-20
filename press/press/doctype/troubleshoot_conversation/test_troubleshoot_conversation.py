@@ -57,9 +57,10 @@ def openai_response(message: dict, finish_reason: str, usage: dict | None = None
 
 # The note after the chat, for a chat without any access
 NO_ACCESS = (
-	"This chat has no Site Database Access now: the user hasn't allowed it. Ask for it with request_access if "
-	"an answer needs it. This chat has no Bench Access now: the user hasn't allowed it. Ask for it with "
-	"request_access if an answer needs it."
+	"The access this chat has, sent again before each reply. It isn't news: don't mention it to the user "
+	"unless they ask, or a call was refused for access. No Site Database Access: the user hasn't allowed it. "
+	"Ask for it with request_access if an answer needs it. No Bench Access: the user hasn't allowed it. Ask "
+	"for it with request_access if an answer needs it."
 )
 
 
