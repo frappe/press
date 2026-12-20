@@ -134,6 +134,8 @@ def get_list(
 ):
 	if filters is None:
 		filters = {}
+	start = as_non_negative_int(start, "start")
+	limit = as_non_negative_int(limit, "limit")
 
 	context_data = {
 		"doctype": doctype,
@@ -488,6 +490,15 @@ def apply_custom_filters(doctype, query, **list_args):
 		return controller.get_list_query(query)
 
 	return query
+
+
+def as_non_negative_int(value, name: str) -> int:
+	"""Paging values go into the SQL text as is, so accept only whole numbers."""
+	digits = isinstance(value, str) and value.isascii() and value.isdigit()
+	whole = isinstance(value, int) and not isinstance(value, bool) and value >= 0
+	if not (digits or whole):
+		frappe.throw(f"{name} must be a non-negative integer", frappe.ValidationError)
+	return int(value)
 
 
 def validate_filters(doctype, filters):
