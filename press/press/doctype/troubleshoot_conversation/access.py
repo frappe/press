@@ -23,6 +23,11 @@ BENCH_TOOL_TARGETS = {
 LOG_TYPES = {"site": "Site", "bench": "Bench"}
 GRANTABLE = ("Site", "Release Group", "Server")
 REQUEST_TOOL = "request_access"
+# Sent before every reply, so the model must not read it as a change, nor narrate it
+ACCESS_NOTE = (
+	"The access this chat has, sent again before each reply. It isn't news: don't mention it to the user "
+	"unless they ask, or a call was refused for access."
+)
 # Each kind of access, and what it lets the model read: the prompt names both, so the model knows to ask
 ACCESS_KINDS = (
 	(
@@ -37,10 +42,10 @@ ACCESS_KINDS = (
 	),
 )
 ASK_RULE = (
-	"Access to a bench group or server covers its benches and sites. A note after the chat says which "
-	"access this chat has now. When an answer needs access the chat doesn't have, for the picked site or "
-	f"any other, call {REQUEST_TOOL} to ask the user. Never tell the user you can't check something that "
-	"this access would let you check."
+	"Access to a bench group or server covers its benches and sites. A note after the chat, sent again "
+	"before each reply, says which access this chat has. When an answer needs access the chat doesn't "
+	f"have, for the picked site or any other, call {REQUEST_TOOL} to ask the user. Never tell the user you "
+	"can't check something that this access would let you check."
 )
 # The same all chat long, so the system prompt stays cached; the access itself goes in a note after the chat
 GUIDE = " ".join(
@@ -141,15 +146,14 @@ class Access:
 
 	def summary(self) -> str:
 		"""The access the chat has now, as sentences for the note after the chat."""
-		return " ".join(self.kind_summary(scope, label) for scope, label, _ in ACCESS_KINDS)
+		return " ".join([ACCESS_NOTE, *(self.kind_summary(scope, label) for scope, label, _ in ACCESS_KINDS)])
 
 	def kind_summary(self, scope: str, label: str) -> str:
 		given: Scope = getattr(self, scope)
 		if given:
-			return f"This chat now has {label} to {given.describe()}."
+			return f"{label}: {given.describe()}."
 		return (
-			f"This chat has no {label} now: the user hasn't allowed it. Ask for it with {REQUEST_TOOL} if an "
-			"answer needs it."
+			f"No {label}: the user hasn't allowed it. Ask for it with {REQUEST_TOOL} if an answer needs it."
 		)
 
 

@@ -720,10 +720,10 @@ class TestTroubleshootReply(FrappeTestCase):
 			"conversation"
 		]
 
-		self.assertEqual(
-			TroubleshootConversation("Troubleshoot Conversation", name).access_note()["content"],
-			f"This chat now has Site Database Access to the sites {site}. This chat now has Bench Access to "
-			f"the sites {site}.",
+		self.assertTrue(
+			TroubleshootConversation("Troubleshoot Conversation", name)
+			.access_note()["content"]
+			.endswith(f"Site Database Access: the sites {site}. Bench Access: the sites {site}.")
 		)
 
 	def test_resources_list_the_teams_sites_benches_and_servers(self, enqueue_doc):
