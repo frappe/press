@@ -8,12 +8,19 @@ import json
 import frappe
 from frappe.utils.response import json_handler
 
+from press.agent import AgentRequestSkippedException
 from press.mcp import dashboard_mcp, frappe_mcp, troubleshoot_mcp
 from press.mcp.browser_fetch import NeedsBrowser
 from press.press.doctype.troubleshoot_conversation.access import NeedsAccess
 
 # A tool result is sent to the model on every later call, so a long one costs on each of them
 MAX_RESULT_CHARS = 20_000
+# The Agent's own "Previous N requests have failed. Try again later." reads as a cue to retry at once
+AGENT_PAUSED = (
+	"Error: this server's agent didn't answer an earlier request, so Frappe Cloud has paused requests to it "
+	"until it answers again, which takes minutes. Retrying won't help: don't read this server again in this "
+	"answer. Answer with what you have, and say what you couldn't check."
+)
 
 
 def list_tools() -> list[dict]:
@@ -37,6 +44,8 @@ def call_tool(name: str, arguments: str) -> str:
 	except (NeedsBrowser, NeedsAccess):
 		# Not errors: the answer pauses until the user's browser fetches, or the user decides on access
 		raise
+	except AgentRequestSkippedException:
+		return AGENT_PAUSED
 	except Exception as error:
 		# The model reads the error and can fix its arguments or try another tool
 		return f"Error: {error}"

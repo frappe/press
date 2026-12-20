@@ -8,8 +8,9 @@ from unittest.mock import patch
 
 from frappe.tests.utils import FrappeTestCase
 
+from press.agent import AgentRequestSkippedException
 from press.mcp import frappe_mcp
-from press.mcp.runner import call_tool
+from press.mcp.runner import AGENT_PAUSED, call_tool
 
 
 @unittest.skipUnless(frappe_mcp, "the tool registry needs frappe-mcp")
@@ -23,3 +24,14 @@ class TestRunner(FrappeTestCase):
 			content = call_tool("metrics", "{}")
 
 		self.assertEqual(json.loads(content)["labels"], ["2026-12-18 10:00:00"])
+
+	def test_a_paused_agent_tells_the_model_not_to_retry(self):
+		skipped = AgentRequestSkippedException("Previous 1 requests have failed. Try again later.")
+		with (
+			patch("press.mcp.runner.registry", return_value={"read_bench_code": {}}),
+			patch("frappe_mcp.server.tools.run_tool", side_effect=skipped),
+		):
+			content = call_tool("read_bench_code", "{}")
+
+		self.assertEqual(content, AGENT_PAUSED)
+		self.assertIn("Retrying won't help", content)
