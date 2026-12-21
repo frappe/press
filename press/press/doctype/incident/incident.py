@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import frappe
 import requests
 from frappe.types.DF import Phone
-from frappe.utils import cint
+from frappe.utils import cint, escape_html
 from frappe.utils.background_jobs import enqueue_doc
 from frappe.utils.synchronization import filelock
 from frappe.website.website_generator import WebsiteGenerator
@@ -23,18 +23,19 @@ from tenacity.retry import retry_if_not_result
 from twilio.base.exceptions import TwilioRestException
 
 from press.access.staff_roles import safe_for_readers
+from press.agent import Agent, log_window
 from press.api.server import prometheus_query
 from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.bench.bench import Bench
 from press.press.doctype.communication_info.communication_info import get_communication_info
 from press.press.doctype.database_server.database_server import DatabaseServer
+from press.press.doctype.deploy_candidate.build_scheduler import STUCK_BUILDS_SUBJECT, has_stuck_builds
 from press.press.doctype.server.server import MARIADB_DATA_MNT_POINT
 from press.press.doctype.server.server_monitoring import (
 	DEPLOY_FAILURE_SUBJECT_PREFIX,
 	deploy_failure_subject,
 	failing_deploy_rates,
 )
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.utils import log_error
 from press.utils.raven import send_raven_message
 
@@ -155,9 +156,13 @@ class Incident(WebsiteGenerator):
 		return bool(self.subject and self.subject.startswith(DEPLOY_FAILURE_SUBJECT_PREFIX))
 
 	@property
+	def is_stuck_builds(self) -> bool:
+		return self.subject == STUCK_BUILDS_SUBJECT
+
+	@property
 	def has_known_cause(self) -> bool:
 		"""Needs no diagnosis, and affects no one customer"""
-		return self.is_disk_full or self.is_deploy_failure
+		return self.is_disk_full or self.is_deploy_failure or self.is_stuck_builds
 
 	@property
 	def global_phone_call_enabled(self) -> bool:
@@ -270,31 +275,35 @@ class Incident(WebsiteGenerator):
 	def diagnose_sites_down(self):
 		self.identify_affected_resource()  # assume 1 resource; Occam's razor
 		self.identify_problem()
-		self.take_grafana_screenshots()
 		if self.down_bench:
-			self.comment_bench_web_err_log(self.down_bench)
+			self.add_bench_web_error_log(self.down_bench)
+		self.take_grafana_screenshots()
 
 	def get_last_n_lines_of_log(self, log: str, n: int = 100) -> str:
 		# get last n lines of log
 		lines = log.splitlines()
 		return "\n".join(lines[-n:]) if len(lines) > n else log
 
-	def comment_bench_web_err_log(self, bench_name: str):
-		# get last 100 lines of web.error.log from the bench
-		bench: Bench = Bench("Bench", bench_name)
-		try:
-			log = bench.get_server_log("web.error.log")["web.error.log"]
+	def add_bench_web_error_log(self, bench_name: str | None):
+		heading = f"Last 100 lines of web.error.log for bench {bench_name}:"
+		if heading in (self.description or ""):
+			return
+		try:  # ponytail: never let a log fetch stop the incident from saving
+			log = self.fetch_bench_web_error_log(bench_name)
 		except Exception as e:
 			log = f"Error fetching web.error.log: {e!s}"
 
-		self.add_comment(
-			"Comment",
-			f"""Last 100 lines of web.error.log for bench {bench_name}:<br/><br/>
-<pre class="ql-code-block-container">
-{self.get_last_n_lines_of_log(log)}
-</pre>
-""",
-		)
+		self.add_description(heading)
+		log_lines = escape_html(self.get_last_n_lines_of_log(log))
+		self.description = f'{self.description}<pre class="ql-code-block-container">{log_lines}</pre>'
+
+	def fetch_bench_web_error_log(self, bench_name: str | None) -> str:
+		# raw_request: a timeout here must not log an Agent Request Failure and block the server's agent
+		server = frappe.db.get_value("Bench", bench_name, "server") if bench_name else None
+		if not server:
+			raise frappe.DoesNotExistError(f"Bench {bench_name} not found")
+		path = log_window(f"benches/{bench_name}/logs/web.error.log", 100, None)
+		return Agent(server).raw_request("GET", path, timeout=(2, 10))["web.error.log"]
 
 	@frappe.whitelist()
 	def regather_info_and_screenshots(self):
@@ -397,6 +406,8 @@ class Incident(WebsiteGenerator):
 
 	def identify_problem(self):
 		pong = self.ping_sample_site()
+		if pong == 500:
+			self.add_bench_web_error_log(frappe.db.get_value("Site", self.get_down_site(), "bench"))
 		if not self.resource and pong and pong == 500:
 			db: DatabaseServer = frappe.get_doc("Database Server", self.database_server)
 			if db.is_disk_full(MARIADB_DATA_MNT_POINT):
@@ -936,6 +947,8 @@ class Incident(WebsiteGenerator):
 			return self.server in disk_full_servers()
 		if self.is_deploy_failure:
 			return any(self.subject == deploy_failure_subject(rate) for rate in failing_deploy_rates())
+		if self.is_stuck_builds:
+			return has_stuck_builds()
 		return bool(self.monitor_server.get_sites_down_for_server(str(self.server)))
 
 	def check_resolved(self):
@@ -1112,24 +1125,6 @@ def resolve_incidents():
 			incident.time_to_call_for_help or incident.time_to_call_for_help_again
 		) and incident.waited_enough_for_investigator_reactions:
 			incident.call_humans()
-
-
-def notify_ignored_servers():
-	servers = frappe.qb.DocType("Server")
-	if not (
-		ignored_servers := frappe.qb.from_(servers)
-		.select(servers.name, servers.ignore_incidents_till)
-		.where(servers.status == "Active")
-		.where(servers.ignore_incidents_till.isnotnull())
-		.run(as_dict=True)
-	):
-		return
-
-	message = "The following servers are being ignored for incidents:\n\n"
-	for server in ignored_servers:
-		message += f"{server.name} till {frappe.utils.pretty_date(server.ignore_incidents_till)}\n"
-	message += "\n@adityahase @balamurali27 @saurabh6790\n"
-	TelegramMessage.enqueue(message)
 
 
 def on_doctype_update():

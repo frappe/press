@@ -4,13 +4,7 @@
 	"doctype": "DocType",
 	"editable_grid": 1,
 	"engine": "InnoDB",
-	"field_order": [
-		"audit_type",
-		"status",
-		"telegram_group",
-		"telegram_group_topic",
-		"log"
-	],
+	"field_order": ["audit_type", "status", "log"],
 	"fields": [
 		{
 			"fieldname": "status",
@@ -27,24 +21,16 @@
 			"options": "Bench Field Check\nBackup Record Check\nOffsite Backup Check\nRestore Offsite Backup of Site\nApp Server Replica Dirs Check\nUnbilled Subscription Check\nBilling Audit\nServer Plan Sanity Check\nPartner Billing Audit",
 			"read_only": 1
 		},
-		{ "fieldname": "log", "fieldtype": "Code", "label": "Log", "read_only": 1 },
 		{
-			"fieldname": "telegram_group",
-			"fieldtype": "Link",
-			"label": "Telegram Group",
-			"options": "Telegram Group",
-			"read_only": 1
-		},
-		{
-			"fieldname": "telegram_group_topic",
-			"fieldtype": "Data",
-			"label": "Telegram Group Topic",
+			"fieldname": "log",
+			"fieldtype": "Code",
+			"label": "Log",
 			"read_only": 1
 		}
 	],
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-11-06 12:30:00.000000",
+	"modified": "2026-12-15 01:03:53.587281",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Audit Log",

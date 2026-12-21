@@ -612,8 +612,8 @@ def _send_public_server_pool_health_alert(server_issues: dict[str, list[str]]) -
 		"",
 	]
 	table_header = [
-		"| Server | Health Issues | Excluded from Signups |",
-		"| --- | --- | --- |",
+		"| Server | RAM | CPU | Disk | OOM Kills | Excluded from Signups |",
+		"| --- | --- | --- | --- | --- | --- |",
 	]
 
 	# ponytail: database servers are not Server docs, so they show "No"
@@ -624,11 +624,24 @@ def _send_public_server_pool_health_alert(server_issues: dict[str, list[str]]) -
 			pluck="name",
 		)
 	)
+	labels = ("RAM utilization", "CPU utilization", "Disk utilization", "OOM kills")
+	# Issues read "RAM utilization: 91.00%", so the word before the colon picks the column
+	values_by_server = {
+		server: dict(issue.split(": ", 1) for issue in issues) for server, issues in server_issues.items()
+	}
+
+	def sort_key(server: str) -> tuple:
+		"""Group rows by their first metric in column order, excluded servers first, then highest value."""
+		values = values_by_server[server]
+		column = next((i for i, label in enumerate(labels) if label in values), len(labels))
+		value = float(values[labels[column]].rstrip("%")) if column < len(labels) else 0
+		return column, server not in excluded_servers, -value, server
+
 	table_rows = []
-	for server in affected_servers:
-		issues = "<br>".join(_escape_markdown_table_cell(issue) for issue in server_issues[server])
+	for server in sorted(affected_servers, key=sort_key):
+		metrics = " | ".join(values_by_server[server].get(label, "-") for label in labels)
 		excluded = "Yes" if server in excluded_servers else "No"
-		table_rows.append(f"| {_escape_markdown_table_cell(server)} | {issues} | {excluded} |")
+		table_rows.append(f"| {_escape_markdown_table_cell(server)} | {metrics} | {excluded} |")
 
 	send_raven_message(
 		"\n".join(header_lines + table_header + table_rows).strip(), RAVEN_SERVER_ALERTS_CHANNEL

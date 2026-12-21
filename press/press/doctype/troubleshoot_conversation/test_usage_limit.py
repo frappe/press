@@ -74,8 +74,18 @@ class TestUsageLimit(FrappeTestCase):
 
 		self.assertEqual(usage_limit.percent_used(self.team.name), 25.0)
 
-	def test_a_team_without_paid_plans_has_used_all_of_its_limit(self):
+	def test_a_team_without_paid_plans_gets_the_minimum_allowance(self):
 		subscribe_to_site_plan(self.team.name, 25, is_trial_plan=True)
+
+		self.assertAlmostEqual(usage_limit.monthly_limit(self.team.name), 1.0)
+
+	def test_a_share_below_the_minimum_is_raised_to_it(self):
+		subscribe_to_site_plan(self.team.name, 5)
+
+		self.assertAlmostEqual(usage_limit.monthly_limit(self.team.name), 1.0)
+
+	def test_a_team_has_used_all_of_its_limit_when_the_allowance_is_zero(self):
+		configure_settings(min_monthly_allowance=0)
 
 		self.assertEqual(usage_limit.percent_used(self.team.name), 100.0)
 

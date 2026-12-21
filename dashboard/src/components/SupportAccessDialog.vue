@@ -10,7 +10,7 @@
 			<div class="space-y-4 text-base">
 				<div
 					v-if="banner"
-					class="py-3 px-4 font-medium rounded border"
+					class="py-3 px-4 font-medium leading-normal rounded border"
 					:class="{
 						'bg-green-50 border-green-200 text-green-800':
 							banner.type === 'success',
@@ -92,6 +92,8 @@ import {
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { getTeam } from '../data/team'
+import dayjs, { dayjsLocal } from '../utils/dayjs'
+import { date } from '../utils/format'
 import Link from './Link.vue'
 
 const props = defineProps<{
@@ -114,6 +116,14 @@ const isReceived = computed(() => {
 const isPending = computed(() => {
 	return request.doc?.status === 'Pending'
 })
+
+// An accepted request keeps its status after the access ends.
+const isExpired = computed(() => {
+	const allowedTill = request.doc?.access_allowed_till
+	return Boolean(allowedTill) && dayjsLocal(allowedTill).isBefore(dayjs())
+})
+
+const accessEnd = computed(() => date(request.doc?.access_allowed_till, 'lll'))
 
 const validityOptions = [
 	{ label: '3 Hours', value: '3' },
@@ -171,10 +181,15 @@ const update = createResource({
 })
 
 const banner = computed(() => {
-	if (request.doc?.status === 'Accepted') {
+	if (request.doc?.status === 'Accepted' && isExpired.value) {
+		return {
+			type: 'neutral',
+			message: `This request was accepted, but the access ended on ${accessEnd.value}.`,
+		}
+	} else if (request.doc?.status === 'Accepted') {
 		return {
 			type: 'success',
-			message: 'This request has been accepted.',
+			message: `This request has been accepted. The access ends on ${accessEnd.value}.`,
 		}
 	} else if (request.doc?.status === 'Rejected') {
 		return {
@@ -201,7 +216,6 @@ const banner = computed(() => {
 
 const actions = computed(() => {
 	const actions = []
-	const isExpired = new Date(request.doc.access_allowed_till) < new Date()
 
 	if (request.doc?.status === 'Pending' && isReceived.value) {
 		actions.push(
@@ -229,7 +243,11 @@ const actions = computed(() => {
 		)
 	}
 
-	if (request.doc?.status === 'Accepted' && isReceived.value && !isExpired) {
+	if (
+		request.doc?.status === 'Accepted' &&
+		isReceived.value &&
+		!isExpired.value
+	) {
 		actions.push({
 			label: 'Revoke',
 			variant: 'subtle',
@@ -243,7 +261,11 @@ const actions = computed(() => {
 		})
 	}
 
-	if (request.doc?.status === 'Accepted' && !isReceived.value && !isExpired) {
+	if (
+		request.doc?.status === 'Accepted' &&
+		!isReceived.value &&
+		!isExpired.value
+	) {
 		actions.push({
 			label: 'Forfeit',
 			variant: 'subtle',

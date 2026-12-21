@@ -64,13 +64,21 @@ jobs:
             # Werkzeug 3.1.3: fc-prod pins Werkzeug==3.0.6, and frappe-mcp pins
             # Werkzeug==3.1.3.
             PYSEC-2026-2044 PYSEC-2026-2046 PYSEC-2026-2320 PYSEC-2026-4312
-            # filelock 4.1.0: fc-prod pins filelock~=3.13.1, and the fix in
-            # 4.2.1 needs Python 3.11+.
+            # filelock 4.1.0: fc-prod pins filelock~=3.13.1. The fixes in
+            # 4.2.1, 4.2.12 and 4.3.0 need Python 3.11+.
             CVE-2026-112906 CVE-2026-112907 CVE-2026-112908 CVE-2026-112909
             CVE-2026-112910 CVE-2026-112911 CVE-2026-112912 CVE-2026-112913
             CVE-2026-112914 CVE-2026-112915 CVE-2026-112934 CVE-2026-112935
             CVE-2026-112937 CVE-2026-112938 CVE-2026-112939 CVE-2026-112940
             CVE-2026-112941
+            # Temporary until the audit can use Python 3.11+.
+            CVE-2026-144333 CVE-2026-144334 CVE-2026-144335 CVE-2026-144336
+            CVE-2026-144338 CVE-2026-144339 CVE-2026-144340 CVE-2026-144342
+            CVE-2026-144352 CVE-2026-144353 CVE-2026-144381 CVE-2026-144382
+            CVE-2026-144383 CVE-2026-144384 CVE-2026-144385 CVE-2026-144386
+            CVE-2026-144387 CVE-2026-144388 CVE-2026-144389 CVE-2026-144391
+            CVE-2026-144392 CVE-2026-144393 CVE-2026-144394 CVE-2026-144395
+            CVE-2026-144403 CVE-2026-144404 CVE-2026-144405
             # pillow 12.3.0: fc-prod pins Pillow~=11.0.0, and the fix in 13.0.0
             # needs Python 3.11+.
             CVE-2026-96636 CVE-2026-96637 CVE-2026-96638 CVE-2026-96639

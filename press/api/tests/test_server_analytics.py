@@ -162,6 +162,22 @@ class TestServerAnalyticsQuery(FrappeTestCase):
 		self.assertEqual(label({"metric": "Connected Clients"}), "Connected Clients")
 		self.assertEqual(label({"metric": "Max Connections"}), "Max Connections")
 
+	def test_refused_connections_chart_counts_each_refusal_in_exactly_one_step(self):
+		# A burst at max_connections lasts seconds, so plot the counter's delta per step
+		start = datetime(2024, 1, 1, 0, 0, 0)
+		end = start + timedelta(days=3)
+
+		query = self._capture_query(start, end, "database_connections_refused")
+
+		step = prometheus_timegrain(start, end)
+		self.assertIn('error="max_connections"', query)
+		self.assertIn(f"offset {step}s", query)
+		self.assertTrue(query.startswith("clamp_min("))
+		self.assertTrue(query.endswith(", 0)"))
+		self.assertNotIn("increase(", query)
+		label = self.captured["function"]
+		self.assertEqual(label({}), "Refused Connections")
+
 	def test_rate_charts_never_use_a_sub_scrape_window(self):
 		start = datetime(2024, 1, 1, 0, 0, 0)
 		for chart in ("cpu", "network", "iops", "database_commands_count"):

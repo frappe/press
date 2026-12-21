@@ -17,10 +17,8 @@ from press.press.doctype.site.test_site import create_test_site
 from press.press.doctype.site_activity.site_activity import log_site_activity
 from press.press.doctype.site_backup.test_site_backup import create_test_site_backup
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 
 
-@patch.object(TelegramMessage, "enqueue", new=Mock())
 @patch.object(AgentJob, "enqueue_http_request", new=Mock())
 class TestBackupRecordCheck(FrappeTestCase):
 	def tearDown(self):
@@ -96,7 +94,6 @@ class TestBackupRecordCheck(FrappeTestCase):
 		self.assertEqual(audit_log.status, "Success")
 
 
-@patch.object(TelegramMessage, "enqueue", new=Mock())
 @patch.object(AgentJob, "enqueue_http_request", new=Mock())
 class TestOffsiteBackupCheck(FrappeTestCase):
 	def tearDown(self):

@@ -1,12 +1,12 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
-"""Support tickets: the model reads Helpdesk's form and drafts a ticket; only the user files it."""
+"""Support tickets: the model drafts a ticket, or a reply to one of the user's; only the user sends either."""
 
 from press.mcp import READ_ONLY, dashboard_mcp
-from press.press.doctype.troubleshoot_conversation import ticket_form
+from press.press.doctype.troubleshoot_conversation import ticket_form, ticket_reply
 
-# The one tool that isn't read-only, though it saves nothing: the user files the draft
+# The tools that aren't read-only, though they save nothing: the user sends each draft
 DRAFT_ONLY = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True}
 
 
@@ -36,3 +36,22 @@ def draft_support_ticket(subject: str, description: str, fields: dict | None = N
 			The product and module are always Frappe Cloud and Custom.
 	"""
 	return ticket_form.draft(subject, description, fields or {})
+
+
+@dashboard_mcp.tool(annotations=DRAFT_ONLY)
+def draft_ticket_reply(ticket: int, message: str) -> dict:
+	"""Draft a reply that adds what you found to one of the user's open support tickets.
+
+	Use it when the user already has a ticket about this problem, from list_my_support_tickets, and you
+	found something support should know: evidence, what you checked and ruled out, or what changed since
+	the ticket was filed. Prefer it to a new ticket for the same problem. You must read the ticket's thread
+	with read_my_support_ticket before you draft, so the reply doesn't repeat it and fits what support last
+	said. Nothing is sent: the user sees the draft, changes it, and sends it if they want. It goes on the
+	ticket's thread from Troubleshoot's support account, and reopens the ticket for support. A line after
+	the user's text names them and links to this chat, so don't add a sign-off or a link of your own.
+
+	Args:
+		ticket: The number of a ticket that isn't closed, from list_my_support_tickets.
+		message: In Markdown: the context to add, written for a support agent, in at most 10000 characters.
+	"""
+	return ticket_reply.draft(ticket, message)

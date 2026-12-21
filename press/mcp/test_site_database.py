@@ -1,12 +1,14 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from press.access.test_employee_consent import create_test_employee
 from press.api.tests.test_troubleshoot import enable_troubleshoot, sign_in
+from press.mcp.guardrails.redaction import REDACTED
 from press.mcp.site_database import (
 	MAX_ROWS,
 	MAX_STATEMENT_TIME_SECONDS,
@@ -57,7 +59,6 @@ class TestRunReadOnlyQuery(FrappeTestCase):
 		self.site = f"db-{frappe.generate_hash(length=6)}.example.com"
 		create_test_site_record(self.site, self.site.split(".")[0], self.team.name)
 		plan = create_test_plan("Site")
-		frappe.db.set_value("Site Plan", plan.name, "database_access", 1)
 		frappe.db.set_value("Site", self.site, "plan", plan.name)
 		self.conversation = frappe.get_doc(
 			{
@@ -81,6 +82,19 @@ class TestRunReadOnlyQuery(FrappeTestCase):
 			del frappe.local.request
 		frappe.set_user("Administrator")
 		frappe.db.rollback()
+
+	@patch(AGENT)
+	def test_a_querys_secret_columns_are_masked_before_the_model_sees_them(self, agent):
+		token = "3f9c1a7e0b"  # pragma: allowlist secret
+		output = {"columns": ["name", "access_token"], "data": [["oauth-1", token]]}
+		agent.return_value.run_sql_query_in_database.return_value = {
+			"success": True,
+			"data": [{"output": output}],
+		}
+
+		result = run_read_only_query(self.site, "SELECT name, access_token FROM `tabOAuth Bearer Token`")
+
+		self.assertEqual(result["data"][0]["output"]["data"], [["oauth-1", REDACTED]])
 
 	@patch(AGENT)
 	def test_an_allowed_query_runs_read_only_and_is_logged(self, agent):
@@ -113,19 +127,61 @@ class TestRunReadOnlyQuery(FrappeTestCase):
 		agent.assert_not_called()
 
 	@patch(AGENT)
-	def test_queries_work_only_on_the_picked_site(self, agent):
+	def test_queries_on_another_site_need_the_users_grant(self, agent):
+		agent.return_value.run_sql_query_in_database.return_value = {"success": True, "data": []}
 		other = f"other-{frappe.generate_hash(length=6)}.example.com"
 		create_test_site_record(other, other.split(".")[0], self.team.name)
 
-		with self.assertRaisesRegex(frappe.PermissionError, "only on the site picked"):
+		with self.assertRaisesRegex(
+			frappe.PermissionError, f"hasn't allowed database queries on {other} in this chat"
+		):
 			run_read_only_query(other, "SELECT 1")
 		agent.assert_not_called()
 
+		self.conversation.reload()
+		self.conversation.append(
+			"access_grants", {"resource_type": "Site", "resource": other, "database": 1, "bench": 0}
+		)
+		self.conversation.save(ignore_permissions=True)
+		self.assertEqual(run_read_only_query(other, "SELECT 1"), {"success": True, "data": []})
+
 	@patch(AGENT)
-	def test_queries_need_a_plan_with_database_access(self, agent):
+	def test_queries_run_on_a_plan_without_database_access_as_sql_playground_does(self, agent):
+		agent.return_value.run_sql_query_in_database.return_value = {"success": True, "data": []}
 		plan = frappe.db.get_value("Site", self.site, "plan")
 		frappe.db.set_value("Site Plan", plan, "database_access", 0)
 
-		with self.assertRaisesRegex(frappe.ValidationError, "need a plan with Database Access"):
+		self.assertEqual(run_read_only_query(self.site, "SELECT 1"), {"success": True, "data": []})
+
+	@patch("frappe.sendmail", new=Mock())
+	@patch(AGENT)
+	def test_employee_in_team_context_needs_consent_of_the_team(self, agent):
+		agent.return_value.run_sql_query_in_database.return_value = {"success": True, "data": []}
+		employee = create_test_employee()
+		frappe.set_user("Administrator")
+		frappe.db.set_value("Troubleshoot Conversation", self.conversation.name, "user", employee.user)
+		frappe.set_user(str(employee.user))
+		# As the reply job of an employee's conversation runs it
+		frappe.local._current_team = frappe.get_doc("Team", self.team.name)
+		frappe.flags.in_team_context = True
+
+		with self.assertRaisesRegex(frappe.PermissionError, "Request Support Access from the team"):
 			run_read_only_query(self.site, "SELECT 1")
 		agent.assert_not_called()
+
+		access = frappe.get_doc(
+			{
+				"doctype": "Support Access",
+				"requested_by": employee.user,
+				"requested_team": employee.name,
+				"reason": "Debugging",
+				"resources": [{"document_type": "Site", "document_name": self.site}],
+			}
+		).insert(ignore_permissions=True)
+		access.db_set(
+			{
+				"status": "Accepted",
+				"access_allowed_till": frappe.utils.add_to_date(None, hours=1),
+			}
+		)
+		self.assertEqual(run_read_only_query(self.site, "SELECT 1"), {"success": True, "data": []})

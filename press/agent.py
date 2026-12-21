@@ -1059,6 +1059,9 @@ class Agent:
 			raise AgentRequestSkippedException(f"Previous {failures} requests have failed. Try again later.")
 
 	def log_request_failure(self, exc):
+		if frappe.flags.get("troubleshoot_conversation"):
+			# A slow Troubleshoot read would pause every request to this server, jobs included
+			return
 		filters = {
 			"server": self.server,
 		}
@@ -1297,15 +1300,6 @@ Response: {reason or getattr(result, "text", "Unknown")}
 	def get_sites_info(self, bench, since):
 		return self.post(f"benches/{bench.name}/info", data={"since": since})
 
-	def get_site_analytics(self, site):
-		result = self.get(f"benches/{site.bench}/sites/{site.name}/analytics")
-		if result:
-			return result["data"]
-		return None
-
-	def get_sites_analytics(self, bench):
-		return self.get(f"benches/{bench.name}/analytics")
-
 	def describe_database_table(self, site, doctype, columns):
 		data = {"doctype": doctype, "columns": list(columns)}
 		return self.post(
@@ -1342,6 +1336,10 @@ Response: {reason or getattr(result, "text", "Unknown")}
 
 	def ping(self):
 		return self.raw_request("GET", "ping", raises=True, timeout=(2, 5))["message"]
+
+	def get_build_capacity(self, thresholds: dict) -> dict:
+		# raw_request: a slow check must not count as a failure that blocks this server's agent jobs
+		return self.raw_request("POST", "builder/capacity", thresholds, raises=True, timeout=(2, 2))
 
 	def fetch_monitor_data(self, bench):
 		return self.post(f"benches/{bench}/monitor")["data"]

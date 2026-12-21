@@ -22,24 +22,29 @@ MAX_ERROR_CHARS = 300
 
 
 class NeedsBrowser(Exception):
-	"""A tool can't finish until the user's browser fetches a URL."""
+	"""A tool can't finish until the user's browser fetches one or more URLs."""
 
-	def __init__(self, url: str, kind: str):
-		super().__init__(f"The user's browser must fetch {url}")
-		self.fetch = {"url": url, "kind": kind}
+	def __init__(self, urls: list[str], kind: str):
+		super().__init__(f"The user's browser must fetch {', '.join(urls)}")
+		self.fetches = [{"url": url, "kind": kind} for url in urls]
 
 
 def fetched(url: str, kind: str) -> dict:
 	"""What the user's browser got from the URL in this chat: a status and a body."""
+	return fetched_all([url], kind)[url]
+
+
+def fetched_all(urls: list[str], kind: str) -> dict[str, dict]:
+	"""What the user's browser got from each URL. The ones it hasn't fetched yet are asked for in one pause."""
 	conversation = frappe.flags.troubleshoot_conversation
 	if not conversation:
 		frappe.throw(
 			"This tool works only in Troubleshoot's chat, which reads GitHub through the user's browser. Ask there."
 		)
-	result = frappe.cache.get_value(cache_key(conversation, url))
-	if result is None:
-		raise NeedsBrowser(url, kind)
-	return result
+	results = {url: frappe.cache.get_value(cache_key(conversation, url)) for url in urls}
+	if missing := [url for url, result in results.items() if result is None]:
+		raise NeedsBrowser(missing, kind)
+	return results
 
 
 def store(conversation: str, fetch: dict, result):

@@ -11,44 +11,73 @@
 			@keydown="onKeydown"
 		/>
 
-		<div class="flex items-center justify-between gap-2">
-			<ResourcePicker v-if="!resourceLocked" v-model="resource" class="w-64" />
+		<!-- The picked resource gives way with an ellipsis, so the switches and Send always fit -->
+		<div class="flex min-w-0 items-center gap-2">
+			<ResourcePicker
+				v-if="!resourceLocked"
+				v-model="resource"
+				class="w-64 min-w-28 shrink"
+			/>
 			<span
 				v-else-if="resource"
-				class="truncate px-2 text-sm text-ink-gray-6"
-				:title="resource.name"
+				class="min-w-0 truncate px-2 text-sm text-ink-gray-6"
+				:title="resourceLabel(resource)"
 			>
 				{{ resourceLabel(resource) }}
 			</span>
-			<span v-else />
-			<Tooltip
-				v-if="resource?.doctype === 'Site'"
-				:text="
-					allowDatabase
-						? 'Troubleshoot may run read-only queries on this site\'s database'
-						: 'Let Troubleshoot run read-only queries on this site\'s database'
-				"
-			>
-				<label
-					class="inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-2 rounded-full border border-outline-gray-2 px-2.5 text-sm transition-colors duration-100 hover:bg-surface-gray-2 active:bg-surface-gray-3 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-outline-gray-3"
-					:class="allowDatabase ? 'text-ink-gray-8' : 'text-ink-gray-6'"
+			<AccessToggle
+				v-if="resource"
+				label="Site Database Access"
+				short="Database"
+				:checked="allowDatabase"
+				:on="`Troubleshoot may run read-only queries on ${databaseOf}`"
+				:off="`Let Troubleshoot run read-only queries on ${databaseOf}`"
+				@update:checked="$emit('update:allowDatabase', $event)"
+			/>
+			<AccessToggle
+				v-if="resource"
+				label="Bench Access"
+				short="Bench"
+				:checked="allowBench"
+				:on="`Troubleshoot may read ${benchOf}`"
+				:off="`Let Troubleshoot read ${benchOf}`"
+				@update:checked="$emit('update:allowBench', $event)"
+			/>
+			<Tooltip text="What Troubleshoot may read in this chat">
+				<button
+					class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-outline-gray-2 px-2.5 text-sm text-ink-gray-6 transition-colors duration-100 hover:bg-surface-gray-2 hover:text-ink-gray-8 focus:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+					@click="$emit('openAccess')"
 				>
-					<input
-						type="checkbox"
-						class="size-3.5 rounded-sm border-outline-gray-4 bg-surface-white text-ink-gray-9 focus:ring-0 focus:ring-offset-0"
-						:checked="allowDatabase"
-						@change="$emit('update:allowDatabase', ($event.target as HTMLInputElement).checked)"
-					/>
-					Site Database Access
-				</label>
+					<LucideShieldCheck class="size-3.5" />
+					<span class="hidden sm:inline">Access</span>
+					<span
+						v-if="grants"
+						class="rounded-full bg-surface-gray-3 px-1.5 text-xs tabular-nums text-ink-gray-7"
+						>+{{ grants }}</span
+					>
+				</button>
 			</Tooltip>
-			<span v-if="resource?.doctype === 'Site'" class="flex-1" />
-			<div class="flex shrink-0 items-center gap-2">
+			<div class="ml-auto flex shrink-0 items-center gap-2">
 				<ContextMeter v-if="context?.used" :context="context" />
+				<!-- While Troubleshoot answers, Stop takes Send's place. Button reads its name from label -->
 				<Button
+					v-if="stoppable"
 					variant="solid"
 					class="!rounded-full"
-					aria-label="Send"
+					label="Stop"
+					tooltip="Stop answering"
+					:loading="stopping"
+					@click="$emit('stop')"
+				>
+					<template #icon>
+						<span class="block size-2.5 rounded-[2px] bg-current" />
+					</template>
+				</Button>
+				<Button
+					v-else
+					variant="solid"
+					class="!rounded-full"
+					label="Send"
 					:disabled="!canSend"
 					@click="submit"
 				>
@@ -62,6 +91,7 @@
 <script setup lang="ts">
 import { Button, Tooltip } from 'frappe-ui'
 import { computed, nextTick, ref, watch } from 'vue'
+import AccessToggle from './AccessToggle.vue'
 import ContextMeter from './ContextMeter.vue'
 import { type ContextUsage, type Resource, resourceLabel } from './conversation'
 import ResourcePicker from './ResourcePicker.vue'
@@ -72,16 +102,44 @@ const props = defineProps<{
 	// The server reads the resource only with the first question
 	resourceLocked?: boolean
 	allowDatabase?: boolean
+	allowBench?: boolean
+	// How many other sites and bench groups the chat may read
+	grants?: number
 	// Shown once the chat has an answer, next to Send
 	context?: ContextUsage
+	// An answer is running: Stop shows in Send's place
+	stoppable?: boolean
+	stopping?: boolean
 }>()
 const emit = defineEmits<{
 	send: [text: string]
+	stop: []
 	'update:allowDatabase': [allow: boolean]
+	'update:allowBench': [allow: boolean]
+	openAccess: []
 }>()
 const resource = defineModel<Resource | undefined>('resource')
 
 const text = ref('')
+// What each switch covers for the picked site, bench group or server
+const databaseOf = computed(
+	() =>
+		({
+			Site: "this site's database",
+			'Release Group': 'the database of each site in this bench group',
+			Server: 'the database of each site on this server',
+		})[resource.value?.doctype ?? 'Site'],
+)
+const benchOf = computed(
+	() =>
+		({
+			Site: "this site's logs, and its bench's code, disk usage and processes",
+			'Release Group':
+				"this bench group's benches and sites: code, disk usage, logs and processes",
+			Server:
+				'the benches and sites on this server: code, disk usage, logs and processes',
+		})[resource.value?.doctype ?? 'Site'],
+)
 const textarea = ref<HTMLTextAreaElement>()
 const canSend = computed(() => !props.busy && text.value.trim() !== '')
 

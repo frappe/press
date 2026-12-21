@@ -3,20 +3,16 @@
 from __future__ import annotations
 
 import ipaddress
-import secrets
 
 import boto3
 import frappe
 from boto3.session import Session
 from frappe.model.document import Document
 from frappe.utils import get_url, validate_email_address
-from frappe.utils.password import set_encrypted_password
 from twilio.rest import Client
 
 from press.api.billing import get_stripe
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.security import fail2ban
-from press.telegram_utils import Telegram
 
 
 class PressSettings(Document):
@@ -55,7 +51,11 @@ class PressSettings(Document):
 		backup_rotation_scheme: DF.Literal["FIFO", "Grandfather-father-son"]
 		bench_configuration: DF.Code
 		branch: DF.Data | None
+		build_cpu_threshold: DF.Float
 		build_directory: DF.Data | None
+		build_io_threshold: DF.Float
+		build_memory_threshold: DF.Float
+		build_ramp_window: DF.Int
 		build_server: DF.Link | None
 		central_migration_server: DF.Link | None
 		certbot_directory: DF.Data
@@ -244,7 +244,6 @@ class PressSettings(Document):
 		school_api_secret: DF.Password | None
 		school_url: DF.Data | None
 		send_email_notifications: DF.Check
-		send_telegram_notifications: DF.Check
 		servers_using_alternative_http_port_for_communication: DF.SmallText | None
 		set_redis_password: DF.Check
 		shared_directory: DF.Data | None
@@ -264,11 +263,6 @@ class PressSettings(Document):
 		stripe_webhook_endpoint_id: DF.Data | None
 		stripe_webhook_secret: DF.Data | None
 		suspend_builds: DF.Check
-		telegram_alert_chat_id: DF.Data | None
-		telegram_alerts_chat_group: DF.Link | None
-		telegram_bot_token: DF.Password | None
-		telegram_chat_id: DF.Data | None
-		telegram_webhook_secret: DF.Password | None
 		threshold: DF.Float
 		tls_renewal_queue_size: DF.Int
 		trial_sites_count: DF.Int
@@ -287,6 +281,7 @@ class PressSettings(Document):
 		use_app_cache: DF.Check
 		use_asset_store: DF.Check
 		use_delta_builds: DF.Check
+		use_live_load_build_scheduler: DF.Check
 		use_new_deploy_flow: DF.Check
 		use_staging_ca: DF.Check
 		verify_cards_with_micro_charge: DF.Literal["No", "Only INR", "Only USD", "Both INR and USD"]
@@ -325,6 +320,22 @@ class PressSettings(Document):
 
 		if self.minimum_rebuild_memory < 2:
 			frappe.throw("Please set the minimum rebuild memory to 2 GB or more.")
+
+		self.validate_build_scheduler_settings()
+
+	def validate_build_scheduler_settings(self):
+		"""The scheduler divides by each threshold"""
+		if not self.use_live_load_build_scheduler:
+			return
+
+		fields = (
+			"build_io_threshold",
+			"build_cpu_threshold",
+			"build_memory_threshold",
+		)
+		for field in fields:
+			if (self.get(field) or 0) <= 0:
+				frappe.throw(f"Please set {self.meta.get_label(field)} to more than 0.")
 
 	def validate_production_server_ips(self):
 		for ip in (self.production_server_ip or "").split():
@@ -380,14 +391,6 @@ class PressSettings(Document):
 		self.save()
 
 	@frappe.whitelist()
-	def set_telegram_webhook(self):
-		# Store first, so that a failed registration rolls the secret back with the request
-		secret = secrets.token_urlsafe(32)
-		set_encrypted_password(self.doctype, self.name, secret, "telegram_webhook_secret")
-		frappe.db.set_single_value(self.doctype, "telegram_webhook_secret", "*" * len(secret))
-		Telegram().set_webhook(secret)
-
-	@frappe.whitelist()
 	def get_github_app_manifest(self):
 		if frappe.conf.developer_mode:
 			app_name = f"Frappe Cloud {frappe.generate_hash(length=6).upper()}"
@@ -440,14 +443,6 @@ class PressSettings(Document):
 				["aws_s3_bucket", "offsite_backups_access_key_id"],
 			)
 		)
-
-	@property
-	def telegram(self):
-		return Telegram
-
-	@property
-	def telegram_message(self):
-		return TelegramMessage
 
 	@property
 	def twilio_client(self) -> Client:

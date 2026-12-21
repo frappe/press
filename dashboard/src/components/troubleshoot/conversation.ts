@@ -1,3 +1,4 @@
+import { toast } from 'vue-sonner'
 import { dayjsLocal } from '@/utils/dayjs'
 import { fetchAll } from './browserFetch'
 import { call } from './call'
@@ -10,6 +11,8 @@ export type MessageStatus = 'pending' | 'done' | 'error'
 export interface Step {
 	label: string
 	detail?: string
+	// A line the model wrote between tool calls, such as what it checks next
+	kind?: 'note'
 }
 
 // A tool call of the answer Troubleshoot is working on
@@ -23,6 +26,21 @@ export interface Progress {
 	startedAt: Date
 	// The answer waits for this browser to read GitHub for it
 	waiting: boolean
+	// The answer waits for the user to allow access Troubleshoot asked for
+	asking: boolean
+}
+
+// A site, bench group or server besides the picked one that the chat may read
+export interface Grant {
+	resource_type: 'Site' | 'Release Group' | 'Server'
+	resource: string
+	database: boolean | number
+	bench: boolean | number
+}
+
+// What Troubleshoot asks to read, and why
+export interface AccessRequestRow extends Grant {
+	reason?: string
 }
 
 // A support ticket the assistant drafted; the user edits and files it
@@ -34,6 +52,16 @@ export interface Ticket {
 	filed: string | null
 }
 
+// A reply the assistant drafted to one of the user's tickets; the user edits and sends it
+export interface TicketReply {
+	draft: string
+	ticket: number
+	subject: string
+	url: string
+	message: string
+	sent: string | null
+}
+
 export interface Message {
 	id: number
 	role: Role
@@ -41,6 +69,11 @@ export interface Message {
 	status: MessageStatus
 	steps?: Step[]
 	ticket?: Ticket | null
+	ticket_reply?: TicketReply | null
+	// Replies the user can send next with a click
+	follow_ups?: string[]
+	// The user stopped this answer before it finished
+	stopped?: boolean
 	error?: string
 	progress?: Progress
 }
@@ -99,12 +132,16 @@ interface Poll {
 	context?: ContextUsage
 	feedback?: Feedback
 	progress?: { steps: ProgressStep[]; run_started: string } | null
+	browser_fetches?: unknown[]
+	access_request?: AccessRequestRow[] | null
 }
 
 interface Answer {
 	content: string
 	steps: Step[]
 	ticket: Ticket | null
+	ticket_reply: TicketReply | null
+	follow_ups: string[]
 }
 
 const POLL_INTERVAL_MS = 1500
@@ -121,6 +158,20 @@ export class Conversation {
 	resource: Resource | undefined = undefined
 	// The user let Troubleshoot run read-only queries on the picked site's database
 	allowDatabase = false
+	// The user let Troubleshoot read bench code, logs and processes through the Agent
+	allowBench = true
+	// Other sites and bench groups the user let the chat read
+	grants: Grant[] = []
+	// What Troubleshoot asks to read; the answer waits on the user's decision
+	accessRequest: AccessRequestRow[] | null = null
+	// Each wait for an answer; a newer one stops the older
+	private wait = 0
+	// Frappe Cloud staff reading a customer's chat: they see it, and change nothing
+	readOnly = false
+	// The user asked to stop the answer; the next poll brings it back stopped
+	stopping = false
+	// Whose chat staff are reading
+	owner: string | null = null
 	context: ContextUsage | undefined = undefined
 	feedback: Feedback = {
 		requested: false,
@@ -217,6 +268,10 @@ export class Conversation {
 	private apply(conversation: any) {
 		this.messages = conversation.messages.map(createMessage)
 		this.allowDatabase = Boolean(conversation.allow_database_queries)
+		this.allowBench = Boolean(conversation.allow_bench_access)
+		this.grants = conversation.grants ?? []
+		this.readOnly = Boolean(conversation.read_only)
+		this.owner = conversation.owner ?? null
 		this.context = conversation.context
 		this.mergeFeedback(conversation.feedback)
 		if (['Running', 'Waiting'].includes(conversation.status)) {
@@ -233,18 +288,60 @@ export class Conversation {
 		}
 	}
 
+	// The last answer, whose replies the page offers while nothing else is on its way
+	get lastAnswer() {
+		const last = this.messages.at(-1)
+		return last?.role === 'assistant' && last.status === 'done'
+			? last
+			: undefined
+	}
+
 	get isReplying() {
 		return this.messages.at(-1)?.status === 'pending'
 	}
 
+	// The answer waits for the user to allow access; a new question is a no and goes on
+	get isAsking() {
+		const last = this.messages.at(-1)
+		return last?.status === 'pending' && Boolean(last.progress?.asking)
+	}
+
 	// A question waits for a refresh, which would redraw over it
 	get isBusy() {
-		return this.isReplying || this.refreshing
+		return (this.isReplying && !this.isAsking) || this.refreshing
+	}
+
+	// The answer can be stopped once the server has the chat
+	get canStop() {
+		return this.isReplying && Boolean(this.name) && !this.readOnly
+	}
+
+	async stop() {
+		if (!this.canStop || this.stopping) return
+		this.stopping = true
+		try {
+			await call('press.api.troubleshoot.stop_answer', {
+				conversation: this.name,
+			})
+		} catch (error: any) {
+			this.stopping = false
+			toast.error(
+				error?.messages?.join('\n') ||
+					error?.message ||
+					"Couldn't stop the answer",
+			)
+		}
 	}
 
 	send(content: string) {
 		const text = content.trim()
 		if (!text || this.isBusy) return
+		if (this.isAsking) {
+			// The server takes the question as a no to the request; this page stops waiting on it
+			this.wait++
+			this.messages.pop()
+			this.accessRequest = null
+		}
 		this.messages.push(createMessage({ role: 'user', content: text }))
 		this.updatedAt = new Date()
 		this.reply(text)
@@ -258,17 +355,29 @@ export class Conversation {
 	}
 
 	async setAllowDatabase(allow: boolean) {
-		const before = this.allowDatabase
-		this.allowDatabase = allow
+		await this.setAccess('allowDatabase', 'set_database_queries', allow)
+	}
+
+	async setAllowBench(allow: boolean) {
+		await this.setAccess('allowBench', 'set_bench_access', allow)
+	}
+
+	private async setAccess(
+		key: 'allowDatabase' | 'allowBench',
+		method: string,
+		allow: boolean,
+	) {
+		const before = this[key]
+		this[key] = allow
 		// Before the first question, it goes to the server with the question
 		if (!this.name) return
 		try {
-			await call('press.api.troubleshoot.set_database_queries', {
+			await call(`press.api.troubleshoot.${method}`, {
 				conversation: this.name,
 				allow,
 			})
 		} catch (error) {
-			this.allowDatabase = before
+			this[key] = before
 			throw error
 		}
 	}
@@ -281,18 +390,29 @@ export class Conversation {
 
 	private async resume(conversation: Poll) {
 		const reply = this.pending()
+		const wait = ++this.wait
 		this.track(conversation)
 		try {
-			const answer = await waitForAnswer(this.name!, (c) => this.track(c))
+			// Only the chat's own page fetches from GitHub for its paused answer
+			const answer = await waitForAnswer(
+				this.name!,
+				(c) => this.track(c),
+				!this.readOnly,
+				() => wait === this.wait,
+			)
 			this.answered(reply, answer)
 		} catch (error: any) {
+			if (error instanceof Superseded) return
 			reply.status = 'error'
 			reply.error = error?.messages?.join('\n') || error?.message
+		} finally {
+			this.stopping = false
 		}
 	}
 
 	private async reply(message?: string) {
 		const reply = this.pending()
+		const wait = ++this.wait
 		try {
 			const { conversation } = await call('press.api.troubleshoot.reply', {
 				message,
@@ -300,17 +420,27 @@ export class Conversation {
 				resource_type: this.resource?.doctype,
 				resource: this.resource?.name,
 				allow_database_queries: this.allowDatabase,
+				allow_bench_access: this.allowBench,
+				// Grants made before the first question; later ones save as they change
+				grants: this.name ? undefined : this.grants,
 				// So the model reads times such as "since 11am" in the user's time zone
 				time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			})
 			this.name = conversation
-			const answer = await waitForAnswer(conversation, (c) => this.track(c))
+			const answer = await waitForAnswer(
+				conversation,
+				(c) => this.track(c),
+				true,
+				() => wait === this.wait,
+			)
 			this.answered(reply, answer)
 		} catch (error: any) {
+			if (error instanceof Superseded) return
 			reply.status = 'error'
 			reply.error = error?.messages?.join('\n') || error?.message
 			if (isConsentError(reply.error)) loadConsent()
 		} finally {
+			this.stopping = false
 			// Each answer spends some of the team's monthly limit
 			loadUsage()
 		}
@@ -327,6 +457,10 @@ export class Conversation {
 	private track(conversation: Poll) {
 		this.context = conversation.context
 		this.mergeFeedback(conversation.feedback)
+		this.accessRequest =
+			conversation.status === 'Waiting' && conversation.access_request?.length
+				? conversation.access_request
+				: null
 		const reply = this.messages.at(-1)
 		if (reply?.status === 'pending') reply.progress = progressOf(conversation)
 	}
@@ -360,6 +494,31 @@ export class Conversation {
 		await call('press.api.troubleshoot.dismiss_feedback', { name: this.name })
 	}
 
+	// Replaces the other sites and bench groups the chat may read
+	async setGrants(grants: Grant[]) {
+		if (!this.name) {
+			this.grants = grants
+			return
+		}
+		const result = await call('press.api.troubleshoot.set_access', {
+			conversation: this.name,
+			grants,
+		})
+		this.grants = result.grants
+	}
+
+	// Allows what the user ticked of Troubleshoot's request, or nothing, and lets the answer go on
+	async answerAccessRequest(granted: Grant[]) {
+		const result = await call('press.api.troubleshoot.answer_access_request', {
+			conversation: this.name,
+			grants: granted,
+		})
+		this.grants = result.grants
+		this.accessRequest = null
+		const reply = this.messages.at(-1)
+		if (reply?.progress) reply.progress.asking = false
+	}
+
 	// What this page set wins: a poll sent before a click may answer after it
 	private mergeFeedback(server?: Feedback) {
 		if (!server) return
@@ -377,40 +536,60 @@ export class Conversation {
 	}
 }
 
+// A wait the page stopped, because a newer question took over the chat
+class Superseded extends Error {}
+
 async function waitForAnswer(
 	name: string,
 	onPoll: (conversation: Poll) => void,
+	fetches = true,
+	current: () => boolean = () => true,
 ): Promise<Answer> {
-	const deadline = Date.now() + POLL_LIMIT_MS
+	let deadline = Date.now() + POLL_LIMIT_MS
 	while (Date.now() < deadline) {
 		await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
+		if (!current()) throw new Superseded()
 		const conversation = await call('press.api.troubleshoot.get_conversation', {
 			name,
 		})
+		if (!current()) throw new Superseded()
 		onPoll(conversation)
 		if (conversation.status === 'Failed') {
 			throw new Error(conversation.error || 'Troubleshoot could not answer')
 		}
-		if (conversation.status === 'Waiting') {
+		if (conversation.status === 'Waiting' && conversation.access_request) {
+			// The user decides in their own time, so the wait has no limit
+			deadline = Date.now() + POLL_LIMIT_MS
+		} else if (
+			conversation.status === 'Waiting' &&
+			fetches &&
+			conversation.browser_fetches?.length
+		) {
 			// The answer waits for this browser to read GitHub for it
 			await call('press.api.troubleshoot.submit_browser_fetches', {
 				conversation: name,
 				results: await fetchAll(conversation.browser_fetches),
 			})
-		} else if (conversation.status !== 'Running') {
+		} else if (!['Running', 'Waiting'].includes(conversation.status)) {
 			return conversation.messages.at(-1)
 		}
 	}
 	throw new Error('Troubleshoot is taking too long. Try again in a minute.')
 }
 
-function progressOf({ status, progress }: Poll): Progress | undefined {
+function progressOf({
+	status,
+	progress,
+	browser_fetches,
+	access_request,
+}: Poll): Progress | undefined {
 	if (!progress) return undefined
 	return {
 		steps: progress.steps,
 		// Server times are in the system time zone
 		startedAt: dayjsLocal(progress.run_started).toDate(),
-		waiting: status === 'Waiting',
+		waiting: status === 'Waiting' && Boolean(browser_fetches?.length),
+		asking: status === 'Waiting' && Boolean(access_request?.length),
 	}
 }
 

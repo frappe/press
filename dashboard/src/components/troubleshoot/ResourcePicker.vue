@@ -1,5 +1,5 @@
 <template>
-	<div class="flex min-w-0 items-center gap-1">
+	<div class="flex min-w-0 items-center gap-1 [&_button_span]:truncate">
 		<Autocomplete
 			class="min-w-0 flex-1"
 			placeholder="Pick a site, bench or server"

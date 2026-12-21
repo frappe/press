@@ -134,6 +134,8 @@ def get_list(
 ):
 	if filters is None:
 		filters = {}
+	start = as_non_negative_int(start, "start")
+	limit = as_non_negative_int(limit, "limit")
 
 	context_data = {
 		"doctype": doctype,
@@ -372,7 +374,7 @@ def run_doc_method(dt: str, dn: str, method: str, args: dict | None = None):
 		dt=dt,
 		dn=dn,
 		method=method,
-		args=fix_args(method, args),
+		args=fix_args(dt, dn, method, args),
 	)
 
 	frappe.response.docs = [get(dt, dn)]
@@ -397,6 +399,20 @@ def search_link(
 	add_data_to_monitor(press_api_client_method="search_link", press_api_client_payload=context_data)
 	sentry.set_context("press_client", {"method": "search_link", "data": context_data})
 
+	q = link_query(doctype, query, filters, order_by, page_length)
+	if frappe.get_meta(doctype).has_field("team"):
+		q = q.where(frappe.qb.DocType(doctype).team == frappe.local.team().name)
+	return q.run(as_dict=1)
+
+
+def link_query(
+	doctype: str,
+	query: str | None = None,
+	filters: dict | None = None,
+	order_by: str | None = None,
+	page_length: int | None = None,
+):
+	"""The query of `search_link` without the team filter. The caller must limit it to the documents it may show."""
 	check_permissions(doctype)
 	if doctype == "Team" and not frappe.local.system_user():
 		raise_not_permitted()
@@ -422,14 +438,12 @@ def search_link(
 		q = q.where(DocType.enabled == 1)
 	if meta.has_field("disabled"):
 		q = q.where(DocType.disabled != 1)
-	if meta.has_field("team") and (not frappe.local.system_user() or 1):
-		q = q.where(DocType.team == frappe.local.team().name)
 	if query:
 		condition = DocType.name.like(f"%{query}%")
 		if meta.title_field:
 			condition = condition | DocType[meta.title_field].like(f"%{query}%")
 		q = q.where(condition)
-	return q.run(as_dict=1)
+	return q
 
 
 def check_document_access(doctype: str, name: str, doc=None):
@@ -476,6 +490,15 @@ def apply_custom_filters(doctype, query, **list_args):
 		return controller.get_list_query(query)
 
 	return query
+
+
+def as_non_negative_int(value, name: str) -> int:
+	"""Paging values go into the SQL text as is, so accept only whole numbers."""
+	digits = isinstance(value, str) and value.isascii() and value.isdigit()
+	whole = isinstance(value, int) and not isinstance(value, bool) and value >= 0
+	if not (digits or whole):
+		frappe.throw(f"{name} must be a non-negative integer", frappe.ValidationError)
+	return int(value)
 
 
 def validate_filters(doctype, filters):
@@ -669,11 +692,12 @@ def dashboard_whitelist(allow_guest=False, xss_safe=False, methods=None):
 	return wrapper
 
 
-def fix_args(method, args):
-	# This is a fixer function. Certain callers of `run_doc_method`
-	# pass duplicates of the passed kwargs in the `args` arg.
-	#
-	# This causes "got multiple values for argument 'method'"
+def fix_args(dt, dn, method, args):
+	# frappe-ui's `submit()` with no params re-sends the last request, so `args`
+	# arrives as `{dt, dn, method, args}`, once more for each repeat call.
+	while isinstance(args, dict) and args.get("dt") == dt and args.get("dn") == dn:
+		args = args.get("args")
+
 	if not isinstance(args, dict):
 		return args
 

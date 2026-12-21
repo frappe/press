@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -19,9 +21,10 @@ TEST_PROMPTS = {
 	"wrap_up_prompt": "Draft a ticket now, or call no tool.",
 	"final_round_prompt": "Answer now with what you found.",
 }
-# USD per million tokens, and a team may spend 10% of its paid plans' monthly price
+# USD per million tokens, and a team may spend 10% of its paid plans' monthly price, or at least $1
 TEST_USAGE = {
 	"monthly_limit_percent": 10,
+	"min_monthly_allowance": 1,
 	"input_token_price": 2.0,
 	"cached_input_token_price": 0.5,
 	"output_token_price": 8.0,
@@ -81,7 +84,8 @@ class TestTroubleshootSettings(FrappeTestCase):
 		configure_settings(consent_notice="Data goes to the model.")
 		settings = frappe.get_doc("Troubleshoot Settings")
 		settings.system_prompt = "Help {team} with {resource}, briefly."
-		settings.save()
+		with patch.object(frappe, "in_test", False):
+			settings.save()
 
 		version = frappe.get_last_doc(
 			"Version", filters={"ref_doctype": "Troubleshoot Settings", "docname": "Troubleshoot Settings"}

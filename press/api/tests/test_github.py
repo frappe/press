@@ -109,6 +109,7 @@ class TestGitHubAuthorization(FrappeTestCase):
 	def test_options_does_not_mint_state(self):
 		from press.api.github import options
 
+		frappe.db.set_value("Team", self.team.name, "github_installations_enabled", 0)
 		with patch("press.api.github.get_current_team", return_value=self.team.name):
 			data = options()
 

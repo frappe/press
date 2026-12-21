@@ -45,7 +45,6 @@ SYSTEM_MANAGER_ONLY = {
 	"Saas Remote Login",
 	"Site Access Token",
 	"SSH Certificate Authority",
-	"Telegram Group",
 	"Troubleshoot Settings",
 }
 
@@ -53,7 +52,6 @@ SECURITY_READ_ONLY = {
 	"Audit Log",
 	"Cookie Preference Log",
 	"MariaDB Audit Log",
-	"Site User Session",
 	"SQL Playground Log",
 	"User 2FA",
 }

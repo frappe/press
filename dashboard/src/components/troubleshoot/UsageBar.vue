@@ -1,7 +1,8 @@
 <template>
+	<!-- Its bottom padding, not the list's, ends the column: a sticky bar stops at its scroller's padding -->
 	<div
 		v-if="usage.loaded"
-		class="sticky bottom-0 mt-auto border-t bg-surface-white px-2 pb-1 pt-3"
+		class="sticky bottom-0 mt-auto border-t bg-surface-white px-2 pb-3 pt-3"
 	>
 		<!-- Fades the chats scrolling under the bar. --surface-white is a hex, so color-mix sets its opacity -->
 		<div
@@ -11,7 +12,7 @@
 		<div class="flex items-center justify-between text-base text-ink-gray-7">
 			<span>Monthly limit</span>
 			<Tooltip
-				text="Troubleshoot can use a share of your team's paid plans each month"
+				text="Each month Troubleshoot can use a set amount, which grows with your team's paid plans"
 			>
 				<LucideHelpCircle class="size-4 text-ink-gray-5" />
 			</Tooltip>
