@@ -163,7 +163,7 @@ class TestProxyServerSSHHostCertificate(FrappeTestCase):
 	def test_renew_ssh_host_certificate_refuses_a_proxy_without_a_certificate_authority(self):
 		proxy = create_test_proxy_server()
 
-		with self.assertRaisesRegex(frappe.ValidationError, "Set an SSH Certificate Authority"):
+		with self.assertRaisesRegex(frappe.ValidationError, "This proxy has no SSH Certificate Authority"):
 			proxy.renew_ssh_host_certificate()
 
 	def test_setup_ssh_proxy_renews_the_host_certificate_that_came_from_the_image(self):
