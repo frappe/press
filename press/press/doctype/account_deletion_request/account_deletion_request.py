@@ -8,6 +8,7 @@
    that they own, and pay the invoices. The account is then disabled and its sessions end.
 3. A job erases the teams that the user owns, removes the user from every other team, erases the
    user, and mails the owner. `press.account_deletion.erasure` holds the job.
+4. The job then makes a request for each member of the owned teams who is in no other team.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from press.account_deletion.owned_teams import OwnedTeams
 
 FRAPPE_WEB_FORM = "request-to-delete-data"
 # The buttons and the job change these. A save from the form or the API must not.
-PROTECTED_FIELDS = ("status", "failures", "teams", "verified_by", "verified_on")
+PROTECTED_FIELDS = ("status", "failures", "teams", "members", "deleted_with", "verified_by", "verified_on")
 
 
 class AccountDeletionRequest(Document):
@@ -38,8 +39,10 @@ class AccountDeletionRequest(Document):
 
 		from press.press.doctype.account_deletion_step.account_deletion_step import AccountDeletionStep
 
+		deleted_with: DF.Link | None
 		email: DF.Data
 		failures: DF.Int
+		members: DF.SmallText | None
 		status: DF.Literal["Pending", "Confirmed", "Deleted", "Failed"]
 		steps: DF.Table[AccountDeletionStep]
 		teams: DF.SmallText | None
@@ -52,7 +55,9 @@ class AccountDeletionRequest(Document):
 		self.validate_protected_fields()
 		if self.status == "Pending":
 			self.validate_pending()
-		elif self.has_value_changed("email") or self.has_value_changed("verification"):
+		elif not self.is_new() and (
+			self.has_value_changed("email") or self.has_value_changed("verification")
+		):
 			frappe.throw(_("The email and the verification cannot change after the deletion starts."))
 
 	def validate_protected_fields(self):
@@ -130,12 +135,18 @@ class AccountDeletionRequest(Document):
 	def is_step_pending(self, step: str) -> bool:
 		return any(row.step == step and row.status == "Pending" for row in self.steps)
 
+	def is_step_done(self, step: str) -> bool:
+		return any(row.step == step and row.status == "Done" for row in self.steps)
+
 	def complete_step(self, step: str):
 		"""Commit with the work of the step, so that a failed run shows where it stopped."""
 		row = next(row for row in self.steps if row.step == step)
 		row.db_set("status", "Done", commit=True)
 
 	def notify_user_after_deletion(self):
+		# A member deleted with the teams of an owner did not ask for it
+		if self.deleted_with:
+			return
 		frappe.sendmail(
 			recipients=self.email,
 			subject=_("Your Frappe Cloud account is deleted"),

@@ -19,6 +19,7 @@ import frappe
 from frappe import _
 from frappe.sessions import delete_session, get_sessions_to_clear
 
+from press.account_deletion.members import TeamMembers
 from press.account_deletion.owned_teams import OwnedTeams
 from press.account_deletion.user_erasure import UserErasure
 from press.account_deletion.user_records import UserRecordRedaction
@@ -75,10 +76,11 @@ def erase(name: str):
 def finish(request: AccountDeletionRequest):
 	"""The mail is queued with the address in the same commit. The request then no longer needs it.
 
-	Legacy team names are emails, so the teams go too. The verification can quote the address.
+	Legacy team names are emails, so the teams go too. The members and the verification hold emails.
 	"""
 	request.notify_user_after_deletion()
-	request.db_set({"status": "Deleted", "email": REDACTED, "teams": None, "verification": REDACTED})
+	values = {"status": "Deleted", "email": REDACTED, "teams": None, "members": None}
+	request.db_set({**values, "verification": REDACTED})
 	frappe.db.commit()  # nosemgrep
 
 
@@ -93,6 +95,9 @@ def erase_user(request: AccountDeletionRequest):
 	email = str(request.email)
 	owned_teams = OwnedTeams(email)
 	teams = get_teams(request)
+	members = TeamMembers(request)
+	if not request.is_step_done("Owned Teams Erased"):
+		members.record(owned_teams.teams)
 	steps: dict[str, Callable[[], None]] = {
 		"Owned Teams Disabled": owned_teams.disable,
 		"Owned Teams Erased": owned_teams.erase,
@@ -101,12 +106,19 @@ def erase_user(request: AccountDeletionRequest):
 		"Teams Left": partial(leave_all_teams, email),
 		"User Erased": UserErasure(email, teams).erase,
 		"Legacy Team Renamed": partial(rename_legacy_team, email, str(request.name)),
+		"Member Accounts Deleted": partial(delete_member_accounts, members),
 	}
 	request.add_steps(list(steps))
 	for step, run in steps.items():
 		if request.is_step_pending(step):
 			run()
 			request.complete_step(step)
+
+
+def delete_member_accounts(members: TeamMembers):
+	"""The step commits, and the jobs of the members start after it."""
+	for name in members.delete_accounts():
+		enqueue_erasure(name, enqueue_after_commit=True)
 
 
 def get_teams(request: AccountDeletionRequest) -> list[str]:
