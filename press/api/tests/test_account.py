@@ -85,7 +85,7 @@ class TestAccountApi(TestCase):
 		"""Call press.api.account.signup without sending verification mail."""
 		email = email or frappe.mock("email")
 		with patch.object(AccountRequest, "send_verification_email") as mock_send_email:
-			signup(email)
+			signup(email, agreed_to_terms=True)
 		return mock_send_email
 
 	def test_account_request_is_created_from_signup(self):
@@ -98,15 +98,41 @@ class TestAccountApi(TestCase):
 		email = frappe.mock("email")
 		url_args = {"product": "crm", "gclid": "abc123", "utm_source": "google", "other": "x"}
 		with patch.object(AccountRequest, "send_verification_email"):
-			account_request = signup(email, product=None, url_args=json.dumps(url_args))
+			account_request = signup(email, product=None, url_args=json.dumps(url_args), agreed_to_terms=True)
 		saved = frappe.db.get_value("Account Request", account_request, "url_args")
 		self.assertEqual(json.loads(saved), {"gclid": "abc123", "utm_source": "google"})
 
 	def test_signup_without_ad_click_params_leaves_url_args_empty(self):
 		email = frappe.mock("email")
 		with patch.object(AccountRequest, "send_verification_email"):
-			account_request = signup(email, url_args=json.dumps({"product": "crm"}))
+			account_request = signup(email, url_args=json.dumps({"product": "crm"}), agreed_to_terms=True)
 		self.assertIsNone(frappe.db.get_value("Account Request", account_request, "url_args"))
+
+	def test_signup_without_agreeing_to_terms_is_rejected_and_creates_no_account_request(self):
+		email = frappe.mock("email")
+		with patch.object(AccountRequest, "send_verification_email"):
+			self.assertRaisesRegex(
+				frappe.ValidationError, "Please agree to the Terms & Policies to sign up", signup, email
+			)
+		self.assertFalse(frappe.db.exists("Account Request", {"email": email}))
+
+	def test_signup_records_consent_with_email_account_request_and_ip(self):
+		email = frappe.mock("email")
+		frappe.local.request_ip = "203.0.113.7"
+		with patch.object(AccountRequest, "send_verification_email"):
+			account_request = signup(email, agreed_to_terms=True)
+		consent = frappe.get_all(
+			"Signup Consent", {"email": email}, ["account_request", "ip_address"], limit=2
+		)
+		self.assertEqual(consent, [{"account_request": account_request, "ip_address": "203.0.113.7"}])
+
+	def test_signing_up_again_reuses_account_request_and_records_a_new_consent(self):
+		email = frappe.mock("email")
+		with patch.object(AccountRequest, "send_verification_email"):
+			first = signup(email, agreed_to_terms=True)
+			second = signup(email, agreed_to_terms=True)
+		self.assertEqual(first, second)
+		self.assertEqual(frappe.db.count("Signup Consent", {"account_request": first}), 2)
 
 	def test_invite_team_member_accepts_custom_role_by_press_role_name(self):
 		"""The invite dialog sends the Press Role document name (a hash) for

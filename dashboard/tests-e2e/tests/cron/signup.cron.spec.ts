@@ -78,6 +78,7 @@ async function runSignupFlow(page: Page, product: string) {
   }
   await runStep('email-visible', () => emailInput.waitFor({ state: 'visible', timeout: Math.min(15_000, remaining()) }));
   await runStep('email-fill', () => emailInput.fill(email));
+  await runStep('agree-to-terms', () => page.getByLabel(/i agree to the/i).check());
   let accountRequestId: string | undefined;
   await runStep('signup-submit-and-response', () => Promise.all([
     (async () => {

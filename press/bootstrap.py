@@ -263,11 +263,11 @@ def setup_teams():
 	from press.api.account import signup
 	from press.press.doctype.team.team import Team
 
-	signup("cloud@erpnext.com")
+	signup("cloud@erpnext.com", agreed_to_terms=True)
 	request = frappe.get_all("Account Request", ["*"], {"email": "cloud@erpnext.com"}, limit=1)[0]
 	cloud = Team.create_new(request, "Frappe", "Cloud", "FrappeCloud@1", "India", False)
 
-	signup("aditya@erpnext.com")
+	signup("aditya@erpnext.com", agreed_to_terms=True)
 	request = frappe.get_all("Account Request", ["*"], {"email": "aditya@erpnext.com"}, limit=1)[0]
 	aditya = Team.create_new(request, "Aditya", "Hase", "AdityaHase@1", "India", False)
 
