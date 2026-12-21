@@ -17,7 +17,7 @@ from press.press.doctype.github_installation.github_installation import (
 	link_installations,
 	validate_member_can_connect,
 )
-from press.utils import get_current_team, get_valid_teams_for_user, log_error
+from press.utils import get_current_team, is_user_part_of_team, log_error
 
 
 def get_context(context):
@@ -42,8 +42,7 @@ def get_context(context):
 		try:
 			decoded_state = decode_github_oauth_state(state)
 			team = decoded_state["team"]
-			valid_teams = {team_doc["name"] for team_doc in get_valid_teams_for_user(frappe.session.user)}
-			if team not in valid_teams:
+			if not can_update_team_token(frappe.session.user, team):
 				raise frappe.PermissionError("Not permitted to update this team's GitHub access token")
 
 			redirect_url = frappe.utils.get_url(decoded_state["redirect_url"])
@@ -56,6 +55,11 @@ def get_context(context):
 
 	frappe.flags.redirect_location = redirect_url
 	raise frappe.Redirect
+
+
+def can_update_team_token(user: str, team: str) -> bool:
+	"""The team owner may have no Team Member row, so check ownership too."""
+	return bool(frappe.db.get_value("Team", team, "enabled")) and is_user_part_of_team(user, team)
 
 
 def start_user_authorization(state):
