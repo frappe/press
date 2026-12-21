@@ -20,7 +20,6 @@ CRITICAL_DOCTYPES = (
 	"Stripe Payment Method",
 	"Support Access",
 	"Team",
-	"Team Deletion Request",
 	"Team Member Impersonation",
 	"User 2FA",
 	"User SSH Key",

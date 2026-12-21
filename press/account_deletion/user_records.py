@@ -3,19 +3,16 @@
 
 """The email of a deleted user in Data fields and change history, which the user erasure does not cover.
 
-A team deletion redacts these records with the team. A deleted user's teams stay, so only the
-user's part goes.
+`TeamRedaction` redacts these records in the teams that the user owns. In the other teams of the user,
+only the user's part goes.
 """
 
 from __future__ import annotations
 
 import frappe
 
-from press.press.doctype.team_deletion_request.team_redaction import (
-	redact_account_requests,
-	redact_versions,
-	with_json_escapes,
-)
+from press.account_deletion.team_redaction import redact_account_requests
+from press.account_deletion.versions import redact_versions, with_json_escapes
 from press.utils.deleted_user import DELETED_USER
 
 

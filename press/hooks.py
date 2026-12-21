@@ -255,6 +255,7 @@ scheduler_events = {
 		"press.press.doctype.request_abuse_daily.request_abuse_daily.record_yesterday",
 	],
 	"hourly": [
+		"press.account_deletion.erasure.retry_erasures",
 		"press.press.doctype.site.backups.cleanup_local",
 		"press.press.doctype.agent_job.agent_job.update_job_step_status",
 		"press.press.doctype.bench.bench.archive_obsolete_benches",
@@ -427,9 +428,6 @@ scheduler_events = {
 			"press.press.doctype.site.site_usages.update_cpu_usages",
 			"press.press.doctype.site.site_usages.update_disk_usages",
 		],
-		"15 2,4 * * *": [
-			"press.press.doctype.team_deletion_request.team_deletion_request.process_team_deletion_requests",
-		],
 		"0 0 1 */3 *": ["press.press.doctype.backup_restoration_test.backup_test.run_backup_restore_test"],
 		"0 8 * * *": [
 			"press.press.doctype.aws_savings_plan_recommendation.aws_savings_plan_recommendation.create",
@@ -491,7 +489,7 @@ before_tests = "press.tests.before_test.execute"
 override_whitelisted_methods = {
 	"upload_file": "press.overrides.upload_file",
 	"frappe.integrations.oauth2_logins.login_via_frappe": "press.overrides.login_via_frappe",
-	"frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request.confirm_deletion": "press.press.doctype.team_deletion_request.personal_data_erasure.confirm_deletion",
+	"frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request.confirm_deletion": "press.account_deletion.confirmation.confirm_deletion",
 }
 #
 # each overriding function accepts a `data` argument;
@@ -503,7 +501,7 @@ override_whitelisted_methods = {
 
 # nosemgrep: override-doctype-class - the Frappe of Frappe Cloud has no extend_doctype_class
 override_doctype_class = {
-	"Personal Data Deletion Request": "press.press.doctype.team_deletion_request.personal_data_deletion.PressPersonalDataDeletionRequest",
+	"Personal Data Deletion Request": "press.account_deletion.request.PressPersonalDataDeletionRequest",
 	"User": "press.overrides.CustomUser",
 	"Scheduled Job Type": "press.overrides.PressScheduledJobType",
 	"System Console": "press.access.data_console.PressSystemConsole",
@@ -615,6 +613,6 @@ after_migrate = [
 	"press.overrides.before_after_migrate",
 	"press.api.account.clear_country_list_cache",
 	"press.access.core_permissions.sync_core_permissions",
-	"press.press.doctype.team_deletion_request.personal_data_deletion.set_web_form_copy",
+	"press.account_deletion.request.set_web_form_copy",
 	"press.sanity.checks",
 ]

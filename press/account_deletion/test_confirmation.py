@@ -1,41 +1,33 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
-import json
 from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import set_request, today
+from frappe.utils.file_lock import LockTimeoutError
 from frappe.utils.verified_command import get_signed_params
 
-from press.auth import hook as press_auth_hook
-from press.press.doctype.team.test_team import create_test_team
-from press.press.doctype.team_deletion_request import owned_teams, personal_data_erasure
-from press.press.doctype.team_deletion_request.personal_data_deletion import (
+from press.account_deletion import confirmation, erasure, owned_teams
+from press.account_deletion.confirmation import DELETE_ACCOUNT, confirm_deletion, delete_account
+from press.account_deletion.request import (
 	WEB_FORM,
 	WEB_FORM_COPY,
 	PressPersonalDataDeletionRequest,
 	set_web_form_copy,
 )
-from press.press.doctype.team_deletion_request.personal_data_erasure import (
-	DELETE_ACCOUNT,
-	FAILURE_COMMENT,
-	SingleUserErasure,
-	confirm_deletion,
-	delete_account,
-	erase,
-)
-from press.press.doctype.team_deletion_request.user_erasure import Column
-from press.utils.deleted_user import DELETED_USER, REDACTED
+from press.auth import hook as press_auth_hook
+from press.press.doctype.team.test_team import create_test_team
 
 FRAPPE_CONFIRMATION = (
 	"frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request.confirm_deletion"
 )
 
 
-@patch("frappe.db.commit", new=Mock())
-class TestPersonalDataDeletion(IntegrationTestCase):
+class DeletionRequestTestCase(IntegrationTestCase):
+	"""A user with an unconfirmed request. No tests of its own."""
+
 	def setUp(self):
 		super().setUp()
 		self.email = f"{frappe.generate_hash(length=10)}@example.com"
@@ -62,7 +54,7 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 		with (
 			patch("frappe.sendmail") as sendmail,
 			patch("frappe.respond_as_web_page") as respond,
-			patch.object(personal_data_erasure, "enqueue_erasure") as enqueue,
+			patch.object(confirmation, "enqueue_erasure") as enqueue,
 		):
 			endpoint(**params)
 		sendmail.assert_not_called()
@@ -75,11 +67,6 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 		"""The button on the page of the link."""
 		return self.call("POST", signature)
 
-	def erase(self) -> Mock:
-		with patch("frappe.sendmail") as sendmail:
-			erase(str(self.request.name))
-		return sendmail
-
 	def status(self) -> str:
 		return frappe.db.get_value(self.request.doctype, self.request.name, "status")
 
@@ -87,10 +74,9 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 		"""Every team has an active site. Sites and servers need a whole bench to create."""
 		return patch.object(owned_teams, "describe_active_resources", return_value="1 active site")
 
-	def last_comment(self) -> str:
-		filters = {"reference_doctype": self.request.doctype, "reference_name": self.request.name}
-		return frappe.get_last_doc("Comment", filters=filters).content
 
+@patch("frappe.db.commit", new=Mock())
+class TestConfirmation(DeletionRequestTestCase):
 	def test_request_mails_the_press_confirmation_link_to_the_address(self):
 		# extend_doctype_class would build another class, and the Frappe of Frappe Cloud ignores it
 		self.assertIs(type(self.request), PressPersonalDataDeletionRequest)
@@ -126,6 +112,7 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 		respond, enqueue = self.open_link()
 
 		self.assertEqual(self.status(), "Pending Verification")
+		self.assertEqual(frappe.db.get_value("User", self.email, "enabled"), 1)
 		enqueue.assert_not_called()
 		page = respond.call_args.args[1]
 		self.assertIn('method="post"', page)
@@ -150,121 +137,29 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 		self.assertEqual(respond.call_args.args[0], "Request confirmed")
 		enqueue.assert_called_once_with(self.request.name)
 
-	def test_deletion_removes_the_user_from_teams_and_mails_them(self):
-		team = create_test_team()
-		team.append("team_members", {"user": self.email})
-		team.save(ignore_permissions=True)
+	def test_confirmation_disables_the_user_before_the_job_starts(self):
 		self.confirm()
 
-		sendmail = self.erase()
+		self.assertEqual(frappe.db.get_value("User", self.email, "enabled"), 0)
 
-		self.assertEqual(self.status(), "Deleted")
-		self.assertFalse(frappe.db.exists("User", self.email))
-		self.assertFalse(frappe.db.exists("Team Member", {"user": self.email}))
-		self.assertEqual(frappe.db.get_value("Team", team.name, "user"), team.user)
-		self.assertEqual(sendmail.call_args.kwargs["recipients"], self.email)
-		self.assertEqual(sendmail.call_args.kwargs["template"], "account_deletion_complete")
-		self.assertEqual(sendmail.call_args.kwargs["args"], {"account": True})
-		self.assertEqual(
-			frappe.db.get_value(self.request.doctype, self.request.name, "email"), self.request.name
-		)
+	def test_confirmation_by_the_logged_in_owner_does_not_restore_their_session(self):
+		frappe.local.session_obj = Mock()
+		frappe.set_user(self.email)
+		try:
+			self.confirm()
+		finally:
+			frappe.set_user("Administrator")
 
-	def test_large_tables_are_erased_in_each_team_of_the_user(self):
-		scoped = {team: Column("tabLarge", "owner", team=team) for team in ("t1", "t2")}
-		with (
-			patch.object(personal_data_erasure, "get_columns", return_value=[Column("tabSmall", "owner")]),
-			patch.object(
-				personal_data_erasure,
-				"get_audit_columns",
-				side_effect=lambda team: [Column("tabSmall", "owner"), scoped[team]],
-			),
-		):
-			columns = SingleUserErasure(self.email, ["t1", "t2"]).get_columns()
+		self.assertIsNone(frappe.local.session_obj)
 
-		self.assertEqual(columns, [Column("tabSmall", "owner"), scoped["t1"], scoped["t2"]])
+	def test_second_click_while_the_first_runs_changes_nothing(self):
+		locked = Mock(side_effect=LockTimeoutError("held by the first click"))
+		with patch.object(confirmation, "filelock", locked), patch("frappe.log_error"):
+			respond, enqueue = self.confirm()
 
-	def test_request_without_an_account_is_done_and_says_so(self):
-		frappe.db.delete("User", {"name": self.email})
-		self.confirm()
-
-		sendmail = self.erase()
-
-		self.assertEqual(self.status(), "Deleted")
-		self.assertEqual(sendmail.call_args.kwargs["args"], {"account": False})
-
-	def test_team_owner_is_deleted_and_the_team_is_disabled(self):
-		team = create_test_team(email=self.email)
-		self.confirm()
-
-		self.erase()
-
-		self.assertEqual(self.status(), "Deleted")
-		self.assertFalse(frappe.db.exists("User", self.email))
-		self.assertEqual(frappe.db.get_value("Team", team.name, ["user", "enabled"]), (DELETED_USER, 0))
-
-	def create_version(self, doctype: str, name: str, data: dict) -> str:
-		version = {"doctype": "Version", "ref_doctype": doctype, "docname": name, "data": json.dumps(data)}
-		return str(frappe.get_doc(version).insert().name)
-
-	def create_account_request(self, **values) -> str:
-		request = frappe.get_doc({"doctype": "Account Request", **values})
-		request.db_insert()
-		return str(request.name)
-
-	def test_deletion_redacts_the_signup_of_the_owner_and_its_change_history(self):
-		create_test_team(email=self.email)
-		signup = frappe.get_last_doc("Account Request", {"email": self.email})
-		# A legacy team carries the owner's email as its name
-		signup.db_set("team", self.email)
-		version = self.create_version("Account Request", str(signup.name), {"team": self.email})
-		other = self.create_account_request(email=f"{frappe.generate_hash(length=10)}@example.com")
-		self.confirm()
-
-		self.erase()
-
-		self.assertEqual(
-			frappe.db.get_value("Account Request", signup.name, ["email", "team"]), (DELETED_USER, None)
-		)
-		self.assertFalse(frappe.db.exists("Version", version))
-		self.assertNotEqual(frappe.db.get_value("Account Request", other, "email"), DELETED_USER)
-
-	def test_deletion_keeps_the_invitee_of_an_invitation_and_revokes_its_key(self):
-		invitee = f"{frappe.generate_hash(length=10)}@example.com"
-		invitation = self.create_account_request(email=invitee, invited_by=self.email, request_key="key")
-		self.confirm()
-
-		self.erase()
-
-		values = frappe.db.get_value("Account Request", invitation, ["email", "invited_by", "request_key"])
-		self.assertEqual(values, (invitee, None, None))
-
-	def test_deletion_redacts_the_email_in_payment_disputes(self):
-		dispute = frappe.get_doc({"doctype": "Payment Dispute", "email": self.email})
-		dispute.db_insert()
-		self.confirm()
-
-		self.erase()
-
-		self.assertEqual(frappe.db.get_value("Payment Dispute", dispute.name, "email"), DELETED_USER)
-
-	def test_deletion_redacts_the_email_in_the_history_of_owned_and_member_teams_only(self):
-		owned, member, other = create_test_team(email=self.email), create_test_team(), create_test_team()
-		member.append("team_members", {"user": self.email})
-		member.save(ignore_permissions=True)
-		added = {"added": [["team_members", {"user": self.email}]]}
-		versions = {
-			team.name: self.create_version("Team", str(team.name), added) for team in (owned, member, other)
-		}
-		self.confirm()
-
-		self.erase()
-
-		data = {
-			team: str(frappe.db.get_value("Version", version, "data")) for team, version in versions.items()
-		}
-		self.assertNotIn(self.email, data[owned.name])
-		self.assertNotIn(self.email, data[member.name])
-		self.assertIn(self.email, data[other.name])
+		self.assertEqual(respond.call_args.args[0], "Request already confirmed")
+		self.assertEqual(self.status(), "Pending Verification")
+		enqueue.assert_not_called()
 
 	def test_link_of_an_owner_with_active_resources_asks_to_drop_them(self):
 		create_test_team(email=self.email)
@@ -285,6 +180,7 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 
 		self.assertEqual(respond.call_args.args[0], "Active sites or servers")
 		self.assertEqual(self.status(), "Pending Verification")
+		self.assertEqual(frappe.db.get_value("User", self.email, "enabled"), 1)
 		enqueue.assert_not_called()
 
 		respond, enqueue = self.confirm()
@@ -358,22 +254,6 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 
 		settle.assert_not_called()
 
-	def test_job_keeps_the_account_if_the_team_cannot_be_disabled(self):
-		team = create_test_team(email=self.email)
-		self.confirm()
-
-		with (
-			patch("press.press.doctype.team.team.has_unsettled_invoices", return_value=True),
-			patch("frappe.db.rollback"),
-			patch("frappe.log_error"),
-		):
-			self.erase()
-
-		self.assertEqual(self.status(), "Pending Approval")
-		self.assertEqual(self.last_comment(), FAILURE_COMMENT)
-		self.assertTrue(frappe.db.exists("User", self.email))
-		self.assertEqual(frappe.db.get_value("Team", team.name, "enabled"), 1)
-
 	def test_member_of_a_team_with_active_resources_can_confirm(self):
 		team = create_test_team()
 		team.append("team_members", {"user": self.email})
@@ -383,119 +263,6 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 			respond, _ = self.confirm()
 
 		self.assertEqual(respond.call_args.args[0], "Request confirmed")
-
-	def test_job_catches_a_site_created_while_the_team_was_disabled(self):
-		team = create_test_team(email=self.email)
-		self.confirm()
-		checks = Mock(side_effect=["", "1 active site"])
-
-		with (
-			patch.object(owned_teams, "describe_active_resources", checks),
-			patch("frappe.db.rollback"),
-			patch("frappe.log_error"),
-		):
-			self.erase()
-
-		self.assertEqual(self.status(), "Pending Approval")
-		self.assertTrue(frappe.db.exists("User", self.email))
-		self.assertEqual(frappe.db.get_value("Team", team.name, "enabled"), 0)
-
-	def test_job_keeps_the_account_if_resources_became_active_after_confirming(self):
-		team = create_test_team(email=self.email)
-		self.confirm()
-
-		with self.active_resources(), patch("frappe.db.rollback"), patch("frappe.log_error"):
-			sendmail = self.erase()
-
-		self.assertEqual(self.status(), "Pending Approval")
-		self.assertEqual(self.last_comment(), FAILURE_COMMENT)
-		self.assertTrue(frappe.db.exists("User", self.email))
-		self.assertEqual(frappe.db.get_value("Team", team.name, "enabled"), 1)
-		sendmail.assert_not_called()
-
-	def test_staff_account_is_deleted(self):
-		frappe.db.set_value("User", self.email, "user_type", "System User")
-		self.confirm()
-
-		self.erase()
-
-		self.assertEqual(self.status(), "Deleted")
-		self.assertFalse(frappe.db.exists("User", self.email))
-
-	def test_retry_erases_in_the_teams_that_a_failed_run_left(self):
-		team = create_test_team()
-		team.append("team_members", {"user": self.email})
-		team.save(ignore_permissions=True)
-		self.assertEqual(personal_data_erasure.get_teams(self.request), [team.name])
-
-		frappe.db.delete("Team Member", {"user": self.email})
-
-		self.assertEqual(personal_data_erasure.get_teams(self.request), [team.name])
-
-	def test_failed_deletion_waits_for_staff(self):
-		self.confirm()
-
-		with (
-			patch.object(personal_data_erasure, "erase_user", side_effect=Exception("boom")),
-			patch("frappe.db.rollback"),
-			patch("frappe.log_error") as log_error,
-		):
-			sendmail = self.erase()
-
-		self.assertEqual(self.status(), "Pending Approval")
-		self.assertEqual(self.last_comment(), FAILURE_COMMENT)
-		log_error.assert_called_once()
-		sendmail.assert_not_called()
-
-	def steps(self) -> dict[str, str]:
-		rows = frappe.get_all(
-			"Personal Data Deletion Step",
-			{"parent": self.request.name},
-			["document_type", "status"],
-			order_by="idx",
-		)
-		return {row.document_type: row.status for row in rows}
-
-	def fail_the_user_erasure(self):
-		with (
-			patch.object(SingleUserErasure, "erase", side_effect=Exception("boom")),
-			patch("frappe.db.rollback"),
-			patch("frappe.log_error"),
-		):
-			self.erase()
-
-	def test_deletion_records_each_step_and_only_the_replacement_values(self):
-		create_test_team(email=self.email)
-		self.confirm()
-
-		self.erase()
-
-		self.assertEqual(len(self.steps()), 6)
-		self.assertEqual(set(self.steps().values()), {"Deleted"})
-		matrix = str(frappe.db.get_value(self.request.doctype, self.request.name, "anonymization_matrix"))
-		self.assertEqual(json.loads(matrix), {"Email": DELETED_USER, "Name": REDACTED})
-
-	def test_failed_deletion_shows_the_step_where_it_stopped(self):
-		create_test_team(email=self.email)
-		self.confirm()
-
-		self.fail_the_user_erasure()
-
-		steps = self.steps()
-		self.assertEqual(self.status(), "Pending Approval")
-		self.assertEqual(steps.pop("User Erased"), "Pending")
-		self.assertEqual(set(steps.values()), {"Deleted"})
-
-	def test_retry_completes_the_steps_of_the_failed_run_without_new_rows(self):
-		create_test_team(email=self.email)
-		self.confirm()
-		self.fail_the_user_erasure()
-
-		self.erase()
-
-		self.assertEqual(self.status(), "Deleted")
-		self.assertEqual(len(self.steps()), 6)
-		self.assertEqual(set(self.steps().values()), {"Deleted"})
 
 	def test_used_link_changes_nothing(self):
 		self.confirm()
@@ -511,6 +278,7 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 		_, enqueue = self.confirm(signature="forged")
 
 		self.assertEqual(self.status(), "Pending Verification")
+		self.assertEqual(frappe.db.get_value("User", self.email, "enabled"), 1)
 		enqueue.assert_not_called()
 
 	def test_link_of_a_removed_unverified_request_says_it_expired(self):
@@ -523,7 +291,7 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 	def test_trigger_in_desk_retries_a_confirmed_request_after_commit(self):
 		self.request.db_set("status", "Pending Approval")
 
-		with patch.object(personal_data_erasure, "enqueue_erasure") as enqueue:
+		with patch.object(erasure, "enqueue_erasure") as enqueue:
 			self.request.trigger_data_deletion()
 
 		enqueue.assert_called_once_with(self.request.name, enqueue_after_commit=True)
@@ -557,6 +325,7 @@ class TestAccountDeletionEmails(IntegrationTestCase):
 		self.assertIn(f'href="{link}"', html)
 		self.assertIn("within 7 days", html)
 		self.assertIn("we delete your account and all your personal data", html)
+		self.assertIn("We also delete the teams that you own", html)
 		self.assertIn("If you own a team with active sites or servers, drop them", html)
 		self.assertIn("we bill the open invoices of the teams that you own", html)
 		self.assertIn("If an invoice is unpaid, pay it in the Frappe Cloud dashboard", html)

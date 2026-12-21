@@ -5,25 +5,22 @@
 
 from __future__ import annotations
 
-import json
-import re
 from typing import TYPE_CHECKING
 
 import frappe
-from frappe.query_builder import CustomFunction
 from frappe.utils import create_batch, get_fullname
 
-from press.press.doctype.team_deletion_request.user_erasure import BATCH_SIZE, delete_permanently
+from press.account_deletion.user_erasure import BATCH_SIZE, delete_permanently
+from press.account_deletion.versions import (
+	delete_versions,
+	redact_versions,
+	redaction_pairs,
+	with_json_escapes,
+)
 from press.utils.deleted_user import DELETED_USER, REDACTED
 
 if TYPE_CHECKING:
 	from press.press.doctype.team.team import Team
-
-Replace = CustomFunction("REPLACE", ["text", "old", "new"])
-
-# Shorter values match inside unrelated text
-MINIMUM_SECRET_LENGTH = 4
-IDENTIFIER = re.compile(r"[a-z_]+")
 
 TEAM_FIELDS = (
 	"billing_name",
@@ -40,6 +37,14 @@ TEAM_FIELDS = (
 	"team_title",
 	"website_link",
 )
+
+# The erased cards and mandates no longer work, so a team that staff enable again must set up payment again
+TEAM_PAYMENT_FIELDS = ("default_payment_method", "default_razorpay_mandate", "payment_mode")
+CARD_LINKS = ("Stripe Micro Charge Record", "Stripe Webhook Log")
+PAYMENT_RECORD_FIELDS = {
+	"Razorpay Mandate": ("upi_vpa", "contact"),
+	"Mpesa Payment Record": ("phone_number",),
+}
 
 # Read before the addresses are deleted, to redact them in the change history of other documents
 ADDRESS_FIELDS = (
@@ -79,12 +84,9 @@ TEAM_RECORD_VALUES = {
 		"billing_email": DELETED_USER,
 		"partner_email": None,
 	},
-	"Stripe Payment Method": {"name_on_card": None},
 	"Stripe Payment Event": {"stripe_invoice_object": None},
 	# The full Stripe event, with the customer's email, name and address. Readers parse it as JSON.
 	"Stripe Webhook Log": {"payload": "{}"},
-	"Razorpay Mandate": {"upi_vpa": None, "contact": None},
-	"Mpesa Payment Record": {"phone_number": None},
 }
 
 
@@ -102,6 +104,8 @@ class TeamRedaction:
 		self.redact_team()
 		self.remove_members()
 		self.delete_addresses()
+		self.delete_payment_methods()
+		self.redact_payment_records()
 		self.redact_account_requests()
 		self.redact_team_records()
 		self.delete_team_mails()
@@ -125,8 +129,8 @@ class TeamRedaction:
 		values = [get_fullname(user) for user in self.users]
 		values += [self.team.get(field) for field in TEAM_FIELDS]
 		values += [value for address in self.addresses for value in address_values(address)]
-		texts = {value for value in values if is_secret(value)} - set(self.users)
-		return with_json_escapes(emails + [(text, REDACTED) for text in sorted(texts, key=len, reverse=True)])
+		values = [value for value in values if value not in self.users]
+		return with_json_escapes(emails) + redaction_pairs(values)
 
 	def delete_team_files(self):
 		"""Such as the public company logo, which stays at its URL until the file goes."""
@@ -141,7 +145,7 @@ class TeamRedaction:
 
 	def redact_team(self):
 		# The comment cache holds the email and the text of each comment
-		values = dict.fromkeys([*TEAM_FIELDS, "billing_address", "_comments"])
+		values = dict.fromkeys([*TEAM_FIELDS, *TEAM_PAYMENT_FIELDS, "billing_address", "_comments"])
 		frappe.db.set_value("Team", self.team.name, values, update_modified=False)
 		# The Team title is the owner's email, and links copy it
 		frappe.db.set_value(
@@ -163,6 +167,30 @@ class TeamRedaction:
 
 	def delete_addresses(self):
 		delete_or_unlink_addresses(self.addresses, [str(self.team.name), *self.payment_methods])
+
+	def delete_payment_methods(self):
+		"""StripeErasure detached the cards, so the rows only hold personal data.
+
+		A direct delete, as the on_trash of a card detaches it on Stripe again, and fails when it is gone.
+		"""
+		if not self.payment_methods:
+			return
+		delete_versions("Stripe Payment Method", self.payment_methods)
+		for doctype in CARD_LINKS:
+			filters = {"stripe_payment_method": ("in", self.payment_methods)}
+			frappe.db.set_value(doctype, filters, "stripe_payment_method", None, update_modified=False)
+		frappe.db.delete("Stripe Payment Method", {"name": ("in", self.payment_methods)})
+
+	def redact_payment_records(self):
+		"""Their change history keeps the old values too, so read them first."""
+		for doctype, fields in PAYMENT_RECORD_FIELDS.items():
+			records = frappe.get_all(doctype, {"team": self.team.name}, ["name", *fields])
+			if records:
+				values = [record.get(field) for record in records for field in fields]
+				redact_versions(doctype, [record.name for record in records], redaction_pairs(values))
+			frappe.db.set_value(
+				doctype, {"team": self.team.name}, dict.fromkeys(fields), update_modified=False
+			)
 
 	def redact_account_requests(self):
 		redact_account_requests(self.account_requests)
@@ -244,39 +272,6 @@ def delete_or_unlink_addresses(addresses: list[str], own_links: list[str]):
 			frappe.db.delete("Dynamic Link", {**links, "link_name": ("in", own_links)})
 		else:
 			delete_permanently("Address", address)
-
-
-def with_json_escapes(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
-	"""Version data is JSON, where quotes and line breaks are escaped."""
-	escaped = [(json.dumps(secret)[1:-1], value) for secret, value in pairs]
-	return pairs + [pair for pair in escaped if pair not in pairs]
-
-
-def is_secret(value) -> bool:
-	"""Short values and identifier-like words would also match JSON keys and field names."""
-	if not isinstance(value, str) or len(value) < MINIMUM_SECRET_LENGTH:
-		return False
-	return not IDENTIFIER.fullmatch(value)
-
-
-def delete_versions(doctype: str, names: list[str]):
-	if names:
-		frappe.db.delete("Version", {"ref_doctype": doctype, "docname": ("in", names)})
-
-
-def redact_versions(
-	doctype: str, names: list[str], secrets: list[tuple[str, str]], containing: str | None = None
-):
-	"""With `containing`, only the rows that hold it are rewritten."""
-	version = frappe.qb.DocType("Version")
-	data = version.data
-	for secret, replacement in secrets:
-		data = Replace(data, secret, replacement)
-	query = frappe.qb.update(version).set(version.data, data)
-	query = query.where(version.ref_doctype == doctype).where(version.docname.isin(names))
-	if containing:
-		query = query.where(version.data.like(f"%{containing}%"))
-	query.run()
 
 
 def get_team_addresses(team: Team, payment_methods: list[str]) -> list[str]:

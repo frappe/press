@@ -58,7 +58,7 @@ ALLOWED_PATHS = [
 	# The signed link and the button of an account deletion request. Both check the signature.
 	# The link keeps Frappe's path, and override_whitelisted_methods sends it to Press.
 	"/api/method/frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request.confirm_deletion",
-	"/api/method/press.press.doctype.team_deletion_request.personal_data_erasure.delete_account",
+	"/api/method/press.account_deletion.confirmation.delete_account",
 	"/api/method/frappe.core.doctype.user.user.test_password_strength",
 	"/api/method/frappe.core.doctype.user.user.update_password",
 	"/api/method/get_central_migration_data",
