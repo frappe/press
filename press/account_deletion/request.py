@@ -8,10 +8,10 @@
 2. The owner of the address opens the link and clicks Delete My Account. The request moves to
    Pending Approval and a job starts at once. Frappe would wait for a System Manager here, and
    email all of them.
-3. The job ends the user's sessions, removes them from every team, erases them as a team deletion
-   does, and mails the owner.
+3. The job erases the teams that the user owns, removes the user from every other team, erases
+   the user, and mails the owner.
 
-`personal_data_erasure` holds steps 2 and 3. This module holds the copy and the emails.
+`confirmation` holds step 2 and `erasure` step 3. This module holds the copy and the emails.
 """
 
 from __future__ import annotations
@@ -39,7 +39,8 @@ WEB_FORM_COPY = {
 		"<ol>"
 		"<li>Enter the email address of your account. We send a confirmation link to this address.</li>"
 		f"<li>Open the link within {UNVERIFIED_DAYS} days, then click Delete My Account.</li>"
-		"<li>We delete your account and your personal data at once, and email you when it is done.</li>"
+		"<li>We delete your account, the teams that you own and your personal data at once, and email"
+		" you when it is done.</li>"
 		"</ol>"
 		'<p>To get a copy of your data instead, <a href="/request-data">request your data</a>.</p>'
 	),
@@ -69,7 +70,7 @@ class PressPersonalDataDeletionRequest(PersonalDataDeletionRequest):
 	@frappe.whitelist()
 	def trigger_data_deletion(self):
 		"""The button in Desk. Frappe's redaction fails on Press, so this runs the Press erasure."""
-		from press.press.doctype.team_deletion_request.personal_data_erasure import enqueue_erasure
+		from press.account_deletion.erasure import enqueue_erasure
 
 		frappe.only_for("System Manager")
 		if self.status != "Pending Approval":
@@ -93,6 +94,9 @@ class PressPersonalDataDeletionRequest(PersonalDataDeletionRequest):
 		# Only the erasure job calls this, and it runs as Administrator
 		self.save(ignore_permissions=True)
 		frappe.db.commit()  # nosemgrep
+
+	def is_step_pending(self, step: str) -> bool:
+		return any(row.document_type == step and row.status == "Pending" for row in self.deletion_steps)
 
 	def complete_step(self, step: str):
 		"""Commit with the work of the step, so that a failed run shows where it stopped."""

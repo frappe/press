@@ -5,7 +5,7 @@ from contextlib import suppress
 
 import frappe
 
-from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+from press.account_deletion.access import is_team_marked_for_deletion
 
 
 def whitelist_saas_api(func):  # noqa: C901

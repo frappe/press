@@ -7,6 +7,8 @@ import frappe
 from frappe import _
 
 DELETED_USER = "deleted-user@frappe.cloud"
+# A LIKE pattern for the placeholder, and for the users that older deletions renamed to deleted-user-<n>
+DELETED_USERS = "deleted-user%@frappe.cloud"
 REDACTED = "REDACTED"
 
 
@@ -41,3 +43,8 @@ def validate_deleted_user(user):
 def validate_deleted_user_trash(user):
 	if user.name == DELETED_USER:
 		frappe.throw(_("{0} takes the place of deleted users. It cannot be deleted.").format(DELETED_USER))
+
+
+def is_deleted_user(user: str) -> bool:
+	"""Matches DELETED_USERS."""
+	return user.startswith("deleted-user") and user.endswith("@frappe.cloud")

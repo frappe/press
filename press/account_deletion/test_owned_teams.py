@@ -7,17 +7,17 @@ import frappe
 import stripe
 from frappe.tests import IntegrationTestCase
 
+from press.account_deletion.erasure import FAILURE_COMMENT, erase
 from press.press.doctype.team.test_team import create_paid_invoice, create_test_team
-from press.press.doctype.team_deletion_request.personal_data_erasure import FAILURE_COMMENT, erase
 
-PAYMENT_ERASURE = "press.press.doctype.team_deletion_request.payment_erasure"
+PAYMENT_ERASURE = "press.account_deletion.payment_erasure"
 
 
 @patch("frappe.db.commit", new=Mock())
 @patch(f"{PAYMENT_ERASURE}.get_razorpay_client")
 @patch(f"{PAYMENT_ERASURE}.get_stripe")
 class TestOwnedTeamBillingErasure(IntegrationTestCase):
-	"""An owner deletes their account. Their teams stay, without the payment and billing data."""
+	"""An owner deletes their account. Their teams stay for the invoices, without personal data."""
 
 	def setUp(self):
 		super().setUp()
@@ -50,7 +50,7 @@ class TestOwnedTeamBillingErasure(IntegrationTestCase):
 	def status(self) -> str:
 		return frappe.db.get_value(self.request.doctype, self.request.name, "status")
 
-	def test_owner_deletion_erases_the_payment_and_billing_data_of_the_team(
+	def test_owner_deletion_erases_the_payment_data_and_removes_the_members(
 		self, get_stripe: Mock, get_razorpay_client: Mock
 	):
 		card = self.add_payment_data(get_stripe, get_razorpay_client)
@@ -71,7 +71,8 @@ class TestOwnedTeamBillingErasure(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Team", self.team.name, fields), (0, None, None, None))
 		self.assertFalse(frappe.db.exists("Stripe Payment Method", card))
 		self.assertTrue(frappe.db.exists("Invoice", invoice.name))
-		self.assertTrue(frappe.db.exists("Team Member", {"parent": self.team.name, "user": member}))
+		self.assertFalse(frappe.db.exists("Team Member", {"parent": self.team.name}))
+		self.assertTrue(frappe.db.exists("User", member))
 
 	def test_owner_deletion_blanks_the_card_without_the_country_that_stripe_cannot_unset(
 		self, get_stripe: Mock, get_razorpay_client: Mock

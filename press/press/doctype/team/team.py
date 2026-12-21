@@ -393,26 +393,14 @@ class Team(Document):
 		if self.has_value_changed("enabled") and self.enabled == 1 and self.banned:
 			frappe.throw(f"{self.user} is banned. Please signup with a different email or contact support.")
 
-	def delete(self, force=False, workflow=False):
-		if not (force or workflow):
+	def delete(self, force=False):
+		if not force:
 			frappe.throw(
-				f"You are only deleting the Team Document for {self.name}. To continue to"
-				" do so, pass force=True with this call. Else, pass workflow=True to raise"
-				" a Team Deletion Request to trigger complete team deletion process."
+				f"You are only deleting the Team Document for {self.name}. To continue to do so, pass"
+				" force=True with this call. To delete the team and its personal data, the owner"
+				" requests the deletion of their account at /request-to-delete-data."
 			)
-
-		if force:
-			return super().delete()
-
-		if workflow:
-			return frappe.get_doc({"doctype": "Team Deletion Request", "team": self.name}).insert()
-
-		frappe.throw(
-			f"You are only deleting the Team Document for {self.name}. To continue to"
-			" do so, pass force=True with this call. Else, pass workflow=True to raise"
-			" a Team Deletion Request to trigger complete team deletion process."
-		)
-		return None
+		return super().delete()
 
 	def disable_account(self, keep_cards: bool = False):
 		self.suspend_sites("Account disabled")
@@ -427,7 +415,7 @@ class Team(Document):
 
 	def remove_cards(self):
 		"""A disabled team is not billed. Blank and detach its cards on Stripe, then delete them here."""
-		from press.press.doctype.team_deletion_request.payment_erasure import StripeErasure
+		from press.account_deletion.payment_erasure import StripeErasure
 
 		self.db_set("default_payment_method", None)
 		erasure = StripeErasure(self)
@@ -459,14 +447,14 @@ class Team(Document):
 			mandate.cancel("Team account disabled")
 
 	def validate_not_being_deleted(self):
-		from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+		from press.account_deletion.access import is_team_marked_for_deletion
 
 		if is_team_marked_for_deletion(str(self.name)):
 			frappe.throw(_("Cannot enable a team marked for deletion"))
 
 	def validate_accepts_new_members(self):
 		"""An invitation sent before the deletion was confirmed must not add a member after it."""
-		from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+		from press.account_deletion.access import is_team_marked_for_deletion
 
 		if is_team_marked_for_deletion(str(self.name)):
 			frappe.throw(_("Cannot add members to a team marked for deletion"))

@@ -2,9 +2,10 @@
 # For license information, please see license.txt
 """The teams that a user owns, when the user deletes their account.
 
-Press never drops the sites or servers of a team for its owner, and never deletes the team. The
-owner drops or moves them and pays the invoices first. The deletion then disables each team, so
-it is no longer billed, and erases its billing data. The placeholder user owns it.
+Press never drops the sites or servers of a team for its owner. The owner drops or moves them and
+pays the invoices first. The deletion then disables each team, so it is no longer billed, and
+erases its personal data. Members keep their accounts and leave the team. The invoices stay for
+the law, and the placeholder user owns the team.
 """
 
 from __future__ import annotations
@@ -12,22 +13,25 @@ from __future__ import annotations
 import frappe
 from frappe import _
 
-from press.press.doctype.team.team import has_unsettled_invoices
-from press.press.doctype.team_deletion_request.billing_redaction import BillingRedaction
-from press.press.doctype.team_deletion_request.payment_erasure import StripeErasure, erase_razorpay_data
-from press.press.doctype.team_deletion_request.team_deletion_request import describe_active_resources
+from press.account_deletion.payment_erasure import StripeErasure, erase_razorpay_data
+from press.account_deletion.team_redaction import TeamRedaction
+from press.press.doctype.team.team import Team, has_unsettled_invoices
 from press.utils.user import as_administrator
+
+# Archived is the only status in which a site or server holds nothing of the team
+ACTIVE_RESOURCES = (("Site", "site", "sites"), ("Server", "server", "servers"))
 
 
 class OwnedTeams:
 	def __init__(self, email: str):
+		self.email = email
 		self.teams: list[str] = frappe.get_all("Team", {"user": email}, pluck="name")
 
 	def has_active_resources(self) -> bool:
 		return any(describe_active_resources(team) for team in self.teams)
 
 	def settle_invoices(self) -> bool:
-		"""Finalize the Draft invoices now, as a team deletion does. True when all are paid.
+		"""Finalize the Draft invoices now. True when all are paid.
 
 		A disabled team's Draft invoice is never finalized, so it must be finalized before.
 		"""
@@ -46,7 +50,7 @@ class OwnedTeams:
 		"""Billing stops for a disabled team. Team.validate refuses a team with unsettled invoices."""
 		self.validate_no_active_resources()
 		for team in self.teams:
-			doc = frappe.get_doc("Team", team)
+			doc = Team("Team", team)
 			if doc.enabled:
 				# The erasure blanks and detaches the cards, and needs their Stripe customers
 				doc.disable_account(keep_cards=True)
@@ -54,17 +58,17 @@ class OwnedTeams:
 		# The dashboard refuses new sites in a disabled team. Catch one created before the commit.
 		self.validate_no_active_resources()
 
-	def erase_billing_data(self):
-		"""The cards, the payment provider customers and the billing details. Invoices and charges stay.
+	def erase(self):
+		"""Run after disable, so nothing bills the team again.
 
-		Run after disable, so nothing bills the team again. A failure fails the job, and the account
-		stays until a retry. The retry skips what is already erased.
+		The payment providers go first, as the redaction removes their customer ids. A failure fails
+		the job, and the account stays until a retry. The retry skips what is already erased.
 		"""
 		for team in self.teams:
-			doc = frappe.get_doc("Team", team)
+			doc = Team("Team", team)
 			StripeErasure(doc).erase()
 			erase_razorpay_data(doc)
-			BillingRedaction(doc).redact()
+			TeamRedaction(doc, [self.email]).redact()
 			frappe.db.commit()  # nosemgrep
 
 	def validate_no_active_resources(self):
@@ -72,6 +76,19 @@ class OwnedTeams:
 			if active := describe_active_resources(team):
 				message = _("A team of the user has {0}. The owner must drop or move them first.")
 				frappe.throw(message.format(active))
+
+
+def describe_active_resources(team: str) -> str:
+	"""For example "2 active sites and 1 active server", or "" when there are none.
+
+	A dedicated server comes with a database server, so servers count only the app servers.
+	"""
+	parts = []
+	for doctype, singular, plural in ACTIVE_RESOURCES:
+		count = frappe.db.count(doctype, {"team": team, "status": ("!=", "Archived")})
+		if count:
+			parts.append(f"{count} active {singular if count == 1 else plural}")
+	return " and ".join(parts)
 
 
 def finalize(invoice: str) -> bool:
