@@ -321,7 +321,7 @@
 							class="mt-4 flex flex-col"
 							v-if="!hasForgotPassword && !isOauthLogin && !is2FA"
 						>
-							<div class="mt-2" v-if="!(otpRequested || resetPasswordEmailSent)">
+							<div v-if="!(otpRequested || resetPasswordEmailSent)">
 								<span class="text-p-base text-ink-gray-6">
 									{{
 										$route.name == 'Login'
