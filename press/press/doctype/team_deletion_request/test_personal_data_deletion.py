@@ -1,6 +1,7 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
+import json
 from unittest.mock import Mock, patch
 
 import frappe
@@ -26,7 +27,7 @@ from press.press.doctype.team_deletion_request.personal_data_erasure import (
 	erase,
 )
 from press.press.doctype.team_deletion_request.user_erasure import Column
-from press.utils.deleted_user import DELETED_USER
+from press.utils.deleted_user import DELETED_USER, REDACTED
 
 FRAPPE_CONFIRMATION = (
 	"frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request.confirm_deletion"
@@ -200,6 +201,70 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 		self.assertEqual(self.status(), "Deleted")
 		self.assertFalse(frappe.db.exists("User", self.email))
 		self.assertEqual(frappe.db.get_value("Team", team.name, ["user", "enabled"]), (DELETED_USER, 0))
+
+	def create_version(self, doctype: str, name: str, data: dict) -> str:
+		version = {"doctype": "Version", "ref_doctype": doctype, "docname": name, "data": json.dumps(data)}
+		return str(frappe.get_doc(version).insert().name)
+
+	def create_account_request(self, **values) -> str:
+		request = frappe.get_doc({"doctype": "Account Request", **values})
+		request.db_insert()
+		return str(request.name)
+
+	def test_deletion_redacts_the_signup_of_the_owner_and_its_change_history(self):
+		create_test_team(email=self.email)
+		signup = frappe.get_last_doc("Account Request", {"email": self.email})
+		# A legacy team carries the owner's email as its name
+		signup.db_set("team", self.email)
+		version = self.create_version("Account Request", str(signup.name), {"team": self.email})
+		other = self.create_account_request(email=f"{frappe.generate_hash(length=10)}@example.com")
+		self.confirm()
+
+		self.erase()
+
+		self.assertEqual(
+			frappe.db.get_value("Account Request", signup.name, ["email", "team"]), (DELETED_USER, None)
+		)
+		self.assertFalse(frappe.db.exists("Version", version))
+		self.assertNotEqual(frappe.db.get_value("Account Request", other, "email"), DELETED_USER)
+
+	def test_deletion_keeps_the_invitee_of_an_invitation_and_revokes_its_key(self):
+		invitee = f"{frappe.generate_hash(length=10)}@example.com"
+		invitation = self.create_account_request(email=invitee, invited_by=self.email, request_key="key")
+		self.confirm()
+
+		self.erase()
+
+		values = frappe.db.get_value("Account Request", invitation, ["email", "invited_by", "request_key"])
+		self.assertEqual(values, (invitee, None, None))
+
+	def test_deletion_redacts_the_email_in_payment_disputes(self):
+		dispute = frappe.get_doc({"doctype": "Payment Dispute", "email": self.email})
+		dispute.db_insert()
+		self.confirm()
+
+		self.erase()
+
+		self.assertEqual(frappe.db.get_value("Payment Dispute", dispute.name, "email"), DELETED_USER)
+
+	def test_deletion_redacts_the_email_in_the_history_of_owned_and_member_teams_only(self):
+		owned, member, other = create_test_team(email=self.email), create_test_team(), create_test_team()
+		member.append("team_members", {"user": self.email})
+		member.save(ignore_permissions=True)
+		added = {"added": [["team_members", {"user": self.email}]]}
+		versions = {
+			team.name: self.create_version("Team", str(team.name), added) for team in (owned, member, other)
+		}
+		self.confirm()
+
+		self.erase()
+
+		data = {
+			team: str(frappe.db.get_value("Version", version, "data")) for team, version in versions.items()
+		}
+		self.assertNotIn(self.email, data[owned.name])
+		self.assertNotIn(self.email, data[member.name])
+		self.assertIn(self.email, data[other.name])
 
 	def test_link_of_an_owner_with_active_resources_asks_to_drop_them(self):
 		create_test_team(email=self.email)
@@ -381,6 +446,56 @@ class TestPersonalDataDeletion(IntegrationTestCase):
 		self.assertEqual(self.last_comment(), FAILURE_COMMENT)
 		log_error.assert_called_once()
 		sendmail.assert_not_called()
+
+	def steps(self) -> dict[str, str]:
+		rows = frappe.get_all(
+			"Personal Data Deletion Step",
+			{"parent": self.request.name},
+			["document_type", "status"],
+			order_by="idx",
+		)
+		return {row.document_type: row.status for row in rows}
+
+	def fail_the_user_erasure(self):
+		with (
+			patch.object(SingleUserErasure, "erase", side_effect=Exception("boom")),
+			patch("frappe.db.rollback"),
+			patch("frappe.log_error"),
+		):
+			self.erase()
+
+	def test_deletion_records_each_step_and_only_the_replacement_values(self):
+		create_test_team(email=self.email)
+		self.confirm()
+
+		self.erase()
+
+		self.assertEqual(len(self.steps()), 6)
+		self.assertEqual(set(self.steps().values()), {"Deleted"})
+		matrix = str(frappe.db.get_value(self.request.doctype, self.request.name, "anonymization_matrix"))
+		self.assertEqual(json.loads(matrix), {"Email": DELETED_USER, "Name": REDACTED})
+
+	def test_failed_deletion_shows_the_step_where_it_stopped(self):
+		create_test_team(email=self.email)
+		self.confirm()
+
+		self.fail_the_user_erasure()
+
+		steps = self.steps()
+		self.assertEqual(self.status(), "Pending Approval")
+		self.assertEqual(steps.pop("User Erased"), "Pending")
+		self.assertEqual(set(steps.values()), {"Deleted"})
+
+	def test_retry_completes_the_steps_of_the_failed_run_without_new_rows(self):
+		create_test_team(email=self.email)
+		self.confirm()
+		self.fail_the_user_erasure()
+
+		self.erase()
+
+		self.assertEqual(self.status(), "Deleted")
+		self.assertEqual(len(self.steps()), 6)
+		self.assertEqual(set(self.steps().values()), {"Deleted"})
 
 	def test_used_link_changes_nothing(self):
 		self.confirm()

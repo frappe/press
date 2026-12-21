@@ -16,11 +16,12 @@ from press.utils.deleted_user import DELETED_USER, REDACTED
 if TYPE_CHECKING:
 	from press.press.doctype.team.team import Team
 
+# No country: Stripe refuses to unset it, and alone it does not identify the card holder
 BLANK_BILLING_DETAILS = {
 	"name": "",
 	"email": "",
 	"phone": "",
-	"address": {"city": "", "country": "", "line1": "", "line2": "", "postal_code": "", "state": ""},
+	"address": {"city": "", "line1": "", "line2": "", "postal_code": "", "state": ""},
 }
 
 
@@ -70,8 +71,19 @@ class StripeErasure:
 				raise
 			return
 		if method.customer:
-			self.stripe.PaymentMethod.modify(payment_method, billing_details=BLANK_BILLING_DETAILS)
+			self.blank_billing_details(payment_method)
 			self.stripe.PaymentMethod.detach(payment_method)
+
+	def blank_billing_details(self, payment_method: str):
+		"""Stripe checks the card again on an update, and refuses one that the bank declines.
+
+		Detach a declined card anyway, so that nobody can charge it. Stripe keeps its details, and a
+		privacy request to Stripe covers them.
+		"""
+		try:
+			self.stripe.PaymentMethod.modify(payment_method, billing_details=BLANK_BILLING_DETAILS)
+		except self.stripe.error.CardError:
+			frappe.log_error(title="Stripe erasure: declined card not blanked", reference_name=self.team)
 
 	def delete_customer(self, customer: str):
 		try:

@@ -11,6 +11,7 @@ from press.access.dev_tools import check_dev_tools
 from press.agent import Agent
 from press.guards import role_guard
 from press.mcp import READ_ONLY, dashboard_mcp
+from press.mcp.guardrails.query_rows import mask_secret_columns
 from press.mcp.guardrails.redaction import redact
 from press.press.doctype.troubleshoot_conversation.access import Access
 
@@ -49,11 +50,10 @@ def run_read_only_query(site: str, query: str) -> dict:
 		}
 	).insert(ignore_permissions=True)
 	agent = Agent(doc.server)
-	return redact(
-		agent.run_sql_query_in_database(
-			doc, statement, False, max_rows=MAX_ROWS, max_statement_time=MAX_STATEMENT_TIME_SECONDS
-		)
+	response = agent.run_sql_query_in_database(
+		doc, statement, False, max_rows=MAX_ROWS, max_statement_time=MAX_STATEMENT_TIME_SECONDS
 	)
+	return redact(mask_secret_columns(response, statement))
 
 
 def check_allowed(site: str):

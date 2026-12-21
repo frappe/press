@@ -21,9 +21,10 @@ TEST_PROMPTS = {
 	"wrap_up_prompt": "Draft a ticket now, or call no tool.",
 	"final_round_prompt": "Answer now with what you found.",
 }
-# USD per million tokens, and a team may spend 10% of its paid plans' monthly price
+# USD per million tokens, and a team may spend 10% of its paid plans' monthly price, or at least $1
 TEST_USAGE = {
 	"monthly_limit_percent": 10,
+	"min_monthly_allowance": 1,
 	"input_token_price": 2.0,
 	"cached_input_token_price": 0.5,
 	"output_token_price": 8.0,

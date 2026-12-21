@@ -1,8 +1,9 @@
 # Copyright (c) 2023, Frappe and contributors
 # For license information, please see license.txt
 
-# import frappe
+import frappe
 from frappe.model.document import Document
+from frappe.utils import add_days, now_datetime
 
 
 class AnsibleConsoleLog(Document):
@@ -24,4 +25,13 @@ class AnsibleConsoleLog(Document):
 		output: DF.Table[AnsibleConsoleOutput]
 	# end: auto-generated types
 
-	pass
+	@staticmethod
+	def clear_old_logs(days: int = 365):
+		"""The inventory, the command and its output can hold data from the servers."""
+		old = {"creation": ("<", add_days(now_datetime(), -days))}
+		names = frappe.get_all("Ansible Console Log", filters=old, pluck="name")
+		if names:
+			frappe.db.delete(
+				"Ansible Console Output", {"parenttype": "Ansible Console Log", "parent": ("in", names)}
+			)
+			frappe.db.delete("Ansible Console Log", {"name": ("in", names)})

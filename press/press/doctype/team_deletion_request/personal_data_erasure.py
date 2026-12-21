@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hmac
 from contextlib import nullcontext
+from functools import partial
 from typing import TYPE_CHECKING, cast
 
 import frappe
@@ -35,6 +36,7 @@ from press.press.doctype.team_deletion_request.user_erasure import (
 	get_audit_columns,
 	get_columns,
 )
+from press.press.doctype.team_deletion_request.user_records import UserRecordRedaction
 from press.utils.user import as_administrator
 
 if TYPE_CHECKING:
@@ -206,11 +208,18 @@ def erase(name: str):
 def erase_user(request: PersonalDataDeletionRequest):
 	owned_teams = OwnedTeams(request.email)
 	teams = get_teams(request)
-	owned_teams.disable()
-	owned_teams.erase_billing_data()
-	end_sessions(request.email)
-	leave_all_teams(request.email)
-	SingleUserErasure(request.email, teams).erase()
+	steps = {
+		"Owned Teams Disabled": owned_teams.disable,
+		"Billing Data Erased": owned_teams.erase_billing_data,
+		"User Records Redacted": UserRecordRedaction(request.email, [*owned_teams.teams, *teams]).redact,
+		"Sessions Ended": partial(end_sessions, request.email),
+		"Teams Left": partial(leave_all_teams, request.email),
+		"User Erased": SingleUserErasure(request.email, teams).erase,
+	}
+	request.add_erasure_steps(list(steps))
+	for step, run in steps.items():
+		run()
+		request.complete_step(step)
 
 
 def get_teams(request: PersonalDataDeletionRequest) -> list[str]:

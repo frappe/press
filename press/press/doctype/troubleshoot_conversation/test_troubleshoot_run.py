@@ -2,7 +2,9 @@
 # See license.txt
 
 import json
+import re
 import unittest
+from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -17,6 +19,7 @@ from press.press.doctype.press_role.test_press_role import create_test_site_reco
 from press.press.doctype.team.test_team import create_test_team
 from press.press.doctype.troubleshoot_conversation.chat_model import ChatModel
 from press.press.doctype.troubleshoot_conversation.test_troubleshoot_conversation import (
+	NO_ACCESS,
 	QUESTION,
 	openai_response,
 )
@@ -26,16 +29,21 @@ from press.press.doctype.troubleshoot_conversation.troubleshoot_conversation imp
 	CUT_OFF_NOTE,
 	CUT_OFF_SUFFIX,
 	DATABASE_TOOL,
+	REPEATED_FAILURE,
 	SHORTENED_RESULT,
 	STOPPED_ANSWER,
 	STOPPED_CALL,
+	UNCOUNTED_TOKENS,
 	TroubleshootConversation,
+	access_tools,
+	in_utc,
 )
 from press.press.doctype.troubleshoot_settings.test_troubleshoot_settings import TEST_PROMPTS
 
 FINAL_ROUND_PROMPT = TEST_PROMPTS["final_round_prompt"]
 WRAP_UP_PROMPT = TEST_PROMPTS["wrap_up_prompt"]
 
+CONTROLLER = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation"
 POST = "press.press.doctype.troubleshoot_conversation.chat_model.requests.post"
 MAX_ROUNDS = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.MAX_ROUNDS"
 ENQUEUE = "press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.frappe.enqueue_doc"
@@ -93,16 +101,32 @@ class TestTroubleshootRun(FrappeTestCase):
 	def status(self) -> tuple:
 		return frappe.db.get_value("Troubleshoot Conversation", self.conversation.name, ["status", "error"])
 
-	def test_every_round_starts_alike_and_ends_with_the_time(self):
+	def test_every_round_starts_alike_and_ends_with_the_access_and_the_time(self):
 		with patch(POST, side_effect=[calls("list_doctypes"), answers("Your site looks fine.")]) as post:
 			self.conversation.run()
 
 		first, second = (call.kwargs["json"]["messages"] for call in post.call_args_list)
 		# Only what changes goes last, so the gateway can cache everything before it
-		self.assertEqual(second[: len(first) - 1], first[:-1])
+		self.assertEqual(second[: len(first) - 2], first[:-2])
 		for messages in (first, second):
+			self.assertEqual(messages[-2], {"role": "system", "content": NO_ACCESS})
 			self.assertEqual(messages[-1]["role"], "system")
 			self.assertRegex(messages[-1]["content"], r"^The time is \d{4}-\d\d-\d\dT")
+
+	def test_a_question_goes_out_stamped_with_when_it_was_sent_and_is_saved_without_it(self):
+		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
+			self.conversation.run()
+
+		sent = next(m for m in post.call_args.kwargs["json"]["messages"] if m["role"] == "user")
+		self.assertRegex(
+			sent["content"], rf"^\[Sent \d{{4}}-\d\d-\d\d \d\d:\d\d UTC\] {re.escape(QUESTION['content'])}$"
+		)
+		self.assertEqual(self.conversation.transcript()[0], QUESTION)
+		self.assertEqual(self.conversation.chat_view()[0]["content"], QUESTION["content"])
+
+	def test_a_saved_time_is_stamped_in_utc_whatever_the_system_time_zone(self):
+		with patch(f"{CONTROLLER}.get_system_timezone", return_value="Asia/Kolkata"):
+			self.assertEqual(in_utc(datetime(2026, 12, 19, 10, 30)), "2026-12-19 05:00 UTC")
 
 	def test_run_calls_the_tools_the_model_asks_for_then_stores_its_answer(self):
 		with patch(POST, side_effect=[calls("list_doctypes"), answers("Your site looks fine.")]) as post:
@@ -123,6 +147,7 @@ class TestTroubleshootRun(FrappeTestCase):
 				"stopped": False,
 				"steps": [{"label": "list_doctypes", "detail": "{}"}],
 				"ticket": None,
+				"ticket_reply": None,
 				"follow_ups": [],
 			},
 		)
@@ -263,6 +288,39 @@ class TestTroubleshootRun(FrappeTestCase):
 			self.conversation.transcript()[2]["content"],
 			"Error: Stripe Payment Method is not available to the assistant",
 		)
+
+	def test_a_call_that_failed_twice_in_an_answer_is_not_run_again(self):
+		hidden = '{"doctype": "Stripe Payment Method", "name": "any"}'
+		reordered = '{"name": "any", "doctype": "Stripe Payment Method"}'
+		replies = [
+			calls("get_document", hidden),
+			calls("get_document", reordered),
+			calls("get_document", hidden),
+		]
+		with patch(POST, side_effect=[*replies, answers("I can't read that.")]):
+			self.conversation.run()
+
+		results = [m["content"] for m in self.conversation.transcript() if m["role"] == "tool"]
+		error = "Error: Stripe Payment Method is not available to the assistant"
+		self.assertEqual(results, [error, error, REPEATED_FAILURE])
+
+	def test_failures_of_an_earlier_answer_dont_stop_a_call_in_the_next_one(self):
+		hidden = '{"doctype": "Stripe Payment Method", "name": "any"}'
+		replies = [
+			calls("get_document", hidden),
+			calls("get_document", hidden),
+			answers("I can't read that."),
+		]
+		with patch(POST, side_effect=replies):
+			self.conversation.run()
+		self.conversation.add_message({"role": "user", "content": "Try again"})
+		with patch(ENQUEUE):
+			self.conversation.start_run()
+		with patch(POST, side_effect=[calls("get_document", hidden), answers("Still no.")]):
+			self.conversation.run()
+
+		results = [m["content"] for m in self.conversation.transcript() if m["role"] == "tool"]
+		self.assertNotIn(REPEATED_FAILURE, results)
 
 	def test_run_marks_the_conversation_failed_when_the_model_endpoint_fails(self):
 		with (
@@ -431,6 +489,17 @@ class TestTroubleshootRun(FrappeTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "can't take questions right now"):
 			self.conversation.check_room(ChatModel(), "Is my site up?")
 
+	def test_a_question_leaves_room_for_the_notes_and_stamps_it_doesnt_count(self):
+		# 40% of 100k is 40k; the chat estimate fits it only without the allowance
+		configure_model(troubleshoot_context_tokens=100_000)
+		estimate = 40_000 - UNCOUNTED_TOKENS // 2
+
+		with (
+			patch(f"{CONTROLLER}.estimate_tokens", side_effect=[estimate, 100]),
+			self.assertRaisesRegex(frappe.ValidationError, "Start a new chat"),
+		):
+			self.conversation.check_room(ChatModel(), "And now?")
+
 	def test_a_short_chat_takes_a_question(self):
 		self.conversation.check_room(ChatModel(), "Is my site up?")
 
@@ -440,38 +509,44 @@ class TestTroubleshootRun(FrappeTestCase):
 	def offered(self) -> set[str]:
 		return {tool["function"]["name"] for tool in self.conversation.chat_tools()}
 
-	def test_the_database_query_is_offered_only_with_site_database_access_on(self):
-		self.assertNotIn(DATABASE_TOOL, self.offered())
-		self.pick("Site", "a.example.com")
-		self.assertNotIn(DATABASE_TOOL, self.offered())
-		self.pick("Site", "a.example.com", allow_database_queries=1)
-		self.assertIn(DATABASE_TOOL, self.offered())
-		self.pick("Server", "f1.example.com", allow_database_queries=1)
-		self.assertIn(DATABASE_TOOL, self.offered())
+	def test_every_tool_is_offered_whatever_the_access(self):
+		self.assertLessEqual({*BENCH_TOOLS, DATABASE_TOOL, "request_access"}, self.offered())
+		self.pick("Site", "a.example.com", allow_database_queries=0, allow_bench_access=0)
+		self.assertLessEqual({*BENCH_TOOLS, DATABASE_TOOL}, self.offered())
 
-	def test_with_nothing_to_read_the_bench_tools_arent_offered_and_the_prompt_says_to_ask(self):
+	def test_a_run_without_access_sends_every_tool_and_a_note_after_the_chat_saying_to_ask(self):
 		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
 			self.conversation.run()
 
 		request = post.call_args.kwargs["json"]
 		names = {tool["function"]["name"] for tool in request["tools"]}
-		self.assertFalse(names & BENCH_TOOLS)
-		self.assertIn("request_access", names)
+		self.assertLessEqual({*BENCH_TOOLS, DATABASE_TOOL}, names)
 		self.assertIn(
-			"This chat has no Site Database Access or Bench Access. For any other site, bench, bench group or "
-			"server, call request_access.",
-			request["messages"][0]["content"],
+			"- read_bench_code, with Bench Access: Read the app code", request["messages"][0]["content"]
+		)
+		self.assertEqual(request["messages"][-2], {"role": "system", "content": NO_ACCESS})
+
+	def test_the_system_prompt_stays_the_same_when_access_changes_and_the_note_follows_it(self):
+		self.pick("Site", "a.example.com", allow_database_queries=0, allow_bench_access=0)
+		prompt = self.conversation.system_message()
+		self.pick("Site", "a.example.com", allow_database_queries=1, allow_bench_access=0)
+
+		self.assertEqual(self.conversation.system_message(), prompt)
+		self.assertIn(
+			"Site Database Access: the sites a.example.com.",
+			self.conversation.access_note()["content"],
 		)
 
-	def test_a_picked_bench_group_or_server_offers_the_bench_tools_with_bench_access_on(self):
-		self.pick("Release Group", "group-1", allow_bench_access=1)
-		self.assertLessEqual(BENCH_TOOLS, self.offered())
-		self.pick("Server", "f1.example.com", allow_bench_access=1)
-		self.assertLessEqual(BENCH_TOOLS, self.offered())
-		self.pick("Server", "f1.example.com", allow_bench_access=0)
-		self.assertFalse(self.offered() & BENCH_TOOLS)
+	def test_the_prompt_names_each_tool_that_needs_access_with_its_description(self):
+		tools = access_tools()
+		self.assertIn(
+			"- run_read_only_query, with Site Database Access: Run one read-only SQL query on the site's "
+			"database (MariaDB), and get at most 50 rows back.\n",
+			tools,
+		)
+		self.assertIn("- bench_get_processes, with Bench Access: Bench: the status of each process", tools)
 
-	def test_a_call_to_a_withheld_bench_tool_is_refused_without_running_it(self):
+	def test_a_bench_call_without_bench_access_is_refused_and_points_to_request_access(self):
 		arguments = '{"bench": "bench-1", "tool": "ls", "args": ["frappe"]}'
 		with (
 			patch(POST, side_effect=[calls("read_bench_code", arguments), answers("I can't read it.")]),
@@ -481,7 +556,26 @@ class TestTroubleshootRun(FrappeTestCase):
 
 		call_tool.assert_not_called()
 		result = next(m for m in self.conversation.transcript() if m["role"] == "tool")
-		self.assertEqual(result["content"], "Error: the user hasn't allowed read_bench_code in this chat.")
+		self.assertEqual(
+			result["content"],
+			"No access: this chat has no Bench Access to Bench bench-1. Call request_access to ask the user.",
+		)
+
+	def test_a_database_query_without_access_is_refused_without_running_it(self):
+		arguments = json.dumps({"site": "elsewhere.example.com", "query": "SELECT 1"})
+		with (
+			patch(POST, side_effect=[calls(DATABASE_TOOL, arguments), answers("I can't read it.")]),
+			patch("press.mcp.runner.call_tool") as call_tool,
+		):
+			self.conversation.run()
+
+		call_tool.assert_not_called()
+		result = next(m for m in self.conversation.transcript() if m["role"] == "tool")
+		self.assertEqual(
+			result["content"],
+			"No access: this chat has no Site Database Access to Site elsewhere.example.com. Call "
+			"request_access to ask the user.",
+		)
 
 	def test_a_bench_outside_the_chats_access_is_refused_and_points_to_request_access(self):
 		team = self.conversation.team
@@ -499,7 +593,7 @@ class TestTroubleshootRun(FrappeTestCase):
 		result = next(m for m in self.conversation.transcript() if m["role"] == "tool")
 		self.assertEqual(
 			result["content"],
-			f"Error: this chat has no Bench Access to Bench {elsewhere}. Call request_access to ask the user.",
+			f"No access: this chat has no Bench Access to Bench {elsewhere}. Call request_access to ask the user.",
 		)
 
 	def test_turning_bench_access_off_mid_answer_refuses_the_next_bench_call(self):
@@ -531,7 +625,13 @@ class TestTroubleshootRun(FrappeTestCase):
 
 		call_tool.assert_called_once()
 		results = [m["content"] for m in self.conversation.transcript() if m["role"] == "tool"]
-		self.assertEqual(results, ["[]", "Error: the user hasn't allowed read_bench_code in this chat."])
+		self.assertEqual(
+			results,
+			[
+				"[]",
+				f"No access: this chat has no Bench Access to Bench {bench}. Call request_access to ask the user.",
+			],
+		)
 
 	def test_a_request_for_access_pauses_the_answer_and_its_wait_is_never_lost(self):
 		site = f"asked-{frappe.generate_hash(length=6)}.example.com"
@@ -585,14 +685,6 @@ class TestTroubleshootRun(FrappeTestCase):
 
 		self.conversation.reload()
 		self.assertEqual([row["resource"] for row in json.loads(self.conversation.access_request)], sites)
-
-	def test_a_run_without_site_database_access_doesnt_send_the_database_query(self):
-		with patch(POST, side_effect=[answers("Your site looks fine.")]) as post:
-			self.conversation.run()
-
-		names = [tool["function"]["name"] for tool in post.call_args.kwargs["json"]["tools"]]
-		self.assertNotIn(DATABASE_TOOL, names)
-		self.assertIn("list_doctypes", names)
 
 	def test_the_time_note_gives_the_time_in_the_users_time_zone(self):
 		self.conversation.db_set("time_zone", "Asia/Kolkata")

@@ -243,7 +243,8 @@ scheduler_events = {
 		"press.press.doctype.payment_due_extension.payment_due_extension.remove_payment_due_extension",
 		"press.press.doctype.tls_certificate.tls_certificate.notify_custom_tls_renewal",
 		"press.press.doctype.tls_certificate.tls_certificate.retrigger_pending_site_domain_callbacks",
-		"press.press.doctype.site.site.suspend_sites_exceeding_disk_usage_for_last_14_days",
+		"press.press.doctype.site.site.suspend_sites_exceeding_disk_usage",
+		"press.press.doctype.site.site.send_storage_limit_early_warning",
 		"press.press.doctype.user_2fa.user_2fa.send_2fa_recovery_code_reminders",
 		"press.press.doctype.registry_server.registry_server.delete_old_images_from_registry",
 		"press.press.doctype.site_backup.site_backup.delete_backups_for_archived_sites_after_retention",
@@ -509,6 +510,7 @@ override_doctype_class = {
 	"User": "press.overrides.CustomUser",
 	"Scheduled Job Type": "press.overrides.PressScheduledJobType",
 	"System Console": "press.access.data_console.PressSystemConsole",
+	"Console Log": "press.access.console_log.PressConsoleLog",
 }
 
 # on_logout = "press.overrides.on_logout"
@@ -544,6 +546,12 @@ default_log_clearing_doctypes = {
 	"Mpesa Request Log": 365,
 	"Razorpay Webhook Log": 365,
 	"Stripe Webhook Log": 365,
+	# The query text of a log can hold personal data from the customer's site.
+	"SQL Playground Log": 365,
+	# Staff console logs hold scripts, commands and output that can hold personal data
+	"Console Log": 365,
+	"Ansible Console Log": 365,
+	"Serial Console Log": 365,
 }
 
 

@@ -14,11 +14,12 @@ from frappe.tests.utils import FrappeTestCase
 from moto import mock_aws
 
 from press.agent import Agent
-from press.api.client import get_list
+from press.api.client import get_list, run_doc_method
 from press.exceptions import ArchiveBenchError, OngoingAgentJob
 from press.overrides import before_request
 from press.press.doctype.agent_job.test_agent_job import create_test_agent_job
 from press.press.doctype.app.test_app import create_test_app
+from press.press.doctype.cluster.cluster import Cluster
 from press.press.doctype.cluster.test_cluster import create_test_cluster
 from press.press.doctype.database_server.test_database_server import (
 	create_test_database_server,
@@ -39,6 +40,7 @@ from press.press.doctype.server.server import (
 )
 from press.press.doctype.server_plan.test_server_plan import create_test_server_plan
 from press.press.doctype.site.test_site import create_test_bench, create_test_site
+from press.press.doctype.team.team import Team
 from press.press.doctype.team.test_team import create_test_press_admin_team, create_test_team
 from press.press.doctype.virtual_machine.test_virtual_machine import create_test_virtual_machine
 from press.press.doctype.virtual_machine.virtual_machine import VirtualMachine
@@ -1840,3 +1842,44 @@ class TestPrunesOldImages(FrappeTestCase):
 		bench.db_set("status", "Archived")
 
 		self.assertTrue(frappe.get_doc("Server", bench.server).prunes_old_images())
+
+
+@patch.object(BaseServer, "after_insert", new=Mock())
+@patch.object(BaseServer, "run_press_job", new=Mock())
+@patch.object(Cluster, "check_machine_availability", new=Mock(return_value=True))
+@patch.object(Cluster, "check_quota", new=Mock(return_value=True))
+@patch.object(Team, "get_balance", new=Mock(return_value=1000))
+class TestServerPlanChangeSpendingLimit(FrappeTestCase):
+	def setUp(self):
+		super().setUp()
+		self.team = create_test_press_admin_team()
+		self.server = create_test_server(plan=create_test_server_plan().name, team=self.team.name)
+		self.costlier_plan = create_test_server_plan()
+		self.costlier_plan.db_set("price_usd", 250)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def change_to_costlier_plan(self, spending_limit: int):
+		"""The server is on a $200 plan, and the costlier plan is $250."""
+		self.team.db_set({"apply_limits": 1, "spending_limit": spending_limit})
+		frappe.set_user(self.team.user)
+		before_request()
+		frappe.local.request = frappe._dict(method="POST", headers={})
+		self.addCleanup(delattr, frappe.local, "request")
+		run_doc_method(
+			dt="Server",
+			dn=self.server.name,
+			method="change_plan",
+			args={"plan": self.costlier_plan.name, "upgrade_disk": False},
+		)
+
+	def test_plan_upgrade_counts_only_the_price_increase_against_the_spending_limit(self):
+		self.change_to_costlier_plan(spending_limit=300)
+
+		self.assertEqual(frappe.db.get_value("Server", self.server.name, "plan"), self.costlier_plan.name)
+
+	def test_plan_upgrade_is_blocked_when_the_price_increase_crosses_the_spending_limit(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "over your team's spending limit"):
+			self.change_to_costlier_plan(spending_limit=240)

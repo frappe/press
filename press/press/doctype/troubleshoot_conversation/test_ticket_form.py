@@ -119,7 +119,7 @@ def fake_helpdesk() -> MagicMock:
 	desk.template_rows.return_value = ROWS
 	desk.names.return_value = ["Question", "Bug"]
 	desk.file_ticket.side_effect = (
-		lambda ticket: f"https://support.example.com/helpdesk/my-tickets/{next(tickets)}"
+		lambda ticket, conversation: f"https://support.example.com/helpdesk/my-tickets/{next(tickets)}"
 	)
 	return desk
 

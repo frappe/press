@@ -43,6 +43,9 @@
 						label="Description"
 						:rows="10"
 					/>
+					<p class="text-p-sm text-ink-gray-6">
+						A line after it links to this chat, so support can read it.
+					</p>
 					<p v-if="form.error" class="text-p-sm text-ink-red-4">
 						{{ form.error }}
 					</p>

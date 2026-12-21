@@ -89,7 +89,7 @@ def configure_model(**settings):
 
 
 def enable_troubleshoot(team: str, plan: str | None = None):
-	"""Turn Troubleshoot on for a team, and give it the paid site it needs to use it."""
+	"""Turn Troubleshoot on for a team, and give it a paid site, which sets its monthly limit."""
 	frappe.db.set_value("Team", team, "troubleshoot_enabled", 1)
 	site = f"paid-{frappe.generate_hash(length=6)}.example.com"
 	plan = plan or create_test_plan("Site").name
@@ -714,17 +714,16 @@ class TestTroubleshootReply(FrappeTestCase):
 			conversation.picked(), f'The user picked the bench "{group.title}" (Release Group {group.name}).'
 		)
 
-	def test_the_prompt_says_what_the_chat_may_read_and_to_ask_for_more(self, enqueue_doc):
+	def test_the_note_after_the_chat_says_what_the_chat_may_read_now(self, enqueue_doc):
 		site = self.own_site()
 		name = reply(message=QUESTION, resource_type="Site", resource=site, allow_database_queries=True)[
 			"conversation"
 		]
 
-		self.assertEqual(
-			TroubleshootConversation("Troubleshoot Conversation", name).picked_resource(),
-			f"The user picked the site {site}. This chat has Site Database Access to the sites {site} and "
-			f"Bench Access to the sites {site}. Access to a bench group or server covers its benches and "
-			"sites. For any other site, bench, bench group or server, call request_access.",
+		self.assertTrue(
+			TroubleshootConversation("Troubleshoot Conversation", name)
+			.access_note()["content"]
+			.endswith(f"Site Database Access: the sites {site}. Bench Access: the sites {site}.")
 		)
 
 	def test_resources_list_the_teams_sites_benches_and_servers(self, enqueue_doc):

@@ -48,7 +48,8 @@ class OwnedTeams:
 		for team in self.teams:
 			doc = frappe.get_doc("Team", team)
 			if doc.enabled:
-				doc.disable_account()
+				# The erasure blanks and detaches the cards, and needs their Stripe customers
+				doc.disable_account(keep_cards=True)
 		frappe.db.commit()  # nosemgrep
 		# The dashboard refuses new sites in a disabled team. Catch one created before the commit.
 		self.validate_no_active_resources()

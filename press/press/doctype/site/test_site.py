@@ -43,7 +43,9 @@ from press.press.doctype.site.site import (
 	process_archive_site_job_update,
 	process_new_site_job_update,
 	process_rename_site_job_update,
-	suspend_sites_exceeding_disk_usage_for_last_14_days,
+	send_storage_limit_early_warning,
+	send_warning_mail_regarding_sites_exceeding_disk_usage,
+	suspend_sites_exceeding_disk_usage,
 )
 from press.press.doctype.site_activity.site_activity import log_site_activity
 from press.press.doctype.site_migration.site_migration import SiteMigration
@@ -840,6 +842,111 @@ class TestSite(FrappeTestCase):
 		self.assertIsNotNone(site.site_usage_exceeded_on)
 		self.assertEqual(site.status, "Active")
 
+	def test_site_usage_exceeds_plan_above_100_percent(self):
+		team = create_test_team()
+		site = create_test_site(public_server=True, team=team.name)
+
+		site.current_disk_usage = 100
+		site.check_if_disk_usage_exceeded()
+		site.reload()
+		self.assertFalse(site.site_usage_exceeded)
+
+		site.current_database_usage = 101
+		site.check_if_disk_usage_exceeded()
+		site.reload()
+		self.assertTrue(site.site_usage_exceeded)
+
+		site.current_database_usage = 100
+		site.check_if_disk_usage_exceeded()
+		site.reload()
+		self.assertFalse(site.site_usage_exceeded)
+		self.assertIsNone(site.site_usage_exceeded_on)
+
+	def test_warning_mail_is_sent_once_a_day_for_site_above_100_percent(self):
+		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 1)
+		team = create_test_team()
+		team.db_set("troubleshoot_enabled", 0)
+		site = create_test_site(public_server=True, team=team.name)
+		site.current_disk_usage = 110
+		site.check_if_disk_usage_exceeded()
+
+		with (
+			patch("press.press.doctype.site.site.frappe.sendmail") as sendmail,
+			patch("press.press.doctype.site.site.frappe.db.commit"),
+		):
+			send_warning_mail_regarding_sites_exceeding_disk_usage()
+			send_warning_mail_regarding_sites_exceeding_disk_usage()
+
+		calls = [c for c in sendmail.call_args_list if c.kwargs["args"]["site"] == site.name]
+		self.assertEqual(len(calls), 1)
+		args = calls[0].kwargs["args"]
+		self.assertEqual(args["current_disk_usage"], 110)
+		self.assertEqual(args["no_of_days_left_to_suspend"], 5)
+		self.assertEqual(args["suspend_after_days"], 5)
+		self.assertTrue(args["plan_link"].endswith(f"/dashboard/sites/{site.name}"))
+		self.assertTrue(args["prune_logs_link"].endswith("/actions?action=Prune%20old%20logs"))
+		self.assertIsNone(args["troubleshoot_link"])
+
+	def test_early_warning_is_sent_to_sites_close_to_plan_limits(self):
+		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 1)
+		team = create_test_team()
+		near = create_test_site(public_server=True, team=team.name)
+		below = create_test_site(public_server=True, team=team.name)
+		over = create_test_site(public_server=True, team=team.name)
+		near.db_set("current_database_usage", 85)
+		below.db_set("current_database_usage", 70)
+		over.current_database_usage = 120
+		over.check_if_disk_usage_exceeded()
+
+		with (
+			patch("press.press.doctype.site.site.frappe.sendmail") as sendmail,
+			patch("press.press.doctype.site.site.frappe.db.commit"),
+		):
+			send_storage_limit_early_warning()
+
+		sent_to = [c.kwargs["reference_name"] for c in sendmail.call_args_list]
+		self.assertIn(near.name, sent_to)
+		self.assertNotIn(below.name, sent_to)
+		self.assertNotIn(over.name, sent_to)
+		call = next(c for c in sendmail.call_args_list if c.kwargs["reference_name"] == near.name)
+		self.assertEqual(call.kwargs["template"], "site_nearing_disk_usage_limit")
+		self.assertEqual(call.kwargs["args"]["current_database_usage"], 85)
+		self.assertEqual(call.kwargs["args"]["suspend_after_days"], 5)
+
+	def test_early_warning_is_not_repeated_within_a_week(self):
+		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 1)
+		team = create_test_team()
+		site = create_test_site(public_server=True, team=team.name)
+		site.db_set("current_disk_usage", 90)
+
+		with (
+			patch("press.press.doctype.site.site.frappe.sendmail") as sendmail,
+			patch(
+				"press.press.doctype.site.site.find_recent_notice_dispatch",
+				return_value=frappe._dict(name="EQ-1"),
+			) as find_recent,
+		):
+			send_storage_limit_early_warning()
+
+		sent_to = [c.kwargs["reference_name"] for c in sendmail.call_args_list]
+		self.assertNotIn(site.name, sent_to)
+		self.assertIn(7, find_recent.call_args.args)
+
+	def test_dashboard_shows_days_left_before_usage_suspension(self):
+		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 1)
+		team = create_test_team()
+		site = create_test_site(public_server=True, team=team.name)
+		self.assertIsNone(site.get_doc(frappe._dict())["usage_suspension_days_left"])
+
+		site.current_disk_usage = 110
+		site.check_if_disk_usage_exceeded()
+		site.db_set("site_usage_exceeded_on", frappe.utils.add_to_date(None, days=-2))
+		site.reload()
+		self.assertEqual(site.get_doc(frappe._dict())["usage_suspension_days_left"], 3)
+
+		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 0)
+		self.assertIsNone(site.get_doc(frappe._dict())["usage_suspension_days_left"])
+
 	def test_sync_info_database_only_refreshes_db_size_and_carries_files_forward(self):
 		site = create_test_site()
 		frappe.get_doc(
@@ -999,7 +1106,7 @@ class TestSite(FrappeTestCase):
 		self.assertIsNone(site.site_usage_exceeded_on)
 
 	@patch("frappe.sendmail", new=Mock())
-	def test_suspend_site_on_exceeding_site_usage_for_consecutive_14_days(self):
+	def test_suspend_site_on_exceeding_site_usage_for_consecutive_5_days(self):
 		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 1)
 		team = create_test_team()
 		site: Site = create_test_site(public_server=True, free=False, team=team.name)
@@ -1010,25 +1117,19 @@ class TestSite(FrappeTestCase):
 		site.save()
 		self.assertEqual(site.status, "Active")
 
-		suspend_sites_exceeding_disk_usage_for_last_14_days()
+		suspend_sites_exceeding_disk_usage()
+		site.reload()
+		self.assertEqual(site.status, "Active")
+
+		site.site_usage_exceeded_on = frappe.utils.add_to_date(None, days=-4)
+		site.save()
+		suspend_sites_exceeding_disk_usage()
 		site.reload()
 		self.assertEqual(site.status, "Active")
 
 		site.site_usage_exceeded_on = frappe.utils.add_to_date(None, days=-6)
 		site.save()
-		suspend_sites_exceeding_disk_usage_for_last_14_days()
-		site.reload()
-		self.assertEqual(site.status, "Active")
-
-		site.site_usage_exceeded_on = frappe.utils.add_to_date(None, days=-7)
-		site.save()
-		suspend_sites_exceeding_disk_usage_for_last_14_days()
-		site.reload()
-		self.assertEqual(site.status, "Active")
-
-		site.site_usage_exceeded_on = frappe.utils.add_to_date(None, days=-15)
-		site.save()
-		suspend_sites_exceeding_disk_usage_for_last_14_days()
+		suspend_sites_exceeding_disk_usage()
 		site.reload()
 		self.assertEqual(site.status, "Suspended")
 
