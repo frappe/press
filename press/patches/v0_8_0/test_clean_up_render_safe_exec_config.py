@@ -26,6 +26,11 @@ class TestCleanUpRenderSafeExecConfig(FrappeTestCase):
 		execute()
 		self.assertEqual(self.config_rows(group), [(KEY, "0"), ("max_file_size", "5")])
 
+	def test_patch_keeps_the_last_row_of_disable_render_safe_exec_whose_value_takes_effect(self):
+		group = self.group_with_config([(KEY, "0"), (KEY, "1")])
+		execute()
+		self.assertEqual(self.config_rows(group), [(KEY, "1")])
+
 	def test_patch_leaves_duplicates_of_other_keys_unchanged(self):
 		group = self.group_with_config([("max_file_size", "5"), ("max_file_size", "5")])
 		execute()

@@ -11,16 +11,22 @@ def execute():
 
 def remove_duplicate_config_rows():
 	"""Each dashboard config save doubled the blacklisted rows of a group. Keep one row of the key."""
-	# Delete a row if another row of the same group has a smaller name
-	frappe.db.sql(
-		"""
-		delete row from `tabCommon Site Config` row
-		join `tabCommon Site Config` other
-			on other.parenttype = row.parenttype
-			and other.parent = row.parent
-			and other.`key` = row.`key`
-			and other.name < row.name
-		where row.parenttype = 'Release Group' and row.`key` = %s
-		""",
-		KEY,
+	rows = frappe.get_all(
+		"Common Site Config",
+		filters={"parenttype": "Release Group", "key": KEY},
+		fields=["name", "parent"],
+		order_by="parent asc, idx desc",
 	)
+	if duplicates := duplicate_row_names(rows):
+		frappe.db.delete("Common Site Config", {"name": ("in", duplicates)})
+
+
+def duplicate_row_names(rows: list[dict]) -> list[str]:
+	# The last row by idx wins in common_site_config, so keep that one
+	seen = set()
+	duplicates = []
+	for row in rows:
+		if row["parent"] in seen:
+			duplicates.append(row["name"])
+		seen.add(row["parent"])
+	return duplicates
