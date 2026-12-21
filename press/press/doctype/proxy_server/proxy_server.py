@@ -238,7 +238,7 @@ class ProxyServer(BaseServer):
 	def renew_ssh_host_certificate(self):
 		if not self.ssh_certificate_authority:
 			frappe.throw(
-				"Set an SSH Certificate Authority on this proxy before you renew the host certificate."
+				"This proxy has no SSH Certificate Authority. Set one, then renew the host certificate again."
 			)
 
 		frappe.enqueue_doc(self.doctype, self.name, "_renew_ssh_host_certificate", queue="long", timeout=600)
