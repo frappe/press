@@ -2,9 +2,10 @@
 # For license information, please see license.txt
 """An owner deletes their account in the dashboard.
 
-Like a disabled account, the teams of the owner are disabled at once. The owner can log in and
-restore the account during the grace period. The hourly job then starts the deletion, which runs as
-for a request from support. The owner drops the sites and servers and pays the invoices first.
+Like a disabled account, the teams of the owner are disabled at once, which suspends their sites.
+The owner can log in and restore the account during the grace period. After it, the hourly job
+archives the sites and then starts the deletion, which runs as for a request from support. The owner
+drops the servers and pays the invoices first, as for a disabled account.
 """
 
 from __future__ import annotations
@@ -56,7 +57,8 @@ def get_enabled(teams: list[str]) -> list[str]:
 
 def validate_requirements(teams: OwnedTeams):
 	"""The dashboard shows each of these before the owner can confirm."""
-	teams.validate_no_active_resources()
+	if any(count_active("Server", team) for team in teams.teams):
+		frappe.throw(_("A team of the user has active servers. The owner must drop them first."))
 	if any(has_unpaid_invoices(team) for team in teams.teams):
 		frappe.throw(_("A team of the user has unpaid invoices. The owner must pay them first."))
 
@@ -125,8 +127,11 @@ def cancel_scheduled_deletion(email: str):
 		request = get_request(name)
 		with request.lock_request():
 			# The row lock waits for a start that has not committed, and then reads its status
-			status = frappe.db.get_value(DOCTYPE, name, "status", for_update=True)
-			if status != "Scheduled":
+			values = frappe.db.get_value(
+				DOCTYPE, name, ["status", "delete_after"], as_dict=True, for_update=True
+			)
+			# After the date, the hourly job archives the sites
+			if values.status != "Scheduled" or values.delete_after <= now_datetime():
 				frappe.throw(_("The deletion has started already. The account cannot be restored."))
 			# The owner is not staff, and the restore checked that the request is theirs
 			request.delete(ignore_permissions=True)
@@ -137,14 +142,53 @@ def start_scheduled_deletions():
 	filters = {"status": "Scheduled", "delete_after": ("<=", now_datetime())}
 	for name in frappe.get_all(DOCTYPE, filters, pluck="name"):
 		try:
-			request = get_request(name)
-			with request.lock_request():
-				request.start_locked()
+			start_when_sites_are_archived(name)
 		except Exception:
 			frappe.db.rollback()
 			frappe.log_error(
 				title="Account deletion: scheduled start", reference_doctype=DOCTYPE, reference_name=name
 			)
+
+
+def start_when_sites_are_archived(name: str):
+	request = get_request(name)
+	with request.lock_request():
+		if frappe.db.get_value(DOCTYPE, name, "status", for_update=True) != "Scheduled":
+			return
+		if archive_sites(OwnedTeams(request.email).teams):
+			request.start_locked()
+
+
+def archive_sites(teams: list[str]) -> bool:
+	"""True when no site is left. An archive runs on the server, and a later hour finds it done."""
+	from press.press.doctype.site.site import TRANSITORY_STATES
+
+	sites = get_sites(teams)
+	for site in sites:
+		# A site in a transitory state has a job running, such as the archive of an earlier hour
+		if site.status not in TRANSITORY_STATES:
+			archive_site(site.name)
+	return not sites
+
+
+def get_sites(teams: list[str]) -> list:
+	if not teams:
+		return []
+	return frappe.get_all("Site", {"team": ("in", teams), "status": ("!=", "Archived")}, ["name", "status"])
+
+
+def archive_site(name: str):
+	"""Without an offsite backup: the owner asked for all their data to be deleted."""
+	from press.press.doctype.site.site import Site
+
+	try:
+		Site("Site", name).archive(reason="Account deletion", create_offsite_backup=False)
+		frappe.db.commit()  # nosemgrep
+	except Exception:
+		frappe.db.rollback()
+		frappe.log_error(
+			title="Account deletion: archive site", reference_doctype="Site", reference_name=name
+		)
 
 
 def get_deletion_requirements(email: str) -> list[dict]:
@@ -154,7 +198,6 @@ def get_deletion_requirements(email: str) -> list[dict]:
 		{
 			"team": team.name,
 			"title": team.team_title or team.name,
-			"sites": count_active("Site", team.name),
 			"servers": count_active("Server", team.name),
 			"unpaid_invoices": has_unpaid_invoices(team.name),
 		}

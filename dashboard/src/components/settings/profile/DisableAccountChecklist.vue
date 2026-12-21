@@ -137,17 +137,9 @@ const deleteSteps = computed(() => [
 		route: { name: 'BillingInvoices' },
 		linkLabel: 'Go to invoices',
 	}),
-	deletionStep('sites', (row) => row.sites, {
-		done: 'No active sites.',
-		todo: (count, inTeams) =>
-			`Drop or move the active sites (${count})${inTeams}.`,
-		route: { name: 'Site List' },
-		linkLabel: 'Go to sites',
-	}),
 	deletionStep('servers', (row) => row.servers, {
 		done: 'No active servers.',
-		todo: (count, inTeams) =>
-			`Drop or move the active servers (${count})${inTeams}.`,
+		todo: (count, inTeams) => `Drop the active servers (${count})${inTeams}.`,
 		route: { name: 'Server List' },
 		linkLabel: 'Go to servers',
 	}),

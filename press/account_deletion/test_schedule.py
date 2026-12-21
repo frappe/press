@@ -61,9 +61,9 @@ class TestScheduledDeletion(IntegrationTestCase):
 		self.assertFalse(self.is_enabled(self.second_team))
 		self.assertEqual(frappe.db.get_value("User", self.email, "enabled"), 1)
 
-	def test_schedule_is_refused_while_a_team_has_active_sites(self):
-		with patch.object(owned_teams, "describe_active_resources", return_value="1 active site"):
-			self.assertRaisesRegex(frappe.ValidationError, "has 1 active site", self.schedule)
+	def test_schedule_is_refused_while_a_team_has_active_servers(self):
+		with patch.object(schedule, "count_active", return_value=1):
+			self.assertRaisesRegex(frappe.ValidationError, "has active servers", self.schedule)
 
 		self.assertFalse(frappe.db.exists(DOCTYPE, {"email": self.email}))
 		self.assertTrue(self.is_enabled(self.team))
@@ -150,13 +150,36 @@ class TestScheduledDeletion(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value(DOCTYPE, not_due, "status"), "Scheduled")
 		self.assertEqual(frappe.db.get_value("User", self.email, "enabled"), 0)
 
-	def test_hourly_job_keeps_the_request_scheduled_when_a_site_came_back(self):
+	def test_hourly_job_archives_the_sites_and_waits_for_the_archives(self):
+		name = self.schedule()
+		self.make_due(name)
+		sites = [frappe._dict(name="ready", status="Suspended"), frappe._dict(name="busy", status="Pending")]
+
+		with (
+			patch.object(schedule, "get_sites", return_value=sites),
+			patch.object(schedule, "archive_site") as archive_site,
+			patch.object(account_deletion_request, "enqueue_erasure") as enqueue,
+		):
+			start_scheduled_deletions()
+
+		archive_site.assert_called_once_with("ready")
+		enqueue.assert_not_called()
+		self.assertEqual(frappe.db.get_value(DOCTYPE, name, "status"), "Scheduled")
+
+	def test_restore_is_refused_after_the_deletion_date(self):
+		name = self.schedule()
+		self.make_due(name)
+
+		frappe.set_user(self.email)
+		self.assertRaisesRegex(frappe.ValidationError, "has started already", account.reactivate_account)
+
+	def test_hourly_job_keeps_the_request_scheduled_when_a_server_came_back(self):
 		name = self.schedule()
 		self.make_due(name)
 
 		# The job rolls back the failed start. Here that would also undo the uncommitted request.
 		with (
-			patch.object(owned_teams, "describe_active_resources", return_value="1 active site"),
+			patch.object(owned_teams, "describe_active_resources", return_value="1 active server"),
 			patch.object(account_deletion_request, "enqueue_erasure") as enqueue,
 			patch.object(frappe.db, "rollback"),
 		):
@@ -178,11 +201,11 @@ class TestScheduledDeletion(IntegrationTestCase):
 		)
 
 	def test_requirements_list_each_owned_team_with_its_blockers(self):
-		with patch.object(schedule, "count_active", side_effect=lambda doctype, team: 2):
+		with patch.object(schedule, "count_active", return_value=2):
 			rows = get_deletion_requirements(self.email)
 
 		self.assertEqual({row["team"] for row in rows}, {self.team.name, self.second_team.name})
-		self.assertEqual((rows[0]["sites"], rows[0]["servers"], rows[0]["unpaid_invoices"]), (2, 2, False))
+		self.assertEqual((rows[0]["servers"], rows[0]["unpaid_invoices"]), (2, False))
 
 
 class TestScheduleAccountDeletionAPI(IntegrationTestCase):
