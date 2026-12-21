@@ -973,6 +973,22 @@ class DeployCandidateBuild(Document):
 				# Then if anyother builds are required their platform will be passed in.
 				return get_build_server(self.group)
 
+	def waits_for_build_scheduler(self) -> bool:
+		"""A build with its server already chosen, or a group pinned to one, starts at once"""
+		return bool(
+			frappe.db.get_single_value("Press Settings", "use_live_load_build_scheduler")
+			and not self.build_server
+			and not self.no_build
+			and not frappe.db.get_value("Release Group", self.group, "build_server")
+		)
+
+	def get_group_platform(self) -> str:
+		"""Platform of the group's first server, the same one get_build_server builds for first"""
+		first_server = frappe.get_all(
+			"Release Group Server", {"parent": self.group}, pluck="server", order_by="idx asc", limit=1
+		)
+		return (first_server and frappe.db.get_value("Server", first_server[0], "platform")) or "x86_64"
+
 	def set_platform(self):
 		# If no platform is set we set the platform based on the build server
 		if not self.platform:
@@ -1018,10 +1034,23 @@ class DeployCandidateBuild(Document):
 			self.no_cache = kwargs.get("no_cache")
 			del kwargs["no_cache"]
 
+		if self.waits_for_build_scheduler():
+			# The dispatcher in build_scheduler.py picks the server and starts the build
+			self.platform = self.platform or self.get_group_platform()
+			self.set_status(Status.PENDING, timestamp_field="pending_start")
+			self.save()
+			return
+
 		self.set_build_server()
 		self.set_status(Status.PENDING, timestamp_field="pending_start")
 
 		self.save()
+		self.start_build()
+
+	def start_build(self):
+		"""Run the build on its build server, as the group's team"""
+		if self.status != Status.PENDING.value:
+			return  # Stopped while it waited for the dispatcher
 
 		(
 			user,
@@ -1548,9 +1577,12 @@ def fail_or_retry_stuck_builds(
 			dcb.schedule_build_retry()
 
 
-def can_retry_build(name: str, group: str, build_start: datetime):
+def can_retry_build(name: str, group: str, build_start: datetime | None):
 	# Can retry only if build was started today and
 	# if no builds were started after the current build.
+	if not build_start:
+		return False  # Never started: it waited for the build scheduler until the stuck check failed it
+
 	if build_start.date().isoformat() != frappe.utils.today():
 		return False
 

@@ -1,0 +1,19 @@
+{% extends "templates/emails/base.html" %}
+{% import "templates/emails/macros.html" as utils %}
+
+{% block content %}
+<td class="text-base leading-6 text-gray-900">
+	<div class="p-8 bg-white from-markdown">
+		<p>Hey there!</p>
+		<p>
+			A member of the Frappe Cloud team signed in to your account for team
+			<span class="font-medium">{{ team | e }}</span> at {{ signed_in_at }}.
+		</p>
+		<p><span class="font-medium">Reason:</span></p>
+		<div>{{ reason }}</div>
+		<p>If you have questions about this access, reply to your support ticket or contact support.</p>
+		{{ utils.separator() }}
+		<p class="my-0">Team Frappe</p>
+	</div>
+</td>
+{% endblock %}

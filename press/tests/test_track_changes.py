@@ -17,7 +17,6 @@ CRITICAL_DOCTYPES = (
 	"Site",
 	"Site Backup",
 	"Site Partner Lead",
-	"Site User",
 	"Stripe Payment Method",
 	"Support Access",
 	"Team",

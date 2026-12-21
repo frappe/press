@@ -22,7 +22,6 @@ from press.press.doctype.press_settings.test_press_settings import create_test_p
 from press.press.doctype.server.server import BaseServer
 from press.press.doctype.server.test_server import create_test_server
 from press.press.doctype.server_plan.test_server_plan import create_test_server_plan
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 
 if TYPE_CHECKING:
 	from press.press.doctype.press_job.press_job import PressJob
@@ -147,7 +146,11 @@ def make_increase_disk_size_job(resized: bool) -> IncreaseDiskSizeJob:
 			"arguments": json.dumps({"labels": {"mountpoint": "/"}}),
 		}
 	)
-	job._server_doc = Mock(provider="AWS EC2", calculated_increase_disk_size=Mock(return_value=resized))
+	job._server_doc = Mock(
+		provider="AWS EC2",
+		calculated_increase_disk_size=Mock(return_value=resized),
+		is_docker_volume=Mock(return_value=False),
+	)
 	return job
 
 
@@ -318,6 +321,13 @@ class TestIncreaseDiskSizeJob(FrappeTestCase):
 		mock_wait.assert_called_once()
 		mock_restart.assert_called_once()
 
+	def test_benches_not_restarted_after_docker_volume_increased(self, mock_wait: Mock, mock_restart: Mock):
+		job = make_increase_disk_size_job(resized=True)
+		job.server_doc.is_docker_volume.return_value = True
+		job.execute()
+
+		mock_restart.assert_not_called()
+
 
 @patch.object(IncreaseDiskSizeJob, "defer_current_task")
 class TestWaitForPartitionToResizeForAwsEc2(FrappeTestCase):
@@ -360,7 +370,6 @@ class TestWaitForPartitionToResizeForAwsEc2(FrappeTestCase):
 		mock_defer.assert_not_called()
 
 
-@patch.object(TelegramMessage, "enqueue", new=Mock())
 @patch("press.press.doctype.server.server.insert_addon_storage_log", new=Mock())
 @patch.object(BaseServer, "size_to_increase_by_for_20_percent_available", new=Mock(return_value=50))
 @patch.object(BaseServer, "disk_capacity", new=Mock(return_value=100 * 1024**3))
@@ -379,16 +388,11 @@ class TestCalculatedIncreaseDiskSize(FrappeTestCase):
 		self.assertTrue(server.calculated_increase_disk_size(mountpoint="/"))
 		mock_increase.assert_called_once()
 
-	def test_returns_false_and_names_provider_when_auto_increase_enabled_on_generic_server(
-		self, mock_increase: Mock
-	):
+	def test_returns_false_when_auto_increase_enabled_on_generic_server(self, mock_increase: Mock):
 		server = create_test_server(auto_increase_storage=True, provider="Generic")
 
-		with patch.object(TelegramMessage, "enqueue") as mock_telegram:
-			self.assertFalse(server.calculated_increase_disk_size(mountpoint="/"))
-
+		self.assertFalse(server.calculated_increase_disk_size(mountpoint="/"))
 		mock_increase.assert_not_called()
-		self.assertIn("Press can't resize disks on provider Generic", mock_telegram.call_args.args[0])
 
 
 class TestCreateServerJobFailure(FrappeTestCase):

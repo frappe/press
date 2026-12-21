@@ -25,6 +25,8 @@ from press.press.doctype.server.server_monitoring import (
 	_get_excluded_public_server_disk_issues,
 	_get_failed_public_group_builds,
 	_get_incomplete_signup_rate,
+	_get_public_database_server_disk_issues,
+	_get_public_server_pool_decision,
 	_get_servers_with_stuck_agent_jobs,
 	_get_trial_signup_failure_rate,
 	_send_public_server_pool_health_alert,
@@ -548,6 +550,49 @@ class TestExcludedPublicServerDiskIssues(FrappeTestCase):
 		self.assertEqual(issues[excluded.name], ["Disk utilization: 95.00%"])
 		self.assertNotIn(in_pool.name, issues)  # the pool check already reports it
 
+	def test_excluded_hetzner_server_above_85_percent_disk_is_reported(self, query_prometheus, _):
+		hetzner = create_test_server(public=True, provider="Hetzner")
+		other = create_test_server(public=True)
+		for server in (hetzner, other):
+			frappe.db.set_value("Server", server.name, "exclude_for_scheduling", 1)
+		query_prometheus.return_value = [
+			{"metric": {"instance": server.name}, "value": [0, "0.87"]} for server in (hetzner, other)
+		]
+
+		issues = _get_excluded_public_server_disk_issues()
+
+		self.assertEqual(issues[hetzner.name], ["Disk utilization: 87.00%"])
+		self.assertNotIn(other.name, issues)
+
+	def test_hetzner_database_server_above_85_percent_disk_is_reported(self, query_prometheus, _):
+		hetzner = create_test_database_server()
+		frappe.db.set_value("Database Server", hetzner.name, {"public": 1, "provider": "Hetzner"})
+		other = create_test_database_server()
+		frappe.db.set_value("Database Server", other.name, {"public": 1, "provider": "Generic"})
+		query_prometheus.return_value = [
+			{"metric": {"instance": server.name}, "value": [0, "0.87"]} for server in (hetzner, other)
+		]
+
+		issues = _get_public_database_server_disk_issues()
+
+		self.assertEqual(issues[hetzner.name], ["Disk utilization: 87.00%"])
+		self.assertNotIn(other.name, issues)
+
+
+class TestPublicServerPoolDiskAlert(FrappeTestCase):
+	def test_server_is_reported_above_its_own_disk_alert_threshold(self):
+		metrics = build_public_server_health_metrics(
+			{"hetzner.fc.dev": (0.6, 0.9, 0.87), "other.fc.dev": (0.6, 0.9, 0.87)}
+		)
+
+		decision = _get_public_server_pool_decision(
+			{"Default": ["hetzner.fc.dev", "other.fc.dev"]},
+			metrics,
+			disk_alert_thresholds={"hetzner.fc.dev": 0.85, "other.fc.dev": 0.9},
+		)
+
+		self.assertEqual(decision["server_issues"], {"hetzner.fc.dev": ["Disk utilization: 87.00%"]})
+
 
 @patch.object(server_monitoring, "send_raven_message")
 class TestPublicServerPoolHealthAlert(FrappeTestCase):
@@ -560,12 +605,46 @@ class TestPublicServerPoolHealthAlert(FrappeTestCase):
 		in_pool = create_test_server(public=True)
 
 		_send_public_server_pool_health_alert(
-			{excluded.name: ["Disk utilization: 95.00%"], in_pool.name: ["RAM utilization: 91.00%"]}
+			{
+				excluded.name: ["Disk utilization: 95.00%"],
+				in_pool.name: ["RAM utilization: 91.00%", "CPU utilization: 55.00%"],
+			}
 		)
 
 		message = send_raven_message.call_args[0][0]
-		self.assertIn(f"| {excluded.name} | Disk utilization: 95.00% | Yes |", message)
-		self.assertIn(f"| {in_pool.name} | RAM utilization: 91.00% | No |", message)
+		self.assertIn(f"| {excluded.name} | - | - | 95.00% | - | Yes |", message)
+		self.assertIn(f"| {in_pool.name} | 91.00% | 55.00% | - | - | No |", message)
+
+	def test_alert_groups_rows_by_metric_highest_first(self, send_raven_message):
+		_send_public_server_pool_health_alert(
+			{
+				"disk-low.fc.dev": ["Disk utilization: 91.00%"],
+				"disk-high.fc.dev": ["Disk utilization: 97.00%"],
+				"cpu.fc.dev": ["CPU utilization: 60.00%", "Disk utilization: 99.00%"],
+				"ram.fc.dev": ["RAM utilization: 92.00%"],
+			}
+		)
+
+		rows = [line for line in send_raven_message.call_args[0][0].splitlines() if ".fc.dev" in line]
+		self.assertEqual(
+			[row.split(" | ")[0].lstrip("| ") for row in rows],
+			["ram.fc.dev", "cpu.fc.dev", "disk-high.fc.dev", "disk-low.fc.dev"],
+		)
+
+	def test_alert_lists_excluded_servers_first_within_a_group(self, send_raven_message):
+		excluded = create_test_server(public=True)
+		frappe.db.set_value("Server", excluded.name, "exclude_for_scheduling", 1)
+		in_pool = create_test_server(public=True)
+
+		_send_public_server_pool_health_alert(
+			{
+				in_pool.name: ["Disk utilization: 97.00%"],
+				excluded.name: ["Disk utilization: 91.00%"],
+			}
+		)
+
+		message = send_raven_message.call_args[0][0]
+		self.assertLess(message.index(f"| {excluded.name} |"), message.index(f"| {in_pool.name} |"))
 
 
 class TestDeployFailureRates(FrappeTestCase):

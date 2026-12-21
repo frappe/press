@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 import frappe
 from frappe.model.document import Document
 
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.runner import Ansible
 from press.utils import log_error
 
@@ -70,10 +69,3 @@ class SecurityUpdateCheck(Document):
 
 	def fail(self):
 		self.status = "Failure"
-		domain = frappe.get_value("Press Settings", "Press Settings", "domain")
-		message = f"""
-Security Update Check for *{self.server}* failed.
-
-[Security Update Check]({domain}{self.get_url()})
-"""
-		TelegramMessage.enqueue(message=message)

@@ -4,7 +4,9 @@
 from unittest.mock import Mock, patch
 
 import frappe
+from frappe.core.doctype.log_settings.log_settings import LogType
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_to_date, now_datetime
 
 from press.press.doctype.ansible_console.test_ansible_console import (
 	add_team_member,
@@ -93,3 +95,32 @@ class TestSerialConsoleAccess(FrappeTestCase):
 		frappe.set_user(self.employee.user)
 		with self.assertRaisesRegex(frappe.PermissionError, f"You cannot reach Server {self.server.name}"):
 			SerialConsoleLog("Serial Console Log", log).run_sysrq()
+
+
+def insert_serial_console_log(age_in_days: int) -> str:
+	log = frappe.get_doc(
+		doctype="Serial Console Log",
+		name=frappe.generate_hash(),
+		action="help",
+		output="SysRq : HELP",
+		creation=add_to_date(now_datetime(), days=-age_in_days),
+	)
+	log.db_insert()
+	return log.name
+
+
+class TestSerialConsoleLogRetention(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_log_settings_can_clear_serial_console_logs(self):
+		self.assertTrue(issubclass(SerialConsoleLog, LogType))
+
+	def test_clear_old_logs_deletes_serial_console_logs_older_than_retention_and_keeps_newer_logs(self):
+		old = insert_serial_console_log(366)
+		recent = insert_serial_console_log(364)
+
+		SerialConsoleLog.clear_old_logs(365)
+
+		self.assertFalse(frappe.db.exists("Serial Console Log", old))
+		self.assertTrue(frappe.db.exists("Serial Console Log", recent))

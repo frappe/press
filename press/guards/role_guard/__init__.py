@@ -212,6 +212,13 @@ def check(document_type: str, document_name: str) -> bool | list[str]:  # noqa: 
 			return True
 
 
+def allows(key: str) -> bool:
+	"""Check whether the Press Roles give the current user the permission `key`, as owners and admins have."""
+	if not is_plain_member() or skip_roles():
+		return True
+	return has_role_permission(get_current_team(), key)
+
+
 def is_restricted() -> bool:
 	"""Check whether the Press Roles limit which documents the current user sees."""
 	return is_plain_member() and not skip_roles()

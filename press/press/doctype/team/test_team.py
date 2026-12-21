@@ -15,7 +15,7 @@ from press.press.doctype.account_request.test_account_request import (
 	create_test_account_request,
 )
 from press.press.doctype.communication_info.communication_info import get_communication_info
-from press.press.doctype.team.team import Team, check_budget_alerts
+from press.press.doctype.team.team import Team, check_budget_alerts, has_unsettled_invoices
 
 
 def allow_server_creation(team: Team):
@@ -96,6 +96,7 @@ def create_paid_invoice(team: Team):
 		ignore_permissions=True
 	)
 	invoice.db_set({"status": "Paid", "amount_paid": 100})
+	return invoice
 
 
 def add_card(team: Team):
@@ -116,6 +117,25 @@ def subscribe_to_server_plan(team: Team, price_usd: float):
 class TestTeam(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
+
+	def test_disabling_a_team_with_upi_autopay_cancels_its_mandate(self):
+		team = create_test_team()
+		mandate = frappe.get_doc(
+			{"doctype": "Razorpay Mandate", "team": team.name, "status": "Active", "is_default": 1}
+		)
+		mandate.db_insert()
+		team.db_set({"payment_mode": "UPI Autopay", "default_razorpay_mandate": mandate.name})
+		team.reload()
+
+		# Cancelling the default mandate sends a mail, and test sites have no outgoing mail account
+		with patch.object(Team, "send_email_for_failed_upi_payment"):
+			team.disable_account(keep_cards=True)
+
+		values = frappe.db.get_value(
+			"Team", team.name, ["enabled", "payment_mode", "default_razorpay_mandate"]
+		)
+		self.assertEqual(values, (0, "", None))
+		self.assertEqual(frappe.db.get_value("Razorpay Mandate", mandate.name, "status"), "Cancelled")
 
 	def test_new_team_cannot_skip_ssh_wait_with_card_and_paid_trial_site_plan(self):
 		from press.press.doctype.site.test_site import create_test_site
@@ -234,6 +254,20 @@ class TestTeam(FrappeTestCase):
 				account_request2, "John", "Meyer", "jonmeyer@gmail.com", country="Pakistan"
 			)
 		self.assertEqual(team2.currency, "USD")
+
+	def test_has_unsettled_invoices_sums_draft_and_unpaid_invoices_above_the_minimum(self):
+		team = create_test_team()
+		invoice = frappe.get_doc(
+			{"doctype": "Invoice", "team": team.name, "type": "Subscription", "status": "Unpaid"}
+		).insert(ignore_permissions=True)
+
+		minimum = 450 if team.currency == "INR" else 5
+
+		invoice.db_set("amount_due", minimum)
+		self.assertFalse(has_unsettled_invoices(team.name))
+
+		invoice.db_set("amount_due", minimum + 1)
+		self.assertTrue(has_unsettled_invoices(team.name))
 
 	def test_can_create_site_blocks_team_with_two_or_more_unpaid_subscription_invoices(self):
 		team = create_test_team()

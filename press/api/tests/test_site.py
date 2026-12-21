@@ -42,6 +42,7 @@ from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.team.test_team import create_test_press_admin_team
 
 
+@patch("press.press.doctype.site.site._change_dns_record", new=Mock())
 class TestAPISite(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
@@ -499,6 +500,9 @@ class TestAPISite(FrappeTestCase):
 		victim_site = create_test_site(team=victim_team.name)
 		victim_backup = create_test_site_backup(site=victim_site.name)
 		frappe.set_user(self.team.user)
+		# protected loads the team with get_doc, so load it before get_doc is faked
+		frappe.local._current_team = None
+		frappe.local.team()
 
 		def fake_get_doc(doctype, name):
 			self.assertEqual(doctype, "Remote File")

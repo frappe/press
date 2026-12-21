@@ -1,4 +1,3 @@
-import json
 import signal
 from collections.abc import Generator
 from datetime import datetime, timedelta
@@ -11,8 +10,6 @@ from redis import Redis
 from rq.command import send_stop_job_command
 from rq.job import Job, JobStatus, NoSuchJobError, get_current_job
 from rq.queue import Queue
-
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 
 
 def stop_background_job(job: Job):
@@ -96,7 +93,7 @@ def has_job_timeout_exceeded() -> bool:
 	return bool(get_current_job()) and (signal.getitimer(signal.ITIMER_REAL)[0] <= 0)
 
 
-def alert_on_zombie_rq_jobs() -> None:
+def cancel_zombie_rq_jobs() -> None:
 	connection = get_redis_conn()
 
 	threshold = datetime.now() - timedelta(minutes=2)
@@ -107,14 +104,6 @@ def alert_on_zombie_rq_jobs() -> None:
 			queue = Queue(job.origin, connection=connection)
 			position = queue.get_job_position(job.id)
 			if job.enqueued_at < threshold and job.get_status() == JobStatus.QUEUED and position is None:
-				try:
-					job.cancel()
-					cancelled = True
-				except Exception:
-					cancelled = False
-
-				serialized = json.dumps(vars(job), default=str, indent=2, sort_keys=True)
-				message = f"""*Stuck Job Detected in RQ Queue* \n\n```JSON\n{serialized}```\n\n@adityahase @balamurali27 @tanmoysrt\n\nCancellation Status: {"Success" if cancelled else "Failed"}"""
-				TelegramMessage.enqueue(message, "Errors")
+				job.cancel()
 		except Exception:
 			pass

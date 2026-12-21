@@ -6,13 +6,29 @@
 <td class="text-base leading-6 text-gray-900">
 	<div class="p-8 bg-white">
 		<p class="mb-4 font-bold">
-			Account Deletion Confirmation
+			Confirm account deletion
 		</p>
+		<p class="mb-4">
+			We received a request to delete your Frappe Cloud account and the team <b>{{ team }}</b>.
+			Nothing happens until you confirm.
+		</p>
+		<p class="mb-2">When you confirm:</p>
+		<ul class="mb-4">
+			<li>The team is disabled at once, and no one can access it any more.</li>
+			<li>Your account and your personal data are deleted.</li>
+			<li>Team members who do not belong to another team lose their accounts and personal data too. Members of other teams keep their accounts and only lose access to this team.</li>
+			<li>Your billing details are removed from Frappe Cloud, and your customer records with our payment providers are deleted or anonymized.</li>
+			<li>Invoices and payment records stay for as long as the law requires, without your personal details.</li>
+		</ul>
 		<p class="mb-6">
-			You have requested the deletion of your account and your linked team <b>({{ team }})</b>. With this, all of your and your team members' personal data will be deleted.
-			By proceeding with this, you will delete the accounts of the members in your team, if they aren't a part of any other team.
+			<b>This cannot be undone.</b>
 		</p>
-		{{ utils.button('Delete Team', link, true) }}
+		{{ utils.button('Confirm Deletion', link, true) }}
+		<p class="mt-6 mb-0 text-sm text-gray-700">
+			This link works once. If you did not request this, ignore this email and your account stays as
+			it is. If you think someone else has access to your account, raise a ticket on
+			{{ utils.link('support.frappe.io', 'https://support.frappe.io') }}.
+		</p>
 		{{ utils.separator() }}
 		{{ utils.signature() }}
 	</div>

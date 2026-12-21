@@ -9,6 +9,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.agent import Agent
 from press.press.doctype.agent_job.agent_job import AgentJob
+from press.press.doctype.root_domain.test_root_domain import create_test_root_domain
 from press.press.doctype.site.site import site_cleanup_after_archive
 from press.press.doctype.site.test_site import create_test_site
 from press.press.doctype.site_domain.site_domain import SiteDomain
@@ -183,6 +184,24 @@ class TestSiteDomain(FrappeTestCase):
 			[call("Site Domain", site.name), call("Site Domain", site_domain.name)],
 			any_order=True,
 		)
+
+	def test_site_archive_deletes_cname_record_of_site_subdomain(self):
+		site = create_test_site(self.site_subdomain)
+		create_test_root_domain(site.domain)
+		proxy_server = frappe.db.get_value("Server", site.server, "proxy_server")
+
+		site.archive()
+		# The archive job callback sets this before the cleanup runs
+		frappe.db.set_value("Site", site.name, "status", "Archived")
+		with patch("press.press.doctype.site.site._change_dns_record") as mock_change_dns_record:
+			site_cleanup_after_archive(site.name)
+
+		deleted_records = [
+			(kwargs["record_name"], kwargs["proxy_server"])
+			for _, kwargs in mock_change_dns_record.call_args_list
+			if kwargs["method"] == "DELETE"
+		]
+		self.assertIn((site.name, proxy_server), deleted_records)
 
 	def test_tls_certificate_isnt_created_for_default_domain(self):
 		"""Ensure TLS Certificate isn't created for default domain."""

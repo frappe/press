@@ -279,7 +279,7 @@ rules:
       # ORDER BY data_length + index_length DESC LIMIT 15;
       - metavariable-regex:
           metavariable: $DOCTYPE
-          regex: ^["']?(Agent Job|Agent Job Step|Deploy Candidate|Deploy Candidate Build|Deploy Candidate Build Step|Version|Site Analytics|Site Analytics User|Site Analytics Active|Remote File|GitHub Webhook Log|Error Log|Tag Link|Ansible Task|Press Workflow Task)["']?$
+          regex: ^["']?(Agent Job|Agent Job Step|Deploy Candidate|Deploy Candidate Build|Deploy Candidate Build Step|Version|Remote File|GitHub Webhook Log|Error Log|Tag Link|Ansible Task|Press Workflow Task)["']?$
       - pattern-either:
           - pattern: '{..., "creation": ("<", ...), ...}'
           - pattern: '{..., "creation": ["<", ...], ...}'

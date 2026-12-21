@@ -20,7 +20,10 @@
 </template>
 <script>
 import { FormControl, debounce } from 'frappe-ui';
-import { nextTick } from 'vue';
+import { markRaw, nextTick } from 'vue';
+import LucideLock from '~icons/lucide/lock';
+
+const LockIcon = markRaw(LucideLock);
 
 export default {
 	name: 'LinkControl',
@@ -58,7 +61,10 @@ export default {
 	resources: {
 		options() {
 			return {
-				url: 'press.api.client.search_link',
+				// The dev tools pages lock the sites and benches that need consent
+				url: this.options.devToolsLock
+					? 'press.api.access.search_dev_tools_link'
+					: 'press.api.client.search_link',
 				params: {
 					doctype: this.options.doctype,
 					order_by: this.options.orderBy,
@@ -73,6 +79,7 @@ export default {
 						label: option.label || option.value,
 						description: option.label ? option.value : undefined,
 						value: option.value,
+						icon: option.locked ? LockIcon : undefined,
 					}));
 				},
 			};

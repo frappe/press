@@ -17,6 +17,7 @@ from frappe.utils.background_jobs import enqueue
 from press.access.support_access import has_support_access
 from press.runner import constants
 from press.utils import _get_current_team, _system_user
+from press.utils.deleted_user import validate_deleted_user, validate_deleted_user_trash
 
 
 @frappe.whitelist()
@@ -61,12 +62,23 @@ def upload_file():
 	return ret
 
 
+FRAPPE_EMPLOYEE_EMAIL_DOMAINS = ("@frappe.io", "@erpnext.com")
+FRAPPE_IO_LOGIN_ROUTE = "/f-login"
+FRAPPE_IO_LOGIN_REQUIRED = (
+	"Frappe employees must log in with frappe.io. Double-click the "
+	'<img src="/assets/press/images/frappecloud-logo.png" alt="cloud" '
+	'style="display: inline; height: 1.25em; vertical-align: text-bottom"> icon above.'
+)
+
+
 def on_login(login_manager):
-	if frappe.session.user and frappe.session.data and frappe.session.data.user_type == "System User":
-		return
 	if frappe.flags.login_via_frappe:
 		return
 	user = login_manager.user
+	if must_login_via_frappe(user):
+		frappe.throw(FRAPPE_IO_LOGIN_REQUIRED, frappe.AuthenticationError)
+	if frappe.session.user and frappe.session.data and frappe.session.data.user_type == "System User":
+		return
 	has_2fa = frappe.db.get_value(
 		"User 2FA", {"user": user, "enabled": 1}, ["last_verified_at"], as_dict=True
 	)
@@ -75,6 +87,21 @@ def on_login(login_manager):
 		or has_2fa.get("last_verified_at") < frappe.utils.add_to_date(None, seconds=-10)
 	):
 		frappe.throw("Please re-login to verify your identity.")
+
+
+def must_login_via_frappe(user: str) -> bool:
+	"""Frappe employees can log in only with frappe.io when Press Settings requires it."""
+	return user.lower().endswith(FRAPPE_EMPLOYEE_EMAIL_DOMAINS) and bool(
+		frappe.db.get_single_value("Press Settings", "enforce_frappe_io_login_for_employees")
+	)
+
+
+def login_after_signup(user: str) -> str | None:
+	"""Log in a new account, or return the frappe.io login route for an employee."""
+	if must_login_via_frappe(user):
+		return FRAPPE_IO_LOGIN_ROUTE
+	frappe.local.login_manager.login_as(user)
+	return None
 
 
 @frappe.whitelist(allow_guest=True)
@@ -209,6 +236,14 @@ class CustomUser(User):
 		allowed_users = [d.user for d in team.team_members]
 		User = frappe.qb.DocType("User")
 		return query.where(User.name.isin(allowed_users))
+
+	def validate(self):
+		super().validate()
+		validate_deleted_user(self)
+
+	def on_trash(self):
+		validate_deleted_user_trash(self)
+		super().on_trash()
 
 	def after_rename(self, old_name, new_name, merge=False):
 		"""

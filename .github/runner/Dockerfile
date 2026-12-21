@@ -1,7 +1,12 @@
-# Self-hosted runner for the workflows in .github/workflows/.
+# Self-hosted runners for the frappe org. Two images, one per compose service:
+#   press: the workflows of frappe/press. MariaDB 10.11 client from Ubuntu.
+#   pilot: the workflows of frappe/pilot and frappe/atlas. MariaDB 11.8.
+# They are separate because a runner keeps the packages that its jobs install.
+# After a pilot job installs MariaDB 11.8, the press jobs on that runner use
+# its client against the mariadb:10.6 container, and they fail.
 # The base image is Ubuntu 24.04 with a "runner" user, passwordless sudo and
 # the Docker binaries, like GitHub's ubuntu-24.04 image.
-FROM ghcr.io/actions/actions-runner:2.338.2
+FROM ghcr.io/actions/actions-runner:2.338.2 AS base
 
 # The default Node of GitHub's ubuntu-24.04 image is 22. Workflows that call
 # setup-node without a version use it. commitlint needs 22.12 or later.
@@ -56,3 +61,18 @@ COPY boot.sh runner.sh cleanup.sh /usr/local/bin/
 
 STOPSIGNAL SIGRTMIN+3
 ENTRYPOINT ["/usr/local/bin/boot.sh"]
+
+FROM base AS press
+
+# The pilot and atlas workflows install MariaDB 11.8 from MariaDB's apt
+# repository. Install it here, so that each job does not download it. Bench
+# runs its own MariaDB server for each user, so the system service stays off.
+FROM base AS pilot
+ARG MARIADB_VERSION=11.8
+RUN curl -fsSL https://r.mariadb.com/downloads/mariadb_repo_setup \
+        | bash -s -- --mariadb-server-version="mariadb-${MARIADB_VERSION}" --skip-maxscale \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        mariadb-server mariadb-client libmariadb-dev \
+    && systemctl disable mariadb \
+    && rm -rf /var/lib/apt/lists/*
