@@ -118,6 +118,7 @@
 		"tags",
 		"mounts_section",
 		"has_data_volume",
+		"has_docker_volume",
 		"mounts",
 		"notifications_section",
 		"communication_infos"
@@ -626,6 +627,14 @@
 			"read_only": 1
 		},
 		{
+			"default": "0",
+			"description": "Docker keeps its data on a separate volume at /opt/volumes/docker. Set on Hetzner shared servers.",
+			"fieldname": "has_docker_volume",
+			"fieldtype": "Check",
+			"label": "Has Docker Volume",
+			"read_only": 1
+		},
+		{
 			"fieldname": "ipv6",
 			"fieldtype": "Data",
 			"label": "IPv6"
@@ -867,7 +876,7 @@
 			"link_fieldname": "app_server"
 		}
 	],
-	"modified": "2026-11-14 20:00:00.000000",
+	"modified": "2026-12-10 14:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Server",

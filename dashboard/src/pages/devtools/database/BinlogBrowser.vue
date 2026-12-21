@@ -50,9 +50,14 @@
 						</div>
 					</Button>
 
+					<DevToolsAccessButton document-type="Site" :document-name="site" />
 					<LinkControl
 						class="cursor-pointer"
-						:options="{ doctype: 'Site', filters: { status: 'Active' } }"
+						:options="{
+							doctype: 'Site',
+							filters: { status: 'Active' },
+							devToolsLock: true,
+						}"
 						placeholder="Select a site"
 						v-model="site"
 					/>
@@ -344,6 +349,9 @@ import {
 } from 'frappe-ui';
 import { formatValue } from '../../../utils/format';
 import LinkControl from '../../../components/LinkControl.vue';
+import DevToolsAccessButton from '../../../components/devtools/DevToolsAccessButton.vue';
+import { toast } from 'vue-sonner';
+import { getToastErrorMessage } from '../../../utils/toast';
 import BinlogResultTable from '../../../components/devtools/database/BinlogResultTable.vue';
 
 export default {
@@ -359,6 +367,7 @@ export default {
 		BinlogBrowserChart,
 		Spinner,
 		TextInput,
+		DevToolsAccessButton,
 	},
 	data() {
 		return {
@@ -474,6 +483,9 @@ export default {
 					if (data?.message) {
 						this.resetSearch();
 					}
+				},
+				onError: (e) => {
+					toast.error(getToastErrorMessage(e, 'Failed to fetch binlog timeline'));
 				},
 			};
 		},

@@ -1,0 +1,15 @@
+# This container's own dockerd, so that jobs on one VM do not share ports or
+# container names.
+[Unit]
+After=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/dockerd --group docker
+Delegate=yes
+KillMode=process
+LimitNOFILE=infinity
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import OrderedDict
 from functools import cached_property
 from itertools import groupby
@@ -13,12 +14,12 @@ import frappe
 import pytz
 from frappe.exceptions import DoesNotExistError
 from frappe.model.document import Document
-from frappe.model.naming import append_number_if_name_exists, make_autoname
+from frappe.model.naming import make_autoname
 from frappe.permissions import is_system_user
 from frappe.query_builder.functions import Sum
 from frappe.utils import get_system_timezone
 
-from press.agent import Agent
+from press.agent import Agent, check_log_name
 from press.api.client import dashboard_whitelist
 from press.api.server import usage
 from press.exceptions import ArchiveBenchError
@@ -36,7 +37,6 @@ from press.utils import (
 	log_error,
 	parse_supervisor_status,
 )
-from press.utils.jobs import has_job_timeout_exceeded
 from press.utils.webhook import create_webhook_event
 
 if TYPE_CHECKING:
@@ -238,7 +238,7 @@ class Bench(Document):
 		if len(bench_name) > BENCH_NAME_LEN_SOFT_LIMIT:
 			bench_name = f"bench-{candidate_name}-{server_name_abbreviation}"
 
-		ret = append_number_if_name_exists("Bench", bench_name, separator="-")
+		ret = append_number_if_bench_name_exists(bench_name)
 		assert len(ret) <= BENCH_NAME_LEN_HARD_LIMIT, (
 			f"Bench name {ret} is too long even after abbreviation. Please reduce BENCH_NAME_LEN_SOFT_LIMIT."
 		)
@@ -593,71 +593,6 @@ class Bench(Document):
 					)
 					frappe.db.rollback()
 
-	@frappe.whitelist()
-	def sync_analytics(self):
-		agent = Agent(self.server)
-		if agent.should_skip_requests():
-			return
-		data = agent.get_sites_analytics(self)
-		if not data:
-			return
-		for site, analytics in data.items():
-			if not frappe.db.exists("Site", site):
-				return
-			try:
-				frappe.get_doc("Site", site).sync_analytics(analytics)
-				frappe.db.commit()
-			except Exception:
-				log_error(
-					"Site Analytics Sync Error",
-					site=site,
-					analytics=analytics,
-					reference_doctype="Bench",
-					reference_name=self.name,
-				)
-				frappe.db.rollback()
-
-	def sync_product_site_users(self):
-		agent = Agent(self.server)
-		if agent.should_skip_requests():
-			return
-		data = agent.get_sites_analytics(self)
-		if not data:
-			return
-
-		items = list(data.items())
-
-		# Split into chunk, so that bg job ends faster
-		chunk_size = 20
-		for i in range(0, len(items), chunk_size):
-			frappe.enqueue_doc(
-				"Bench",
-				self.name,
-				"_process_sync_product_site_user_data",
-				enqueue_after_commit=True,
-				data=items[i : i + chunk_size],
-				queue="sync",
-			)
-
-	def _process_sync_product_site_user_data(self, data: list):
-		for site, analytics in data:
-			if not frappe.db.exists("Site", site):
-				return
-			if has_job_timeout_exceeded():
-				return
-			try:
-				frappe.get_doc("Site", site).sync_users_to_product_site(analytics)
-				frappe.db.commit()
-			except Exception:
-				log_error(
-					"Site Users Sync Error",
-					site=site,
-					analytics=analytics,
-					reference_doctype="Bench",
-					reference_name=self.name,
-				)
-				frappe.db.rollback()
-
 	@dashboard_whitelist()
 	def update_all_sites(self):
 		sites = frappe.get_all(
@@ -724,10 +659,19 @@ class Bench(Document):
 		return Agent(self.server).get(f"benches/{self.name}/logs")
 
 	def get_server_log(self, log):
+		check_log_name(log)
 		return Agent(self.server).get(f"benches/{self.name}/logs/{log}")
 
 	def get_server_log_for_log_browser(self, log):
+		check_log_name(log)
 		return Agent(self.server).get(f"benches/{self.name}/logs_v2/{log}")
+
+	def get_server_log_lines(self, log, lines: int | None = None, search: str | None = None):
+		"""The log's last lines, or its last lines that hold `search`. An older agent sends it whole."""
+		from press.agent import log_window
+
+		check_log_name(log)
+		return Agent(self.server).get(log_window(f"benches/{self.name}/logs/{log}", lines, search))
 
 	@frappe.whitelist()
 	def move_sites(self, server: str):
@@ -1386,6 +1330,16 @@ class StagingSite(Site):
 			log_error("Staging Site creation error", exception=e)
 
 
+def append_number_if_bench_name_exists(name: str) -> str:
+	"""Frappe's append_number_if_name_exists scans all of tabBench with REGEXP. A LIKE prefix uses the primary key."""
+	if not frappe.db.exists("Bench", name):
+		return name
+	suffix = re.compile(rf"^{re.escape(name)}-(\d+)$")
+	names = frappe.get_all("Bench", filters={"name": ("like", f"{name}-%")}, pluck="name")
+	numbers = [int(match.group(1)) for other in names if (match := suffix.match(other))]
+	return f"{name}-{max(numbers, default=0) + 1}"
+
+
 def archive_staging_sites():
 	StagingSite.archive_expired()
 
@@ -1724,38 +1678,6 @@ def sync_bench(name):
 	except Exception:
 		log_error(
 			"Bench Sync Error",
-			bench=bench.name,
-			reference_doctype="Bench",
-			reference_name=bench.name,
-		)
-		frappe.db.rollback()
-
-
-def sync_analytics():
-	benches = frappe.get_all("Bench", {"status": "Active"}, pluck="name")
-	for bench in benches:
-		frappe.enqueue(
-			"press.press.doctype.bench.bench.sync_bench_analytics",
-			queue="sync",
-			name=bench,
-			job_id=f"sync_bench_analytics:{bench}",
-			deduplicate=True,
-			enqueue_after_commit=True,
-		)
-	frappe.db.commit()
-
-
-def sync_bench_analytics(name):
-	bench = Bench("Bench", name)
-	# Skip syncing analytics for benches that have been archived (after the job was enqueued)
-	if bench.status != "Active":
-		return
-	try:
-		bench.sync_analytics()
-		frappe.db.commit()
-	except Exception:
-		log_error(
-			"Bench Analytics Sync Error",
 			bench=bench.name,
 			reference_doctype="Bench",
 			reference_name=bench.name,

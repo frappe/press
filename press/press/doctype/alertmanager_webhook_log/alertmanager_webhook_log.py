@@ -17,13 +17,13 @@ from frappe.utils.synchronization import filelock
 
 from press.exceptions import AlertRuleNotEnabled
 from press.press.doctype.incident.incident import (
+	DISK_FULL_ALERT,
 	INCIDENT_ALERT,
 	INCIDENT_SCOPE,
 	MIN_FIRING_INSTANCES,
 	MIN_FIRING_INSTANCES_FRACTION,
 	Incident,
 )
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.utils import log_error
 from press.utils.raven import send_raven_message
 
@@ -33,12 +33,11 @@ if TYPE_CHECKING:
 	)
 
 RAVEN_ALERTS_CHANNEL = "Frappe Cloud-alerts"
-DISK_FULL_ALERT = "Disk Full"
 # Alertmanager re-sends a firing alert every repeat interval (1h for this rule), so an
 # alert we haven't heard about in this long has either resolved or stopped being reported.
 DISK_FULL_ALERT_WINDOW_HOURS = 6
 
-TELEGRAM_NOTIFICATION_TEMPLATE = """
+NOTIFICATION_TEMPLATE = """
 *{{ status }}* - *{{ severity }}*: {{ rule.name }} on {{ combined_alerts }} instances
 
 {{ rule.description }}
@@ -116,7 +115,7 @@ class AlertmanagerWebhookLog(Document):
 		return self.parsed_group_labels.get(INCIDENT_SCOPE)
 
 	def after_insert(self):
-		if self.alert == INCIDENT_ALERT:
+		if self.alert in (INCIDENT_ALERT, DISK_FULL_ALERT):
 			enqueue_doc(
 				self.doctype,
 				self.name,
@@ -124,10 +123,6 @@ class AlertmanagerWebhookLog(Document):
 				enqueue_after_commit=True,
 			)
 		if not frappe.get_cached_value("Prometheus Alert Rule", self.alert, "silent"):
-			send_telegram_notifs = frappe.db.get_single_value("Press Settings", "send_telegram_notifications")
-			if send_telegram_notifs:
-				enqueue_doc(self.doctype, self.name, "send_telegram_notification", enqueue_after_commit=True)
-
 			send_email_notifs = frappe.db.get_single_value("Press Settings", "send_email_notifications")
 			if send_email_notifs:
 				enqueue_doc(self.doctype, self.name, "send_email_notification", enqueue_after_commit=True)
@@ -220,14 +215,22 @@ class AlertmanagerWebhookLog(Document):
 	def validate_and_create_incident(self):
 		if not frappe.db.get_single_value("Incident Settings", "enable_incident_detection"):
 			return
-		if not (self.alert == INCIDENT_ALERT and self.severity == "Critical" and self.status == "Firing"):
+		if not (self.severity == "Critical" and self.status == "Firing"):
 			return
-		cluster = frappe.get_value("Server", self.incident_scope, "cluster")
+		if self.alert == DISK_FULL_ALERT:
+			self.create_disk_full_incidents()
+		elif self.alert == INCIDENT_ALERT and not self.is_ignored_on(self.server) and self.is_enough_firing:
+			self.create_incident(self.server)
+
+	def create_disk_full_incidents(self):
+		for server in app_servers_of(instances_in_payload(self.payload)):
+			if frappe.db.get_value("Server", server, "public") and not self.is_ignored_on(server):
+				self.create_incident(server)
+
+	def is_ignored_on(self, server: str) -> bool:
+		cluster = frappe.get_value("Server", server, "cluster")
 		rule: PrometheusAlertRule = frappe.get_doc("Prometheus Alert Rule", self.alert)
-		if find(rule.ignore_on_clusters, lambda x: x.cluster == cluster):
-			return
-		if self.is_enough_firing:
-			self.create_incident()
+		return bool(find(rule.ignore_on_clusters, lambda x: x.cluster == cluster))
 
 	def get_repeat_interval(self):
 		repeat_interval = str(frappe.db.get_value("Prometheus Alert Rule", self.alert, "repeat_interval"))
@@ -235,7 +238,7 @@ class AlertmanagerWebhookLog(Document):
 		hours = repeat_interval.split("h")[0]  # only handles hours
 		return int(hours)
 
-	def generate_telegram_message(self):
+	def generate_message(self):
 		context = self.as_dict()
 		rule = frappe.get_doc("Prometheus Alert Rule", self.alert)
 
@@ -258,7 +261,7 @@ class AlertmanagerWebhookLog(Document):
 				instance["failed_volume_extend_play"] = failed_volume_extend_play_url(instance)
 
 		context.update({"instances": self.instances, "labels": labels, "rule": rule})
-		return frappe.render_template(TELEGRAM_NOTIFICATION_TEMPLATE, context)
+		return frappe.render_template(NOTIFICATION_TEMPLATE, context)
 
 	def guess_doctype(self, name):
 		doctypes = [
@@ -280,15 +283,11 @@ class AlertmanagerWebhookLog(Document):
 				return doctype
 		return None
 
-	def send_telegram_notification(self):
-		message = self.generate_telegram_message()
-		TelegramMessage.enqueue(message=message, topic=self.severity)
-
 	def send_raven_notification(self):
-		send_raven_message(self.generate_telegram_message(), RAVEN_ALERTS_CHANNEL)
+		send_raven_message(self.generate_message(), RAVEN_ALERTS_CHANNEL)
 
 	def send_email_notification(self):
-		message = self.generate_telegram_message()
+		message = self.generate_message()
 		recipient_emails = frappe.db.get_single_value("Press Settings", "email_recipients")
 		email_list = [email.strip() for email in recipient_emails.split(",")]
 		frappe.sendmail(
@@ -313,12 +312,11 @@ class AlertmanagerWebhookLog(Document):
 	def parsed_group_labels(self) -> dict:
 		return json.loads(self.group_labels)
 
-	def ongoing_incident_exists(self) -> bool:
+	def ongoing_incident_exists(self, server: str) -> bool:
 		ongoing_incident_status = frappe.db.get_value(
 			"Incident",
 			{
-				"alert": self.alert,
-				INCIDENT_SCOPE: self.incident_scope,
+				INCIDENT_SCOPE: server,  # one incident per server, so a full disk and the sites it takes down call once
 				"status": ("in", ["Validating", "Confirmed", "Acknowledged"]),
 			},
 			"status",
@@ -326,15 +324,15 @@ class AlertmanagerWebhookLog(Document):
 		)
 		return bool(ongoing_incident_status)
 
-	def create_incident(self):
+	def create_incident(self, server: str):
 		try:
-			with filelock(f"incident_creation_{self.server}"):
-				if self.ongoing_incident_exists():
+			with filelock(f"incident_creation_{server}"):
+				if self.ongoing_incident_exists(server):
 					return
 				incident: Incident = frappe.new_doc("Incident")
 				incident.alert = self.alert
-				incident.server = self.server
-				incident.cluster = self.cluster
+				incident.server = server
+				incident.cluster = frappe.db.get_value("Server", server, "cluster")
 				incident.save()
 				frappe.db.commit()  # commit inside filelock to avoid deadlock when inserting in gap
 		except Exception:

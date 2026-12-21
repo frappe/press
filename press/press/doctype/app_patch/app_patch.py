@@ -143,9 +143,11 @@ class AppPatch(Document):
 		app_patch = AppPatch("App Patch", agent_job.reference_name, for_update=True)
 
 		revert = request_data.get("revert")
-		if agent_job.status == "Failure" and revert:
+		# A job that never reached the agent changed nothing on the bench
+		failed = agent_job.status in ("Failure", "Delivery Failure")
+		if failed and revert:
 			app_patch.status = "Applied"
-		elif agent_job.status == "Failure" and not revert:
+		elif failed and not revert:
 			app_patch.status = "Failed"
 		elif agent_job.status == "Success" and revert:
 			app_patch.status = "Not Applied"

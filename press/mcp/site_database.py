@@ -1,0 +1,94 @@
+# Copyright (c) 2026, Frappe and contributors
+# For license information, please see license.txt
+
+"""A read-only SQL query on a site's database, for Troubleshoot, only when the user allows it."""
+
+import frappe
+import sqlparse
+
+from press.access import ownership
+from press.access.dev_tools import check_dev_tools
+from press.agent import Agent
+from press.guards import role_guard
+from press.mcp import READ_ONLY, dashboard_mcp
+from press.mcp.guardrails.query_rows import mask_secret_columns
+from press.mcp.guardrails.redaction import redact
+from press.press.doctype.troubleshoot_conversation.access import Access
+
+MAX_ROWS = 50
+# Under the Agent's 30s gunicorn timeout, which would end the request with a 502
+MAX_STATEMENT_TIME_SECONDS = 25
+READ_STATEMENTS = ("SELECT", "SHOW", "EXPLAIN", "DESCRIBE", "DESC", "WITH")
+
+
+@dashboard_mcp.tool(annotations=READ_ONLY)
+def run_read_only_query(site: str, query: str) -> dict:
+	"""Run one read-only SQL query on the site's database (MariaDB), and get at most 50 rows back.
+
+	Only SELECT, SHOW, EXPLAIN, DESCRIBE and WITH ... SELECT work. Frappe tables are named `tab<DocType>`,
+	such as `tabUser`. It works on a site whose database this chat may read: the picked site with Site
+	Database Access ticked, or a site the user allowed through request_access. Select only the columns
+	you need: the results can hold the site's personal data.
+
+	Args:
+		site: A site whose database this chat may read.
+		query: One SQL statement.
+	"""
+	check_allowed(site)
+	statement = read_only_statement(query)
+	# Not the plan's Database Access: that is for database users, and SQL Playground has no such limit
+	doc = frappe.get_doc("Site", site)
+
+	frappe.get_doc(
+		{
+			"doctype": "SQL Playground Log",
+			"site": site,
+			"team": doc.team,
+			"query": statement,
+			"committed": 0,
+			"source": "Troubleshoot",
+		}
+	).insert(ignore_permissions=True)
+	agent = Agent(doc.server)
+	response = agent.run_sql_query_in_database(
+		doc, statement, False, max_rows=MAX_ROWS, max_statement_time=MAX_STATEMENT_TIME_SECONDS
+	)
+	return redact(mask_secret_columns(response, statement))
+
+
+def check_allowed(site: str):
+	"""Refuse outside a Troubleshoot conversation whose user allowed queries on this site."""
+	name = frappe.flags.get("troubleshoot_conversation")
+	if not name:
+		frappe.throw("Database queries run only in a Troubleshoot conversation", frappe.PermissionError)
+	if not Access(name).database(site):
+		frappe.throw(
+			f"The user hasn't allowed database queries on {site} in this chat. Call request_access to ask them.",
+			frappe.PermissionError,
+		)
+	if not (ownership.has_document_access("Site", site) and role_guard.permits("Site", site)):
+		frappe.throw(f"You don't have access to Site {site}", frappe.PermissionError)
+	# An employee in the team's context ticks the box too, so it is no consent of the team
+	check_dev_tools("Site", site)
+
+
+def read_only_statement(query: str) -> str:
+	"""The query, if it is one statement that only reads. The Agent checks again and runs it read-only."""
+	statements = [statement for statement in sqlparse.parse(query or "") if str(statement).strip(" \n\t;")]
+	if len(statements) != 1:
+		frappe.throw("Send exactly one SQL statement. Run each statement as its own query.")
+	statement = statements[0]
+	text = str(statement)
+	first = statement.token_first(skip_cm=True, skip_ws=True)
+	word = first.normalized.upper() if first else ""
+	if (
+		word not in READ_STATEMENTS
+		or (word == "WITH" and statement.get_type() != "SELECT")
+		or "/*!" in text
+		or "/*M!" in text.upper()
+		or " INTO OUTFILE" in text.upper()
+		or " INTO DUMPFILE" in text.upper()
+	):
+		frappe.throw("Only SELECT, SHOW, EXPLAIN, DESCRIBE and WITH ... SELECT queries are allowed")
+	# Without comments: the Agent drops a query that starts with one
+	return sqlparse.format(text, strip_comments=True).strip().rstrip(";").strip()

@@ -13,8 +13,8 @@ from cryptography.fernet import Fernet
 from frappe.model.naming import make_autoname
 from frappe.tests.utils import FrappeTestCase
 
-from press.agent import MINIMUM_RESTORE_TIMEOUT, Agent
-from press.exceptions import InsufficientSpaceOnServer
+from press.agent import MAXIMUM_AGENT_JOB_TIMEOUT, MINIMUM_RESTORE_TIMEOUT, Agent
+from press.exceptions import CannotChangePlan, InsufficientSpaceOnServer
 from press.press.doctype.agent_job.agent_job import AgentJob, poll_pending_jobs
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.app_source.app_source import AppSource
@@ -43,13 +43,14 @@ from press.press.doctype.site.site import (
 	process_archive_site_job_update,
 	process_new_site_job_update,
 	process_rename_site_job_update,
-	suspend_sites_exceeding_disk_usage_for_last_14_days,
+	send_storage_limit_early_warning,
+	send_warning_mail_regarding_sites_exceeding_disk_usage,
+	suspend_sites_exceeding_disk_usage,
 )
 from press.press.doctype.site_activity.site_activity import log_site_activity
 from press.press.doctype.site_migration.site_migration import SiteMigration
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.team.test_team import create_test_team
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.utils import get_current_team
 
 if typing.TYPE_CHECKING:
@@ -273,6 +274,36 @@ class TestSite(FrappeTestCase):
 			site.deactivate()
 
 		self.assertIn(f"The site {site.name} is currently on a trial plan", str(context.exception))
+
+	def test_upi_autopay_team_with_active_mandate_can_change_from_trial_plan(self):
+		site = create_test_site("upi-trial-site")
+		site.db_set("plan", create_test_plan("Site", is_trial_plan=True).name)
+		team = frappe.get_doc("Team", site.team)
+		team.db_set("payment_mode", "UPI Autopay")
+		team.db_set("razorpay_customer_id", "cust_test_upi_trial")
+		team_user = team.user
+		frappe.db.set_value("User", team_user, "user_type", "Website User")
+		frappe.clear_cache(doctype="User")
+
+		frappe.set_user(team_user)
+		self.assertRaises(CannotChangePlan, site.can_change_plan, False)
+
+		frappe.set_user("Administrator")
+		frappe.get_doc(
+			{
+				"doctype": "Razorpay Mandate",
+				"team": team.name,
+				"token_id": "token_test_upi_trial",
+				"status": "Active",
+				"method": "emandate",
+				"auth_type": "upi",
+				"max_amount": 5000,
+				"is_default": 1,
+			}
+		).insert(ignore_permissions=True)
+
+		frappe.set_user(team_user)
+		site.can_change_plan(False)
 
 	def test_db_server_restore_space_includes_app_space_on_unified_server(self):
 		"""On a unified server (shared disk) the db requirement must include app space."""
@@ -567,7 +598,6 @@ class TestSite(FrappeTestCase):
 			subscription_plan=plan.name,
 		)
 
-	@patch.object(TelegramMessage, "enqueue", new=Mock())
 	@patch.object(BaseServer, "disk_capacity", new=Mock(return_value=100))
 	@patch.object(RemoteFile, "download_link", new="http://test.com")
 	@patch.object(RemoteFile, "get_content", new=lambda _: {"a": "test"})
@@ -610,7 +640,6 @@ class TestSite(FrappeTestCase):
 
 	def _timeout_sent_by(self, restore: typing.Callable[[Site], AgentJob], site: Site) -> int:
 		with (
-			patch.object(TelegramMessage, "enqueue", new=Mock()),
 			patch.object(BaseServer, "disk_capacity", new=Mock(return_value=100)),
 			patch.object(BaseServer, "free_space", new=Mock(return_value=500 * 1024 * 1024 * 1024)),
 			patch.object(RemoteFile, "download_link", new="http://test.com"),
@@ -637,6 +666,15 @@ class TestSite(FrappeTestCase):
 
 		self.assertEqual(
 			self._timeout_sent_by(Agent(site.server).restore_site, site), MINIMUM_RESTORE_TIMEOUT
+		)
+
+	def test_restore_job_timeout_stays_within_what_the_agent_accepts(self):
+		# The agent ignores a timeout above its MAX_TIMEOUT and uses its 4 hour default
+		site = create_test_site(backup_timeout=72 * 3600)
+		site.remote_database_file = create_test_remote_file(site=site.name).name
+
+		self.assertEqual(
+			self._timeout_sent_by(Agent(site.server).restore_site, site), MAXIMUM_AGENT_JOB_TIMEOUT
 		)
 
 	def test_new_site_from_backup_job_uses_backup_timeout_of_the_site_the_backup_was_taken_from(self):
@@ -804,6 +842,111 @@ class TestSite(FrappeTestCase):
 		self.assertIsNotNone(site.site_usage_exceeded_on)
 		self.assertEqual(site.status, "Active")
 
+	def test_site_usage_exceeds_plan_above_100_percent(self):
+		team = create_test_team()
+		site = create_test_site(public_server=True, team=team.name)
+
+		site.current_disk_usage = 100
+		site.check_if_disk_usage_exceeded()
+		site.reload()
+		self.assertFalse(site.site_usage_exceeded)
+
+		site.current_database_usage = 101
+		site.check_if_disk_usage_exceeded()
+		site.reload()
+		self.assertTrue(site.site_usage_exceeded)
+
+		site.current_database_usage = 100
+		site.check_if_disk_usage_exceeded()
+		site.reload()
+		self.assertFalse(site.site_usage_exceeded)
+		self.assertIsNone(site.site_usage_exceeded_on)
+
+	def test_warning_mail_is_sent_once_a_day_for_site_above_100_percent(self):
+		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 1)
+		team = create_test_team()
+		team.db_set("troubleshoot_enabled", 0)
+		site = create_test_site(public_server=True, team=team.name)
+		site.current_disk_usage = 110
+		site.check_if_disk_usage_exceeded()
+
+		with (
+			patch("press.press.doctype.site.site.frappe.sendmail") as sendmail,
+			patch("press.press.doctype.site.site.frappe.db.commit"),
+		):
+			send_warning_mail_regarding_sites_exceeding_disk_usage()
+			send_warning_mail_regarding_sites_exceeding_disk_usage()
+
+		calls = [c for c in sendmail.call_args_list if c.kwargs["args"]["site"] == site.name]
+		self.assertEqual(len(calls), 1)
+		args = calls[0].kwargs["args"]
+		self.assertEqual(args["current_disk_usage"], 110)
+		self.assertEqual(args["no_of_days_left_to_suspend"], 5)
+		self.assertEqual(args["suspend_after_days"], 5)
+		self.assertTrue(args["plan_link"].endswith(f"/dashboard/sites/{site.name}"))
+		self.assertTrue(args["prune_logs_link"].endswith("/actions?action=Prune%20old%20logs"))
+		self.assertIsNone(args["troubleshoot_link"])
+
+	def test_early_warning_is_sent_to_sites_close_to_plan_limits(self):
+		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 1)
+		team = create_test_team()
+		near = create_test_site(public_server=True, team=team.name)
+		below = create_test_site(public_server=True, team=team.name)
+		over = create_test_site(public_server=True, team=team.name)
+		near.db_set("current_database_usage", 85)
+		below.db_set("current_database_usage", 70)
+		over.current_database_usage = 120
+		over.check_if_disk_usage_exceeded()
+
+		with (
+			patch("press.press.doctype.site.site.frappe.sendmail") as sendmail,
+			patch("press.press.doctype.site.site.frappe.db.commit"),
+		):
+			send_storage_limit_early_warning()
+
+		sent_to = [c.kwargs["reference_name"] for c in sendmail.call_args_list]
+		self.assertIn(near.name, sent_to)
+		self.assertNotIn(below.name, sent_to)
+		self.assertNotIn(over.name, sent_to)
+		call = next(c for c in sendmail.call_args_list if c.kwargs["reference_name"] == near.name)
+		self.assertEqual(call.kwargs["template"], "site_nearing_disk_usage_limit")
+		self.assertEqual(call.kwargs["args"]["current_database_usage"], 85)
+		self.assertEqual(call.kwargs["args"]["suspend_after_days"], 5)
+
+	def test_early_warning_is_not_repeated_within_a_week(self):
+		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 1)
+		team = create_test_team()
+		site = create_test_site(public_server=True, team=team.name)
+		site.db_set("current_disk_usage", 90)
+
+		with (
+			patch("press.press.doctype.site.site.frappe.sendmail") as sendmail,
+			patch(
+				"press.press.doctype.site.site.find_recent_notice_dispatch",
+				return_value=frappe._dict(name="EQ-1"),
+			) as find_recent,
+		):
+			send_storage_limit_early_warning()
+
+		sent_to = [c.kwargs["reference_name"] for c in sendmail.call_args_list]
+		self.assertNotIn(site.name, sent_to)
+		self.assertIn(7, find_recent.call_args.args)
+
+	def test_dashboard_shows_days_left_before_usage_suspension(self):
+		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 1)
+		team = create_test_team()
+		site = create_test_site(public_server=True, team=team.name)
+		self.assertIsNone(site.get_doc(frappe._dict())["usage_suspension_days_left"])
+
+		site.current_disk_usage = 110
+		site.check_if_disk_usage_exceeded()
+		site.db_set("site_usage_exceeded_on", frappe.utils.add_to_date(None, days=-2))
+		site.reload()
+		self.assertEqual(site.get_doc(frappe._dict())["usage_suspension_days_left"], 3)
+
+		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 0)
+		self.assertIsNone(site.get_doc(frappe._dict())["usage_suspension_days_left"])
+
 	def test_sync_info_database_only_refreshes_db_size_and_carries_files_forward(self):
 		site = create_test_site()
 		frappe.get_doc(
@@ -963,7 +1106,7 @@ class TestSite(FrappeTestCase):
 		self.assertIsNone(site.site_usage_exceeded_on)
 
 	@patch("frappe.sendmail", new=Mock())
-	def test_suspend_site_on_exceeding_site_usage_for_consecutive_14_days(self):
+	def test_suspend_site_on_exceeding_site_usage_for_consecutive_5_days(self):
 		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 1)
 		team = create_test_team()
 		site: Site = create_test_site(public_server=True, free=False, team=team.name)
@@ -974,25 +1117,19 @@ class TestSite(FrappeTestCase):
 		site.save()
 		self.assertEqual(site.status, "Active")
 
-		suspend_sites_exceeding_disk_usage_for_last_14_days()
+		suspend_sites_exceeding_disk_usage()
+		site.reload()
+		self.assertEqual(site.status, "Active")
+
+		site.site_usage_exceeded_on = frappe.utils.add_to_date(None, days=-4)
+		site.save()
+		suspend_sites_exceeding_disk_usage()
 		site.reload()
 		self.assertEqual(site.status, "Active")
 
 		site.site_usage_exceeded_on = frappe.utils.add_to_date(None, days=-6)
 		site.save()
-		suspend_sites_exceeding_disk_usage_for_last_14_days()
-		site.reload()
-		self.assertEqual(site.status, "Active")
-
-		site.site_usage_exceeded_on = frappe.utils.add_to_date(None, days=-7)
-		site.save()
-		suspend_sites_exceeding_disk_usage_for_last_14_days()
-		site.reload()
-		self.assertEqual(site.status, "Active")
-
-		site.site_usage_exceeded_on = frappe.utils.add_to_date(None, days=-15)
-		site.save()
-		suspend_sites_exceeding_disk_usage_for_last_14_days()
+		suspend_sites_exceeding_disk_usage()
 		site.reload()
 		self.assertEqual(site.status, "Suspended")
 
@@ -1224,15 +1361,13 @@ class TestSiteConfigJSONValidation(FrappeTestCase):
 		)
 
 	@patch("press.api.server.prometheus_instant_value", new=Mock(return_value=1))
-	@patch.object(
-		Site, "ping", new=Mock(return_value=Mock(status_code=200, json=lambda: {"message": "pong"}))
-	)
-	def test_restore_tables_is_rejected_when_site_responds_to_ping(self):
+	@patch.object(Agent, "get_site_info", new=Mock(return_value={"config": {"maintenance_mode": 0}}))
+	def test_restore_tables_is_rejected_when_site_is_out_of_maintenance_mode(self):
 		# The user may have activated the site by hand. A restore would overwrite the
 		# data they entered since.
 		site = self._broken_site_with_fatal_update()
 
-		self.assertRaisesRegex(frappe.ValidationError, "may already be active", site.restore_tables)
+		self.assertRaisesRegex(frappe.ValidationError, "out of maintenance mode", site.restore_tables)
 		self.assertFalse(
 			frappe.db.exists("Agent Job", {"site": site.name, "job_type": "Restore Site Tables"}),
 			"The refused restore must not have created a job",
@@ -1312,6 +1447,25 @@ class TestSiteConfigJSONValidation(FrappeTestCase):
 
 	@patch("press.api.server.prometheus_instant_value", new=Mock(return_value=1))
 	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch.object(
+		Site, "ping", new=Mock(return_value=Mock(status_code=200, json=lambda: {"message": "pong"}))
+	)
+	@patch.object(Agent, "get_site_info", new=Mock(return_value={"config": {"maintenance_mode": 1}}))
+	def test_restore_tables_runs_for_a_site_in_read_only_maintenance_that_answers_ping(self):
+		# Read-only maintenance still serves reads, so the site answers ping. No data
+		# can be written, so the restore is safe.
+		site = self._broken_site_with_fatal_update()
+
+		site.restore_tables()
+
+		self.assertTrue(
+			frappe.db.exists("Agent Job", {"site": site.name, "job_type": "Restore Site Tables"}),
+			"A site still in maintenance mode must be restorable, even when it answers ping",
+		)
+
+	@patch("press.api.server.prometheus_instant_value", new=Mock(return_value=1))
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch.object(Agent, "get_site_info", new=Mock(return_value={"config": {"maintenance_mode": 1}}))
 	def test_restore_tables_creates_restore_job_when_database_is_up(self):
 		site = self._broken_site_with_fatal_update()
 
@@ -1900,62 +2054,3 @@ class TestRotateSaasCommunicationSecret(FrappeTestCase):
 			self.site.rotate_saas_communication_secret()
 
 		agent.return_value.create_agent_job.assert_not_called()
-
-	@patch("press.press.doctype.site.site.log_site_activity")
-	@patch("press.press.doctype.site.site.Agent")
-	def test_rotate_enqueues_sync_user_webhook_update_only_for_a_created_product_trial(
-		self, agent, log_activity
-	):
-		def webhook_updates(enqueue_doc):
-			return [c for c in enqueue_doc.call_args_list if c.args[2:3] == ("create_sync_user_webhook",)]
-
-		trial_request = frappe.get_doc(
-			{"doctype": "Product Trial Request", "site": self.site.name, "status": "Error"}
-		)
-		trial_request.db_insert()
-		with patch("press.press.doctype.site.site.frappe.enqueue_doc") as enqueue_doc:
-			self.site.rotate_saas_communication_secret()
-			self.assertEqual(webhook_updates(enqueue_doc), [])
-
-			trial_request.db_set("status", "Site Created")
-			self.site.rotate_saas_communication_secret()
-			(update,) = webhook_updates(enqueue_doc)
-			self.assertTrue(update.kwargs["enqueue_after_commit"])
-
-	def test_sync_user_webhook_gets_the_current_secret_when_it_exists(self):
-		from frappe.frappeclient import FrappeException
-
-		connection = Mock()
-		connection.insert.side_effect = FrappeException("frappe.exceptions.DuplicateEntryError")
-		self.site.saas_communication_secret = "new-secret"  # pragma: allowlist secret
-
-		with patch.object(Site, "get_connection_as_admin", return_value=connection):
-			self.site.create_sync_user_webhook()
-
-		updated = [call.args[0] for call in connection.update.call_args_list]
-		self.assertEqual(
-			[webhook["name"] for webhook in updated],
-			[
-				"Sync User records with Frappe Cloud on create",
-				"Sync User records with Frappe Cloud on update",
-				"Sync User records with Frappe Cloud on delete",
-			],
-		)
-		for webhook in updated:
-			self.assertEqual(webhook["doctype"], "Webhook")
-			headers = {header["key"]: header["value"] for header in webhook["webhook_headers"]}
-			self.assertEqual(headers["x-site-token"], "new-secret")
-
-	def test_sync_user_webhook_raises_other_errors_without_updating(self):
-		from frappe.frappeclient import FrappeException
-
-		connection = Mock()
-		connection.insert.side_effect = FrappeException("frappe.exceptions.PermissionError")
-
-		with (
-			patch.object(Site, "get_connection_as_admin", return_value=connection),
-			self.assertRaisesRegex(FrappeException, "PermissionError"),
-		):
-			self.site.create_sync_user_webhook()
-
-		connection.update.assert_not_called()

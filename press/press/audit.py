@@ -46,17 +46,13 @@ class Audit:
 
 	audit_type = ""
 
-	def log(
-		self, log: dict, status: str, telegram_group: str | None = None, telegram_topic: str | None = None
-	):
+	def log(self, log: dict, status: str):
 		frappe.get_doc(
 			{
 				"doctype": "Audit Log",
 				"log": json.dumps(log, indent=2),
 				"status": status,
 				"audit_type": self.audit_type,
-				"telegram_group": telegram_group,
-				"telegram_topic": telegram_topic,
 			}
 		).insert()
 
@@ -380,7 +376,7 @@ class BillingAudit(Audit):
 			log[audit_name] += result
 			status = "Failure" if len(result) > 0 else status
 
-		self.log(log=log, status=status, telegram_group="Billing", telegram_topic="Audits")
+		self.log(log=log, status=status)
 
 	def subscriptions_without_usage_record(self):
 		free_sites = sites_with_free_hosting()
@@ -520,7 +516,7 @@ class PartnerBillingAudit(Audit):
 			log[audit_name] += result
 			status = "Failure" if len(result) > 0 else status
 
-		self.log(log=log, status=status, telegram_group="Billing", telegram_topic="Audits")
+		self.log(log=log, status=status)
 
 	def teams_with_paid_by_partner_and_billing_team_not_set(self):
 		return frappe.get_all(

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import patch
 
 import frappe
@@ -41,6 +42,9 @@ def create_test_account_request(
 
 
 class TestAccountRequest(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
 	def test_bare(self):
 		account_request = frappe.get_doc(
 			{
@@ -67,3 +71,51 @@ class TestAccountRequest(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			account_request.insert()
 			domains.assert_called_once()
+
+	def test_account_request_keeps_country_and_timezone_but_not_the_precise_location_or_isp(self):
+		lookup = {
+			"country": "India",
+			"countryCode": "IN",
+			"regionName": "Kerala",
+			"continent": "Asia",
+			"timezone": "Asia/Kolkata",
+			"mobile": False,
+			"city": "Kochi",
+			"zip": "682001",
+			"lat": 9.9312,
+			"lon": 76.2673,
+			"isp": "Example ISP",
+			"as": "AS64500 Example",
+			"query": "192.0.2.1",
+		}
+		with patch.object(AccountRequest, "get_country_info", return_value=lookup):
+			account_request = frappe.get_doc(
+				{"doctype": "Account Request", "email": frappe.mock("email")}
+			).insert()
+
+		stored = frappe.parse_json(account_request.get("geo_location"))
+		self.assertEqual(
+			set(stored), {"country", "countryCode", "regionName", "continent", "timezone", "mobile"}
+		)
+		self.assertEqual(account_request.get("state"), "Kerala")
+		self.assertEqual(account_request.get("country"), "India")
+
+	def test_patch_removes_the_precise_location_from_old_account_requests_and_keeps_the_rest(self):
+		from press.patches.v0_8_0 import minimize_account_request_geo_location as patch_module
+
+		old = frappe.get_doc({"doctype": "Account Request", "email": frappe.mock("email")}).insert()
+		full = {
+			"country": "India",
+			"timezone": "Asia/Kolkata",
+			"lat": 9.93,
+			"lon": 76.26,
+			"isp": "Example ISP",
+		}
+		old.db_set("geo_location", json.dumps(full), update_modified=False)
+
+		# The patch commits each batch, which would keep this test's rows
+		with patch.object(frappe.db, "commit"):
+			patch_module.execute()
+
+		stored = frappe.parse_json(frappe.db.get_value("Account Request", old.name, "geo_location"))
+		self.assertEqual(stored, {"country": "India", "timezone": "Asia/Kolkata"})

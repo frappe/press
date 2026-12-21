@@ -36,11 +36,16 @@
 							(e) => $router.push({ name: 'Log Browser', params: { mode: e } })
 						"
 					/>
+					<DevToolsAccessButton
+						:document-type="mode === 'bench' ? 'Bench' : 'Site'"
+						:document-name="mode === 'bench' ? bench : site"
+					/>
 					<LinkControl
 						v-show="mode === 'site'"
 						:options="{
 							doctype: 'Site',
 							filters: { status: 'Active' },
+							devToolsLock: true,
 							initialData: [{ label: site, value: site }],
 						}"
 						placeholder="Select a site"
@@ -61,6 +66,7 @@
 						:options="{
 							doctype: 'Bench',
 							filters: { status: 'Active' },
+							devToolsLock: true,
 							initialData: [
 								{
 									label: bench,
@@ -135,6 +141,7 @@
 <script>
 import Header from '../../../components/Header.vue';
 import LinkControl from '../../../components/LinkControl.vue';
+import DevToolsAccessButton from '../../../components/devtools/DevToolsAccessButton.vue';
 import LogList from './LogList.vue';
 import LogViewer from './LogViewer.vue';
 import { Breadcrumbs } from 'frappe-ui';
@@ -146,6 +153,7 @@ export default {
 		LogViewer,
 		LinkControl,
 		Breadcrumbs,
+		DevToolsAccessButton,
 	},
 	props: {
 		mode: String,

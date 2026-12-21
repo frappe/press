@@ -66,8 +66,7 @@ class TestWorkflowBuilder(FrappeTestCase):
 		).insert(ignore_permissions=True)
 
 		self.doc.workflow_name = wf.name
-		self.doc.kv_store_type = "workflow_store"
-		self.doc.kv_store_reference = None
+		self.doc.flags.in_press_workflow_execution = True
 
 		kv = self.doc.kv
 		self.assertIsInstance(kv, WorkflowKVStore)
@@ -209,3 +208,24 @@ class TestWorkflowBuilder(FrappeTestCase):
 		self.assertEqual(self.doc.kv_store_type, "workflow_store")
 		self.assertIsNone(self.doc.kv_store_reference)
 		del frappe.flags.current_press_workflow
+
+	def test_kv_set_in_one_task_run_is_read_in_the_next_task_run(self):
+		wf = frappe.get_doc(
+			{
+				"doctype": "Press Workflow",
+				"linked_doctype": "Press Workflow Test",
+				"linked_docname": self.doc.name,
+				"main_method_name": "main_success",
+				"main_method_title": "Main Success",
+			}
+		).insert(ignore_permissions=True)
+
+		def load_like_task_run():
+			doc = frappe.get_doc(self.doc.doctype, self.doc.name)
+			doc.workflow_name = wf.name
+			doc.flags.in_press_workflow_execution = True
+			return doc
+
+		load_like_task_run().kv.set("image", "vmi-001")
+
+		self.assertEqual(load_like_task_run().kv.get("image"), "vmi-001")

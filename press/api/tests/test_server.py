@@ -520,3 +520,22 @@ class TestServerPlansForUpgrade(FrappeTestCase):
 		self._plan(platform="arm64", legacy_plan=False)
 
 		self.assertTrue(has_similar_enabled_plans("arm64", self.cluster.name))
+
+
+class TestServerUsage(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	@patch("press.api.server.get_cpu_and_memory_usage", new=Mock(return_value={"vcpu": 0.5}))
+	@patch("press.api.server.prometheus_instant_value")
+	def test_usage_reads_the_latest_scrape_with_instant_queries(self, instant_value: Mock):
+		from press.api.server import usage
+		from press.press.doctype.server.test_server import create_test_server
+
+		server = create_test_server()
+		instant_value.side_effect = lambda query: 12.3456 if "node_filesystem" in query else None
+
+		result = usage(server.name)
+
+		self.assertEqual(result, {"disk": 12.35, "vcpu": 0.5})
+		self.assertEqual(instant_value.call_count, 3)

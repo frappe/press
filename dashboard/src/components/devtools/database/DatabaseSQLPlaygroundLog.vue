@@ -58,6 +58,8 @@ export default {
 				doctype: 'SQL Playground Log',
 				filters: {
 					site: this.site,
+					// The site may belong to another team that granted Support Access
+					skip_team_filter_for_system_user_and_support_agent: true,
 				},
 				fields: ['query', 'committed', 'creation'],
 				pageLength: 10,

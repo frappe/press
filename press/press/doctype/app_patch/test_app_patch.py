@@ -1,10 +1,14 @@
 # Copyright (c) 2024, Frappe and Contributors
 # See license.txt
 
+import json
+from unittest.mock import Mock, patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from press.press.doctype.app_patch.app_patch import validate_patch
+from press.press.doctype.app_patch.app_patch import AppPatch, validate_patch
+from press.press.doctype.site.test_site import create_test_bench
 
 GIT_DIFF = """diff --git a/erpnext/hooks.py b/erpnext/hooks.py
 index 1234567..89abcde 100644
@@ -105,3 +109,52 @@ class TestValidatePatch(FrappeTestCase):
 	def test_hunk_header_mentioned_in_prose_is_refused(self):
 		with self.assertRaises(frappe.ValidationError):
 			validate_patch("The patch starts at @@ -1,3 +1,4 @@ and goes on\n")
+
+
+@patch.object(AppPatch, "apply_patch", new=Mock())
+class TestProcessPatchApp(FrappeTestCase):
+	"""The patch status follows its agent job, so the dashboard can offer Apply Patch again."""
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def _create_patch_in_process(self) -> AppPatch:
+		bench = create_test_bench()
+		app, release = frappe.db.get_value(
+			"Deploy Candidate App", {"parent": bench.candidate}, ["app", "release"]
+		)
+		return frappe.get_doc(
+			{
+				"doctype": "App Patch",
+				"bench": bench.name,
+				"group": bench.group,
+				"app": app,
+				"app_release": release,
+				"team": frappe.db.get_value("Release Group", bench.group, "team"),
+				"patch": GIT_DIFF,
+				"filename": "fix.patch",
+				"status": "In Process",
+			}
+		).insert()
+
+	def _process(self, app_patch: AppPatch, job_status: str, revert: bool) -> str:
+		agent_job = frappe.get_doc(
+			{
+				"doctype": "Agent Job",
+				"status": job_status,
+				"reference_name": app_patch.name,
+				"request_data": json.dumps({"revert": revert}),
+			}
+		)
+		AppPatch.process_patch_app(agent_job)
+		return frappe.db.get_value("App Patch", app_patch.name, "status")
+
+	def test_apply_that_never_reached_the_agent_marks_the_patch_failed(self):
+		app_patch = self._create_patch_in_process()
+
+		self.assertEqual(self._process(app_patch, "Delivery Failure", revert=False), "Failed")
+
+	def test_revert_that_never_reached_the_agent_keeps_the_patch_applied(self):
+		app_patch = self._create_patch_in_process()
+
+		self.assertEqual(self._process(app_patch, "Delivery Failure", revert=True), "Applied")
