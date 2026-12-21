@@ -41,6 +41,7 @@
 					"
 				/>
 
+<<<<<<< HEAD
 				<!-- Laid out like the Switch above: label and description left, control right -->
 				<div v-if="custom" class="flex items-center justify-between">
 					<div class="flex flex-col gap-1">
@@ -50,6 +51,43 @@
 						<span class="text-p-sm text-ink-gray-7">
 							Starts within this hour ({{ timezone }})
 						</span>
+=======
+				<p v-if="managed" class="text-base leading-5 text-ink-gray-7">
+					Your site backs up at {{ managedTimes }} every day. We set that up for
+					you — write to support to change it.
+				</p>
+
+				<template v-else-if="canSetTime">
+					<Switch
+						v-model="custom"
+						label="Backup site at custom time"
+						:description="
+							custom
+								? 'Backups run once a day, at the hour below'
+								: 'Backups run once a day, at an hour we pick'
+						"
+					/>
+
+					<!-- Laid out like the Switch above: label and description left, control right -->
+					<div v-if="custom" class="flex items-center justify-between">
+						<div class="flex flex-col gap-1">
+							<span
+								class="text-base font-medium leading-normal text-ink-gray-8"
+							>
+								Backup time
+							</span>
+							<span class="text-p-sm text-ink-gray-7">
+								Starts within this hour ({{ timezone }})
+							</span>
+						</div>
+						<FormControl
+							class="w-32"
+							type="select"
+							variant="outline"
+							:options="hourOptions"
+							v-model="hour"
+						/>
+>>>>>>> 9032515 (fix(site-backup): Say that default backups run once a day)
 					</div>
 					<FormControl
 						class="w-32"
