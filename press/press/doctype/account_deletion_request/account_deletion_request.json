@@ -9,6 +9,8 @@
 		"verification",
 		"column_break_main",
 		"status",
+		"delete_after",
+		"disabled_teams",
 		"verified_by",
 		"verified_on",
 		"deleted_with",
@@ -29,7 +31,7 @@
 			"reqd": 1
 		},
 		{
-			"description": "How you verified that the owner of the account made the request, for example the support ticket",
+			"description": "How you verified that the owner of the account made the request, for example the support ticket. The dashboard fills it in when the owner asks there.",
 			"fieldname": "verification",
 			"fieldtype": "Small Text",
 			"label": "Verification",
@@ -46,7 +48,7 @@
 			"in_list_view": 1,
 			"in_standard_filter": 1,
 			"label": "Status",
-			"options": "Pending\nConfirmed\nDeleted\nFailed",
+			"options": "Pending\nScheduled\nConfirmed\nDeleted\nFailed",
 			"read_only": 1
 		},
 		{
@@ -103,11 +105,26 @@
 			"fieldtype": "Small Text",
 			"label": "Members",
 			"read_only": 1
+		},
+		{
+			"description": "The owner asked in the dashboard, and can restore the account until this time. The deletion then starts by itself.",
+			"fieldname": "delete_after",
+			"fieldtype": "Datetime",
+			"label": "Delete After",
+			"read_only": 1
+		},
+		{
+			"depends_on": "eval:doc.status==\"Scheduled\"",
+			"description": "The teams that the scheduled deletion disabled. A restore enables only these.",
+			"fieldname": "disabled_teams",
+			"fieldtype": "Small Text",
+			"label": "Disabled Teams",
+			"read_only": 1
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-21 18:00:00.000000",
+	"modified": "2026-12-22 10:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Account Deletion Request",
@@ -152,6 +169,10 @@
 		{
 			"color": "Orange",
 			"title": "Pending"
+		},
+		{
+			"color": "Yellow",
+			"title": "Scheduled"
 		},
 		{
 			"color": "Blue",

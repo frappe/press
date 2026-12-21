@@ -257,6 +257,7 @@ scheduler_events = {
 	],
 	"hourly": [
 		"press.account_deletion.erasure.retry_erasures",
+		"press.account_deletion.schedule.start_scheduled_deletions",
 		"press.press.doctype.site.backups.cleanup_local",
 		"press.press.doctype.agent_job.agent_job.update_job_step_status",
 		"press.press.doctype.bench.bench.archive_obsolete_benches",
