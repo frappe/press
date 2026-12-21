@@ -15,6 +15,7 @@ from frappe.utils import cint
 from frappe.utils.background_jobs import enqueue
 
 from press.access.support_access import has_support_access
+from press.auth import validate_path
 from press.runner import constants
 from press.utils import _get_current_team, _system_user
 from press.utils.deleted_user import validate_deleted_user, validate_deleted_user_trash
@@ -42,6 +43,8 @@ def upload_file():
 	frappe.local.uploaded_filename = filename
 
 	if method:
+		# auth.hook checked only the path of upload_file, not this method
+		validate_path(f"/api/method/{method}")
 		method = frappe.get_attr(method)
 		is_whitelisted(method)
 		return method()
