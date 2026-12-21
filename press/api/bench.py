@@ -11,12 +11,14 @@ import requests
 from frappe.core.utils import find, find_all
 from frappe.model.naming import append_number_if_name_exists
 from frappe.utils import cint, flt, sbool
+from frappe.utils.caching import redis_cache
 
 from press.access.actions import ReleaseGroupActions
-from press.access.decorators import ensure_can_perform
+from press.access.decorators import check_action, ensure_can_perform
 from press.api.github import get_access_token, get_branches
 from press.api.site import protected
 from press.guards import role_guard
+from press.mcp.whitelist import mcp_whitelist
 from press.press.doctype.agent_job.agent_job import job_detail
 from press.press.doctype.app.app import get_app_from_policies
 from press.press.doctype.app_patch.app_patch import create_app_patch
@@ -698,14 +700,30 @@ def get_installed_apps_in_version(name):
 	return apps
 
 
+@mcp_whitelist()
 @frappe.whitelist()
 @protected("Bench")
-def get_processes(name):
+def get_processes(name: str):
+	"""Bench: the status of each process in the bench container, from supervisorctl.
+
+	Shows whether the web server, the workers, the scheduler and Redis are running,
+	and for how long. Gives an empty list when the bench is not Active or Broken.
+
+	Args:
+		name: The bench's name, from list_documents on "Bench".
+	"""
 	bench: "Bench" = frappe.get_doc("Bench", name)
 	if bench.status != "Active" and bench.status != "Broken":
 		return []
-
+	# Each call runs a command in the container, so the assistant's repeated asks reuse one answer
+	if frappe.flags.in_team_context:
+		return cached_processes(name)
 	return bench.supervisorctl_status()
+
+
+@redis_cache(ttl=30)
+def cached_processes(name: str):
+	return frappe.get_doc("Bench", name).supervisorctl_status()
 
 
 @frappe.whitelist()
@@ -1105,11 +1123,12 @@ def update_all_sites(name):
 
 @frappe.whitelist()
 @protected("Release Group")
-def logs(name, bench):
+def logs(name: str, bench: str):
 	from press.agent import AgentRequestSkippedException
 
 	if frappe.db.get_value("Bench", bench, "group") != name:
 		return []
+	check_action("Release Group", name, ReleaseGroupActions.DevTools)
 
 	try:
 		return frappe.get_doc("Bench", bench).server_logs
@@ -1119,9 +1138,10 @@ def logs(name, bench):
 
 @frappe.whitelist()
 @protected("Release Group")
-def log(name, bench, log):
+def log(name: str, bench: str, log: str):
 	if frappe.db.get_value("Bench", bench, "group") != name:
 		frappe.throw(f"Release Group name {name} does not match Bench Release Group")
+	check_action("Release Group", name, ReleaseGroupActions.DevTools)
 	return frappe.get_doc("Bench", bench).get_server_log(log)
 
 

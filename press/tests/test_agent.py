@@ -1,6 +1,8 @@
 # Copyright (c) 2024, Frappe and contributors
 # For license information, please see license.txt
 
+from unittest.mock import patch
+
 import frappe
 import requests
 import responses
@@ -85,6 +87,26 @@ class TestAgent(FrappeTestCase):
 		self.assertEqual(agent.should_skip_requests(), True)
 
 	@responses.activate
+	def test_troubleshoot_request_failure_doesnt_create_failure_record(self):
+		"""A slow Troubleshoot read shouldn't pause every other request to the server."""
+		server = create_test_server()
+		responses.add(
+			responses.GET,
+			f"https://{server.name}:443/agent/ping",
+			body=requests.ReadTimeout(),
+		)
+
+		agent = Agent(server.name, server.doctype)
+		frappe.flags.troubleshoot_conversation = "test-conversation"
+		try:
+			self.assertRaises(requests.ReadTimeout, agent.request, "GET", "ping")
+		finally:
+			frappe.flags.troubleshoot_conversation = None
+
+		self.assertEqual(frappe.db.count("Agent Request Failure", {"server": server.name}), 0)
+		self.assertEqual(agent.should_skip_requests(), False)
+
+	@responses.activate
 	def test_non_json_endpoint_error_doesnt_create_failure_record(self):
 		"""A broken endpoint shouldn't block every other job on the server."""
 		for status in (417, 500):
@@ -160,3 +182,22 @@ class TestAgent(FrappeTestCase):
 
 		responses.assert_call_count(f"https://{server.name}:443/agent/ping", 1)
 		self.assertEqual(frappe.db.count("Agent Request Failure", {"server": server.name}), 0)
+
+	@responses.activate
+	def test_a_capped_sql_query_waits_past_its_statement_limit_before_timing_out(self):
+		server = create_test_server()
+		site = frappe._dict(bench="bench-1", name="example.frappe.cloud")
+		responses.add(
+			responses.POST,
+			f"https://{server.name}:443/agent/benches/bench-1/sites/example.frappe.cloud/database/query/execute",
+			status=200,
+			json={"success": True, "data": []},
+		)
+
+		agent = Agent(server.name, server.doctype)
+		with patch("press.agent.requests.request", wraps=requests.request) as request:
+			agent.run_sql_query_in_database(site, "SELECT 1", False, max_rows=50, max_statement_time=25)
+			self.assertEqual(request.call_args.kwargs["timeout"], (10, 55))
+
+			agent.run_sql_query_in_database(site, "SELECT 1", False)
+			self.assertEqual(request.call_args.kwargs["timeout"], (10, 30))

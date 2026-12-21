@@ -142,9 +142,18 @@ class ServerFirewall(Document):
 		if not ip:
 			return
 		try:
-			ipaddress.ip_network(ip, strict=False)
+			network = ipaddress.ip_network(ip, strict=False)
 		except ValueError:
 			message = _("{0} is not a valid IP address or CIDR.").format(ip)
+			frappe.throw(message, frappe.ValidationError)
+		self.validate_not_unspecified(ip, network)
+
+	def validate_not_unspecified(self, ip: str, network: ipaddress.IPv4Network | ipaddress.IPv6Network):
+		"""Reject a bare 0.0.0.0 or ::, which ufw and nginx read as one host that sends no traffic."""
+		if network.network_address.is_unspecified and network.prefixlen == network.max_prefixlen:
+			message = _("{0} matches no traffic. To match every address, use {1}.").format(
+				ip, f"{network.network_address}/0"
+			)
 			frappe.throw(message, frappe.ValidationError)
 
 	def validate_port(self, port):

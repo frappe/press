@@ -80,3 +80,11 @@ class TestIncreaseDiskSizeReaction(FrappeTestCase):
 
 		self.assertIsNone(self.react(server.name))
 		self.assertFalse(frappe.db.exists("Press Job", {"server": server.name}))
+
+	def test_creates_job_for_docker_volume_on_hetzner_without_auto_increase(self):
+		server = create_test_server(auto_increase_storage=False, provider="Hetzner")
+		frappe.db.set_value("Server", server.name, "has_docker_volume", 1)
+		create_disk_warning_log(server.name, mountpoint="/opt/volumes/docker")
+
+		job = self.react(server.name, mountpoint="/opt/volumes/docker")
+		self.assertEqual(job.job_type, "Increase Disk Size")

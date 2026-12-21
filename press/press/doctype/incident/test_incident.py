@@ -5,18 +5,20 @@ from __future__ import annotations
 import math
 import typing
 import zoneinfo
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
 
 import frappe
 import frappe.utils
+import requests
 from frappe.tests.utils import FrappeTestCase
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from prometheus_api_client import PrometheusConnect
 from twilio.base.exceptions import TwilioRestException
 
+from press.agent import Agent
 from press.incident_management.doctype.incident_investigator.test_incident_investigator import (
 	get_mock_prometheus_client,
 	make_custom_query_range_side_effect,
@@ -30,6 +32,7 @@ from press.press.doctype.alertmanager_webhook_log.alertmanager_webhook_log impor
 from press.press.doctype.alertmanager_webhook_log.test_alertmanager_webhook_log import (
 	create_test_alertmanager_webhook_log,
 )
+from press.press.doctype.database_server.database_server import DatabaseServer
 from press.press.doctype.incident.incident import (
 	CALL_REPEAT_INTERVAL_NIGHT,
 	CALL_THRESHOLD_SECONDS_NIGHT,
@@ -137,7 +140,6 @@ def get_total_firing_and_resolved_for_resolved_incident(draw) -> tuple[int, int,
 	"press.press.doctype.alertmanager_webhook_log.alertmanager_webhook_log.enqueue_doc",
 	new=foreground_enqueue_doc,
 )
-@patch.object(AlertmanagerWebhookLog, "send_telegram_notification", new=Mock())
 @patch.object(AlertmanagerWebhookLog, "react", new=Mock())
 @patch("press.press.doctype.incident.incident.frappe.db.commit", new=Mock())
 @patch.object(AgentJob, "enqueue_http_request", new=Mock())
@@ -857,6 +859,73 @@ class TestIncident(FrappeTestCase):
 			incident.resource, frappe.get_value("Server", incident.server, "database_server")
 		)  # database is checked first because history
 		self.assertEqual(incident.resource_type, "Database Server")
+
+	def sample_site_returns_500(self, down_site: str) -> ExitStack:
+		stack = ExitStack()
+		stack.enter_context(patch.object(Incident, "sites_down", new=[down_site]))
+		stack.enter_context(
+			patch(
+				"press.press.doctype.incident.incident.requests.get",
+				return_value=Mock(status_code=500, reason="Internal Server Error"),
+			)
+		)
+		stack.enter_context(patch.object(DatabaseServer, "is_disk_full", return_value=False))
+		stack.enter_context(
+			patch.object(Incident, "take_grafana_screenshots", lambda self: self.add_description("<img>"))
+		)
+		return stack
+
+	def test_500_from_sample_site_puts_web_error_log_of_its_bench_in_description_before_screenshots(self):
+		site = create_test_site()
+		create_test_alertmanager_webhook_log(site=site)
+		incident: Incident = frappe.get_last_doc("Incident")
+		incident.description = ""
+		error = "ModuleNotFoundError: No module named 'missing_app' <frozen importlib>"
+		with (
+			self.sample_site_returns_500(site.name),
+			patch.object(Agent, "raw_request", return_value={"web.error.log": error}) as raw_request,
+		):
+			incident.diagnose_sites_down()
+		self.assertIn("lines=100", raw_request.call_args.args[1])
+		self.assertIn(f"web.error.log for bench {site.bench}", incident.description)
+		self.assertIn("&lt;frozen importlib&gt;", incident.description)
+		self.assertLess(incident.description.index("missing_app"), incident.description.index("<img>"))
+
+	def test_500_on_a_down_bench_puts_its_web_error_log_in_description_only_once(self):
+		site = create_test_site()
+		create_test_alertmanager_webhook_log(site=site)
+		incident: Incident = frappe.get_last_doc("Incident")
+		with (
+			self.sample_site_returns_500(site.name),
+			patch.object(Incident, "down_bench", new=site.bench),
+			patch.object(Agent, "raw_request", return_value={"web.error.log": "Traceback"}) as raw_request,
+		):
+			incident.diagnose_sites_down()
+		self.assertEqual(raw_request.call_count, 1)
+		self.assertEqual(incident.description.count(f"web.error.log for bench {site.bench}"), 1)
+
+	def test_web_error_log_timeout_does_not_block_agent_requests_to_the_server(self):
+		site = create_test_site()
+		create_test_alertmanager_webhook_log(site=site)
+		incident: Incident = frappe.get_last_doc("Incident")
+		with (
+			self.sample_site_returns_500(site.name),
+			patch("press.agent.requests.request", side_effect=requests.Timeout("read timed out")) as request,
+		):
+			incident.diagnose_sites_down()
+		request.assert_called_once()
+		self.assertIn("Error fetching web.error.log: read timed out", incident.description)
+		self.assertFalse(frappe.db.exists("Agent Request Failure", {"server": site.server}))
+
+	def test_500_from_site_without_a_record_still_confirms_incident_with_fetch_error_in_description(self):
+		create_test_alertmanager_webhook_log()
+		incident: Incident = frappe.get_last_doc("Incident")
+		with self.sample_site_returns_500("no-such-site.frappe.cloud"):
+			incident.confirm()
+		incident.reload()
+		self.assertEqual(incident.status, "Confirmed")
+		self.assertIn("Error fetching web.error.log", incident.description)
+		self.assertIn("<img>", incident.description)
 
 	def get_incident_logs(self, incident: Incident, reason: str) -> list[str]:
 		return frappe.get_all(

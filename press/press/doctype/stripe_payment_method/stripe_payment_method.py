@@ -11,7 +11,6 @@ from press.api.client import dashboard_whitelist
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.team.team import upgrade_beginner_tier_for_new_card
 from press.utils import log_error
-from press.utils.telemetry import capture
 
 
 class StripePaymentMethod(Document):
@@ -70,18 +69,6 @@ class StripePaymentMethod(Document):
 
 	@dashboard_whitelist()
 	def delete(self):
-		if webhook_logs := frappe.get_all(
-			"Stripe Webhook Log",
-			filters={"stripe_payment_method": self.name},
-			pluck="name",
-		):
-			frappe.db.set_value(
-				"Stripe Webhook Log",
-				{"name": ("in", webhook_logs)},
-				"stripe_payment_method",
-				None,
-			)
-
 		super().delete()
 
 	@dashboard_whitelist()
@@ -109,15 +96,11 @@ class StripePaymentMethod(Document):
 		if not frappe.db.get_value("Team", self.team, "payment_mode"):
 			frappe.db.set_value("Team", self.team, "payment_mode", "Card")
 			upgrade_beginner_tier_for_new_card(self.team)
-			account_request_name = frappe.get_value("Team", self.team, "account_request")
-			if account_request_name:
-				account_request = frappe.get_doc("Account Request", account_request_name)
-				if not (account_request.is_saas_signup() or account_request.invited_by_parent_team):
-					capture("added_card_or_prepaid_credits", "fc_signup", account_request.email)
 
 	def on_trash(self):
 		self.remove_address_links()
 		self.remove_micro_charge_links()
+		self.remove_webhook_log_links()
 
 		if self.is_default:
 			team = frappe.get_doc("Team", self.team)
@@ -130,7 +113,7 @@ class StripePaymentMethod(Document):
 		self.detach_from_stripe()
 
 	def detach_from_stripe(self):
-		if not self.stripe_payment_method_id:
+		if not self.stripe_payment_method_id or self.flags.detached_from_stripe:
 			return
 
 		stripe = get_stripe()
@@ -139,6 +122,12 @@ class StripePaymentMethod(Document):
 		except Exception as e:
 			log_error("Failed to detach payment method from stripe", doc=self, data=e)
 			frappe.throw("Could not remove this card. Please try again or contact support.")
+
+	def remove_webhook_log_links(self):
+		# In on_trash, so that every way of deleting a card passes the link check
+		frappe.db.set_value(
+			"Stripe Webhook Log", {"stripe_payment_method": self.name}, "stripe_payment_method", None
+		)
 
 	def remove_address_links(self):
 		address_links = frappe.db.get_all(

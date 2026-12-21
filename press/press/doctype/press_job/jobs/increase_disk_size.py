@@ -55,7 +55,10 @@ class IncreaseDiskSizeJob(PressJob):
 
 		self.restore_truncated_configs()
 
-		if self.server_type == "Server":
+		# The Docker volume grows online, and a shared server would restart every customer bench
+		if self.server_type == "Server" and not self.server_doc.is_docker_volume(
+			self.arguments_dict.labels.get("mountpoint")
+		):
 			self.restart_active_benches()
 
 	@task

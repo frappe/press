@@ -274,10 +274,13 @@ class IntegrationTestSupportAccessAnswer(IntegrationTestCase):
 		frappe.db.rollback()
 
 	def act_in_site_team_as(self, user: str) -> SupportAccess:
+		return self.act_in_team_as(user, self.site.team)
+
+	def act_in_team_as(self, user: str, team: str) -> SupportAccess:
 		frappe.set_user(user)
 		switched = patch(
 			"press.press.doctype.support_access.support_access.get_current_team",
-			return_value=self.site.team,
+			return_value=team,
 		)
 		switched.start()
 		self.addCleanup(switched.stop)
@@ -303,6 +306,34 @@ class IntegrationTestSupportAccessAnswer(IntegrationTestCase):
 		access.status = "Accepted"
 		access.save()
 		self.assertEqual(frappe.db.get_value("Support Access", access.name, "status"), "Accepted")
+
+	def test_requester_cannot_change_the_validity_of_their_pending_request(self):
+		access = self.act_in_team_as(self.employee.user, self.employee.name)
+		access.allowed_for = "24"
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "You are not allowed to change the validity period"
+		):
+			access.save()
+		self.assertEqual(frappe.db.get_value("Support Access", access.name, "allowed_for"), "168")
+
+	def test_member_of_target_team_accepts_the_request_for_the_validity_they_choose(self):
+		access = self.act_in_site_team_as(frappe.db.get_value("Team", self.site.team, "user"))
+		access.update({"status": "Accepted", "allowed_for": "24"})
+		with freeze_time("2026-11-16 10:00:00"):
+			access.save()
+		access_allowed_till = frappe.db.get_value("Support Access", access.name, "access_allowed_till")
+		self.assertEqual(access_allowed_till, frappe.utils.get_datetime("2026-11-17 10:00:00"))
+
+	def test_member_of_target_team_cannot_change_the_validity_of_an_accepted_request(self):
+		access = self.act_in_site_team_as(frappe.db.get_value("Team", self.site.team, "user"))
+		access.update({"status": "Accepted", "allowed_for": "24"})
+		access.save()
+		access.allowed_for = "168"
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "Cannot change validity period of a processed request"
+		):
+			access.save()
+		self.assertEqual(frappe.db.get_value("Support Access", access.name, "allowed_for"), "24")
 
 
 class IntegrationTestSupportAccessEmailAnswer(IntegrationTestCase):

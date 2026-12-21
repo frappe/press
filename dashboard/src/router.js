@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { canUseTroubleshoot } from './components/troubleshoot/availability'
 import session from './data/session'
 import { getTeam } from './data/team'
 import generateRoutes from './objects/generateRoutes'
@@ -44,12 +45,6 @@ let router = createRouter({
 			name: 'Signup',
 			component: () => import('./pages/LoginSignup.vue'),
 			meta: { isLoginPage: true, title: 'Sign Up' },
-		},
-		{
-			path: '/site-login',
-			name: 'Site Login',
-			component: () => import('./pages/SiteLogin.vue'),
-			meta: { hideSidebar: true, title: 'Site Login' },
 		},
 		{
 			path: '/setup-account/:requestKey/:joinRequest?',
@@ -529,6 +524,13 @@ let router = createRouter({
 			meta: { title: 'Reply to Review' },
 		},
 		{
+			// The conversation's id, once it has one, so a chat can be reloaded, bookmarked and shared with support
+			path: '/troubleshoot/:conversation?',
+			name: 'Troubleshoot',
+			component: () => import('./pages/Troubleshoot.vue'),
+			meta: { title: 'Troubleshoot' },
+		},
+		{
 			path: '/sql-playground',
 			name: 'SQL Playground',
 			component: () =>
@@ -649,17 +651,6 @@ router.beforeEach(async (to, from, next) => {
 		let onboardingComplete = $team.doc.onboarding.complete
 		let defaultRoute = 'Site List'
 
-		// identify user in posthog
-		if (window.posthog?.__loaded) {
-			try {
-				window.posthog.identify($team.doc.user, {
-					app: 'frappe_cloud',
-				})
-			} catch (e) {
-				console.error(e)
-			}
-		}
-
 		// if team owner/admin enforce 2fa and user has not enabled 2fa, redirect to enable 2fa
 		const Enable2FARoute = 'Enable2FA'
 		if (
@@ -674,6 +665,12 @@ router.beforeEach(async (to, from, next) => {
 
 		// if team owner/admin doesn't enforce 2fa don't allow user to visit Enable2FA route
 		if (to.name === Enable2FARoute && !$team.doc.enforce_2fa) {
+			next({ name: defaultRoute })
+			return
+		}
+
+		// Troubleshoot stays hidden until the team's master switch is on
+		if (to.name === 'Troubleshoot' && !canUseTroubleshoot()) {
 			next({ name: defaultRoute })
 			return
 		}
@@ -746,9 +743,7 @@ router.beforeEach(async (to, from, next) => {
 		if (goingToLoginPage) {
 			next()
 		} else {
-			if (to.name == 'Site Login') {
-				next()
-			} else if (!hasTeamPrivileges) {
+			if (!hasTeamPrivileges) {
 				logoutWithTeamError()
 			} else {
 				next({ name: 'Login', query: { redirect: to.href } })

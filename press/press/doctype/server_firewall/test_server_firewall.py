@@ -70,6 +70,27 @@ class TestServerFirewallDashboardEditing(FrappeTestCase):
 		self.assertEqual(saved.owner, owner)
 		self.assertEqual(saved.docstatus, 0)
 
+	def test_a_bare_unspecified_source_is_rejected_because_it_matches_no_traffic(self):
+		for source, suggestion in (("0.0.0.0", "0.0.0.0/0"), ("::", "::/0")):
+			with self.subTest(source=source):
+				firewall = ServerFirewall("Server Firewall", self.firewall.name)
+				firewall.append("rules", {"source": source, "port": 22, "protocol": "TCP", "action": "Deny"})
+
+				with self.assertRaisesRegex(
+					frappe.ValidationError, f"To match every address, use {suggestion}"
+				):
+					firewall.save()
+
+	def test_an_explicit_any_source_is_accepted(self):
+		self.firewall.append(
+			"rules", {"source": "0.0.0.0/0", "port": 22, "protocol": "TCP", "action": "Deny"}
+		)
+		self.firewall.append("rules", {"source": "::/0", "port": 22, "protocol": "TCP", "action": "Deny"})
+		self.firewall.save()
+
+		saved = frappe.get_doc("Server Firewall", self.firewall.name)
+		self.assertEqual([rule.source for rule in saved.rules], ["0.0.0.0/0", "::/0"])
+
 	def test_another_team_cannot_write_the_rules_table(self):
 		other_team = create_test_press_admin_team()
 

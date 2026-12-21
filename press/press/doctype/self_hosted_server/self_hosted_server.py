@@ -27,10 +27,8 @@ class SelfHostedServer(Document):
 		from press.press.doctype.self_hosted_site_apps.self_hosted_site_apps import (
 			SelfHostedSiteApps,
 		)
-		from press.press.doctype.site_analytics_app.site_analytics_app import SiteAnalyticsApp
 
 		agent_password: DF.Password | None
-		apps: DF.Table[SiteAnalyticsApp]
 		architecture: DF.Data | None
 		bench_directory: DF.Data | None
 		cluster: DF.Link | None
@@ -181,7 +179,7 @@ class SelfHostedServer(Document):
 			)
 			play = ansible.run()
 			if play.status == "Success":
-				self.append_to_apps()
+				self.set_frappe_version()
 		except Exception:
 			log_error("Self Hosted Apps Issue", server=self.as_dict())
 
@@ -215,35 +213,21 @@ class SelfHostedServer(Document):
 			log_error("Append to Sites Failed", server=self.as_dict())
 		self.save()
 
-	def append_to_apps(self):
-		"""
-		Append apps from existing bench to `apps` child table
-		Appends app name, app version and app branch
-		"""
+	def set_frappe_version(self):
+		"""Set the Frappe version from the branch of frappe on the existing bench"""
 		ansible_play = frappe.get_last_doc("Ansible Play", {"server": self.name})
 		ansible_task_op = frappe.get_value(
 			"Ansible Task",
 			{"play": ansible_play.name, "task": "Get Versions from Current Bench"},
 			"output",
 		).replace("'", '"')
-		task_output = json.loads(ansible_task_op)
-		temp_task_result = task_output  # Removing risk of mutating the same loop variable
-		for i, app in enumerate(temp_task_result):  # Rearrange JSON if frappe isn't first app
-			if app["app"] == "frappe" and i > 0:
-				task_output[i], task_output[0] = task_output[0], task_output[i]
 		try:
-			for app in task_output:
-				self.append(
-					"apps",
-					{"app_name": app["app"], "version": app["version"], "branch": app["branch"]},
-				)
-				if app["app"] == "frappe":
-					self.frappe_version = self.map_branch_to_version(app["branch"])
+			frappe_app = next(app for app in json.loads(ansible_task_op) if app["app"] == "frappe")
+			self.frappe_version = self.map_branch_to_version(frappe_app["branch"])
 			self.status = "Active"
-
 		except Exception:
 			self.status = "Broken"
-			log_error("Appending Apps Error", server=self.as_dict())
+			log_error("Setting Frappe Version Error", server=self.as_dict())
 		self.save()
 
 	@frappe.whitelist()

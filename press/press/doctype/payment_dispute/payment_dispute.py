@@ -6,8 +6,6 @@ from __future__ import annotations
 # import frappe
 from frappe.model.document import Document
 
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
-
 
 class PaymentDispute(Document):
 	# begin: auto-generated types
@@ -26,15 +24,4 @@ class PaymentDispute(Document):
 		status: DF.Data | None
 	# end: auto-generated types
 
-	def after_insert(self):
-		message = f"""
-			Dispute {self.event_type}!
-
-			Email: {self.email}
-			Dispute ID: `{self.dispute_id}`
-			Event: `{self.event_type}`
-			Reason: `{self.reason}`
-			Status: `{self.status}`
-			[Payment reference on Stripe Dashboard](https://dashboard.stripe.com/payments/{self.payment_intent})
-		"""
-		TelegramMessage.enqueue(message=message, topic="Disputes", group="Billing")
+	pass

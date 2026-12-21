@@ -690,8 +690,8 @@ def get_partner_leads(
 ) -> list[dict] | None:
 	team = get_current_team()
 	filters: dict = {"partner_team": team}
-	if lead_name:
-		filters["lead_name"] = ("like", f"%{lead_name}%")
+	if lead_name and lead_name.strip():
+		filters["lead_name"] = ("like", f"%{lead_name.strip()}%")
 	if status and status != "All":
 		filters["status"] = status
 	if source and source != "All":
@@ -710,7 +710,7 @@ def get_partner_leads(
 
 @frappe.whitelist()
 @role_guard.api("partner")
-def get_lead_owners() -> list[dict] | None:
+def get_lead_owners(all_teams: bool = False) -> list[dict] | None:
 	PartnerLead = frappe.qb.DocType("Partner Lead")
 	User = frappe.qb.DocType("User")
 	query = (
@@ -721,6 +721,9 @@ def get_lead_owners() -> list[dict] | None:
 		.distinct()
 		.groupby(PartnerLead.lead_owner)
 	)
+	# Only Frappe staff can see the owners of other partners' leads
+	if not (all_teams and frappe.local.system_user()):
+		query = query.where(PartnerLead.partner_team == get_current_team())
 	owners = query.run(as_dict=True)
 	return [{"label": d.full_name, "value": d.lead_owner} for d in owners]
 

@@ -6,6 +6,8 @@ import json
 
 import frappe
 from frappe.model.document import Document
+from frappe.query_builder import Interval
+from frappe.query_builder.functions import Now
 
 from press.utils import log_error
 from press.utils.billing import get_razorpay_client
@@ -27,6 +29,12 @@ class RazorpayWebhookLog(Document):
 		payload: DF.Code | None
 		payment_id: DF.Data | None
 	# end: auto-generated types
+
+	@staticmethod
+	def clear_old_logs(days: int = 365):
+		"""The payload holds the email, phone and UPI ID or wallet of the payer."""
+		logs = frappe.qb.DocType("Razorpay Webhook Log")
+		frappe.db.delete(logs, filters=logs.creation < Now() - Interval(days=days))
 
 	def after_insert(self):
 		payment_record = frappe.get_doc("Razorpay Payment Record", {"order_id": self.name})
