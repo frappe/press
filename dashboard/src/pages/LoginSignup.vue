@@ -285,6 +285,26 @@
 									v-model="email"
 									required
 								/>
+								<div class="mt-4 flex items-center text-p-base">
+									<input
+										id="agreed-to-terms"
+										type="checkbox"
+										class="h-3.5 w-3.5 rounded-sm border-outline-gray-4 bg-surface-white text-ink-gray-9 transition hover:border-outline-gray-5 hover:shadow-sm focus:border-outline-gray-8 focus:ring-0 focus:ring-offset-0 focus-visible:ring-2 focus-visible:ring-outline-gray-3 active:border-outline-gray-6 active:bg-surface-gray-2"
+										v-model="agreedToTerms"
+										required
+									/>
+									<label for="agreed-to-terms" class="ml-2 text-ink-gray-6">
+										I agree to the
+										<a
+											class="text-ink-gray-9 underline hover:text-ink-gray-7"
+											href="https://frappecloud.com/policies"
+											target="_blank"
+											rel="noopener noreferrer"
+										>
+											Terms & Policies
+										</a>
+									</label>
+								</div>
 								<Button
 									class="mt-4"
 									:loading="$resources.signup.loading"
@@ -301,18 +321,7 @@
 							class="mt-4 flex flex-col"
 							v-if="!hasForgotPassword && !isOauthLogin && !is2FA"
 						>
-							<div class="text-p-base" v-if="$route.name === 'Signup'">
-								<span class="text-ink-gray-6">
-									{{ 'By signing up, you agree to our ' }}
-								</span>
-								<a
-									class="text-ink-gray-9 underline hover:text-ink-gray-7"
-									href="https://frappecloud.com/policies"
-								>
-									Terms & Policies
-								</a>
-							</div>
-							<div class="mt-2" v-if="!(otpRequested || resetPasswordEmailSent)">
+							<div v-if="!(otpRequested || resetPasswordEmailSent)">
 								<span class="text-p-base text-ink-gray-6">
 									{{
 										$route.name == 'Login'
@@ -495,6 +504,7 @@ export default {
 			password: null,
 			otpResendCountdown: 0,
 			resetPasswordEmailSent: false,
+			agreedToTerms: false,
 			on2FARecovery: false,
 			showReactivateAccountDialog: Boolean(window.account_disabled),
 		};
@@ -552,6 +562,7 @@ export default {
 					product: this.$route.query.product,
 					aid: this.getAidIfAny(),
 					url_args: JSON.stringify(this.$route.query),
+					agreed_to_terms: this.agreedToTerms,
 				},
 				onSuccess(account_request) {
 					this.account_request = account_request;

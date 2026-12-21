@@ -29,6 +29,7 @@ from press.guards import mfa
 from press.guards.role_guard import roles_enabled, skip_roles
 from press.overrides import login_after_signup
 from press.press.doctype.account_request.account_request import filter_ad_click_url_args
+from press.press.doctype.signup_consent.signup_consent import record_signup_consent
 from press.press.doctype.team.team import (
 	Team,
 	get_child_team_members,
@@ -66,7 +67,11 @@ def signup(
 	referrer: str | None = None,
 	aid: str | None = None,
 	url_args: str | None = None,
+	agreed_to_terms: bool = False,
 ) -> str:
+	if not agreed_to_terms:
+		frappe.throw(_("Please agree to the Terms & Policies to sign up"))
+
 	frappe.utils.validate_email_address(email, True)
 
 	email = email.strip().lower()
@@ -110,6 +115,7 @@ def signup(
 		# so a returning visitor's pre-signup browsing still stitches.
 		frappe.db.set_value("Account Request", account_request, "pulse_anonymous_id", aid)
 
+	record_signup_consent(email, account_request)
 	return account_request
 
 
