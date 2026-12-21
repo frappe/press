@@ -11,5 +11,6 @@ def is_team_marked_for_deletion(team: str) -> bool:
 	owner = frappe.db.get_value("Team", team, "user")
 	if not owner:
 		return False
-	confirmed = {"email": owner, "status": "Pending Approval"}
-	return is_deleted_user(owner) or bool(frappe.db.exists("Personal Data Deletion Request", confirmed))
+	# A failed deletion has disabled the user and erased part of the team
+	started = {"email": owner, "status": ("in", ("Confirmed", "Failed"))}
+	return is_deleted_user(owner) or bool(frappe.db.exists("Account Deletion Request", started))
