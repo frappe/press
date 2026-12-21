@@ -8,18 +8,32 @@
         <p class="mb-4 font-bold">
             {{ subject }}
         </p>
-        <p class="mb-6">
-            Unfortunately, we must bring to your attention that your site hosted on Frappe Cloud has been temporarily <strong>suspended</strong> due to <strong>exceeding disk / database usage</strong> for consecutive 7 days.<br>
-            <br>
-            To continue using your Frappe Cloud site, please upgrade the plan of your site<br>
-            <br>
-            <strong>Once you upgrade to a new plan, your site will be activated immediately.</strong><br>
-            <br>
-            If there is no action taken, your site will be archived after 3 weeks.
+        <p class="mb-4">
+            We <strong>suspended</strong> your site on Frappe Cloud because its disk or database usage stayed
+            above the plan limits for {{ suspend_after_days }} days.
+        </p>
+        <p class="mb-4">
+            To reactivate your site, upgrade to a higher plan.
+            <strong>When you upgrade the plan, we reactivate your site immediately.</strong>
+            For the steps, read
+            <a class="text-blue-600 underline" href="https://docs.frappe.io/cloud/how-to-change-a-site-plan">How to change a site plan</a>.
+        </p>
+        <p class="mb-4">
+            If you want to reduce the storage of your site instead, contact
+            <a class="text-blue-600 underline" href="https://support.frappe.io">Frappe Cloud Support</a>.
+            {% if troubleshoot_link %}
+            You can also ask <a class="text-blue-600 underline" href="{{ troubleshoot_link }}">Troubleshoot</a>, the assistant in your dashboard,
+            for tips on how to reduce storage.
+            {% endif %}
+            We reactivate your site when its usage is within the plan limits again.
+        </p>
+        <p class="mb-4">
+            If you do not take action, we archive your site 3 weeks after the suspension.
         </p>
 
+        {{ utils.button('Change Plan', plan_link, true) }}
         {{ utils.separator() }}
-		{{ utils.signature() }}
+        {{ utils.signature() }}
     </div>
 </td>
 
