@@ -1,20 +1,19 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
-import json
 from unittest.mock import Mock, patch
 
 import frappe
 from frappe.query_builder import Table
 from frappe.tests.utils import FrappeTestCase
 
-from press.press.doctype.team.test_team import create_paid_invoice, create_test_team
-from press.press.doctype.team_deletion_request.user_erasure import (
+from press.account_deletion.user_erasure import (
 	SMALL_TABLE_ROWS,
 	Column,
 	UserErasure,
 	audit_column,
 )
+from press.press.doctype.team.test_team import create_paid_invoice, create_test_team
 from press.press.doctype.user_2fa.test_user_2fa import create_test_user_2fa
 from press.press.doctype.user_2fa.user_2fa import User2FA
 from press.press.doctype.user_ssh_key.test_user_ssh_key import create_test_user_ssh_key
@@ -28,35 +27,19 @@ class TestUserErasure(FrappeTestCase):
 		create_deleted_user()
 		self.team = create_test_team()
 		self.user = self.team.user
-		# Test users get every role, and staff accounts are never erased
+		# Test users get every role
 		frappe.db.set_value("User", self.user, "user_type", "Website User")
-		with patch("frappe.sendmail"):
-			self.request = self.team.delete(workflow=True)
-		self.row = self.request.users_anonymized[0]
 
 	def tearDown(self):
 		frappe.db.rollback()
 
-	@patch("press.press.doctype.team_deletion_request.user_erasure.SLOW_COLUMN_SECONDS", new=0)
-	def test_erasure_records_the_duration_and_rows_of_a_slow_column(self):
-		UserErasure(self.row, str(self.team.name)).erase()
-
-		filters = {"parent": self.request.name, "step": "erase_users: tabTeam.user"}
-		timing = frappe.db.get_value("Team Deletion Step Timing", filters, ["duration", "rows"], as_dict=True)
-		self.assertGreaterEqual(timing.duration, 0)
-		self.assertEqual(timing.rows, 1)
-
-	@patch("press.press.doctype.team_deletion_request.timing.monotonic", new=Mock(return_value=0.0))
-	def test_erasure_records_no_duration_for_a_fast_column(self):
-		UserErasure(self.row, str(self.team.name)).erase()
-
-		filters = {"parent": self.request.name, "step": ("like", "erase_users: %")}
-		self.assertFalse(frappe.db.exists("Team Deletion Step Timing", filters))
+	def erase(self):
+		UserErasure(str(self.user), [str(self.team.name)]).erase()
 
 	def test_erasure_gives_owned_and_linked_records_to_the_placeholder_and_deletes_the_user(self):
 		frappe.db.set_value("Team", self.team.name, "owner", self.user, update_modified=False)
 
-		UserErasure(self.row, str(self.team.name)).erase()
+		self.erase()
 
 		self.assertFalse(frappe.db.exists("User", self.user))
 		self.assertEqual(frappe.db.get_value("Team", self.team.name, "user"), DELETED_USER)
@@ -83,7 +66,7 @@ class TestUserErasure(FrappeTestCase):
 		invitee = create_test_team().user
 		frappe.db.set_value("Notification Settings", invitee, "user", self.user)
 
-		UserErasure(self.row, str(self.team.name)).erase()
+		self.erase()
 
 		self.assertFalse(frappe.db.exists("Notification Settings", self.user))
 		self.assertTrue(frappe.db.exists("Notification Settings", invitee))
@@ -99,7 +82,7 @@ class TestUserErasure(FrappeTestCase):
 			{"doctype": "Email Group Member", "email_group": group.name, "email": self.user}
 		).insert()
 
-		UserErasure(self.row, str(self.team.name)).erase()
+		self.erase()
 
 		self.assertFalse(frappe.db.exists("Comment", {"reference_name": self.user}))
 		self.assertFalse(frappe.db.exists("Comment", {"subject": ("like", f"%{self.user}%")}))
@@ -117,13 +100,13 @@ class TestUserErasure(FrappeTestCase):
 			{"doctype": "OAuth Authorization Code", "user": self.user, "authorization_code": code}
 		).db_insert()
 
-		UserErasure(self.row, str(self.team.name)).erase()
+		self.erase()
 
 		self.assertFalse(frappe.db.exists("OAuth Bearer Token", token))
 		self.assertFalse(frappe.db.exists("OAuth Authorization Code", code))
 
 	def test_erasure_deletes_team_membership_instead_of_reassigning_it(self):
-		UserErasure(self.row, str(self.team.name)).erase()
+		self.erase()
 
 		self.assertFalse(frappe.db.exists("Team Member", {"user": self.user}))
 		self.assertFalse(frappe.db.exists("Team Member", {"user": DELETED_USER, "parent": self.team.name}))
@@ -132,7 +115,7 @@ class TestUserErasure(FrappeTestCase):
 		create_test_user_ssh_key(self.user)
 		create_test_user_2fa(self.user)
 
-		UserErasure(self.row, str(self.team.name)).erase()
+		self.erase()
 
 		self.assertFalse(frappe.db.exists("User SSH Key", {"user": ("in", [self.user, DELETED_USER])}))
 		self.assertFalse(frappe.db.exists("User 2FA", {"user": ("in", [self.user, DELETED_USER])}))
@@ -147,7 +130,7 @@ class TestUserErasure(FrappeTestCase):
 		passwords = frappe.qb.from_(auth).select(auth.name).where(auth.name.isin([self.user, *codes]))
 		self.assertTrue(passwords.run())
 
-		UserErasure(self.row, str(self.team.name)).erase()
+		self.erase()
 
 		self.assertFalse(passwords.run())
 		self.assertFalse(frappe.db.exists("User 2FA Recovery Code", {"name": ("in", codes)}))
@@ -156,19 +139,10 @@ class TestUserErasure(FrappeTestCase):
 	def test_erasure_replaces_the_email_and_name_on_comments_of_the_user(self):
 		comment = self.team.add_comment("Comment", "hello", comment_email=self.user, comment_by="Jane Doe")
 
-		UserErasure(self.row, str(self.team.name)).erase()
+		self.erase()
 
 		values = frappe.db.get_value("Comment", comment.name, ["comment_email", "comment_by"], as_dict=True)
 		self.assertEqual(values, {"comment_email": DELETED_USER, "comment_by": "Deleted User"})
-
-	def test_erasure_saves_progress_so_a_retry_skips_erased_columns(self):
-		self.row.erased_columns = json.dumps(["tabTeam.user"])
-
-		UserErasure(self.row, str(self.team.name)).erase()
-
-		self.assertEqual(frappe.db.get_value("Team", self.team.name, "user"), self.user)
-		erased = json.loads(frappe.db.get_value(self.row.doctype, self.row.name, "erased_columns"))
-		self.assertIn("tabTeam.owner", erased)
 
 
 class TestAuditColumnChoice(FrappeTestCase):

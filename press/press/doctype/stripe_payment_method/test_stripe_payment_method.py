@@ -129,7 +129,7 @@ class TestStripePaymentMethod(FrappeTestCase):
 		self.assertRaisesRegex(Exception, "stripe unavailable", payment_method.delete)
 		mock_stripe.return_value.PaymentMethod.detach.assert_called_once_with("pm_test123")
 
-	@patch("press.press.doctype.team_deletion_request.payment_erasure.get_stripe")
+	@patch("press.account_deletion.payment_erasure.get_stripe")
 	@patch("press.press.doctype.stripe_payment_method.stripe_payment_method.get_stripe")
 	def test_disabling_the_team_blanks_detaches_and_deletes_every_card_and_clears_the_default(
 		self, card_stripe: Mock, erasure_stripe: Mock
@@ -148,7 +148,7 @@ class TestStripePaymentMethod(FrappeTestCase):
 		self.assertFalse(frappe.db.get_value("Team", self.team.name, "default_payment_method"))
 		self.assertEqual(frappe.db.get_value("Team", self.team.name, "enabled"), 0)
 
-	@patch("press.press.doctype.team_deletion_request.payment_erasure.get_stripe")
+	@patch("press.account_deletion.payment_erasure.get_stripe")
 	def test_disabling_the_team_for_its_deletion_keeps_the_cards_for_the_erasure(self, erasure_stripe: Mock):
 		card = insert_payment_method(self.team.name, "pm_kept")
 

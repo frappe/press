@@ -7,26 +7,25 @@ import frappe
 import stripe
 from frappe.tests import IntegrationTestCase
 
+from press.account_deletion.erasure import erase
+from press.press.doctype.account_deletion_request.test_account_deletion_request import create_request
 from press.press.doctype.team.test_team import create_paid_invoice, create_test_team
-from press.press.doctype.team_deletion_request.personal_data_erasure import FAILURE_COMMENT, erase
 
-PAYMENT_ERASURE = "press.press.doctype.team_deletion_request.payment_erasure"
+PAYMENT_ERASURE = "press.account_deletion.payment_erasure"
 
 
 @patch("frappe.db.commit", new=Mock())
 @patch(f"{PAYMENT_ERASURE}.get_razorpay_client")
 @patch(f"{PAYMENT_ERASURE}.get_stripe")
 class TestOwnedTeamBillingErasure(IntegrationTestCase):
-	"""An owner deletes their account. Their teams stay, without the payment and billing data."""
+	"""An owner deletes their account. Their teams stay for the invoices, without personal data."""
 
 	def setUp(self):
 		super().setUp()
 		self.email = f"{frappe.generate_hash(length=10)}@example.com"
 		self.team = create_test_team(email=self.email)
-		with patch("frappe.sendmail"):
-			request = {"doctype": "Personal Data Deletion Request", "email": self.email}
-			self.request = frappe.get_doc(request).insert(ignore_permissions=True)
-		self.request.db_set("status", "Pending Approval")
+		self.request = create_request(self.email)
+		self.request.db_set("status", "Confirmed")
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -50,7 +49,7 @@ class TestOwnedTeamBillingErasure(IntegrationTestCase):
 	def status(self) -> str:
 		return frappe.db.get_value(self.request.doctype, self.request.name, "status")
 
-	def test_owner_deletion_erases_the_payment_and_billing_data_of_the_team(
+	def test_owner_deletion_erases_the_payment_data_and_removes_the_members(
 		self, get_stripe: Mock, get_razorpay_client: Mock
 	):
 		card = self.add_payment_data(get_stripe, get_razorpay_client)
@@ -71,7 +70,8 @@ class TestOwnedTeamBillingErasure(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Team", self.team.name, fields), (0, None, None, None))
 		self.assertFalse(frappe.db.exists("Stripe Payment Method", card))
 		self.assertTrue(frappe.db.exists("Invoice", invoice.name))
-		self.assertTrue(frappe.db.exists("Team Member", {"parent": self.team.name, "user": member}))
+		self.assertFalse(frappe.db.exists("Team Member", {"parent": self.team.name}))
+		self.assertTrue(frappe.db.exists("User", member))
 
 	def test_owner_deletion_blanks_the_card_without_the_country_that_stripe_cannot_unset(
 		self, get_stripe: Mock, get_razorpay_client: Mock
@@ -112,9 +112,8 @@ class TestOwnedTeamBillingErasure(IntegrationTestCase):
 
 		self.erase()
 
-		self.assertEqual(self.status(), "Pending Approval")
-		filters = {"reference_doctype": self.request.doctype, "reference_name": self.request.name}
-		self.assertEqual(frappe.get_last_doc("Comment", filters=filters).content, FAILURE_COMMENT)
+		self.assertEqual(self.status(), "Confirmed")
+		self.assertEqual(frappe.db.get_value(self.request.doctype, self.request.name, "failures"), 1)
 		self.assertTrue(frappe.db.exists("User", self.email))
 		self.assertEqual(frappe.db.get_value("Team", self.team.name, "stripe_customer_id"), "cus_owner")
 
@@ -145,7 +144,7 @@ class TestOwnedTeamBillingErasure(IntegrationTestCase):
 		delete.side_effect = delete_customer
 
 		self.erase()
-		self.assertEqual(self.status(), "Pending Approval")
+		self.assertEqual(self.status(), "Confirmed")
 		self.assertTrue(frappe.db.exists("User", self.email))
 
 		self.erase()
