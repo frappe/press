@@ -235,7 +235,9 @@ const consequences = computed(() => {
 			`You can log in and restore the account until ${deletionDate.value}.`,
 		]
 	}
-	const archived = archiveDays.value ? ` after ${archiveDays.value} days` : ''
+	const archived = archiveDays.value
+		? ` after ${archiveDays.value} days`
+		: ' later'
 	return [
 		'Your account is disabled, and billing stops.',
 		`Your active sites are suspended now, and archived${archived}.`,
