@@ -21,6 +21,14 @@ from frappe.utils.oauth import get_oauth2_authorize_url, get_oauth_keys
 from frappe.utils.password import get_decrypted_password
 from frappe.website.utils import build_response
 
+from press.account_deletion.schedule import (
+	GRACE_PERIOD_DAYS,
+	cancel_scheduled_deletion,
+	get_deletion_requirements,
+	get_scheduled_request,
+	get_teams_to_restore,
+	schedule_deletion,
+)
 from press.guards import mfa
 from press.guards.role_guard import roles_enabled, skip_roles
 from press.overrides import login_after_signup
@@ -35,7 +43,6 @@ from press.utils import (
 	docs,
 	get_country_info,
 	get_current_team,
-	get_disabled_team_of_user,
 	is_user_part_of_team,
 	log_error,
 )
@@ -455,9 +462,33 @@ def active_servers():
 
 @frappe.whitelist()
 def disable_account(totp_code: str | None):
-	user = frappe.session.user
 	team = get_current_team(get_doc=True)
+	validate_account_owner(team, totp_code, _("disable"))
+	team.disable_account()
 
+
+@frappe.whitelist()
+def schedule_account_deletion(totp_code: str | None = None):
+	"""The owner can restore the account at login until the date that this returns."""
+	team = get_current_team(get_doc=True)
+	validate_account_owner(team, totp_code, _("delete"))
+	return schedule_deletion(frappe.session.user).delete_after
+
+
+@frappe.whitelist()
+def account_deletion_requirements():
+	from press.press.doctype.site.site import ARCHIVE_AFTER_SUSPEND_DAYS
+
+	return {
+		"grace_period_days": GRACE_PERIOD_DAYS,
+		"archive_after_suspend_days": ARCHIVE_AFTER_SUSPEND_DAYS,
+		"teams": get_deletion_requirements(frappe.session.user),
+	}
+
+
+def validate_account_owner(team: Team, totp_code: str | None, action: str):
+	"""Disable and delete need the owner, and their 2FA code when they use 2FA."""
+	user = frappe.session.user
 	if is_2fa_enabled(user):
 		if not totp_code:
 			frappe.throw("Please enter the code from your authenticator app to continue.")
@@ -468,10 +499,8 @@ def disable_account(totp_code: str | None):
 
 	if user != team.user:
 		frappe.throw(
-			f"Only the team owner can disable this account. Please ask the team owner to do this. {docs.doc_link(docs.DISABLE_ACCOUNT)}."
+			f"Only the team owner can {action} this account. Please ask the team owner to do this. {docs.doc_link(docs.DISABLE_ACCOUNT)}."
 		)
-
-	team.disable_account()
 
 
 @frappe.whitelist()
@@ -492,17 +521,21 @@ def enable_account():
 @frappe.whitelist()
 def reactivate_account():
 	"""Enable the account of the logged in user, on their way in from the login page"""
-	team_name = get_disabled_team_of_user(frappe.session.user)
-	if not team_name:
+	user = frappe.session.user
+	teams = get_teams_to_restore(user)
+	if not teams and not get_scheduled_request(user):
 		frappe.throw(
 			"You don't have a disabled account to reactivate. Please log in with the account you disabled."
 		)
 
 	# The team is disabled, so every permission check on it fails for this session.
 	with user_utils.as_administrator():
-		Team("Team", team_name).enable_account()
+		for team in teams:
+			Team("Team", team).enable_account()
+		# When no team was left to enable, the restore still cancels the deletion
+		cancel_scheduled_deletion(user)
 
-	return team_name
+	return teams[0] if teams else None
 
 
 @frappe.whitelist(allow_guest=True)
