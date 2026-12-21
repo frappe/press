@@ -77,6 +77,10 @@ export default {
 						url: 'press.api.partner.get_partner_leads',
 						auto: true,
 						initialData: [],
+						onError() {
+							// Drop the old rows, they do not match the new filters
+							this.$resources.list.setData([])
+						},
 						transform(data) {
 							return data.map((d) => {
 								return {
@@ -153,6 +157,7 @@ export default {
 							type: 'select',
 							fieldname: 'status',
 							label: 'Status',
+							class: 'sm:w-48',
 							options: [
 								'All',
 								'Open',
@@ -172,6 +177,7 @@ export default {
 							type: 'select',
 							fieldname: 'source',
 							label: 'Lead Source',
+							class: 'sm:w-44',
 							options: [
 								{ label: 'All', value: 'All' },
 								{ label: 'Partner Owned', value: 'Partner Owned' },
@@ -183,6 +189,7 @@ export default {
 							type: 'select',
 							fieldname: 'lead_owner',
 							label: 'Lead Owner',
+							class: 'sm:w-44',
 							options: [
 								{ label: 'All', value: 'All' },
 								...leadOwners.map((owner) => ({
@@ -195,6 +202,7 @@ export default {
 							type: 'checkbox',
 							fieldname: 'is_starter_pack',
 							label: 'Starter Pack',
+							class: 'whitespace-nowrap',
 						},
 					]
 				},
@@ -204,7 +212,7 @@ export default {
 						params: { leadId: row.name },
 					})
 				},
-				primaryAction: () => {
+				primaryAction: ({ listResource: leads }) => {
 					return {
 						label: 'Add Lead',
 						variant: 'solid',
@@ -215,6 +223,10 @@ export default {
 							return renderDialog(
 								h(NewPartnerLead, {
 									modelValue: true,
+									onSuccess: () => {
+										leads.reload()
+										this.$resources.leadStats.reload()
+									},
 								}),
 							)
 						},

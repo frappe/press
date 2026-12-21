@@ -33,14 +33,15 @@ from press.press.doctype.site_migration.site_migration import (
 	get_ongoing_migration,
 	process_site_migration_job_update,
 )
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.utils import log_error, timer
 from press.utils.redact import redact_secrets
 from press.utils.user import as_administrator
 
 AGENT_LOG_KEY = "agent-jobs"
 AGENT_JOB_TIMEOUT_HOURS = 4
-# fail_old_jobs gives up on a job this old, so the poller skips it too
+# fail_old_jobs gives up on a job this old, so the poller skips it too.
+# This is the real limit of a job's timeout: keep MAXIMUM_AGENT_JOB_TIMEOUT in press/agent.py
+# and the agent's MAX_TIMEOUT under it.
 STUCK_JOB_DAYS = 2
 
 BYPASS_AGENT_JOB_HALT = ["Change Bench Directory", "Remove Redis Localhost Bind"]
@@ -229,10 +230,14 @@ class AgentJob(Document):
 			else:
 				monitor = None
 
+			job = self.as_dict()
+			# The request carries passwords such as mariadb_root_password, and the log file keeps them
+			job.pop("request_data", None)
+			job.pop("request_files", None)
 			data = {
 				"monitor": monitor,
 				"timestamp": frappe.utils.now(),
-				"job": self.as_dict(),
+				"job": job,
 			}
 			serialized = json.dumps(data, sort_keys=True, default=str, separators=(",", ":"))
 			frappe.cache().rpush(AGENT_LOG_KEY, serialized)
@@ -389,17 +394,6 @@ class AgentJob(Document):
 	def validate_dashboard_cancellation(self):
 		if self.job_type not in DASHBOARD_CANCELLABLE_JOB_TYPES:
 			frappe.throw(f"{self.job_type} jobs can't be cancelled")
-
-		# Without a backup the failed update has nothing to recover from, so
-		# cancelling would leave the site broken on the destination bench.
-		if self.job_type == "Update Site Migrate" and frappe.db.exists(
-			"Site Update", {"update_job": self.name, "skipped_backups": 1}
-		):
-			frappe.throw(
-				"This site update started with backups skipped. "
-				"Without a backup the site cannot be rolled back to the old bench. "
-				"Wait for the update to finish."
-			)
 
 	def on_trash(self):
 		steps = frappe.get_all("Agent Job Step", filters={"agent_job": self.name})
@@ -739,7 +733,8 @@ def fail_old_jobs():
 		{
 			"job_id": 0,
 			"creation": ("<", add_days(None, -STUCK_JOB_DAYS)),
-			"status": ("!=", "Delivery Failure"),
+			# A 4xx answer finishes a job with job_id 0, so skip finished jobs
+			"status": ("in", ["Undelivered", "Pending", "Running"]),
 		},
 		limit=100,
 		order_by="RAND()",
@@ -797,14 +792,26 @@ def lock_doc_updated_by_job(job_name):
 
 
 def redact_job_data(data):
-	# Only the free text fields; other keys carry results that callbacks read back
-	if not isinstance(data, dict):
-		return data
+	# Only the free text fields, at any depth; other keys carry results that callbacks read back
+	if isinstance(data, dict):
+		return {key: _redact_job_value(key, value) for key, value in data.items()}
+	if isinstance(data, list):
+		return [redact_job_data(item) for item in data]
+	return data
 
-	return {
-		**data,
-		**{key: redact_secrets(data[key]) for key in FREE_TEXT_JOB_DATA_KEYS if key in data},
-	}
+
+def _redact_job_value(key, value):
+	# Some steps nest results, e.g. {"tables": {table: {"command": ...}}}
+	if key in FREE_TEXT_JOB_DATA_KEYS and _is_text(value):
+		return redact_secrets(value)
+	return redact_job_data(value)
+
+
+def _is_text(value):
+	# An argv list can hold ints (ports) or None, but not nested results
+	if isinstance(value, list | tuple):
+		return not any(isinstance(part, dict | list | tuple) for part in value)
+	return isinstance(value, str)
 
 
 def update_job(job_name, job):
@@ -984,6 +991,8 @@ def get_undelivered_jobs_for_server(server, job_types):
 			"server_type": server.server_type,
 			"retry_count": (">", 0),
 			"job_type": ("in", job_types),
+			# fail_old_jobs gives up on these; a late retry would run a stale request
+			"creation": (">", add_days(None, -STUCK_JOB_DAYS)),
 		},
 		["name", "job_type"],
 		ignore_ifnull=True,  # job type is mandatory and next_retry_at has to be set for retry
@@ -1227,6 +1236,10 @@ def process_job_updates(job_name: str, response_data: dict | None = None):  # no
 			Bench.process_recover_update_inplace(job)
 		elif job.job_type == "Fetch Database Table Schema":
 			process_fetch_database_table_schema_job_update(job)
+		elif job.job_type == "Prune Logs":
+			from press.press.doctype.site.log_pruning import process_prune_logs_job_update
+
+			process_prune_logs_job_update(job)
 		elif job.job_type == "Fetch Backup Jobs":
 			from press.press.doctype.site_backup.backup_history import (
 				process_fetch_backup_jobs_update,
@@ -1378,7 +1391,6 @@ def flush():
 	try:
 		# Fetch all entries without removing from cache
 		logs = frappe.cache().lrange(AGENT_LOG_KEY, 0, -1)
-		print("LOGS", logs)
 		if logs:
 			logs = list(map(frappe.safe_decode, logs))
 			with open(log_file, "a", os.O_NONBLOCK) as f:
@@ -1403,59 +1415,6 @@ def update_query_result_status_timestamps(results):
 
 		if result.end:
 			result.end = convert_utc_to_system_timezone(result.end).replace(tzinfo=None)
-
-
-def agent_poll_count_stats(from_datetime, to_datetime, min_count, duration):
-	rows = frappe.get_all(
-		"Scheduled Job Log",
-		filters=[
-			["creation", ">=", from_datetime],
-			["creation", "<", to_datetime],
-			["scheduled_job_type", "=", "agent_job.poll_pending_jobs"],
-		],
-		fields=["DATE_FORMAT(creation, '%Y-%m-%d %H:%i:00') as timestamp", "count(*) as count"],
-		order_by="timestamp ASC",
-		group_by="timestamp",
-	)
-	found = {frappe.utils.get_datetime(row["timestamp"]): row["count"] for row in rows}
-	total_count = sum(found.values())
-	average_count = total_count / len(found)
-	filtered_data = {key: value for key, value in found.items() if value < 10}
-	sorted_dict = dict(sorted(filtered_data.items(), key=lambda item: item[1]))
-	top_min_count = dict(list(sorted_dict.items())[:min_count])
-
-	telegram_message = f"""Agent Polling Count {duration} Report
-
-	Average Count: {average_count:.2f}
-
-	Top {min_count} Minimum Values (≤10):
-	"""
-
-	if top_min_count:
-		for i, item in enumerate(top_min_count, 1):
-			timestamp_str = frappe.utils.format_datetime(item, "dd MMM yyyy, HH:mm")
-			telegram_message = telegram_message + f"\n{i}. 🕒 {timestamp_str} → Count: {top_min_count[item]}"
-	else:
-		telegram_message = telegram_message + "\nNo entries found with count ≤ 10"
-
-	telegram_message = telegram_message + f"\n\nFound {len(filtered_data)} entries with count ≤ 10"
-	TelegramMessage.enqueue(message=telegram_message, topic="Signups")
-
-
-def agent_poll_count_stats_hourly():
-	min_count = 3
-	duration = "Hourly"
-	start_time = frappe.utils.add_to_date(None, hours=-1)
-	end_time = frappe.utils.add_to_date(None, minutes=-1)
-	agent_poll_count_stats(start_time, end_time, min_count, duration)
-
-
-def agent_poll_count_stats_daily():
-	min_count = 12
-	duration = "Daily"
-	start_time = frappe.utils.add_to_date(None, hours=-24)
-	end_time = frappe.utils.add_to_date(None, minutes=-1)
-	agent_poll_count_stats(start_time, end_time, min_count, duration)
 
 
 @frappe.whitelist()

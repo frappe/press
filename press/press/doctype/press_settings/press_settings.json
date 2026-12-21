@@ -59,6 +59,7 @@
 		"column_break_38",
 		"frappeio_authentication_section",
 		"disable_frappe_auth",
+		"enforce_frappe_io_login_for_employees",
 		"frappe_url",
 		"frappeio_api_key",
 		"column_break_39",
@@ -78,6 +79,9 @@
 		"offsite_backups_access_key_id",
 		"offsite_backups_secret_access_key",
 		"offsite_backups_count",
+		"oci_offsite_backups_section",
+		"oci_offsite_backups_access_key_id",
+		"oci_offsite_backups_secret_access_key",
 		"backups_section",
 		"backup_interval",
 		"backup_offset",
@@ -108,6 +112,11 @@
 		"clone_directory",
 		"build_directory",
 		"build_server",
+		"use_live_load_build_scheduler",
+		"build_io_threshold",
+		"build_cpu_threshold",
+		"build_memory_threshold",
+		"build_ramp_window",
 		"minimum_rebuild_memory",
 		"new_bench_concurrency_limit",
 		"column_break_66",
@@ -150,12 +159,6 @@
 		"standby_queue_size",
 		"cleanup_standby_site_pool",
 		"integrations_tab",
-		"telegram_section",
-		"telegram_chat_id",
-		"column_break_65",
-		"telegram_bot_token",
-		"telegram_webhook_secret",
-		"set_telegram_webhook",
 		"mailgun_settings_section",
 		"mailgun_api_key",
 		"mailgun_webhook_signing_key",
@@ -210,6 +213,23 @@
 		"column_break_pqic",
 		"raven_secret_access_key",
 		"raven_incidents_channel",
+		"disable_press_job_failure_alerts",
+		"cloud_v2_section",
+		"cloud_v2_base_url",
+		"column_break_uwrg",
+		"cloud_v2_auth_token",
+		"troubleshoot_section",
+		"troubleshoot_provider",
+		"troubleshoot_base_url",
+		"column_break_troubleshoot",
+		"troubleshoot_model",
+		"troubleshoot_context_tokens",
+		"troubleshoot_api_key",
+		"helpdesk_section",
+		"helpdesk_url",
+		"column_break_helpdesk",
+		"helpdesk_api_key",
+		"helpdesk_api_secret",
 		"marketplace_tab",
 		"marketplace_settings_section",
 		"max_allowed_screenshots",
@@ -248,12 +268,9 @@
 		"monitor_server",
 		"monitor_token",
 		"press_monitoring_password",
-		"send_telegram_notifications",
 		"column_break_jlzi",
 		"log_server",
 		"anthropic_api_key",
-		"telegram_alert_chat_id",
-		"telegram_alerts_chat_group",
 		"send_email_notifications",
 		"email_recipients",
 		"section_break_nloq",
@@ -268,7 +285,6 @@
 		"disable_agent_job_deduplication",
 		"disable_binlog_indexer_service",
 		"disable_database_audit_service",
-		"enable_mcp",
 		"column_break_rdlr",
 		"disable_auto_retry",
 		"disallow_disposable_emails",
@@ -548,12 +564,12 @@
 		{
 			"fieldname": "offsite_backups_access_key_id",
 			"fieldtype": "Data",
-			"label": "Access Key ID"
+			"label": "AWS Access Key ID"
 		},
 		{
 			"fieldname": "offsite_backups_secret_access_key",
 			"fieldtype": "Password",
-			"label": "Secret Access Key"
+			"label": "AWS Secret Access Key"
 		},
 		{
 			"depends_on": "eval:doc.backup_rotation_scheme==\"FIFO\"",
@@ -561,6 +577,22 @@
 			"fieldname": "offsite_backups_count",
 			"fieldtype": "Int",
 			"label": "Total Backups Count"
+		},
+		{
+			"description": "Used for Backup Buckets with the OCI provider. Create a Customer Secret Key in OCI.",
+			"fieldname": "oci_offsite_backups_section",
+			"fieldtype": "Section Break",
+			"label": "OCI Offsite Backups"
+		},
+		{
+			"fieldname": "oci_offsite_backups_access_key_id",
+			"fieldtype": "Data",
+			"label": "OCI Access Key ID"
+		},
+		{
+			"fieldname": "oci_offsite_backups_secret_access_key",
+			"fieldtype": "Password",
+			"label": "OCI Secret Access Key"
 		},
 		{
 			"fieldname": "backups_section",
@@ -830,36 +862,6 @@
 			"label": "Integrations"
 		},
 		{
-			"fieldname": "telegram_section",
-			"fieldtype": "Section Break",
-			"label": "Telegram"
-		},
-		{
-			"fieldname": "telegram_chat_id",
-			"fieldtype": "Data",
-			"label": "Telegram Chat ID"
-		},
-		{
-			"fieldname": "column_break_65",
-			"fieldtype": "Column Break"
-		},
-		{
-			"fieldname": "telegram_bot_token",
-			"fieldtype": "Password",
-			"label": "Telegram Bot Token"
-		},
-		{
-			"fieldname": "telegram_webhook_secret",
-			"fieldtype": "Password",
-			"label": "Telegram Webhook Secret",
-			"read_only": 1
-		},
-		{
-			"fieldname": "set_telegram_webhook",
-			"fieldtype": "Button",
-			"label": "Set Telegram Webhook"
-		},
-		{
 			"fieldname": "mailgun_settings_section",
 			"fieldtype": "Section Break",
 			"label": "Mailgun"
@@ -1067,11 +1069,6 @@
 			"label": "Monitoring"
 		},
 		{
-			"fieldname": "telegram_alert_chat_id",
-			"fieldtype": "Data",
-			"label": "Telegram Alert Chat ID"
-		},
-		{
 			"fieldname": "monitor_server",
 			"fieldtype": "Link",
 			"label": "Monitor Server",
@@ -1130,12 +1127,6 @@
 			"fieldname": "app_include_script",
 			"fieldtype": "Data",
 			"label": "App Include Script"
-		},
-		{
-			"fieldname": "telegram_alerts_chat_group",
-			"fieldtype": "Link",
-			"label": "Telegram Alerts Chat Group",
-			"options": "Telegram Group"
 		},
 		{
 			"default": "0",
@@ -1342,6 +1333,38 @@
 			"options": "Server"
 		},
 		{
+			"default": "0",
+			"description": "Send builds to the build server with the most free I/O, CPU and memory, read live from its agent",
+			"fieldname": "use_live_load_build_scheduler",
+			"fieldtype": "Check",
+			"label": "Use Live Load Build Scheduler"
+		},
+		{
+			"default": "0.8",
+			"fieldname": "build_io_threshold",
+			"fieldtype": "Float",
+			"label": "Build I/O Threshold"
+		},
+		{
+			"default": "0.85",
+			"fieldname": "build_cpu_threshold",
+			"fieldtype": "Float",
+			"label": "Build CPU Threshold"
+		},
+		{
+			"default": "0.85",
+			"fieldname": "build_memory_threshold",
+			"fieldtype": "Float",
+			"label": "Build Memory Threshold"
+		},
+		{
+			"default": "2",
+			"description": "A build started within this many minutes is still uploading its context, so its server looks less busy than it is",
+			"fieldname": "build_ramp_window",
+			"fieldtype": "Int",
+			"label": "Build Ramp Window (Minutes)"
+		},
+		{
 			"default": "10",
 			"fieldname": "tls_renewal_queue_size",
 			"fieldtype": "Int",
@@ -1501,12 +1524,6 @@
 			"label": "Max Concurrent Physical Restorations"
 		},
 		{
-			"default": "1",
-			"fieldname": "send_telegram_notifications",
-			"fieldtype": "Check",
-			"label": "Send Telegram Notifications"
-		},
-		{
 			"fieldname": "column_break_jlzi",
 			"fieldtype": "Column Break"
 		},
@@ -1546,6 +1563,13 @@
 			"fieldname": "disable_frappe_auth",
 			"fieldtype": "Check",
 			"label": "Disable Frappe Auth"
+		},
+		{
+			"default": "0",
+			"description": "Users with an @frappe.io or @erpnext.com email can log in only with frappe.io.",
+			"fieldname": "enforce_frappe_io_login_for_employees",
+			"fieldtype": "Check",
+			"label": "Require frappe.io Login for Frappe Employees"
 		},
 		{
 			"fieldname": "section_break_nloq",
@@ -1797,9 +1821,10 @@
 			"label": "General"
 		},
 		{
+			"description": "Public IPs or networks of the Press production host, one per line. Server firewalls always allow them. During a move to a new host, list the old and the new IP.",
 			"fieldname": "production_server_ip",
-			"fieldtype": "Data",
-			"label": "Production Server IP"
+			"fieldtype": "Small Text",
+			"label": "Production Server IPs"
 		},
 		{
 			"default": "30",
@@ -1858,12 +1883,6 @@
 			"fieldname": "auto_upgrade_dependencies",
 			"fieldtype": "Check",
 			"label": "Auto Upgrade Dependencies"
-		},
-		{
-			"default": "0",
-			"fieldname": "enable_mcp",
-			"fieldtype": "Check",
-			"label": "Enable MCP"
 		},
 		{
 			"fieldname": "pulse_section",
@@ -1946,11 +1965,104 @@
 			"fieldname": "raven_incidents_channel",
 			"fieldtype": "Data",
 			"label": "Raven Incidents Channel"
+		},
+		{
+			"default": "0",
+			"description": "Stop posting to the server alerts channel when a Create Server, Archive Server or Resize Server job fails",
+			"fieldname": "disable_press_job_failure_alerts",
+			"fieldtype": "Check",
+			"label": "Disable Press Job Failure Alerts"
+		},
+		{
+			"fieldname": "cloud_v2_section",
+			"fieldtype": "Section Break",
+			"label": "Cloud v2"
+		},
+		{
+			"fieldname": "cloud_v2_base_url",
+			"fieldtype": "Data",
+			"label": "Base URL"
+		},
+		{
+			"fieldname": "column_break_uwrg",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "cloud_v2_auth_token",
+			"fieldtype": "Password",
+			"label": "Authentication Token"
+		},
+		{
+			"fieldname": "troubleshoot_section",
+			"fieldtype": "Section Break",
+			"label": "Troubleshoot",
+			"description": "The model behind the Troubleshoot assistant"
+		},
+		{
+			"default": "OpenAI",
+			"fieldname": "troubleshoot_provider",
+			"fieldtype": "Select",
+			"label": "Provider",
+			"options": "OpenAI\nAnthropic",
+			"description": "The API the endpoint speaks: OpenAI Chat Completions or Anthropic Messages"
+		},
+		{
+			"fieldname": "troubleshoot_base_url",
+			"fieldtype": "Data",
+			"label": "Base URL",
+			"description": "The endpoint the provider's SDK calls, such as a Frappe Cloud v2 inference URL"
+		},
+		{
+			"fieldname": "column_break_troubleshoot",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "troubleshoot_model",
+			"fieldtype": "Data",
+			"label": "Model"
+		},
+		{
+			"default": "128000",
+			"description": "The model's context window. A chat that nears it is wrapped up, and a long chat asks the user to start a new one.",
+			"fieldname": "troubleshoot_context_tokens",
+			"fieldtype": "Int",
+			"label": "Context Window (tokens)"
+		},
+		{
+			"fieldname": "troubleshoot_api_key",
+			"fieldtype": "Password",
+			"label": "API Key"
+		},
+		{
+			"fieldname": "helpdesk_section",
+			"fieldtype": "Section Break",
+			"label": "Helpdesk",
+			"description": "Where Troubleshoot files the support tickets that users create from its drafts"
+		},
+		{
+			"default": "https://support.frappe.io",
+			"fieldname": "helpdesk_url",
+			"fieldtype": "Data",
+			"label": "URL"
+		},
+		{
+			"fieldname": "column_break_helpdesk",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "helpdesk_api_key",
+			"fieldtype": "Data",
+			"label": "API Key"
+		},
+		{
+			"fieldname": "helpdesk_api_secret",
+			"fieldtype": "Password",
+			"label": "API Secret"
 		}
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-10-30 12:00:00.000000",
+	"modified": "2026-12-15 01:03:53.587281",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",

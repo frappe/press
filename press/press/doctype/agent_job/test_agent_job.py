@@ -22,6 +22,7 @@ from press.press.doctype.agent_job.agent_job import (
 	AgentJob,
 	cancel_job_from_dashboard,
 	fail_old_jobs,
+	get_undelivered_jobs_for_server,
 	lock_doc_updated_by_job,
 	update_job,
 	update_step,
@@ -334,6 +335,30 @@ class TestAgentJob(FrappeTestCase):
 
 		self.assertEqual(frappe.db.get_value("Agent Job", job.name, "status"), "Delivery Failure")
 
+	def test_fail_old_jobs_leaves_finished_jobs_that_were_never_delivered_alone(self):
+		# The agent refused these with a 4xx, so they finished without a job_id
+		failed = create_test_agent_job(status="Failure", job_id=0)
+		succeeded = create_test_agent_job(status="Success", job_id=0)
+		self._make_old(failed.name)
+		self._make_old(succeeded.name)
+
+		fail_old_jobs()
+
+		self.assertEqual(frappe.db.get_value("Agent Job", failed.name, "status"), "Failure")
+		self.assertEqual(frappe.db.get_value("Agent Job", succeeded.name, "status"), "Success")
+
+	def test_retry_skips_undelivered_jobs_that_fail_old_jobs_gives_up_on(self):
+		recent = create_test_agent_job()
+		old = create_test_agent_job(server=recent.server)
+		for job in (recent, old):
+			frappe.db.set_value("Agent Job", job.name, "retry_count", 1, update_modified=False)
+		self._make_old(old.name)
+		server = frappe._dict(server=recent.server, server_type="Server")
+
+		jobs = get_undelivered_jobs_for_server(server, [recent.job_type])
+
+		self.assertEqual(jobs[(recent.server, "Server")], [recent.name])
+
 	def test_no_duplicate_undelivered_job(self):
 		site = create_test_site()
 		site.update_site_config({"maintenance_mode": "1"})
@@ -391,7 +416,7 @@ class TestCancelJob(FrappeTestCase):
 
 		job.validate_dashboard_cancellation()  # doesn't raise
 
-	def test_dashboard_cant_cancel_a_site_update_that_skipped_backups(self):
+	def test_dashboard_can_cancel_a_site_update_that_skipped_backups(self):
 		job = create_test_agent_job(job_type="Update Site Migrate", status="Running", job_id=42)
 		site_update = frappe.get_doc(
 			doctype="Site Update",
@@ -402,11 +427,7 @@ class TestCancelJob(FrappeTestCase):
 		)
 		site_update.db_insert()
 
-		self.assertRaisesRegex(
-			frappe.ValidationError,
-			"backups skipped",
-			job.validate_dashboard_cancellation,
-		)
+		job.validate_dashboard_cancellation()  # doesn't raise
 
 
 class TestCancelJobFromDashboard(FrappeTestCase):
@@ -648,6 +669,59 @@ class TestAgentJobNotifications(FrappeTestCase):
 		details = get_details(self.restore_job(public=True), "", "")
 
 		self.assertFalse(details["is_actionable"])
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_disk_full_in_lowercase_from_docker_on_dedicated_server_is_actionable(self):
+		job = self.new_bench_job(
+			"docker: failed to register layer: write /home/frappe/frappe-bench/apps/frappe/setup.py:"
+			" no space left on device"
+		)
+		frappe.db.set_value("Server", job.server, "public", False)
+
+		details = get_details(job, "", "")
+
+		self.assertTrue(details["is_actionable"])
+		self.assertEqual(details["title"], "Server disk full")
+
+	DOCKER_DISK_FULL_OUTPUT = (
+		"docker: failed to register layer: write /home/frappe/frappe-bench/apps/frappe/setup.py:"
+		" no space left on device"
+	)
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_deploy_on_full_shared_server_suggests_another_shared_server(self):
+		job = self.new_bench_job(self.DOCKER_DISK_FULL_OUTPUT)
+		frappe.db.set_value("Server", job.server, "provider", "Hetzner")
+
+		details = get_details(job, "", "")
+
+		self.assertTrue(details["is_actionable"])
+		self.assertEqual(details["title"], "Deploy failed because the shared server is out of disk space")
+		self.assertIn("Move Site To Another Shared Server", details["message"])
+		group = frappe.db.get_value("Bench", job.bench, "group")
+		self.assertIn(f"/dashboard/groups/{group}/sites", details["message"])
+		self.assertEqual(details["assistance_url"], DOC_URLS[JobErr.SHARED_SERVER_DISK_FULL])
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_deploy_on_full_aws_shared_server_is_not_actionable(self):
+		job = self.new_bench_job(self.DOCKER_DISK_FULL_OUTPUT)
+		frappe.db.set_value("Server", job.server, "provider", "AWS EC2")
+
+		self.assertFalse(get_details(job, "", "")["is_actionable"])
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	@patch("press.press.doctype.agent_job.agent_job_notifications.frappe.db.commit", new=Mock())
+	def test_deploy_on_full_shared_server_notifies_the_bench_team(self):
+		job = self.new_bench_job(self.DOCKER_DISK_FULL_OUTPUT)
+		frappe.db.set_value("Server", job.server, "provider", "Hetzner")
+
+		send_job_failure_notification(job)
+
+		notification = frappe.get_last_doc(
+			"Press Notification", {"document_type": "Agent Job", "document_name": job.name}
+		)
+		self.assertEqual(notification.team, frappe.db.get_value("Bench", job.bench, "team"))
+		self.assertTrue(notification.is_actionable)
 
 	NODE_MODULES_OUTPUT = "cp: cannot stat 'sites/./assets/dummy_app/node_modules': No such file or directory"
 
@@ -899,6 +973,21 @@ class TestAgentJobOutputRedaction(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 
+	def test_creation_log_leaves_out_the_request_that_carries_passwords(self):
+		job = frappe.new_doc("Agent Job")
+		job.job_type = "Create User"
+		job.request_data = json.dumps({"mariadb_root_password": "fake-root-password"})
+		job.request_files = json.dumps({"config": "fake-file-secret"})
+		cache = Mock()
+
+		with patch("press.press.doctype.agent_job.agent_job.frappe.cache", return_value=cache):
+			job.log_creation()
+
+		logged = cache.rpush.call_args.args[1]
+		self.assertNotIn("fake-root-password", logged)
+		self.assertNotIn("fake-file-secret", logged)
+		self.assertEqual(json.loads(logged)["job"]["job_type"], "Create User")
+
 	def test_masks_password_attribute_in_traceback_variables(self):
 		text = "self = BackupGenerator(db_name='_db1', password='fake-db-password', user='_db1')"
 
@@ -938,7 +1027,7 @@ class TestAgentJobOutputRedaction(FrappeTestCase):
 	def test_masks_credentials_in_url_and_keeps_commit_hash(self):
 		self.assertEqual(
 			redact_secrets(
-				"hash 6c876ea06963ec90ffbc0673e65b48328680fdd8: https://x-access-token:ghs_abc@github.com/a/b"
+				"hash 6c876ea06963ec90ffbc0673e65b48328680fdd8: https://x-access-token:ghs_abc@github.com/a/b"  # pragma: allowlist secret
 			),
 			"hash 6c876ea06963ec90ffbc0673e65b48328680fdd8: https://********@github.com/a/b",
 		)
@@ -996,3 +1085,34 @@ class TestAgentJobOutputRedaction(FrappeTestCase):
 		values = set_value.call_args.args[2]
 		for field in ("output", "traceback", "data"):
 			self.assertNotIn("leaked", values[field])
+
+	def test_update_step_redacts_commands_nested_under_table_results_and_keeps_structure(self):
+		table_result = {
+			"command": "mysqldump -h db -P 3306 -u _db1 -pleaked _db1 tabUser",
+			"output": "",
+			"returncode": 0,
+		}
+		step = {
+			"start": None,
+			"end": None,
+			"duration": None,
+			"status": "Success",
+			"data": {
+				"tables": {"tabUser": table_result},
+				"restored": [{"command": ["mariadb", "-P", 3306, "-u", "_db1", "-pleaked"]}],
+				"command": ["mysqldump", "-P", 3306, "-pleaked"],
+			},
+		}
+
+		with patch("press.press.doctype.agent_job.agent_job.frappe.db.set_value") as set_value:
+			update_step("step-name", step)
+
+		stored = set_value.call_args.args[2]["data"]
+		self.assertNotIn("leaked", stored)
+		data = json.loads(stored)
+		self.assertEqual(
+			data["tables"]["tabUser"]["command"],
+			"mysqldump -h db -P 3306 -u _db1 -p******** _db1 tabUser",
+		)
+		self.assertEqual(data["tables"]["tabUser"]["returncode"], 0)
+		self.assertEqual(data["command"], "mysqldump -P 3306 -p********")

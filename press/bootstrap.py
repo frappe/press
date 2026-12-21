@@ -22,9 +22,6 @@ BENCH_PATH = ""
 CLONE_DIRECTORY = os.path.join(BENCH_PATH, "clones")
 BUILD_DIRECTORY = os.path.join(BENCH_PATH, "builds")
 
-TELEGRAM_CHAT_ID = ""
-TELEGRAM_BOT_TOKEN = ""
-
 AGENT_REPOSITORY_OWNER = ""
 GITHUB_ACCESS_TOKEN = ""
 
@@ -167,17 +164,6 @@ def setup_monitoring(settings):
 	settings.monitor_token = frappe.generate_hash()
 	settings.press_monitoring_password = frappe.generate_hash()
 
-	frappe.get_doc(
-		{
-			"doctype": "Telegram Group",
-			"name": "Alerts",
-			"chat_id": TELEGRAM_CHAT_ID,
-		}
-	).insert()
-
-	settings.telegram_alerts_chat_group = "Alerts"
-	settings.telegram_bot_token = TELEGRAM_BOT_TOKEN
-
 	settings.save()
 	settings.reload()
 
@@ -277,11 +263,11 @@ def setup_teams():
 	from press.api.account import signup
 	from press.press.doctype.team.team import Team
 
-	signup("cloud@erpnext.com")
+	signup("cloud@erpnext.com", agreed_to_terms=True)
 	request = frappe.get_all("Account Request", ["*"], {"email": "cloud@erpnext.com"}, limit=1)[0]
 	cloud = Team.create_new(request, "Frappe", "Cloud", "FrappeCloud@1", "India", False)
 
-	signup("aditya@erpnext.com")
+	signup("aditya@erpnext.com", agreed_to_terms=True)
 	request = frappe.get_all("Account Request", ["*"], {"email": "aditya@erpnext.com"}, limit=1)[0]
 	aditya = Team.create_new(request, "Aditya", "Hase", "AdityaHase@1", "India", False)
 

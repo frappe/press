@@ -28,7 +28,6 @@ if typing.TYPE_CHECKING:
 	)
 
 
-@patch.object(AlertmanagerWebhookLog, "send_telegram_notification", new=Mock())
 @patch.object(AlertmanagerWebhookLog, "react", new=Mock())
 @patch(
 	"press.press.doctype.alertmanager_webhook_log.alertmanager_webhook_log.enqueue_doc",

@@ -1,0 +1,152 @@
+{
+	"actions": [],
+	"autoname": "hash",
+	"creation": "2026-12-07 11:19:09.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"conversation",
+		"role",
+		"message",
+		"section_break_response",
+		"model",
+		"message_id",
+		"stop_reason",
+		"column_break_usage",
+		"input_tokens",
+		"output_tokens",
+		"cache_creation_input_tokens",
+		"cache_read_input_tokens",
+		"cost",
+		"section_break_raw",
+		"discarded",
+		"raw_response"
+	],
+	"fields": [
+		{
+			"fieldname": "conversation",
+			"fieldtype": "Link",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Conversation",
+			"options": "Troubleshoot Conversation",
+			"reqd": 1
+		},
+		{
+			"fieldname": "role",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Role",
+			"options": "user\nassistant\nsystem\ntool",
+			"reqd": 1
+		},
+		{
+			"description": "The whole message in the provider's own format: Anthropic Messages API or OpenAI Chat Completions",
+			"fieldname": "message",
+			"fieldtype": "JSON",
+			"label": "Message",
+			"reqd": 1
+		},
+		{
+			"depends_on": "eval:doc.role == \"assistant\"",
+			"fieldname": "section_break_response",
+			"fieldtype": "Section Break",
+			"label": "Response"
+		},
+		{
+			"fieldname": "model",
+			"fieldtype": "Data",
+			"label": "Model"
+		},
+		{
+			"fieldname": "message_id",
+			"fieldtype": "Data",
+			"label": "Message ID"
+		},
+		{
+			"fieldname": "stop_reason",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"label": "Stop Reason"
+		},
+		{
+			"fieldname": "column_break_usage",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "input_tokens",
+			"fieldtype": "Int",
+			"label": "Input Tokens"
+		},
+		{
+			"fieldname": "output_tokens",
+			"fieldtype": "Int",
+			"label": "Output Tokens"
+		},
+		{
+			"fieldname": "cache_creation_input_tokens",
+			"fieldtype": "Int",
+			"label": "Cache Creation Input Tokens"
+		},
+		{
+			"fieldname": "cache_read_input_tokens",
+			"fieldtype": "Int",
+			"label": "Cache Read Input Tokens"
+		},
+		{
+			"description": "At the prices in Troubleshoot Settings when the reply came in",
+			"fieldname": "cost",
+			"fieldtype": "Float",
+			"label": "Cost (USD)",
+			"precision": "6"
+		},
+		{
+			"collapsible": 1,
+			"fieldname": "section_break_raw",
+			"fieldtype": "Section Break",
+			"label": "Raw Response"
+		},
+		{
+			"default": "0",
+			"description": "A reply that was cut off and asked for again. It counts for cost, but the chat leaves it out.",
+			"fieldname": "discarded",
+			"fieldtype": "Check",
+			"label": "Discarded"
+		},
+		{
+			"description": "The provider's whole response, to look into odd replies",
+			"fieldname": "raw_response",
+			"fieldtype": "JSON",
+			"label": "Raw Response"
+		}
+	],
+	"in_create": 1,
+	"index_web_pages_for_search": 1,
+	"links": [],
+	"modified": "2026-12-09 20:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Press",
+	"name": "Troubleshoot Message",
+	"naming_rule": "Random",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"delete": 1,
+			"export": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager"
+		},
+		{
+			"read": 1,
+			"report": 1,
+			"role": "Press Support Engineer"
+		}
+	],
+	"row_format": "Dynamic",
+	"sort_field": "creation",
+	"sort_order": "ASC",
+	"states": [],
+	"title_field": "role"
+}

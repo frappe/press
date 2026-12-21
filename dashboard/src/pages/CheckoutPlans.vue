@@ -1,4 +1,5 @@
 <template>
+	<ErrorMessage class="m-2" :message="$resources.changeSitePlan.error" />
 	<div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
 		<div
 			v-for="plan in subscription.plans"
@@ -55,19 +56,20 @@ export default {
 		'step',
 		'secretKey',
 		'subscription',
-		'team',
 	],
 	resources: {
 		changeSitePlan() {
 			return {
 				url: 'press.api.developer.marketplace.change_site_plan',
+				onSuccess: () => {
+					this.$emit('update:step', 4);
+				},
 			};
 		},
 	},
 	methods: {
 		selectPlan(plan) {
 			this.$emit('update:selectedPlan', plan);
-			this.capturePosthogEvent();
 
 			if (Object.keys(this.subscription.address).length > 0) {
 				if (this.subscription.has_billing_info) {
@@ -75,7 +77,6 @@ export default {
 						secret_key: this.secretKey,
 						plan: plan.name,
 					});
-					this.$emit('update:step', 4);
 				} else {
 					this.$emit('update:step', 3);
 				}
@@ -95,13 +96,6 @@ export default {
 				features.push('Product warranty + Support');
 			}
 			return features;
-		},
-		capturePosthogEvent() {
-			if (window.posthog) {
-				window.posthog.capture('fc_subscribe_plan_selected', {
-					distinct_id: this.team,
-				});
-			}
 		},
 	},
 };

@@ -14,7 +14,13 @@ from press.guards import settings
 from press.utils import disposable_emails, get_country_info, is_valid_email_address, log_error
 from press.utils import otp as otp_purpose
 from press.utils.otp import OneTimePassword
-from press.utils.telemetry import capture
+
+# The keys of the IP lookup that Press reads later. The precise location, the ISP and the network are left out.
+GEO_LOCATION_KEYS = ("continent", "country", "countryCode", "mobile", "regionName", "timezone")
+
+
+def minimize_geo_location(geo_location: dict) -> dict:
+	return {key: geo_location[key] for key in GEO_LOCATION_KEYS if key in geo_location}
 
 
 class AccountRequest(Document):
@@ -91,7 +97,7 @@ class AccountRequest(Document):
 
 		self.ip_address = frappe.local.request_ip
 		geo_location = self.get_country_info() or {}
-		self.geo_location = json.dumps(geo_location, indent=1, sort_keys=True)
+		self.geo_location = json.dumps(minimize_geo_location(geo_location), indent=1, sort_keys=True)
 		self.state = geo_location.get("regionName")
 		self.country = geo_location.get("country")
 		self.is_mobile = geo_location.get("mobile", False)
@@ -149,29 +155,8 @@ class AccountRequest(Document):
 			)
 
 	def after_insert(self):
-		# Telemetry: Only capture if it's not a saas signup or invited by parent team. Also don't capture if user already have a team
-		if not (
-			frappe.db.exists("Team", {"user": self.email})
-			or self.is_saas_signup()
-			or self.invited_by_parent_team
-		):
-			# Telemetry: Account Request Created
-			capture("account_request_created", "fc_signup", self.email)
-
-		if self.is_saas_signup() and self.is_using_new_saas_flow():
-			# Telemetry: Account Request Created
-			capture("account_request_created", "fc_product_trial", self.email)
-
-		if self.is_saas_signup() and not self.is_using_new_saas_flow():
-			# If user used oauth, we don't need to verification email but to track the event in stat, send this dummy event
-			capture("verification_email_sent", "fc_signup", self.email)
-			capture("clicked_verify_link", "fc_signup", self.email)
-
 		if self.send_email:
 			self.send_verification_email(self.signup_otp.generate())
-		if self.oauth_signup:
-			# Telemetry: simulate verification email sent
-			capture("verification_email_sent", "fc_signup", self.email)
 
 	def get_country_info(self):
 		return get_country_info()
@@ -271,9 +256,6 @@ class AccountRequest(Document):
 			{
 				"invited_by": self.invited_by,
 				"link": url,
-				"read_pixel_path": get_url(
-					f"/api/method/press.utils.telemetry.capture_read_event?email={self.email}"
-				),
 				"otp": otp,
 			}
 		)
@@ -283,14 +265,6 @@ class AccountRequest(Document):
 					"image_path": "https://github.com/frappe/gameplan/assets/9355208/447035d0-0686-41d2-910a-a3d21928ab94"
 				}
 			)
-		# Telemetry: Verification Email Sent
-		if not (self.is_saas_signup() or self.invited_by_parent_team):
-			# Telemetry: Verification Mail Sent
-			capture("verification_email_sent", "fc_signup", self.email)
-		if self.is_using_new_saas_flow():
-			# Telemetry: Verification Email Sent for new saas flow when coming from product page
-			capture("verification_email_sent", "fc_product_trial", self.name)
-
 		try:
 			frappe.sendmail(
 				sender=sender,

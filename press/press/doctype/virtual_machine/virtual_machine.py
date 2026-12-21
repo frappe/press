@@ -841,6 +841,7 @@ class VirtualMachine(Document):
 				"ansible_memtotal_mb": memory,
 				"mariadb_root_password": server.get_password("mariadb_root_password"),
 				"db_port": server.db_port or 3306,
+				"is_unified_server": server.is_unified_server,
 			}
 		if server.doctype == "Server" and server.is_unified_server:
 			database_server: DatabaseServer = frappe.get_doc("Database Server", server.database_server)
@@ -850,6 +851,7 @@ class VirtualMachine(Document):
 				"ansible_memtotal_mb": memory,
 				"mariadb_root_password": database_server.get_password("mariadb_root_password"),
 				"db_port": database_server.db_port or 3306,
+				"is_unified_server": True,
 			}
 
 		return None
@@ -898,6 +900,9 @@ class VirtualMachine(Document):
 			context.update(
 				{
 					"log_requests": True,
+					"mariadb_monitor_password": frappe.get_doc("Cluster", server.cluster).get_password(
+						"mariadb_monitor_password"
+					),
 					"mariadb_config": frappe.render_template(
 						"press/playbooks/roles/mariadb/templates/mariadb.cnf",
 						mariadb_context,
@@ -2367,6 +2372,21 @@ class VirtualMachine(Document):
 		self.sync()
 
 	@frappe.whitelist()
+	def convert_to_gp3a(self, volume_id):
+		if self.cloud_provider != "AWS EC2":
+			return
+		volume = find(self.volumes, lambda v: v.volume_id == volume_id)
+		# TrimOnAttach takes effect only after the volume is reattached (or the instance is stopped and started)
+		self.client().modify_volume(
+			VolumeId=volume.volume_id,
+			VolumeType="gp3a",
+			Iops=max(volume.iops or 0, 3000),
+			Throughput=max(volume.throughput or 0, 125),
+			TrimOnAttach="enabled",
+		)
+		self.sync()
+
+	@frappe.whitelist()
 	@safe_for_readers
 	def get_oci_volume_performance(self):
 		if self.cloud_provider == "OCI":
@@ -3006,8 +3026,8 @@ class VirtualMachine(Document):
 		cluster: Cluster = frappe.get_doc("Cluster", cluster_name)
 		client: HetznerClient = self.client()
 		try:
-			servers = client.servers.get_all()
-			instance_ids = frappe.get_all(
+			servers = {str(server.id): server for server in client.servers.get_all()}
+			machines = frappe.get_all(
 				"Virtual Machine",
 				filters={
 					"status": ("not in", ("Terminated", "Draft")),
@@ -3016,16 +3036,14 @@ class VirtualMachine(Document):
 					"instance_id": ("is", "set"),
 					"skip_sync": False,
 				},
-				pluck="instance_id",
+				fields=["name", "instance_id"],
 			)
-			instance_ids = set(instance_ids)
-			# filter out non-existing instances
-			servers = [server for server in servers if str(server.id) in instance_ids]
 
-			for server in servers:
-				machine: VirtualMachine = frappe.get_doc("Virtual Machine", {"instance_id": str(server.id)})
+			for row in machines:
+				machine = VirtualMachine("Virtual Machine", row.name)
 				try:
-					machine.sync(server_instance=server)
+					# A server missing from the list is fetched by id, so a deleted one becomes Terminated
+					machine.sync(server_instance=servers.get(row.instance_id))
 					frappe.db.commit()  # release lock
 				except Exception:
 					log_error("Virtual Machine Sync Error", virtual_machine=machine.name)
@@ -3103,13 +3121,21 @@ class VirtualMachine(Document):
 
 		return volume_id
 
-	def attach_new_volume_hetzner(self, size, iops=None, throughput=None, log_activity: bool = True):
+	def attach_new_volume_hetzner(
+		self,
+		size,
+		iops=None,
+		throughput=None,
+		log_activity: bool = True,
+		is_temporary_volume: bool = False,
+		name: str | None = None,
+	):
 		_ = iops
 		_ = throughput
 
 		volume_create_request = self.client().volumes.create(
 			size=size,
-			name=f"{self.name}-vol-{frappe.generate_hash(length=8)}",
+			name=name or f"{self.name}-vol-{frappe.generate_hash(length=8)}",
 			format="ext4",
 			automount=False,
 			server=self.get_hetzner_server_instance(fetch_data=False),
@@ -3117,6 +3143,10 @@ class VirtualMachine(Document):
 		volume_create_request.action.wait_until_finished(HETZNER_ACTION_RETRIES)
 		for action in volume_create_request.next_actions:
 			action.wait_until_finished(HETZNER_ACTION_RETRIES)
+
+		if is_temporary_volume:
+			self.append("temporary_volumes", {"device": volume_create_request.volume.linux_device})
+			self.save()
 
 		if log_activity and (server := self.get_server()):
 			log_server_activity(
@@ -3127,6 +3157,20 @@ class VirtualMachine(Document):
 			)
 
 		return volume_create_request.volume.id
+
+	def attach_temporary_volume_hetzner(self, name: str, size: int) -> str:
+		"""Attach the temporary volume with this name. Create it only when no volume has the name, so a retry reuses it."""
+		volume = self.client().volumes.get_by_name(name)
+		if not volume:
+			return str(self.attach_new_volume_hetzner(size, is_temporary_volume=True, name=name))
+
+		if not volume.server:
+			server = self.get_hetzner_server_instance(fetch_data=False)
+			volume.attach(server, automount=False).wait_until_finished(HETZNER_ACTION_RETRIES)
+		if not find(self.temporary_volumes, lambda row: row.device == volume.linux_device):
+			self.append("temporary_volumes", {"device": volume.linux_device})
+			self.save()
+		return str(volume.id)
 
 	@frappe.whitelist()
 	def attach_new_volume(self, size, iops=None, throughput=None, log_activity: bool = True):

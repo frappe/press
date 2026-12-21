@@ -1,5 +1,3 @@
-from press.api.account import get_frappe_io_auth_url
-
 from . import __version__ as app_version
 
 app_name = "press"
@@ -69,7 +67,7 @@ website_route_rules = [
 ]
 
 website_redirects = [
-	{"source": "/dashboard/f-login", "target": get_frappe_io_auth_url() or "/"},
+	{"source": "/dashboard/f-login", "target": "/api/method/press.api.account.login_with_frappe_io"},
 	{
 		"source": "/suspended-site",
 		"target": "/api/method/press.api.handle_suspended_site_redirection",
@@ -215,7 +213,6 @@ scheduler_events = {
 		"press.experimental.doctype.referral_bonus.referral_bonus.credit_referral_bonuses",
 		"press.press.doctype.log_counter.log_counter.record_counts",
 		"press.press.doctype.site_version_audit.site_version_audit.record_audit",
-		"press.press.doctype.incident.incident.notify_ignored_servers",
 		"press.press.doctype.database_server.database_server.unindex_mariadb_binlogs",
 		"press.press.doctype.database_server.database_server.remove_uploaded_binlogs_from_disk",
 		"press.press.doctype.database_server.database_server.remove_uploaded_binlogs_from_s3",
@@ -225,6 +222,8 @@ scheduler_events = {
 		"press.press.doctype.team.team.check_budget_alerts",
 		"press.press.doctype.site.site.archive_creation_failed_sites",
 		"press.press.doctype.server.server.process_running_benches_on_server",
+		# TODO: turn on once Troubleshoot's spend history no longer lives only on the deleted messages
+		# "press.press.doctype.troubleshoot_conversation.retention.delete_old_conversations",
 	],
 	"daily_long": [
 		"press.press.doctype.site_adoption_snapshot.site_adoption_snapshot.record_daily_snapshot",
@@ -234,7 +233,6 @@ scheduler_events = {
 		"press.press.audit.plan_audit",
 		"press.press.audit.check_app_server_replica_benches",
 		"press.press.doctype.invoice.invoice.finalize_unpaid_prepaid_credit_invoices",
-		"press.press.doctype.bench.bench.sync_analytics",
 		"press.saas.doctype.saas_app_subscription.saas_app_subscription.suspend_prepaid_subscriptions",
 		"press.press.doctype.backup_restoration_test.backup_test.archive_backup_test_sites",
 		"press.press.doctype.payout_order.payout_order.create_marketplace_payout_orders",
@@ -245,11 +243,10 @@ scheduler_events = {
 		"press.press.doctype.payment_due_extension.payment_due_extension.remove_payment_due_extension",
 		"press.press.doctype.tls_certificate.tls_certificate.notify_custom_tls_renewal",
 		"press.press.doctype.tls_certificate.tls_certificate.retrigger_pending_site_domain_callbacks",
-		"press.press.doctype.site.site.suspend_sites_exceeding_disk_usage_for_last_14_days",
+		"press.press.doctype.site.site.suspend_sites_exceeding_disk_usage",
+		"press.press.doctype.site.site.send_storage_limit_early_warning",
 		"press.press.doctype.user_2fa.user_2fa.send_2fa_recovery_code_reminders",
 		"press.press.doctype.registry_server.registry_server.delete_old_images_from_registry",
-		"press.saas.doctype.product_trial_request.product_trial_request.gather_daily_stats",
-		"press.press.doctype.agent_job.agent_job.agent_poll_count_stats_daily",
 		"press.press.doctype.site_backup.site_backup.delete_backups_for_archived_sites_after_retention",
 		"press.press.doctype.site.site.notify_sites_before_archival",
 		"press.press.doctype.invoice.invoice.sync_paid_invoices_to_frappeio",
@@ -271,10 +268,10 @@ scheduler_events = {
 		"press.overrides.cleanup_ansible_tmp_files",
 		"press.press.doctype.site.site.archive_suspended_sites",
 		"press.press.doctype.site.site.send_warning_mail_regarding_sites_exceeding_disk_usage",
+		"press.press.doctype.site.site_usages.notify_sites_nearing_daily_compute_limit",
 		"press.press.doctype.add_on_storage_log.add_on_storage_log.send_disk_extention_notification",
 		"press.press.doctype.server_snapshot_recovery.server_snapshot_recovery.expire_backups",
 		"press.press.doctype.server_snapshot.server_snapshot.expire_snapshots",
-		"press.saas.doctype.product_trial.product_trial.sync_product_site_users",
 		"press.saas.doctype.product_trial.product_trial.archive_broken_standby_sites",
 		"press.press.doctype.database_server.database_server.sync_binlogs_info",
 		"press.press.doctype.team.team.auto_enable_ssh_access_for_7_days_older_teams",
@@ -282,6 +279,7 @@ scheduler_events = {
 		"press.press.doctype.server.server.install_missing_wazuh_agents",
 		"press.press.doctype.incident_settings.incident_settings.alert_if_phone_call_alerts_disabled",
 		"press.press.doctype.server.server_monitoring.alert_on_failing_signups",
+		"press.press.doctype.server.server_monitoring.alert_on_failing_deploys",
 		"press.press.doctype.server.server_monitoring.alert_on_failed_public_group_builds",
 		# "press.press.doctype.team.team.auto_trust_teams_with_consecutive_paid_invoices",
 		"press.press.doctype.database_server.database_server.upload_audit_logs_to_s3",
@@ -311,8 +309,6 @@ scheduler_events = {
 		"press.press.doctype.virtual_disk_snapshot.virtual_disk_snapshot.delete_expired_snapshots",
 		"press.press.doctype.app_release.app_release.cleanup_unused_releases",
 		"press.press.doctype.press_webhook.press_webhook.auto_disable_high_delivery_failure_webhooks",
-		"press.saas.doctype.product_trial_request.product_trial_request.gather_hourly_stats",
-		"press.press.doctype.agent_job.agent_job.agent_poll_count_stats_hourly",
 		"press.press.doctype.database_server.database_server.database_flush_tables_of_public_servers",
 		"press.press.doctype.server_snapshot.server_snapshot.delete_dedicated_snapshots_with_failure_status",
 		"press.saas.doctype.product_trial.product_trial.archive_standby_sites_of_disabled_pooling_products",
@@ -347,8 +343,9 @@ scheduler_events = {
 		],
 		"* * * * * 0/5": [
 			"press.press.doctype.agent_job.agent_job.poll_pending_jobs",
+			"press.press.doctype.deploy_candidate.build_scheduler.dispatch_pending_builds",
+			"press.press.doctype.deploy_candidate.build_scheduler.send_waiting_builds_when_scheduler_is_off",
 			"press.press.doctype.press_webhook_log.press_webhook_log.process",
-			"press.press.doctype.telegram_message.telegram_message.send_telegram_message",
 			"press.press.doctype.agent_update.agent_update.process_bulk_agent_update",
 			"press.press.doctype.server_snapshot_recovery.server_snapshot_recovery.resume_warmed_up_restorations",
 			"press.press.doctype.server_snapshot.server_snapshot.move_pending_snapshots_to_processing",
@@ -379,6 +376,7 @@ scheduler_events = {
 			"press.infrastructure.doctype.virtual_disk_resize.virtual_disk_resize.run_scheduled_resizes",
 		],
 		"*/5 * * * *": [
+			"press.press.doctype.deploy_candidate.build_scheduler.open_incident_for_stuck_builds",
 			"press.saas.doctype.grove_trial_key.grove_trial_key.refill_trial_keys",
 			"press.press.doctype.virtual_disk_snapshot.virtual_disk_snapshot.enqueue_delete_orphaned_dedicated_snapshots",
 			"press.press.doctype.version_upgrade.version_upgrade.update_from_site_update",
@@ -389,9 +387,10 @@ scheduler_events = {
 			"press.press.doctype.site_update.site_update.run_scheduled_updates",
 			"press.press.doctype.virtual_machine.virtual_machine.snapshot_aws_servers",
 			"press.press.doctype.app.app.poll_new_releases",
-			"press.utils.jobs.alert_on_zombie_rq_jobs",
+			"press.utils.jobs.cancel_zombie_rq_jobs",
 			"press.saas.doctype.product_trial.product_trial.replenish_standby_sites",
 			"press.workflow_engine.doctype.press_workflow.press_workflow.retry_workflow_callbacks",
+			"press.api.regional_payments.mpesa.confirmation.confirm_authorized_callbacks",
 		],
 		"* * * * *": [
 			"press.press.doctype.virtual_disk_snapshot.virtual_disk_snapshot.sync_physical_backup_snapshots",
@@ -403,6 +402,8 @@ scheduler_events = {
 			"press.press.doctype.site.site.create_subscription_for_trial_sites",
 			"press.press.doctype.monitor_server.monitor_server.check_monitoring_servers_rate_limit_key",
 			"press.press.doctype.auto_scale_record.auto_scale_record.run_scheduled_scale_records",
+			"press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.fetch_for_left_waits",
+			"press.press.doctype.troubleshoot_conversation.troubleshoot_conversation.continue_ignored_access_requests",
 		],
 		"*/10 * * * *": [
 			"press.press.doctype.site.saas_pool.create",
@@ -420,6 +421,10 @@ scheduler_events = {
 			"press.press.doctype.site_backup.site_backup.delete_agent_job_records_for_archived_sites",
 			"press.press.doctype.site_backup.site_backup.delete_site_activity_records_for_archived_sites",
 			"press.press.doctype.server.server_monitoring.alert_on_servers_with_stuck_agent_jobs",
+			"press.press.doctype.server.build_server_monitoring.alert_on_stuck_build_servers",
+			"press.press.doctype.agent_job.agent_job_cleanup.delete_old_cleanup_unused_files_jobs",
+			"press.press.doctype.agent_job.agent_job_cleanup.delete_agent_jobs_for_archived_benches",
+			"press.press.doctype.agent_job.agent_job_cleanup.delete_site_updates_for_archived_sites",
 		],
 		"15,45 * * * *": [
 			"press.press.doctype.site.site_usages.update_cpu_usages",
@@ -447,7 +452,6 @@ scheduler_events = {
 		],
 		"0 9 * * 2": [
 			"press.press.doctype.build_metric.build_metric.create_build_metric",
-			"press.saas.doctype.product_trial_request.product_trial_request.gather_weekly_stats",
 		],
 		"*/30 * 1 * *": [
 			"press.press.doctype.invoice.invoice.finalize_monthly_draft_invoices",
@@ -463,7 +467,10 @@ fixtures = [
 	"Frappe Version",
 	"MariaDB Variable",
 	"Cloud Region",
-	{"dt": "Role", "filters": [["role_name", "like", "Press%"]]},
+	{
+		"dt": "Role",
+		"or_filters": [["role_name", "like", "Press%"], ["role_name", "=", "Partner Excellence"]],
+	},
 	{"dt": "Role Profile", "filters": [["role_profile", "like", "Press%"]]},
 	"Site Config Key Blacklist",
 	"Press Method Permission",
@@ -487,6 +494,7 @@ before_tests = "press.tests.before_test.execute"
 override_whitelisted_methods = {
 	"upload_file": "press.overrides.upload_file",
 	"frappe.integrations.oauth2_logins.login_via_frappe": "press.overrides.login_via_frappe",
+	"frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request.confirm_deletion": "press.press.doctype.team_deletion_request.personal_data_erasure.confirm_deletion",
 }
 #
 # each overriding function accepts a `data` argument;
@@ -496,9 +504,13 @@ override_whitelisted_methods = {
 # 	"Task": "press.task.get_dashboard_data"
 # }
 
+# nosemgrep: override-doctype-class - the Frappe of Frappe Cloud has no extend_doctype_class
 override_doctype_class = {
+	"Personal Data Deletion Request": "press.press.doctype.team_deletion_request.personal_data_deletion.PressPersonalDataDeletionRequest",
 	"User": "press.overrides.CustomUser",
+	"Scheduled Job Type": "press.overrides.PressScheduledJobType",
 	"System Console": "press.access.data_console.PressSystemConsole",
+	"Console Log": "press.access.console_log.PressConsoleLog",
 }
 
 # on_logout = "press.overrides.on_logout"
@@ -530,6 +542,16 @@ export_python_type_annotations = True
 default_log_clearing_doctypes = {
 	"Alertmanager Webhook Log": 60,
 	"Request Abuse Daily": 90,
+	# Payment logs hold personal data of the payer. A year covers refunds, disputes and reconciliation.
+	"Mpesa Request Log": 365,
+	"Razorpay Webhook Log": 365,
+	"Stripe Webhook Log": 365,
+	# The query text of a log can hold personal data from the customer's site.
+	"SQL Playground Log": 365,
+	# Staff console logs hold scripts, commands and output that can hold personal data
+	"Console Log": 365,
+	"Ansible Console Log": 365,
+	"Serial Console Log": 365,
 }
 
 
@@ -596,5 +618,6 @@ after_migrate = [
 	"press.overrides.before_after_migrate",
 	"press.api.account.clear_country_list_cache",
 	"press.access.core_permissions.sync_core_permissions",
+	"press.press.doctype.team_deletion_request.personal_data_deletion.set_web_form_copy",
 	"press.sanity.checks",
 ]

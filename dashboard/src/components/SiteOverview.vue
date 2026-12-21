@@ -50,12 +50,49 @@
 			v-if="$site?.doc?.status === 'Active' && $site?.doc?.site_usage_exceeded"
 			class="col-span-1 lg:col-span-2"
 			type="warning"
-			title="Database or Disk usage limits exceeded. Upgrade plan or reduce usage to avoid suspension."
+			:title="usageExceededBannerTitle"
 		>
 			<Button
 				class="ml-auto min-w-[7rem]"
 				variant="outline"
+				:route="pruneLogsRoute"
+			>
+				Prune Logs
+			</Button>
+			<Button
+				class="ml-2 min-w-[7rem]"
+				variant="outline"
 				link="https://docs.frappe.io/cloud/faq/site#my-site-is-suspended-what-do-i-do"
+			>
+				More Info
+			</Button>
+		</AlertBanner>
+
+		<AlertBanner
+			v-else-if="isNearingDatabaseLimit"
+			class="col-span-1 lg:col-span-2"
+			type="warning"
+			:title="databaseLimitBannerTitle"
+		>
+			<Button
+				class="ml-auto min-w-[7rem]"
+				variant="outline"
+				:route="pruneLogsRoute"
+			>
+				Prune Logs
+			</Button>
+		</AlertBanner>
+
+		<AlertBanner
+			v-if="isNearingDailyComputeLimit"
+			class="col-span-1 lg:col-span-2"
+			type="warning"
+			:title="dailyComputeLimitBannerTitle"
+		>
+			<Button
+				class="ml-auto min-w-[7rem]"
+				variant="outline"
+				link="https://docs.frappe.io/cloud/daily-usage-limit-reached"
 			>
 				More Info
 			</Button>
@@ -188,7 +225,13 @@
 						class="flex items-center justify-between text-base text-ink-gray-7"
 					>
 						<span>Compute</span>
-						<div class="h-7"></div>
+						<Tooltip text="How is Compute calculated?">
+							<Button
+								variant="ghost"
+								link="https://docs.frappe.io/cloud/billing/how-is-cpu-usage-compute-calculated-and-throttled"
+								icon="help-circle"
+							/>
+						</Tooltip>
 					</div>
 					<div class="mt-2">
 						<Progress
@@ -220,7 +263,7 @@
 							<div class="flex-grow">Object Storage</div>
 
 							<Tooltip
-								text="Includes private and public file uploads and backups"
+								text="Includes private and public file uploads. Backups are not counted"
 							>
 								<LucideHelpCircle class="inline size-4 ml-2" />
 							</Tooltip>
@@ -375,6 +418,7 @@ import { toast } from 'vue-sonner'
 import InfoIcon from '~icons/lucide/info'
 import { getCheapestPrivateBenchPlan } from '../data/plans'
 import { renderDialog } from '../utils/components'
+import { plural } from '../utils/format'
 import { openInNewTab, trialDays } from '../utils/site'
 import { getToastErrorMessage } from '../utils/toast'
 import AlertBanner from './AlertBanner.vue'
@@ -382,6 +426,10 @@ import BenchActionsDropdown from './BenchActionsDropdown.vue'
 import CustomAlerts from './CustomAlerts.vue'
 import DismissableBanner from './DismissableBanner.vue'
 import SiteDailyUsage from './SiteDailyUsage.vue'
+
+// A site is rate limited once it uses all the compute its plan allows for the day
+const DAILY_COMPUTE_WARNING_THRESHOLD = 80
+const DATABASE_USAGE_WARNING_THRESHOLD = 80
 
 export default {
 	name: 'SiteOverview',
@@ -400,6 +448,12 @@ export default {
 		}
 	},
 	mounted() {
+		// Watch from here: a `watch` option reads $resources before it exists and caches it as undefined
+		this.$watch(
+			() => this.isNearingDatabaseLimit,
+			(nearing) => nearing && this.$resources.prunableLogs.fetch(),
+			{ immediate: true },
+		)
 		if (this.$site?.doc?.status === 'Active') {
 			this.$site.isSetupWizardComplete.submit().then((res) => {
 				this.isSetupWizardComplete = res
@@ -483,6 +537,19 @@ export default {
 					}
 				},
 				auto: true,
+			}
+		},
+		prunableLogs() {
+			return {
+				url: 'press.api.client.run_doc_method',
+				makeParams() {
+					return {
+						dt: 'Site',
+						dn: this.site,
+						method: 'get_prunable_logs',
+					}
+				},
+				auto: false,
 			}
 		},
 		refreshDatabaseUsage() {
@@ -612,6 +679,63 @@ export default {
 		},
 		currentUsageLoading() {
 			return this.$resources?.currentUsage?.loading ?? true
+		},
+		dailyComputeUsage() {
+			const limit = this.currentPlan?.cpu_time_per_day
+			if (!limit || this.currentUsageLoading) return 0
+			return Math.round((this.currentUsage.cpu / limit) * 100)
+		},
+		isNearingDailyComputeLimit() {
+			if (this.$site?.doc?.status !== 'Active') return false
+			if (this.$site?.doc?.is_dedicated_server) return false
+			return this.dailyComputeUsage >= DAILY_COMPUTE_WARNING_THRESHOLD
+		},
+		databaseUsagePercent() {
+			const limit = this.currentPlan?.max_database_usage
+			if (!limit || this.currentUsageLoading) return 0
+			return Math.round((this.currentUsage.database / limit) * 100)
+		},
+		isNearingDatabaseLimit() {
+			if (this.$site?.doc?.status !== 'Active') return false
+			if (this.$site?.doc?.is_dedicated_server) return false
+			return this.databaseUsagePercent >= DATABASE_USAGE_WARNING_THRESHOLD
+		},
+		databaseLimitBannerTitle() {
+			const logsSize =
+				this.$resources.prunableLogs?.data?.message?.total_size ?? 0
+			const logs = logsSize
+				? ` Old logs, such as document versions and error logs, take up ${this.$format.bytes(logsSize)} of it.`
+				: ''
+			return `Database usage is at ${this.databaseUsagePercent}% of this plan's limit.${logs} Prune old logs or upgrade the plan to stay within the limit.`
+		},
+		usageExceededBannerTitle() {
+			const title =
+				'Database or disk usage exceeds the plan limits. Upgrade the plan or reduce usage to avoid suspension.'
+			const daysLeft = this.$site?.doc?.usage_suspension_days_left
+			if (daysLeft == null) return title
+			if (daysLeft <= 1) return `${title} The site will be suspended within one day.`
+			return `${title} The site will be suspended in ${daysLeft} days.`
+		},
+		pruneLogsRoute() {
+			return {
+				name: 'Site Detail Actions',
+				params: { name: this.site },
+				query: { action: 'Prune old logs' },
+			}
+		},
+		dailyComputeLimitBannerTitle() {
+			const used =
+				this.dailyComputeUsage >= 100
+					? 'This site has used all the compute time its plan includes for today. Some requests will fail until the count resets.'
+					: `This site has used ${this.dailyComputeUsage}% of the compute time its plan includes for today. At 100%, requests start to fail.`
+			return `${used}${this.dailyComputeResetText}`
+		},
+		dailyComputeResetText() {
+			const hours = Math.ceil(
+				this.currentUsage.hours_until_cpu_usage_resets ?? 0,
+			)
+			if (!hours) return ''
+			return ` The count resets in ${hours} ${plural(hours, 'hour', 'hours')}.`
 		},
 		$site() {
 			return getCachedDocumentResource('Site', this.site)

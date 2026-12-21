@@ -104,6 +104,8 @@
 		"security_portal_enabled",
 		"benches_enabled",
 		"mpesa_enabled",
+		"github_installations_enabled",
+		"troubleshoot_enabled",
 		"discounts_section",
 		"discounts",
 		"is_us_eu",
@@ -465,6 +467,20 @@
 			"label": "Mpesa Enabled"
 		},
 		{
+			"default": "1",
+			"description": "List GitHub repositories with the GitHub App's installation tokens instead of the team's GitHub access token",
+			"fieldname": "github_installations_enabled",
+			"fieldtype": "Check",
+			"label": "Use GitHub App Access Tokens"
+		},
+		{
+			"default": "1",
+			"description": "Master switch for the AI Troubleshoot assistant: shows it in the dashboard and serves its MCP tools",
+			"fieldname": "troubleshoot_enabled",
+			"fieldtype": "Check",
+			"label": "Troubleshoot Enabled"
+		},
+		{
 			"fieldname": "column_break_uyxo",
 			"fieldtype": "Column Break"
 		},
@@ -795,7 +811,7 @@
 			"link_fieldname": "team"
 		}
 	],
-	"modified": "2026-11-06 21:00:00.000000",
+	"modified": "2026-12-18 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Team",

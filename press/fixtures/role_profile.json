@@ -164,7 +164,7 @@
  {
   "docstatus": 0,
   "doctype": "Role Profile",
-  "modified": "2026-11-06 12:30:00.000000",
+  "modified": "2026-11-30 21:00:00.000000",
   "name": "Press Partnerships",
   "role_profile": "Press Partnerships",
   "roles": [
@@ -173,6 +173,18 @@
     "parentfield": "roles",
     "parenttype": "Role Profile",
     "role": "Partner Manager"
+   },
+   {
+    "parent": "Press Partnerships",
+    "parentfield": "roles",
+    "parenttype": "Role Profile",
+    "role": "Partner Excellence"
+   },
+   {
+    "parent": "Press Partnerships",
+    "parentfield": "roles",
+    "parenttype": "Role Profile",
+    "role": "Website Manager"
    }
   ]
  },

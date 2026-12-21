@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import json
+import shlex
 
 import frappe
 from frappe.utils import unique
 
 from press.access.staff_roles import safe_for_readers
+from press.press.doctype.ansible_console.ansible_console import AnsibleAdHoc
 from press.press.doctype.server.server import BaseServer
+from press.press.doctype.ssh_certificate_authority.ssh_certificate_authority import (
+	SSHCertificateAuthority,
+)
 from press.runner import Ansible
 from press.security import fail2ban
 from press.utils import log_error
@@ -16,6 +21,9 @@ from press.utils import log_error
 # ProxySQL image version rolled out to all proxies. Bumped from 2.3.2 to fix
 # ProxySQL failing to serve newly issued Let's Encrypt certificates.
 PROXYSQL_VERSION = "3.0.9"
+
+# Host key of the `ssh` container, as the ssh_proxy role mounts it on the proxy.
+SSH_PROXY_HOST_KEY = "/home/frappe/ssh/etc/ssh/ssh_host_rsa_key"
 
 
 class ProxyServer(BaseServer):
@@ -70,7 +78,6 @@ class ProxyServer(BaseServer):
 			"Generic", "Scaleway", "AWS EC2", "OCI", "Hetzner", "Vodacom", "DigitalOcean", "Frappe Compute"
 		]
 		proxysql_admin_password: DF.Password | None
-		proxysql_monitor_password: DF.Password | None
 		public: DF.Check
 		root_public_key: DF.Code | None
 		self_hosted_server_domain: DF.Data | None
@@ -222,8 +229,46 @@ class ProxyServer(BaseServer):
 				self.reload()
 				self.is_ssh_proxy_setup = True
 				self.save()
+				# The image's certificate can be expired. Sign the new host key again.
+				self._renew_ssh_host_certificate()
 		except Exception:
 			log_error("SSH Proxy Setup Exception", server=self.as_dict())
+
+	@frappe.whitelist()
+	def renew_ssh_host_certificate(self):
+		if not self.ssh_certificate_authority:
+			frappe.throw(
+				"This proxy has no SSH Certificate Authority. Set one, then renew the host certificate again."
+			)
+
+		frappe.enqueue_doc(self.doctype, self.name, "_renew_ssh_host_certificate", queue="long", timeout=600)
+
+	def _renew_ssh_host_certificate(self):
+		"""Sign the existing host key again, so clients that pin the key keep working."""
+		try:
+			ca = SSHCertificateAuthority("SSH Certificate Authority", self.ssh_certificate_authority)
+			public_key = self._run_on_proxy("Read the host key", f"cat {SSH_PROXY_HOST_KEY}.pub")
+			self._install_ssh_host_certificate(ca.sign_host_key(public_key))
+			# SIGHUP makes sshd re-exec and load the new certificate. Open sessions stay.
+			self._run_on_proxy("Reload sshd", "docker kill --signal HUP ssh")
+		except Exception:
+			log_error("SSH Host Certificate Renewal Exception", doc=self)
+			raise
+
+	def _install_ssh_host_certificate(self, certificate: str):
+		"""Replace the certificate only after the new file is complete and valid."""
+		path = f"{SSH_PROXY_HOST_KEY}-cert.pub"
+		self._run_on_proxy(
+			"Write the host certificate",
+			f"echo {shlex.quote(certificate.strip())} > {path}.new"
+			f" && ssh-keygen -L -f {path}.new > /dev/null && mv {path}.new {path}",
+		)
+
+	def _run_on_proxy(self, step: str, command: str) -> str:
+		result = AnsibleAdHoc(sources=f"{self.name},").run(command, self.name)[0]
+		if result["status"] != "Success":
+			frappe.throw(f"{step} failed on {self.name}: {result['error'] or result['exception']}")
+		return result["output"]
 
 	@frappe.whitelist()
 	def setup_proxysql(self):
@@ -231,25 +276,12 @@ class ProxyServer(BaseServer):
 
 	def _setup_proxysql(self):
 		try:
-			default_hostgroup = (
-				frappe.get_all(
-					"Database Server",
-					"MIN(server_id)",
-					{"status": "Active", "cluster": self.cluster},
-					as_list=True,
-				)[0][0]
-				or 0
-			)
 			ansible = Ansible(
 				playbook="proxysql.yml",
 				server=self,
 				user=self._ssh_user(),
 				port=self._ssh_port(),
-				variables={
-					"server": self.name,
-					"proxysql_admin_password": self.get_password("proxysql_admin_password"),
-					"default_hostgroup": default_hostgroup,
-				},
+				variables=self.get_proxysql_monitor_variables(),
 			)
 			play = ansible.run()
 			if play.status == "Success":
@@ -358,26 +390,41 @@ class ProxyServer(BaseServer):
 
 	def _setup_proxysql_monitor(self):
 		try:
-			default_hostgroup = frappe.get_all(
-				"Database Server",
-				"MIN(server_id)",
-				{"status": "Active", "cluster": self.cluster},
-				as_list=True,
-			)[0][0]
 			ansible = Ansible(
 				playbook="proxysql_monitor.yml",
 				server=self,
 				user=self._ssh_user(),
 				port=self._ssh_port(),
-				variables={
-					"server": self.name,
-					"proxysql_admin_password": self.get_password("proxysql_admin_password"),
-					"default_hostgroup": default_hostgroup,
-				},
+				variables=self.get_proxysql_monitor_variables(),
 			)
 			ansible.run()
 		except Exception:
 			log_error("ProxySQL Monitor Setup Exception", server=self.as_dict())
+
+	def get_proxysql_monitor_variables(self) -> dict:
+		"""ProxySQL health checks and the exporter both log in to MariaDB as the monitor user."""
+		variables = {
+			"proxysql_admin_password": self.get_password("proxysql_admin_password"),
+			"mariadb_monitor_password": frappe.get_doc("Cluster", self.cluster).get_password(
+				"mariadb_monitor_password"
+			),
+		}
+		# Without these, proxysql.yml skips the exporter and proxysql_monitor.yml fails
+		if database_server := self.get_monitored_database_server():
+			variables["database_server_private_ip"] = database_server.private_ip
+			variables["database_server_port"] = database_server.db_port or 3306
+		return variables
+
+	def get_monitored_database_server(self) -> frappe._dict | None:
+		"""The exporter connects straight to the first active database server of the cluster."""
+		database_servers = frappe.get_all(
+			"Database Server",
+			filters={"status": "Active", "cluster": self.cluster},
+			fields=["private_ip", "db_port"],
+			order_by="server_id asc",
+			limit=1,
+		)
+		return database_servers[0] if database_servers else None
 
 	@frappe.whitelist()
 	def setup_wireguard(self):

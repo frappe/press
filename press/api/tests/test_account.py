@@ -5,14 +5,19 @@ from unittest.mock import Mock, patch
 
 import frappe
 import pyotp
+from frappe.core.utils import find
 from frappe.tests.ui_test_helpers import create_test_user
 
 from press.api.account import (
+	_get_v2_login_url,
+	_signs_up_on_v2,
 	accept_team_invite,
 	disable_2fa,
 	leave_team,
+	login_with_frappe_io,
 	reactivate_account,
 	set_2fa_recovery_code_reminders,
+	setup_account,
 	signup,
 	validate_pincode,
 )
@@ -80,7 +85,7 @@ class TestAccountApi(TestCase):
 		"""Call press.api.account.signup without sending verification mail."""
 		email = email or frappe.mock("email")
 		with patch.object(AccountRequest, "send_verification_email") as mock_send_email:
-			signup(email)
+			signup(email, agreed_to_terms=True)
 		return mock_send_email
 
 	def test_account_request_is_created_from_signup(self):
@@ -93,15 +98,41 @@ class TestAccountApi(TestCase):
 		email = frappe.mock("email")
 		url_args = {"product": "crm", "gclid": "abc123", "utm_source": "google", "other": "x"}
 		with patch.object(AccountRequest, "send_verification_email"):
-			account_request = signup(email, product=None, url_args=json.dumps(url_args))
+			account_request = signup(email, product=None, url_args=json.dumps(url_args), agreed_to_terms=True)
 		saved = frappe.db.get_value("Account Request", account_request, "url_args")
 		self.assertEqual(json.loads(saved), {"gclid": "abc123", "utm_source": "google"})
 
 	def test_signup_without_ad_click_params_leaves_url_args_empty(self):
 		email = frappe.mock("email")
 		with patch.object(AccountRequest, "send_verification_email"):
-			account_request = signup(email, url_args=json.dumps({"product": "crm"}))
+			account_request = signup(email, url_args=json.dumps({"product": "crm"}), agreed_to_terms=True)
 		self.assertIsNone(frappe.db.get_value("Account Request", account_request, "url_args"))
+
+	def test_signup_without_agreeing_to_terms_is_rejected_and_creates_no_account_request(self):
+		email = frappe.mock("email")
+		with patch.object(AccountRequest, "send_verification_email"):
+			self.assertRaisesRegex(
+				frappe.ValidationError, "Please agree to the Terms & Policies to sign up", signup, email
+			)
+		self.assertFalse(frappe.db.exists("Account Request", {"email": email}))
+
+	def test_signup_records_consent_with_email_account_request_and_ip(self):
+		email = frappe.mock("email")
+		frappe.local.request_ip = "203.0.113.7"
+		with patch.object(AccountRequest, "send_verification_email"):
+			account_request = signup(email, agreed_to_terms=True)
+		consent = frappe.get_all(
+			"Signup Consent", {"email": email}, ["account_request", "ip_address"], limit=2
+		)
+		self.assertEqual(consent, [{"account_request": account_request, "ip_address": "203.0.113.7"}])
+
+	def test_signing_up_again_reuses_account_request_and_records_a_new_consent(self):
+		email = frappe.mock("email")
+		with patch.object(AccountRequest, "send_verification_email"):
+			first = signup(email, agreed_to_terms=True)
+			second = signup(email, agreed_to_terms=True)
+		self.assertEqual(first, second)
+		self.assertEqual(frappe.db.count("Signup Consent", {"account_request": first}), 2)
 
 	def test_invite_team_member_accepts_custom_role_by_press_role_name(self):
 		"""The invite dialog sends the Press Role document name (a hash) for
@@ -487,6 +518,30 @@ class TestAccountApi(TestCase):
 		)
 
 
+class TestSignsUpOnV2(TestCase):
+	def test_india_erpnext_hrms_and_lending_signups_go_to_v2(self):
+		self.assertTrue(_signs_up_on_v2("erpnext", "India", is_invitation=False))
+		self.assertTrue(_signs_up_on_v2("hrms", "India", is_invitation=False))
+		self.assertTrue(_signs_up_on_v2("lending", "India", is_invitation=False))
+
+	def test_other_products_countries_and_invitations_stay_on_v1(self):
+		self.assertFalse(_signs_up_on_v2("crm", "India", is_invitation=False))
+		self.assertFalse(_signs_up_on_v2("hrms", "Germany", is_invitation=False))
+		self.assertFalse(_signs_up_on_v2("hrms", "India", is_invitation=True))
+		self.assertFalse(_signs_up_on_v2(None, "India", is_invitation=False))
+
+	@patch("press.api.account.Central")
+	def test_the_partner_consent_goes_to_v2(self, central):
+		for consent in (1, 0):
+			with self.subTest(consent=consent):
+				account_request = Mock(agreed_to_partner_consent=consent)
+
+				_get_v2_login_url(account_request, "Asha", "Rao", None)
+
+				kwargs = central.return_value.create_signup.call_args.kwargs
+				self.assertIs(kwargs["agreed_to_partner_consent"], bool(consent))
+
+
 class TestSet2FARecoveryCodeReminders(TestCase):
 	def setUp(self):
 		self.team = create_test_team()
@@ -574,6 +629,92 @@ class TestLoginViaFrappe(TestCase):
 			)
 
 
+class TestFrappeEmployeeLogin(TestCase):
+	def setUp(self):
+		self.employee = create_test_team(email=f"{frappe.generate_hash(length=8)}@frappe.io").user
+		frappe.db.set_single_value("Press Settings", "enforce_frappe_io_login_for_employees", 1)
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def log_in(self, user: str):
+		with user_context("Guest"):
+			on_login(Mock(user=user))
+
+	def test_employee_password_login_is_blocked_when_frappe_io_login_is_required(self):
+		self.assertRaisesRegex(
+			frappe.AuthenticationError,
+			"Frappe employees must log in with frappe.io. Double-click the .+ icon above.",
+			self.log_in,
+			self.employee,
+		)
+
+	def test_employee_can_log_in_with_frappe_io_when_frappe_io_login_is_required(self):
+		login_hook = Mock(side_effect=lambda code, state: self.log_in(self.employee))
+		with user_context("Guest"), patch("press.overrides.oauth2_logins.login_via_frappe", login_hook):
+			login_via_frappe("code", "state")
+		login_hook.assert_called_once_with("code", "state")
+
+	def test_erpnext_com_employee_password_login_is_blocked_when_frappe_io_login_is_required(self):
+		employee = create_test_team(email=f"{frappe.generate_hash(length=8)}@erpnext.com").user
+		self.assertRaisesRegex(
+			frappe.AuthenticationError,
+			"Frappe employees must log in with frappe.io. Double-click the .+ icon above.",
+			self.log_in,
+			employee,
+		)
+
+	def test_non_employee_password_login_is_allowed_when_frappe_io_login_is_required(self):
+		self.log_in(create_test_team().user)
+
+	def test_employee_password_login_is_allowed_when_frappe_io_login_is_not_required(self):
+		frappe.db.set_single_value("Press Settings", "enforce_frappe_io_login_for_employees", 0)
+		self.log_in(self.employee)
+
+
+class TestFrappeEmployeeSignup(TestCase):
+	def setUp(self):
+		frappe.db.set_single_value("Press Settings", "enforce_frappe_io_login_for_employees", 1)
+		self.login_manager = Mock()
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def sign_up(self, email: str):
+		key = frappe.generate_hash(length=32)
+		frappe.get_doc(
+			{
+				"doctype": "Account Request",
+				"email": email,
+				"request_key": key,
+				"request_key_expiration_time": frappe.utils.add_days(frappe.utils.now_datetime(), 1),
+			}
+		).insert(ignore_permissions=True)
+		with (
+			user_context("Guest"),
+			patch.object(Team, "create_stripe_customer"),
+			patch.object(frappe.local, "login_manager", self.login_manager, create=True),
+		):
+			return setup_account(key, first_name="Jane", country="India")
+
+	def test_employee_signup_creates_the_team_and_sends_the_browser_to_frappe_io_login(self):
+		employee = f"{frappe.generate_hash(length=8)}@frappe.io"
+		self.assertEqual(self.sign_up(employee), {"redirect_url": "/f-login"})
+		self.assertTrue(frappe.db.exists("Team", {"user": employee}))
+		self.login_manager.login_as.assert_not_called()
+
+	def test_non_employee_signup_logs_in_when_frappe_io_login_is_required(self):
+		customer = frappe.mock("email")
+		self.sign_up(customer)
+		self.login_manager.login_as.assert_called_once_with(customer)
+
+	def test_employee_signup_logs_in_when_frappe_io_login_is_not_required(self):
+		frappe.db.set_single_value("Press Settings", "enforce_frappe_io_login_for_employees", 0)
+		employee = f"{frappe.generate_hash(length=8)}@frappe.io"
+		self.sign_up(employee)
+		self.login_manager.login_as.assert_called_once_with(employee)
+
+
 class TestReactivateAccount(TestCase):
 	def setUp(self):
 		self.team = create_test_team()
@@ -626,3 +767,38 @@ class TestReactivateAccount(TestCase):
 				"You don't have a disabled account to reactivate.",
 				reactivate_account,
 			)
+
+
+class TestLoginWithFrappeIo(TestCase):
+	def setUp(self):
+		self.response = frappe.local.response
+		frappe.local.response = frappe._dict({"docs": []})
+
+	def tearDown(self):
+		# Later tests append to response.docs, so give back the original response
+		frappe.local.response = self.response
+		frappe.db.rollback()
+
+	@patch("press.api.account.get_frappe_io_auth_url", return_value="https://frappe.io/oauth")
+	def test_login_with_frappe_io_redirects_to_frappe_io(self, _):
+		login_with_frappe_io()
+
+		self.assertEqual(frappe.local.response.type, "redirect")
+		self.assertEqual(frappe.local.response.location, "https://frappe.io/oauth")
+
+	@patch("press.api.account.get_frappe_io_auth_url", return_value=None)
+	def test_login_with_frappe_io_redirects_home_without_social_login(self, _):
+		login_with_frappe_io()
+
+		self.assertEqual(frappe.local.response.location, "/")
+
+	def test_tear_down_gives_back_the_original_response(self):
+		self.tearDown()
+
+		self.assertIs(frappe.local.response, self.response)
+
+	def test_dashboard_login_route_redirects_to_login_endpoint(self):
+		hooks = frappe.get_module("press.hooks")
+
+		redirect = find(hooks.website_redirects, lambda r: r["source"] == "/dashboard/f-login")
+		self.assertEqual(redirect["target"], "/api/method/press.api.account.login_with_frappe_io")

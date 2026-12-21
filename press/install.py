@@ -4,10 +4,13 @@
 
 import frappe
 
+from press.utils.deleted_user import create_deleted_user
+
 
 def after_install():
 	create_administrator_team()
 	create_default_cluster()
+	create_deleted_user()
 
 
 def create_administrator_team():

@@ -492,10 +492,17 @@ def has_permission(doc, ptype, user):
 		return True
 
 	team = get_current_team()
-	if doc.public or doc.team == team:
-		return True
+	release_team, public = get_team_and_public(doc)
+	return bool(public or release_team == team)
 
-	return False
+
+def get_team_and_public(doc) -> tuple[str | None, bool]:
+	# Frappe 16 checks the create permission before it fetches team and public from
+	# the source, so a new release takes them from the source and not from the client
+	if not (doc.is_new() and doc.source):
+		return doc.team, doc.public
+	team, public = frappe.db.get_value("App Source", doc.source, ["team", "public"]) or (None, False)
+	return team, public
 
 
 def get_prepared_clone_directory(

@@ -3,7 +3,7 @@
 
 
 import json
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase, change_settings
@@ -17,6 +17,9 @@ from press.press.doctype.self_hosted_server.self_hosted_server import SelfHosted
 from press.press.doctype.team.test_team import create_test_team
 
 
+# Creating the servers commits, which would keep self-hosted servers for later
+# tests. Incident tests then call the empty list of self-hosted users.
+@patch("press.press.doctype.self_hosted_server.self_hosted_server.frappe.db.commit", new=Mock())
 class TestSelfHostedServer(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
@@ -63,7 +66,7 @@ class TestSelfHostedServer(FrappeTestCase):
 			server.ping_ansible()
 		self.assertEqual(server.status, "Unreachable")
 
-	def test_get_apps_populates_apps_child_table(self):
+	def test_get_apps_sets_frappe_version_from_branch_of_frappe_on_bench(self):
 		server = create_test_self_hosted_server("apps")
 		with patch(
 			"press.press.doctype.self_hosted_server.self_hosted_server.Ansible.run",
@@ -75,11 +78,17 @@ class TestSelfHostedServer(FrappeTestCase):
 				task_1_output=json.dumps(
 					[
 						{
+							"commit": "1a2b3c4",
+							"app": "erpnext",
+							"branch": "version-13",
+							"version": "13.52.0",
+						},
+						{
 							"commit": "3672c9f",
 							"app": "frappe",
 							"branch": "version-14",
 							"version": "14.30.0",
-						}
+						},
 					]
 				),
 				task_1_result="",
@@ -87,11 +96,8 @@ class TestSelfHostedServer(FrappeTestCase):
 		):
 			server._get_apps()
 		server.reload()
-		self.assertTrue(server.apps)
-		self.assertEqual(len(server.apps), 1)
-		self.assertEqual(server.apps[0].app_name, "frappe")
-		self.assertEqual(server.apps[0].branch, "version-14")
-		self.assertEqual(server.apps[0].version, "14.30.0")
+		self.assertEqual(server.frappe_version, "Version 14")
+		self.assertEqual(server.status, "Active")
 
 	def test_get_sites_populates_site_table_with_config(self):
 		server = create_test_self_hosted_server("sites")

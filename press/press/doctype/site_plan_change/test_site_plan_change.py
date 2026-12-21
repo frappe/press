@@ -9,6 +9,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.press.doctype.site.test_site import create_test_site
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
+from press.press.doctype.team.test_team import create_test_team
 
 
 class TestSitePlanChange(FrappeTestCase):
@@ -39,6 +40,7 @@ class TestSitePlanChange(FrappeTestCase):
 		self.site = create_test_site(subdomain="testsite")
 
 	def tearDown(self):
+		frappe.set_user("Administrator")
 		frappe.db.rollback()
 
 	def test_raise_error_while_downgrading_to_plan_in_which__allow_downgrading_from_other_plan__flag_is_disabled(
@@ -102,3 +104,24 @@ class TestSitePlanChange(FrappeTestCase):
 		return frappe.db.get_value(
 			"Site Plan Change", {"site": site.name, "type": "Initial Plan"}, "timestamp"
 		)
+
+	def test_website_user_cannot_move_site_to_disabled_plan_but_system_user_can(self):
+		self.site._create_initial_site_plan_change(self.unlimited_plan.name)
+		frappe.db.set_value("Site Plan", self.nano_plan.name, {"enabled": 0, "legacy_plan": 1})
+		team_user = create_test_team().user
+		frappe.db.set_value("User", team_user, "user_type", "Website User")
+		frappe.clear_cache(doctype="User")
+		plan_change = {
+			"doctype": "Site Plan Change",
+			"site": self.site.name,
+			"from_plan": self.unlimited_plan.name,
+			"to_plan": self.nano_plan.name,
+		}
+
+		frappe.set_user(team_user)
+		with self.assertRaisesRegex(frappe.ValidationError, "is no longer available"):
+			frappe.get_doc(plan_change).insert(ignore_permissions=True)
+
+		frappe.set_user("Administrator")
+		frappe.get_doc(plan_change).insert(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("Site", self.site.name, "plan"), self.nano_plan.name)

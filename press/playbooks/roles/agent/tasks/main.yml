@@ -39,13 +39,6 @@
   args:
     chdir: /home/frappe/agent
 
-- name: Setup Agent Site Analytics Tracker
-  become: yes
-  become_user: frappe
-  command: /home/frappe/agent/env/bin/agent setup site-analytics
-  args:
-    chdir: /home/frappe/agent
-
 - name: Create Agent NGINX Configuration Directory
   become: yes
   become_user: frappe
@@ -161,3 +154,7 @@
   become: yes
   become_user: frappe
   command: "htpasswd -Bb /home/frappe/agent/nginx/monitoring.htpasswd frappe {{ monitoring_password | quote }}"
+
+- name: Rotate Agent Cron Logs
+  import_role:
+    name: rotate_agent_logs

@@ -8,7 +8,8 @@ import requests
 from frappe.utils.password import get_decrypted_password
 
 from press.mcp.guardrails.redaction import redact
-from press.mcp.tools.telemetry.config import DEFAULT_TIMEOUT
+
+DEFAULT_TIMEOUT = 120
 
 
 def prometheus_get(endpoint: str, params: dict[str, Any]) -> dict:

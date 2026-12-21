@@ -3,7 +3,7 @@
 
 frappe.ui.form.on('Agent Update', {
 	refresh(frm) {
-		[
+		;[
 			[
 				__('Build Plan'),
 				'create_execution_plan',
@@ -32,28 +32,28 @@ frappe.ui.form.on('Agent Update', {
 							() =>
 								frm.call(method).then((r) => {
 									if (r.message) {
-										frappe.msgprint(r.message);
+										frappe.msgprint(r.message)
 									} else {
-										frm.refresh();
+										frm.refresh()
 									}
 								}),
-						);
+						)
 					} else {
 						frm.call(method).then((r) => {
 							if (r.message) {
-								frappe.msgprint(r.message);
+								frappe.msgprint(r.message)
 							} else {
-								frm.refresh();
+								frm.refresh()
 							}
-						});
+						})
 					}
-				});
+				})
 			}
-		});
+		})
 
-		if (frm.doc.status === 'Pending') {
+		if (frm.doc.status === 'Pending' || frm.doc.status === 'Paused') {
 			frm.add_custom_button(__('Split Update'), () => {
-				const no_of_servers = cur_frm.doc.servers.length;
+				const no_of_servers = cur_frm.doc.servers.length
 				const dialog = new frappe.ui.Dialog({
 					title: __('Split Updates in Multiple Batches'),
 
@@ -68,7 +68,7 @@ frappe.ui.form.on('Agent Update', {
 							default: 2,
 						},
 					],
-				});
+				})
 
 				dialog.set_primary_action(__('Split'), (args) => {
 					frm.call({
@@ -77,13 +77,13 @@ frappe.ui.form.on('Agent Update', {
 						args: args,
 						freeze: true,
 						callback: () => {
-							dialog.hide();
-							frm.refresh();
+							dialog.hide()
+							frm.refresh()
 						},
-					});
-				});
-				dialog.show();
-			});
+					})
+				})
+				dialog.show()
+			})
 		}
 	},
-});
+})

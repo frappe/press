@@ -2,20 +2,17 @@
 # For license information, please see license.txt
 from __future__ import annotations
 
-import secrets
+import ipaddress
 
 import boto3
 import frappe
 from boto3.session import Session
 from frappe.model.document import Document
 from frappe.utils import get_url, validate_email_address
-from frappe.utils.password import set_encrypted_password
 from twilio.rest import Client
 
 from press.api.billing import get_stripe
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.security import fail2ban
-from press.telegram_utils import Telegram
 
 
 class PressSettings(Document):
@@ -54,7 +51,11 @@ class PressSettings(Document):
 		backup_rotation_scheme: DF.Literal["FIFO", "Grandfather-father-son"]
 		bench_configuration: DF.Code
 		branch: DF.Data | None
+		build_cpu_threshold: DF.Float
 		build_directory: DF.Data | None
+		build_io_threshold: DF.Float
+		build_memory_threshold: DF.Float
+		build_ramp_window: DF.Int
 		build_server: DF.Link | None
 		central_migration_server: DF.Link | None
 		certbot_directory: DF.Data
@@ -113,6 +114,8 @@ class PressSettings(Document):
 		chat_website_token: DF.Data | None
 		cleanup_standby_site_pool: DF.Check
 		clone_directory: DF.Data | None
+		cloud_v2_auth_token: DF.Password | None
+		cloud_v2_base_url: DF.Data | None
 		cluster: DF.Link | None
 		code_server: DF.Data | None
 		code_server_password: DF.Data | None
@@ -133,6 +136,7 @@ class PressSettings(Document):
 		disable_database_audit_service: DF.Check
 		disable_frappe_auth: DF.Check
 		disable_physical_backup: DF.Check
+		disable_press_job_failure_alerts: DF.Check
 		disallow_disposable_emails: DF.Check
 		docker_registry_namespace: DF.Data | None
 		docker_registry_password: DF.Data | None
@@ -148,10 +152,10 @@ class PressSettings(Document):
 		enable_chat: DF.Check
 		enable_email_pre_verification: DF.Check
 		enable_google_oauth: DF.Check
-		enable_mcp: DF.Check
 		enable_server_snapshot_recovery: DF.Check
 		enable_site_pooling: DF.Check
 		enable_spam_check: DF.Check
+		enforce_frappe_io_login_for_employees: DF.Check
 		enforce_storage_limits: DF.Check
 		erpnext_api_key: DF.Data | None
 		erpnext_api_secret: DF.Password | None
@@ -177,6 +181,9 @@ class PressSettings(Document):
 		github_pat_token: DF.Data | None
 		github_webhook_secret: DF.Data | None
 		gst_percentage: DF.Float
+		helpdesk_api_key: DF.Data | None
+		helpdesk_api_secret: DF.Password | None
+		helpdesk_url: DF.Data | None
 		hetzner_server_limit: DF.Int
 		hetzner_vcpu_limit: DF.Int
 		hybrid_cluster: DF.Link | None
@@ -197,6 +204,8 @@ class PressSettings(Document):
 		new_bench_concurrency_limit: DF.Int
 		ngrok_auth_token: DF.Data | None
 		npo_discount: DF.Float
+		oci_offsite_backups_access_key_id: DF.Data | None
+		oci_offsite_backups_secret_access_key: DF.Password | None
 		offsite_backups_access_key_id: DF.Data | None
 		offsite_backups_count: DF.Int
 		offsite_backups_provider: DF.Literal["AWS S3"]
@@ -210,7 +219,7 @@ class PressSettings(Document):
 		press_monitoring_password: DF.Password | None
 		press_trial_plan: DF.Link | None
 		print_format: DF.Data | None
-		production_server_ip: DF.Data | None
+		production_server_ip: DF.SmallText | None
 		publish_docs: DF.Check
 		pulse_api_key: DF.Data | None
 		pulse_site: DF.Data | None
@@ -235,7 +244,6 @@ class PressSettings(Document):
 		school_api_secret: DF.Password | None
 		school_url: DF.Data | None
 		send_email_notifications: DF.Check
-		send_telegram_notifications: DF.Check
 		servers_using_alternative_http_port_for_communication: DF.SmallText | None
 		set_redis_password: DF.Check
 		shared_directory: DF.Data | None
@@ -255,14 +263,14 @@ class PressSettings(Document):
 		stripe_webhook_endpoint_id: DF.Data | None
 		stripe_webhook_secret: DF.Data | None
 		suspend_builds: DF.Check
-		telegram_alert_chat_id: DF.Data | None
-		telegram_alerts_chat_group: DF.Link | None
-		telegram_bot_token: DF.Password | None
-		telegram_chat_id: DF.Data | None
-		telegram_webhook_secret: DF.Password | None
 		threshold: DF.Float
 		tls_renewal_queue_size: DF.Int
 		trial_sites_count: DF.Int
+		troubleshoot_api_key: DF.Password | None
+		troubleshoot_base_url: DF.Data | None
+		troubleshoot_context_tokens: DF.Int
+		troubleshoot_model: DF.Data | None
+		troubleshoot_provider: DF.Literal["OpenAI", "Anthropic"]
 		twilio_account_sid: DF.Data | None
 		twilio_api_key_secret: DF.Password | None
 		twilio_api_key_sid: DF.Data | None
@@ -273,6 +281,7 @@ class PressSettings(Document):
 		use_app_cache: DF.Check
 		use_asset_store: DF.Check
 		use_delta_builds: DF.Check
+		use_live_load_build_scheduler: DF.Check
 		use_new_deploy_flow: DF.Check
 		use_staging_ca: DF.Check
 		verify_cards_with_micro_charge: DF.Literal["No", "Only INR", "Only USD", "Both INR and USD"]
@@ -294,6 +303,7 @@ class PressSettings(Document):
 
 	def validate(self):
 		fail2ban.validate_ips(self.fail2ban_ignore_ips)
+		self.validate_production_server_ips()
 
 		if self.max_concurrent_physical_restorations > 5:
 			frappe.throw("Please set Max Concurrent Physical Restorations to less than 5.")
@@ -310,6 +320,48 @@ class PressSettings(Document):
 
 		if self.minimum_rebuild_memory < 2:
 			frappe.throw("Please set the minimum rebuild memory to 2 GB or more.")
+
+		self.validate_build_scheduler_settings()
+
+	def validate_build_scheduler_settings(self):
+		"""The scheduler divides by each threshold"""
+		if not self.use_live_load_build_scheduler:
+			return
+
+		fields = (
+			"build_io_threshold",
+			"build_cpu_threshold",
+			"build_memory_threshold",
+		)
+		for field in fields:
+			if (self.get(field) or 0) <= 0:
+				frappe.throw(f"Please set {self.meta.get_label(field)} to more than 0.")
+
+	def validate_production_server_ips(self):
+		for ip in (self.production_server_ip or "").split():
+			try:
+				ipaddress.ip_network(ip, strict=False)
+			except ValueError:
+				frappe.throw(
+					f"{ip} in Production Server IPs is not an IP address or network. "
+					"Enter one IP address or CIDR network, like 203.0.113.7 or 203.0.113.0/24, per line."
+				)
+
+	def on_update(self):
+		self.sync_firewalls_on_production_ip_change()
+
+	def sync_firewalls_on_production_ip_change(self):
+		"""Server firewalls allow the production IPs. Without a sync, they keep the old ones."""
+		# The installer creates Press Settings with no earlier version, and has no queue yet.
+		if not self.get_doc_before_save() or not self.has_value_changed("production_server_ip"):
+			return
+		frappe.enqueue(
+			"press.press.doctype.server_firewall.server_firewall.sync_enabled_firewalls",
+			queue="default",
+			enqueue_after_commit=True,
+			deduplicate=True,
+			job_id="sync_enabled_firewalls",
+		)
 
 	@frappe.whitelist()
 	def create_stripe_webhook(self):
@@ -337,14 +389,6 @@ class PressSettings(Document):
 		self.stripe_webhook_secret = webhook["secret"]
 		self.flags.ignore_mandatory = True
 		self.save()
-
-	@frappe.whitelist()
-	def set_telegram_webhook(self):
-		# Store first, so that a failed registration rolls the secret back with the request
-		secret = secrets.token_urlsafe(32)
-		set_encrypted_password(self.doctype, self.name, secret, "telegram_webhook_secret")
-		frappe.db.set_single_value(self.doctype, "telegram_webhook_secret", "*" * len(secret))
-		Telegram().set_webhook(secret)
 
 	@frappe.whitelist()
 	def get_github_app_manifest(self):
@@ -399,14 +443,6 @@ class PressSettings(Document):
 				["aws_s3_bucket", "offsite_backups_access_key_id"],
 			)
 		)
-
-	@property
-	def telegram(self):
-		return Telegram
-
-	@property
-	def telegram_message(self):
-		return TelegramMessage
 
 	@property
 	def twilio_client(self) -> Client:

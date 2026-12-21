@@ -2,7 +2,6 @@
 # For license information, please see license.txt
 from __future__ import annotations
 
-import contextlib
 import json
 from typing import TypedDict
 
@@ -62,7 +61,9 @@ class MonitorServer(BaseServer):
 		private_vlan_id: DF.Data | None
 		prometheus_data_directory: DF.Data | None
 		prometheus_username: DF.Data | None
-		provider: DF.Literal["Generic", "Scaleway", "AWS EC2", "OCI"]
+		provider: DF.Literal[
+			"Generic", "Scaleway", "AWS EC2", "OCI", "Hetzner", "Vodacom", "DigitalOcean", "Frappe Compute"
+		]
 		root_public_key: DF.Code | None
 		ssh_port: DF.Int
 		ssh_user: DF.Data | None
@@ -331,7 +332,6 @@ def get_monitor_server_ips():
 
 def check_monitoring_servers_rate_limit_key():
 	from press.api.monitoring import MONITORING_ENDPOINT_RATE_LIMIT_WINDOW_SECONDS
-	from press.telegram_utils import Telegram
 
 	ips = get_monitor_server_ips()
 
@@ -343,6 +343,3 @@ def check_monitoring_servers_rate_limit_key():
 		current_val = cint(val.decode("utf-8"))
 		if current_val > 100:
 			frappe.cache.delete(key)
-			with contextlib.suppress(Exception):
-				msg = f"Rate limit key for monitoring server {ip} had value {current_val} which is too high. Deleted the key.\n@adityahase @balamurali27 @tanmoysrt"
-				Telegram("Errors").send(msg)

@@ -1,7 +1,7 @@
 import frappe
 from frappe import _
 
-from press.utils import _system_user, is_user_part_of_team
+from press.utils import is_user_part_of_team
 
 
 def is_public_resource(doctype: str, docname: str) -> bool:
@@ -11,10 +11,16 @@ def is_public_resource(doctype: str, docname: str) -> bool:
 	return bool(frappe.get_value(doctype, docname, "public"))
 
 
+def is_staff() -> bool:
+	"""A system user, also while they act in a team's context, as in Troubleshoot."""
+	return frappe.get_cached_value("User", frappe.session.user, "user_type") == "System User"
+
+
 def is_outside_employee(team: str | None) -> bool:
 	"""A system user who does not belong to `team`, though they can switch into it.
-	System Managers, Administrator among them, are exempt from every employee check."""
-	if not _system_user() or "System Manager" in frappe.get_roles():
+	System Managers, Administrator among them, are exempt from every employee check.
+	The team's context does not make an employee a member, so its tools still need consent."""
+	if not is_staff() or "System Manager" in frappe.get_roles():
 		return False
 	return not (team and is_user_part_of_team(frappe.session.user, team))
 

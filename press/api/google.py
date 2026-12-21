@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+
 import frappe
 from frappe import _
 from google.auth.transport.requests import Request
@@ -12,7 +14,7 @@ from oauthlib.oauth2 import AccessDeniedError
 
 from press.press.doctype.account_request.account_request import filter_ad_click_url_args
 from press.utils import log_error
-from press.utils.telemetry import capture
+from press.www.login import same_origin_path
 
 
 @frappe.whitelist(allow_guest=True)
@@ -31,6 +33,13 @@ def login(product: str | None = None, aid: str | None = None, url_args: str | No
 		payload["url_args"] = url_args
 	frappe.cache().set_value(f"google_oauth_flow:{state}", payload, expires_in_sec=minutes * 60)
 	return authorization_url
+
+
+def redirect_after_login(payload: dict) -> str | None:
+	"""Return the dashboard login's same-origin `redirect`, kept in `url_args` through Google."""
+	url_args = json.loads(payload.get("url_args") or "null")
+	redirect = url_args.get("redirect") if isinstance(url_args, dict) else None
+	return same_origin_path(redirect) if isinstance(redirect, str) else None
 
 
 @frappe.whitelist(allow_guest=True)
@@ -104,7 +113,9 @@ def callback(code: str | None = None, state: str | None = None):  # noqa: C901
 			frappe.local.response.location = "/dashboard"
 		else:
 			team = frappe.get_doc("Team", team_name)
-			frappe.local.response.location = f"/dashboard{team.get_route_on_login()}"
+			frappe.local.response.location = redirect_after_login(payload) or (
+				f"/dashboard{team.get_route_on_login()}"
+			)
 		return None
 
 	# create account request
@@ -121,10 +132,6 @@ def callback(code: str | None = None, state: str | None = None):  # noqa: C901
 	)
 	account_request.insert(ignore_permissions=True)
 	frappe.db.commit()
-
-	if product_trial:
-		# dummy event so that the stat in funnel won't break
-		capture("otp_verified", "fc_product_trial", account_request.name)
 
 	if team_name and product_trial:
 		frappe.local.login_manager.login_as(email)

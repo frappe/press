@@ -4,6 +4,7 @@ import { RouterLink } from "vue-router";
 import { toast } from "vue-sonner";
 import GenericDialog from "../components/GenericDialog.vue";
 import ChangeAppBranchDialog from "../components/marketplace/ChangeAppBranchDialog.vue";
+import MarketplaceEmptyState from "../components/marketplace/MarketplaceEmptyState.vue";
 import PlansDialog from "../components/marketplace/PlansDialog.vue";
 import ObjectList from "../components/ObjectList.vue";
 import router from "../router";
@@ -80,6 +81,9 @@ export default {
 					renderDialog(h(NewMarketplaceAppDialog));
 				},
 			};
+		},
+		emptyState() {
+			return h(MarketplaceEmptyState);
 		},
 	},
 	detail: {
@@ -303,17 +307,29 @@ export default {
 							{
 								label: "Remove Version",
 								onClick() {
-									toast.promise(
-										app.removeVersion.submit({ version: row.version }),
-										{
-											loading: "Removing version...",
-											success: () => {
-												versions.reload();
-												return "Version removed successfully";
-											},
-											error: (e) => getToastErrorMessage(e),
+									confirmDialog({
+										title: `Remove ${row.version}`,
+										message: `Are you sure you want to remove <b>${row.version}</b>? Users will not be able to install this app on ${row.version} from the marketplace.`,
+										primaryAction: {
+											label: "Remove",
+											variant: "solid",
+											theme: "red",
 										},
-									);
+										onSuccess({ hide }) {
+											toast.promise(
+												app.removeVersion.submit({ version: row.version }),
+												{
+													loading: "Removing version...",
+													success: () => {
+														hide();
+														versions.reload();
+														return "Version removed successfully";
+													},
+													error: (e) => getToastErrorMessage(e),
+												},
+											);
+										},
+									});
 								},
 							},
 						];

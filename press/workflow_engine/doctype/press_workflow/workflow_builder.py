@@ -188,21 +188,19 @@ class WorkflowBuilder(Document):
 		return self.kv_store_reference
 
 	def resolve_context(self) -> None:
-		if self.workflow_name or self.workflow_doc:
-			return
-
 		current_workflow = getattr(frappe.flags, "current_press_workflow", None)
-		if current_workflow:
+		if current_workflow and not self.workflow_name:
 			self.workflow_name = str(current_workflow)
-			# workflow_doc will be loaded lazily on first access
-			if self.kv_store_type != "workflow_store":
-				# Store type is changing — discard any cached in-memory store.
-				self.kv_store_type = "workflow_store"
-				self.kv_store_reference = None
-		else:
-			if self.kv_store_type != "in_memory":
-				self.kv_store_type = "in_memory"
-				self.kv_store_reference = None
+
+		# A task run sets workflow_name itself, so the store must follow it, or kv is lost between tasks
+		in_workflow = self.workflow_name and (current_workflow or self.flags.in_press_workflow_execution)
+		kv_store_type: Literal["in_memory", "workflow_store"] = (
+			"workflow_store" if in_workflow else "in_memory"
+		)
+		if self.kv_store_type != kv_store_type:
+			# Store type is changing — discard any cached store.
+			self.kv_store_type = kv_store_type
+			self.kv_store_reference = None
 
 	def defer_current_task(self, message: str = "User has requested to defer the task later.") -> None:
 		if not self.flags.in_press_workflow_execution:

@@ -2,34 +2,71 @@
 # For license information, please see license.txt
 
 import frappe
-import frappe_mcp
-from frappe.utils.data import sbool
 
-mcp = frappe_mcp.MCP("press-mcp")
+from press.guards import role_guard
+
+try:
+	import frappe_mcp
+except ImportError:
+	# frappe-mcp pins Werkzeug and pydantic below the pins of Frappe 16
+	frappe_mcp = None
 
 
-@mcp.register()
+class MCPNotInstalled:
+	"""Keep the tools as plain functions, and do not expose the MCP endpoint."""
+
+	def tool(self, *args, **kwargs):
+		return lambda function: function
+
+	def register(self, *args, **kwargs):
+		return lambda function: function
+
+
+dashboard_mcp = frappe_mcp.MCP("press") if frappe_mcp else MCPNotInstalled()
+# Tools only Troubleshoot's chat runs, as they need the user's browser; /mcp never serves them
+troubleshoot_mcp = frappe_mcp.MCP("press-troubleshoot") if frappe_mcp else MCPNotInstalled()
+# MCP clients treat a tool without annotations as one that may write
+READ_ONLY = {"readOnlyHint": True}
+
+
+@dashboard_mcp.register()
 def handler():
-	frappe.only_for("System Manager")
+	check_troubleshoot_enabled()
+	# Staff act as a member of the team picked in the dashboard, as its banner says
+	frappe.flags.in_team_context = True
 
-	user_type = frappe.get_cached_value("User", frappe.session.user, "user_type")
+	import press.mcp.bench_code
+	import press.mcp.bench_storage
+	import press.mcp.dashboard
+	import press.mcp.frappe_docs
+	import press.mcp.frappe_forum
+	import press.mcp.past_tickets
+	import press.mcp.plans
+	import press.mcp.site_database
+	import press.mcp.support_ticket
+	import press.mcp.whitelisted_tools
 
-	# Allow unchecked access to System Users
-	if user_type != "System User":
-		frappe.throw("Access not allowed for this URL", frappe.AuthenticationError)
+	_ = (
+		press.mcp.bench_code,
+		press.mcp.bench_storage,
+		press.mcp.dashboard,
+		press.mcp.frappe_docs,
+		press.mcp.frappe_forum,
+		press.mcp.past_tickets,
+		press.mcp.plans,
+		press.mcp.site_database,
+		press.mcp.support_ticket,
+		press.mcp.whitelisted_tools,
+	)
 
-	# MCP feature flag should be enabled
-	if not sbool(str(frappe.get_value("Press Settings", None, "enable_mcp"))):
-		frappe.throw("MCP is not enabled", frappe.AuthenticationError)
 
-	import press.mcp.tools.actions
-	import press.mcp.tools.codebase
-	import press.mcp.tools.documents
-	import press.mcp.tools.routes
-	import press.mcp.tools.telemetry
-
-	_ = press.mcp.tools.codebase
-	_ = press.mcp.tools.documents
-	_ = press.mcp.tools.routes
-	_ = press.mcp.tools.telemetry
-	_ = press.mcp.tools.actions
+def check_troubleshoot_enabled():
+	"""Refuse the assistant and its tools unless the team's switch is on and the user's role allows it."""
+	team = frappe.local.team()
+	if not team.troubleshoot_enabled:
+		frappe.throw("Troubleshoot is not enabled for this team", frappe.PermissionError)
+	if not role_guard.allows("allow_troubleshoot"):
+		frappe.throw(
+			"Your role in this team doesn't include Troubleshoot. Ask the team owner to turn on Troubleshoot in your role.",
+			frappe.PermissionError,
+		)

@@ -4,6 +4,8 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
+from press.utils.redact import redact_secrets
+
 REDACTED = "[REDACTED]"
 MAX_DEPTH = 20
 
@@ -32,6 +34,12 @@ SENSITIVE_KEYS = {
 	"root_password",
 	"admin_password",
 	"mariadb_root_password",
+	"encryption_key",
+	# exact names only: as parts they'd match author, passive, compass
+	"auth",
+	"pass",
+	"sessiondata",
+	"ic_key",
 	# press / infra
 	"ssh_private_key",
 	"private_key",
@@ -63,9 +71,68 @@ SENSITIVE_KEY_PARTS = {
 	"public_key",
 	"private_key",
 	"access_key",
+	"encryption_key",
+	"authorization_code",
+	"webhook_url",
+	"signing_key",
+	"passphrase",
+	"credential",
+	"privkey",
+	"master_key",
+	"session_key",
+	"client_key",
+	"tls_key",
+	"ssh_key",
+	"deploy_key",
+	"license_key",
+	"consumer_key",
+	"pass_key",
+	"outgoing_pass",
+	"service_account",
 	"csrf",
 	"sid",
 }
+
+
+CONFIG_SECRET_NAMES = "|".join(
+	(
+		"password",
+		"passwd",
+		"pwd",
+		"secret",
+		"token",
+		"api_?key",
+		"sid",
+		"csrf_token",
+		"db_password",
+		"root_password",
+		"admin_password",
+		"secret_access_key",
+		"private_key",
+		"encryption_key",
+		"authorization_code",
+		"webhook_url",
+		"signing_key",
+		"passphrase",
+		"credentials?",
+		"privkey",
+		"master_key",
+		"session_key",
+		"client_key",
+		"tls_key",
+		"ssh_key",
+		"deploy_key",
+		"license_key",
+		"consumer_key",
+		"pass_key",
+		"outgoing_pass",
+		"ic_key",
+		"sessiondata",
+		"service_account\\w*",
+		"(?<![A-Za-z])auth",
+		"(?<![A-Za-z])pass(?![A-Za-z])",
+	)
+)
 
 
 @dataclass(frozen=True)
@@ -75,9 +142,9 @@ class RedactionPattern:
 
 
 PATTERNS = [
-	# Authorization: Bearer xxx
+	# Authorization: Bearer xxx, also inside JSON: "Authorization": "token key:secret"
 	RedactionPattern(
-		re.compile(r"(Authorization:\s*\S+\s+)\S+", re.IGNORECASE),
+		re.compile(r"""(Authorization["']?\s*[:=]\s*["']?[\w-]+\s+)[^\s"',}]+""", re.IGNORECASE),
 		keep_prefix=True,
 	),
 	# Bearer xxx
@@ -93,10 +160,10 @@ PATTERNS = [
 		),
 		keep_prefix=True,
 	),
-	# JSON / config values
+	# JSON / config values, and Python dicts as printed in a traceback: 'db_password': '...'
 	RedactionPattern(
 		re.compile(
-			r'("?(?:password|passwd|pwd|secret|token|api_?key|sid|csrf_token|db_password|root_password|admin_password|secret_access_key|private_key)"?\s*[":=]\s*)["\']?[^"\'}\s,\n]+',
+			rf"""(["']?(?:{CONFIG_SECRET_NAMES})["']?\s*[":=]\s*)["']?[^"'}}\s,\n]+""",
 			re.IGNORECASE,
 		),
 		keep_prefix=True,
@@ -125,6 +192,14 @@ PATTERNS = [
 		),
 		keep_prefix=True,
 	),
+	# A value after its quoted name, as in set_value(..., "db_password", "...") in a console log
+	RedactionPattern(
+		re.compile(
+			r"""(["'][\w.\-]*(?:password|passwd|pwd|secret|token|api_?key|private_key)[\w.\-]*["']\s*,\s*["'])[^"'\n]+""",
+			re.IGNORECASE,
+		),
+		keep_prefix=True,
+	),
 	# Cookie header
 	RedactionPattern(
 		re.compile(r"(Cookie:\s*).+", re.IGNORECASE),
@@ -140,10 +215,27 @@ PATTERNS = [
 		re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9._-]+\.[A-Za-z0-9._-]+\b"),
 		keep_prefix=False,
 	),
-	# SSH/private keys
+	# MariaDB users: CREATE USER ... IDENTIFIED BY 'password'
+	RedactionPattern(
+		re.compile(r"""(IDENTIFIED\s+BY\s+(?:PASSWORD\s+)?)(?:'[^']*'|"[^"]*")""", re.IGNORECASE),
+		keep_prefix=True,
+	),
+	# curl -u user:password
+	RedactionPattern(
+		re.compile(r"(\s(?:-u|--user)\s+[^\s:]+:)\S+"),
+		keep_prefix=True,
+	),
+	# Webhook URLs carry their secret in the path
 	RedactionPattern(
 		re.compile(
-			r"-----BEGIN [A-Z ]+ PRIVATE KEY-----.*?-----END [A-Z ]+ PRIVATE KEY-----",
+			r"(https://(?:hooks\.slack\.com/services|(?:discord|discordapp)\.com/api/webhooks)/)[\w/-]+"
+		),
+		keep_prefix=True,
+	),
+	# SSH/private keys, PKCS#8 keys with no word before PRIVATE included
+	RedactionPattern(
+		re.compile(
+			r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",  # pragma: allowlist secret
 			re.DOTALL,
 		),
 		keep_prefix=False,
@@ -170,7 +262,7 @@ def redact(value: Any, depth: int = 0) -> Any:
 
 	if isinstance(value, dict):
 		return {
-			key: REDACTED if _is_sensitive_key(key) and item is not None else redact(item, depth=depth + 1)
+			key: REDACTED if is_sensitive_key(key) and item is not None else redact(item, depth=depth + 1)
 			for key, item in value.items()
 		}
 
@@ -190,7 +282,7 @@ def _normalize_key(key: str) -> str:
 	return key.strip().lower().replace("-", "_").replace(" ", "_").replace(".", "_")
 
 
-def _is_sensitive_key(key: Any) -> bool:
+def is_sensitive_key(key: Any) -> bool:
 	if not isinstance(key, str):
 		return False
 
@@ -202,6 +294,8 @@ def _is_sensitive_key(key: Any) -> bool:
 	return any(part in normalized for part in SENSITIVE_KEY_PARTS)
 
 
+# A quoted string with no spaces, checked on its own, since text around it hides it from the check below
+QUOTED_PATTERN = re.compile(r"""(["'])([^"'\s]{16,})\1""")
 TOKEN_LIKE_PATTERN = re.compile(r"^[A-Za-z0-9_\-+=./@$!%*#?&]+$")
 
 
@@ -234,6 +328,8 @@ def _looks_like_secret(value: str) -> bool:
 
 
 def _redact_string(value: str) -> str:
+	# The dashboard's job output masker also knows CLI flags such as `-p<password>`
+	value = redact_secrets(value)
 	for item in PATTERNS:
 
 		def replace(match):
@@ -244,7 +340,13 @@ def _redact_string(value: str) -> str:
 
 		value = item.pattern.sub(replace, value)
 
+	value = QUOTED_PATTERN.sub(_redact_quoted, value)
 	if _looks_like_secret(value):
 		return REDACTED
 
 	return value
+
+
+def _redact_quoted(match: re.Match) -> str:
+	quote, text = match.groups()
+	return f"{quote}{REDACTED}{quote}" if _looks_like_secret(text) else match.group(0)

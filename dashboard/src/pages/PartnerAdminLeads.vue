@@ -14,6 +14,7 @@ export default {
 		leadOwners() {
 			return {
 				url: 'press.api.partner.get_lead_owners',
+				params: { all_teams: true },
 				auto: true,
 				initialData: [],
 			};

@@ -6,14 +6,16 @@ from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
 import frappe
+from frappe.frappeclient import FrappeClient
 from frappe.tests.ui_test_helpers import create_test_user
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import getdate
 
 from press.press.doctype.account_request.test_account_request import (
 	create_test_account_request,
 )
 from press.press.doctype.communication_info.communication_info import get_communication_info
-from press.press.doctype.team.team import Team, check_budget_alerts
+from press.press.doctype.team.team import Team, check_budget_alerts, has_unsettled_invoices
 
 
 def allow_server_creation(team: Team):
@@ -94,6 +96,7 @@ def create_paid_invoice(team: Team):
 		ignore_permissions=True
 	)
 	invoice.db_set({"status": "Paid", "amount_paid": 100})
+	return invoice
 
 
 def add_card(team: Team):
@@ -114,6 +117,25 @@ def subscribe_to_server_plan(team: Team, price_usd: float):
 class TestTeam(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
+
+	def test_disabling_a_team_with_upi_autopay_cancels_its_mandate(self):
+		team = create_test_team()
+		mandate = frappe.get_doc(
+			{"doctype": "Razorpay Mandate", "team": team.name, "status": "Active", "is_default": 1}
+		)
+		mandate.db_insert()
+		team.db_set({"payment_mode": "UPI Autopay", "default_razorpay_mandate": mandate.name})
+		team.reload()
+
+		# Cancelling the default mandate sends a mail, and test sites have no outgoing mail account
+		with patch.object(Team, "send_email_for_failed_upi_payment"):
+			team.disable_account(keep_cards=True)
+
+		values = frappe.db.get_value(
+			"Team", team.name, ["enabled", "payment_mode", "default_razorpay_mandate"]
+		)
+		self.assertEqual(values, (0, "", None))
+		self.assertEqual(frappe.db.get_value("Razorpay Mandate", mandate.name, "status"), "Cancelled")
 
 	def test_new_team_cannot_skip_ssh_wait_with_card_and_paid_trial_site_plan(self):
 		from press.press.doctype.site.test_site import create_test_site
@@ -232,6 +254,20 @@ class TestTeam(FrappeTestCase):
 				account_request2, "John", "Meyer", "jonmeyer@gmail.com", country="Pakistan"
 			)
 		self.assertEqual(team2.currency, "USD")
+
+	def test_has_unsettled_invoices_sums_draft_and_unpaid_invoices_above_the_minimum(self):
+		team = create_test_team()
+		invoice = frappe.get_doc(
+			{"doctype": "Invoice", "team": team.name, "type": "Subscription", "status": "Unpaid"}
+		).insert(ignore_permissions=True)
+
+		minimum = 450 if team.currency == "INR" else 5
+
+		invoice.db_set("amount_due", minimum)
+		self.assertFalse(has_unsettled_invoices(team.name))
+
+		invoice.db_set("amount_due", minimum + 1)
+		self.assertTrue(has_unsettled_invoices(team.name))
 
 	def test_can_create_site_blocks_team_with_two_or_more_unpaid_subscription_invoices(self):
 		team = create_test_team()
@@ -397,3 +433,38 @@ class TestBudgetAlerts(FrappeTestCase):
 
 	def test_budget_alert_goes_to_the_team_owner_without_a_billing_contact(self):
 		self.assertEqual(self.alert(), [self.team.user])
+
+
+def get_frappe_io_client_that_serves_only_api_method(response: dict) -> FrappeClient:
+	"""frappe.io answers `cmd` calls on the site root with HTTP 410, so the fake serves `/api/method/` only."""
+
+	def respond(url, **kwargs):
+		if "/api/method/" not in url:
+			return Mock(json=Mock(side_effect=ValueError("410 Gone")), text="Gone")
+		return Mock(json=Mock(return_value=response))
+
+	client = FrappeClient("https://frappe.io", api_key="key", api_secret="secret")
+	client.session = Mock(get=Mock(side_effect=respond), post=Mock(side_effect=respond))
+	return client
+
+
+class TestTeamFrappeIoCalls(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_partnership_start_date_is_read_from_frappe_io_through_api_method(self):
+		team = create_test_team()
+		team.partner_email = "partner@example.com"
+		client = get_frappe_io_client_that_serves_only_api_method({"message": {"start_date": "2024-05-01"}})
+
+		with (
+			patch.dict(frappe.flags, {"in_test": False}),
+			patch("press.press.doctype.team.team.is_frappe_auth_disabled", return_value=False),
+			patch("press.press.doctype.team.team.get_frappe_io_connection", return_value=client),
+		):
+			start_date = team.get_partnership_start_date()
+
+		self.assertEqual(start_date, getdate("2024-05-01"))
+		self.assertEqual(
+			client.session.get.call_args.args[0], "https://frappe.io/api/method/frappe.client.get_value"
+		)

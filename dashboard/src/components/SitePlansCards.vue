@@ -4,7 +4,7 @@
 
 <script>
 import PlansCards from './PlansCards.vue';
-import { getPlans, planSupportsProvider } from '../data/plans';
+import { fetchPlans, getPlans, planSupportsProvider } from '../data/plans';
 
 export default {
 	name: 'SitePlansCards',
@@ -23,6 +23,9 @@ export default {
 	emits: ['update:modelValue'],
 	components: {
 		PlansCards,
+	},
+	mounted() {
+		fetchPlans();
 	},
 	computed: {
 		currentPlan: {

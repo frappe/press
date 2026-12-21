@@ -43,7 +43,6 @@ ALLOWED_PATHS = [
 	"/api/method/upload_file",
 	"/api/method/frappe.search.web_search",
 	"/api/method/frappe.email.queue.unsubscribe",
-	"/api/method/press.utils.telemetry.capture_read_event",
 	"/api/method/validate_plan_change",
 	"/api/method/marketplace-apps",
 	"/api/method/press.www.dashboard.get_context_for_dev",
@@ -56,9 +55,14 @@ ALLOWED_PATHS = [
 	"/api/method/press.partner.doctype.partner_onboarding.partner_onboarding.submit_for_approval",
 	"/api/method/press.partner.doctype.partner_onboarding.partner_onboarding.unregister",
 	"/api/method/frappe.website.doctype.web_form.web_form.accept",
+	# The signed link and the button of an account deletion request. Both check the signature.
+	# The link keeps Frappe's path, and override_whitelisted_methods sends it to Press.
+	"/api/method/frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request.confirm_deletion",
+	"/api/method/press.press.doctype.team_deletion_request.personal_data_erasure.delete_account",
 	"/api/method/frappe.core.doctype.user.user.test_password_strength",
 	"/api/method/frappe.core.doctype.user.user.update_password",
 	"/api/method/get_central_migration_data",
+	"/api/method/press.mcp.handler",
 ]
 
 ALLOWED_WILDCARD_PATHS = [
@@ -85,7 +89,9 @@ ALLOWED_OPTIONS_ENDPOINTS = [
 ]
 
 
-def hook():  # noqa: C901
+def hook():
+	reject_disabled_user()
+
 	if frappe.form_dict.cmd:
 		path = f"/api/method/{frappe.form_dict.cmd}"
 	else:
@@ -96,6 +102,11 @@ def hook():  # noqa: C901
 	if frappe.request.method == "OPTIONS" and path in ALLOWED_OPTIONS_ENDPOINTS:
 		return
 
+	validate_path(path)
+
+
+def validate_path(path: str):
+	"""Throw if the session user may not call `path`."""
 	user_type = frappe.get_cached_value("User", frappe.session.user, "user_type")
 
 	# Allow unchecked access to System Users
@@ -118,6 +129,17 @@ def hook():  # noqa: C901
 			frappe.throw("Access not allowed for this URL", frappe.AuthenticationError)
 
 	return
+
+
+def reject_disabled_user():
+	"""Reject a disabled or deleted user, whether a session, a token or OAuth authenticated them."""
+	user = frappe.session.user
+	if not user or user in ("Guest", "Administrator"):
+		return
+
+	# Read the database, not the document cache: a concurrent request can refill the cache with a stale row
+	if not frappe.db.get_value("User", user, "enabled"):
+		frappe.throw(frappe._("Your account is disabled"), frappe.AuthenticationError)
 
 
 def log(path, user_type):

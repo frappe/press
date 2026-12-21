@@ -37,6 +37,7 @@ from press.exceptions import OngoingAgentJob, VolumeResizeLimitError
 from press.guards import role_guard, team_guard
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.add_on_storage_log.add_on_storage_log import (
+	disk_space_actions,
 	insert_addon_storage_log,
 )
 from press.press.doctype.ansible_console.ansible_console import AnsibleAdHoc
@@ -48,13 +49,13 @@ from press.press.doctype.auto_scale_record.auto_scale_record import (
 from press.press.doctype.communication_info.communication_info import (
 	get_communication_info,
 )
+from press.press.doctype.payment_due_extension.payment_due_extension import teams_with_running_extension
 from press.press.doctype.resource_tag.tag_helpers import TagHelpers
 from press.press.doctype.server.server_monitoring import RAVEN_SERVER_ALERTS_CHANNEL
 from press.press.doctype.server_activity.server_activity import log_server_activity
 from press.press.doctype.static_ip_log.static_ip_log import create_static_ip_log
 from press.press.doctype.team_change.pending_request import cancel_transfer_requests, transfer_action
 from press.press.doctype.team_change.team_change import request_transfer
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.runner import Ansible
 from press.security import fail2ban
 from press.utils import docs, fmt_timedelta, log_error
@@ -111,6 +112,8 @@ class AutoScaleTriggerRow(TypedDict):
 PUBLIC_SERVER_AUTO_ADD_STORAGE_MIN = 50
 MARIADB_DATA_MNT_POINT = "/opt/volumes/mariadb"
 BENCH_DATA_MNT_POINT = "/opt/volumes/benches"
+DOCKER_DATA_MNT_POINT = "/opt/volumes/docker"
+SHARED_SERVER_DOCKER_VOLUME_SIZE = 250  # GB
 GLASS_FILE_SIZE = 200 * 1024 * 1024  # /root/glass, see glass_file.yml
 DISK_RESIZE_PROVIDERS = ("AWS EC2", "OCI", "Frappe Compute")
 # clamscan holds about 1 GB of signatures in memory, too much for small servers
@@ -189,6 +192,22 @@ class BaseServer(Document, TagHelpers):
 	def create_log(self, action: str, reason: str):
 		"""Helper to log server activity"""
 		log_server_activity(self._series, self.name, action, reason)
+
+	def dashboard_page_server(self) -> str | None:
+		"""The server whose dashboard page shows this server."""
+		return self.name
+
+	def publish_storage_update(self):
+		"""Tell an open dashboard page to read this server's disk usage again."""
+		page_server = self.dashboard_page_server()
+		if not page_server:
+			return
+		frappe.publish_realtime(
+			"doc_update",
+			{"doctype": "Server", "name": page_server, "storage_updated": self.name},
+			doctype="Server",
+			docname=page_server,
+		)
 
 	def get_doc(self, doc):  # noqa: C901
 		from press.api.client import get
@@ -311,10 +330,10 @@ class BaseServer(Document, TagHelpers):
 		current_disk_usage: int | None = None,
 	) -> None:
 		add_on_storage_log = None
-		storage_parameters = {
+		storage_parameters: dict[str, typing.Any] = {
 			"doctype": "Add On Storage Log",
 			"adding_storage": increment,
-			is_auto_triggered: is_auto_triggered,
+			"is_auto_triggered": is_auto_triggered,
 		}
 
 		if not isinstance(server, str):
@@ -661,7 +680,18 @@ class BaseServer(Document, TagHelpers):
 			log_error("Route 53 Record Creation Error", domain=domain.name, server=self.name)
 
 	def add_to_public_groups(self):
-		groups = frappe.get_all("Release Group", {"public": True, "enabled": True}, "name")
+		groups_table = frappe.qb.DocType("Release Group")
+		versions_table = frappe.qb.DocType("Frappe Version")
+		groups = (
+			frappe.qb.from_(groups_table)
+			.join(versions_table)
+			.on(groups_table.version == versions_table.name)
+			.select(groups_table.name)
+			.where(groups_table.public == 1)
+			.where(groups_table.enabled == 1)
+			.where(versions_table.status != "End of Life")  # signup hides these versions
+			.run(pluck=True)
+		)
 		for group_name in groups:
 			group: ReleaseGroup = frappe.get_doc("Release Group", group_name)
 			with suppress(frappe.ValidationError):
@@ -855,12 +885,14 @@ class BaseServer(Document, TagHelpers):
 					"certificate_full_chain": certificate.full_chain,
 					"certificate_intermediate_chain": certificate.intermediate_chain,
 					"docker_depends_on_mounts": self.docker_depends_on_mounts,
+					"docker_data_root": self.docker_data_root,
 					"db_port": database_server.db_port,
 					"agent_repository_branch_or_commit_ref": self.get_agent_repository_branch(),
 					"agent_update_args": " --skip-repo-setup=true",
 					"server_id": database_server.server_id,
 					"allocator": database_server.memory_allocator.lower(),
 					"mariadb_root_password": database_server_config.mariadb_root_password,
+					"mariadb_monitor_password": database_server_config.mariadb_monitor_password,
 					"mariadb_depends_on_mounts": database_server_config.mariadb_depends_on_mounts,
 					"nat_gateway_ip": self.get_nat_gateway_ip(),
 					**self.get_mount_variables(),  # Currently same as database server since no volumes
@@ -872,8 +904,10 @@ class BaseServer(Document, TagHelpers):
 
 			if play.status == "Success":
 				self.status = "Active"
+				self.is_server_setup = True
 				self.set_auditd_setup_from_base_playbook()
 				database_server.status = "Active"
+				database_server.is_server_setup = True
 				database_server.set_auditd_setup_from_base_playbook()
 			else:
 				self.status = "Broken"
@@ -919,7 +953,7 @@ class BaseServer(Document, TagHelpers):
 
 	@frappe.whitelist()
 	def install_filebeat(self):
-		frappe.enqueue_doc(self.doctype, self.name, "_install_filebeat", queue="long", timeout=1200)
+		frappe.enqueue_doc(self.doctype, self.name, "_install_filebeat", queue="long", timeout=3600)
 
 	def _install_filebeat(self):
 		log_server = frappe.db.get_single_value("Press Settings", "log_server")
@@ -963,7 +997,7 @@ class BaseServer(Document, TagHelpers):
 			wazuh_server=frappe.db.get_single_value("Press Settings", "wazuh_server"),
 			wazuh_agent_version=frappe.db.get_single_value("Press Settings", "wazuh_agent_version"),
 			queue="long",
-			timeout=1200,
+			timeout=3600,
 			# The hourly reconcile must not queue a second play while one is still running
 			job_id=f"wazuh_install:{self.doctype}:{self.name}",
 			deduplicate=True,
@@ -1054,8 +1088,11 @@ class BaseServer(Document, TagHelpers):
 	def restore_truncated_configs_ansible(self):
 		frappe.enqueue_doc(self.doctype, self.name, "restore_truncated_configs", queue="long", timeout=1200)
 
-	def restore_truncated_configs(self, wait_for_reboot: bool = False) -> AnsiblePlay:
+	def restore_truncated_configs(self, wait_for_reboot: bool = False) -> AnsiblePlay | None:
 		"""Restore the config files that a truncated write left unreadable."""
+		# Public servers never fill up, and the per-file check on their many sites outlasts the job timeout
+		if self.public:
+			return None
 		ansible = Ansible(
 			playbook="restore_truncated_configs.yml",
 			server=self,
@@ -1229,7 +1266,7 @@ class BaseServer(Document, TagHelpers):
 		return frappe.get_doc("NFS Server", nfs_server_name)
 
 	def extend_ec2_volume(self, device=None, log: str | None = None):
-		if self.provider not in ("AWS EC2", "OCI"):
+		if self.provider not in ("AWS EC2", "OCI", "Hetzner"):
 			return
 		# Restart MariaDB if MariaDB disk is full
 		mountpoint = self.guess_data_disk_mountpoint()
@@ -1260,6 +1297,8 @@ class BaseServer(Document, TagHelpers):
 				frappe.db.commit()
 		except Exception:
 			log_error("EC2 Volume Extend Exception", server=server.as_dict())
+			return
+		restore_configs_after_extend(server, play)
 
 	def enqueue_extend_ec2_volume(self, device, log):
 		frappe.enqueue_doc(
@@ -1296,9 +1335,11 @@ class BaseServer(Document, TagHelpers):
 				port=self._ssh_port(),
 				variables={"restart_mariadb": restart_mariadb, "device": device},
 			)
-			ansible.run()
+			play = ansible.run()
 		except Exception:
 			log_error("Frappe Compute Volume Extend Exception", server=self.as_dict())
+			return
+		restore_configs_after_extend(self, play)
 
 	def enqueue_extend_frappe_compute_volume(self, device, log):
 		frappe.enqueue_doc(
@@ -1331,15 +1372,15 @@ class BaseServer(Document, TagHelpers):
 
 	@frappe.whitelist()
 	def increase_disk_size(self, increment=50, mountpoint=None, log: str | None = None):
-		if self.provider not in DISK_RESIZE_PROVIDERS:
+		if not mountpoint:
+			mountpoint = self.guess_data_disk_mountpoint()
+		if self.provider not in DISK_RESIZE_PROVIDERS and not self.is_docker_volume(mountpoint):
 			return
 		if self.provider == "AWS EC2" and self.time_to_wait_before_updating_volume:
 			frappe.throw(
 				f"Please wait {fmt_timedelta(self.time_to_wait_before_updating_volume)} before resizing volume",
 				VolumeResizeLimitError,
 			)
-		if not mountpoint:
-			mountpoint = self.guess_data_disk_mountpoint()
 
 		volume = self.find_mountpoint_volume(mountpoint)
 		assert volume is not None, f"Volume not found for mountpoint {mountpoint}"
@@ -1348,7 +1389,8 @@ class BaseServer(Document, TagHelpers):
 		assert volume.volume_id is not None, "Volume ID not found"
 		virtual_machine: "VirtualMachine" = frappe.get_doc("Virtual Machine", volume.parent)
 		virtual_machine.increase_disk_size(volume.volume_id, increment)
-		if self.provider == "AWS EC2":
+		# Hetzner volumes have no partition, so resize2fs in extend_ec2_volume.yml grows them as is
+		if self.provider in ("AWS EC2", "Hetzner"):
 			device = self.get_device_from_volume_id(volume.volume_id)
 			self.enqueue_extend_ec2_volume(device, log)
 		elif self.provider == "OCI":
@@ -1675,7 +1717,11 @@ class BaseServer(Document, TagHelpers):
 				"Cannot change plan: please add a card or prepaid credits to your billing account on Frappe Cloud."
 			)
 
-		if is_limits_exceeded(new_plan.price_usd):
+		# The current plan is already in the team's subscribed amount, so only the increase counts
+		price_increase = new_plan.price_usd - (
+			frappe.db.get_value("Server Plan", self.plan, "price_usd") or 0
+		)
+		if is_limits_exceeded(price_increase):
 			frappe.throw(
 				f"Changing to this plan would push your subscriptions over your team's spending limit. Please raise your spending limit in billing, or choose a cheaper plan. {docs.doc_link(docs.SERVER_PLAN)}."
 			)
@@ -1708,10 +1754,12 @@ class BaseServer(Document, TagHelpers):
 	def change_plan(self, plan: str, ignore_card_setup=False, upgrade_disk: bool = False):
 		plan_doc: ServerPlan = frappe.get_doc("Server Plan", plan)
 		self.can_change_plan(ignore_card_setup, new_plan=plan_doc, upgrade_disk=upgrade_disk)
-		self._change_plan(plan_doc)
+		if plan_doc.name != self.plan:
+			# A disk-only upgrade on the same plan is not a plan change
+			self._change_plan(plan_doc)
 		self.run_press_job(
 			"Resize Server",
-			{"machine_type": plan_doc.instance_type, "upgrade_disk": upgrade_disk},
+			{"machine_type": plan_doc.instance_type, "upgrade_disk": upgrade_disk, "disk": plan_doc.disk},
 		)
 
 	def _change_plan(self, plan):
@@ -2077,15 +2125,14 @@ class BaseServer(Document, TagHelpers):
 		console.save(ignore_permissions=True)
 		console.reload()
 		console.run_sysrq()
-		# TODO: Enable after a manual trial with the button on Server
-		# frappe.enqueue_doc(
-		# self.doctype,
-		# self.name,
-		# "restore_truncated_configs",
-		# wait_for_reboot=True,
-		# queue="long",
-		# timeout=1200,
-		# )
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"restore_truncated_configs",
+			wait_for_reboot=True,
+			queue="long",
+			timeout=1200,
+		)
 
 	@dashboard_whitelist()
 	def reboot(self):
@@ -2099,15 +2146,14 @@ class BaseServer(Document, TagHelpers):
 			raise NotImplementedError
 		virtual_machine = frappe.get_doc("Virtual Machine", self.virtual_machine)
 		virtual_machine.reboot()
-		# TODO: Enable after a manual trial with the button on Server
-		# frappe.enqueue_doc(
-		# self.doctype,
-		# self.name,
-		# "restore_truncated_configs",
-		# wait_for_reboot=True,
-		# queue="long",
-		# timeout=1200,
-		# )
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"restore_truncated_configs",
+			wait_for_reboot=True,
+			queue="long",
+			timeout=1200,
+		)
 
 	@dashboard_whitelist()
 	def rename(self, title):
@@ -2211,31 +2257,34 @@ class BaseServer(Document, TagHelpers):
 
 	def set_mount_properties(self):
 		for mount in self.mounts:
-			# set_defaults doesn't seem to work on children in a controller hook
-			default_fields = find_all(frappe.get_meta("Server Mount").fields, lambda x: x.default)
-			for field in default_fields:
-				fieldname = field.fieldname
-				if not mount.get(fieldname):
-					mount.set(fieldname, field.default)
+			self.set_properties_of_mount(mount)
 
-			mount_options = "defaults,nofail"  # Set default mount options
-			if mount.mount_options:
-				mount_options = f"{mount_options},{mount.mount_options}"
+	def set_properties_of_mount(self, mount):
+		# set_defaults doesn't seem to work on children in a controller hook
+		default_fields = find_all(frappe.get_meta("Server Mount").fields, lambda x: x.default)
+		for field in default_fields:
+			fieldname = field.fieldname
+			if not mount.get(fieldname):
+				mount.set(fieldname, field.default)
 
-			mount.mount_options = mount_options
-			if mount.mount_type == "Bind":
-				mount.filesystem = "none"
-				mount.mount_options = f"{mount.mount_options},bind"
+		mount_options = "defaults,nofail"  # Set default mount options
+		if mount.mount_options:
+			mount_options = f"{mount_options},{mount.mount_options}"
 
-			if mount.volume_id:
-				# EBS volumes are named by their volume id
-				# There's likely a better way to do this
-				# https://docs.aws.amazon.com/ebs/latest/userguide/ebs-using-volumes.html
-				stripped_id = mount.volume_id.replace("-", "")
-				mount.source = self.get_device_from_volume_id(mount.volume_id)
-				if not mount.mount_point:
-					# If we don't know where to mount, mount it in /mnt/<volume_id>
-					mount.mount_point = f"/mnt/{stripped_id}"
+		mount.mount_options = mount_options
+		if mount.mount_type == "Bind":
+			mount.filesystem = "none"
+			mount.mount_options = f"{mount.mount_options},bind"
+
+		if mount.volume_id:
+			# EBS volumes are named by their volume id
+			# There's likely a better way to do this
+			# https://docs.aws.amazon.com/ebs/latest/userguide/ebs-using-volumes.html
+			stripped_id = mount.volume_id.replace("-", "")
+			mount.source = self.get_device_from_volume_id(mount.volume_id)
+			if not mount.mount_point:
+				# If we don't know where to mount, mount it in /mnt/<volume_id>
+				mount.mount_point = f"/mnt/{stripped_id}"
 
 	def get_device_from_volume_id(self, volume_id):
 		if self.provider == "Hetzner":
@@ -2684,19 +2733,20 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				"available_disk_space": f"{disk_capacity_flt} GiB",
 				"used_storage_percentage": "80%",
 				"increase_by": f"{recommended_increase} GiB",
+				"actions": disk_space_actions(server),
 			},
 		)
 
 	def can_auto_increase_storage(self, mountpoint: str | None) -> bool:
 		"""Whether a disk alert on this mountpoint should resize it without asking the team"""
+		if self.is_docker_volume(mountpoint):
+			return True
 		if self.provider not in DISK_RESIZE_PROVIDERS:
 			return False
 		return bool(self.auto_increase_storage or (self.has_data_volume and mountpoint == "/"))
 
-	def disk_increase_skip_reason(self) -> str:
-		if self.provider not in DISK_RESIZE_PROVIDERS:
-			return f"Press can't resize disks on provider {self.provider}"
-		return "auto disk increase disabled by user"
+	def is_docker_volume(self, mountpoint: str | None) -> bool:
+		return bool(getattr(self, "has_docker_volume", False)) and mountpoint == DOCKER_DATA_MNT_POINT
 
 	def calculated_increase_disk_size(
 		self,
@@ -2723,12 +2773,6 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		current_disk_usage = round((disk_capacity - self.free_space(mountpoint)) / 1024 / 1024 / 1024, 2)
 
 		if not server.can_auto_increase_storage(mountpoint):
-			TelegramMessage.enqueue(
-				f"Not increasing disk (mount point {mountpoint}) on "
-				f"[{self.name}]({frappe.utils.get_url_to_form(self.doctype, self.name)}) "
-				f"by {buffer + additional}G as {server.disk_increase_skip_reason()}",
-				"Information",
-			)
 			insert_addon_storage_log(
 				adding_storage=additional + buffer,
 				available_disk_space=round((self.disk_capacity(mountpoint) / 1024 / 1024 / 1024), 2),
@@ -2745,13 +2789,6 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			)
 
 			return False
-
-		TelegramMessage.enqueue(
-			f"Increasing disk (mount point {mountpoint}) on "
-			f"[{self.name}]({frappe.utils.get_url_to_form(self.doctype, self.name)}) "
-			f"by {buffer + additional}G",
-			"Information",
-		)
 
 		self.increase_disk_size_for_server(
 			self.name,
@@ -3330,6 +3367,7 @@ class Server(BaseServer):
 		frappe_user_password: DF.Password | None
 		halt_agent_jobs: DF.Check
 		has_data_volume: DF.Check
+		has_docker_volume: DF.Check
 		hostname: DF.Data
 		hostname_abbreviation: DF.Data | None
 		ignore_incidents_till: DF.Datetime | None
@@ -3479,7 +3517,10 @@ class Server(BaseServer):
 
 		if is_scan_active(self.name):
 			return
-		frappe.get_doc({"doctype": "Malware Scan", "server_type": self.doctype, "server": self.name}).insert()
+		# Only staff roles can create Malware Scan, and team members start scans from the dashboard
+		frappe.get_doc({"doctype": "Malware Scan", "server_type": self.doctype, "server": self.name}).insert(
+			ignore_permissions=True
+		)
 
 	@dashboard_whitelist()
 	def toggle_malware_scan(self, enable: bool):
@@ -3745,7 +3786,42 @@ class Server(BaseServer):
 
 	@frappe.whitelist()
 	def setup_ncdu(self):
-		frappe.enqueue_doc(self.doctype, self.name, "_setup_ncdu")
+		frappe.enqueue_doc(self.doctype, self.name, "_setup_ncdu", queue="long", timeout=3600)
+
+	@frappe.whitelist()
+	def setup_agent_volume(self):
+		# The play only checks the live mount, so an unmounted data volume would slip past it
+		if self.has_data_volume:
+			frappe.throw("This server has a data volume. It does not need an agent volume.")
+		self.run_press_job("Setup Agent Volume")
+
+	def _setup_agent_volume(self):
+		self._run_agent_volume_play("agent_volume.yml")
+
+	@frappe.whitelist()
+	def reset_agent_volume(self, size: float = 5):
+		size = float(size)
+		if size < 1:
+			frappe.throw("The agent volume must be 1 GB or more. Enter a size in GB, such as 2.5.")
+		frappe.enqueue_doc(self.doctype, self.name, "_reset_agent_volume", size_in_mib=int(size * 1024))
+
+	def _reset_agent_volume(self, size_in_mib: int):
+		self._run_agent_volume_play("reset_agent_volume.yml", {"agent_volume_size": size_in_mib})
+
+	def _restore_agent_directory(self):
+		self._run_agent_volume_play("restore_agent_directory.yml")
+
+	def _run_agent_volume_play(self, playbook: str, variables: dict | None = None):
+		# Raises, so the Create Server job and the enqueued job both fail with the play
+		play = Ansible(
+			playbook=playbook,
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+			variables=variables,
+		).run()
+		if play.status != "Success":
+			raise Exception(f"{playbook} failed on {self.name}. See Ansible Play {play.name}.")
 
 	@frappe.whitelist()
 	def setup_rclone(self):
@@ -3754,7 +3830,7 @@ class Server(BaseServer):
 	@frappe.whitelist()
 	def install_nfs_common(self):
 		"""Install nfs common on this server"""
-		frappe.enqueue_doc(self.doctype, self.name, "_install_nfs_common")
+		frappe.enqueue_doc(self.doctype, self.name, "_install_nfs_common", queue="long", timeout=3600)
 
 	def _install_nfs_common(self):
 		try:
@@ -3812,20 +3888,33 @@ class Server(BaseServer):
 		inventory = f"{self.name},"
 		return AnsibleAdHoc(sources=inventory).run(command, self.name)[0]
 
-	def setup_docker(self, now: bool | None = None):
-		frappe.enqueue_doc(self.doctype, self.name, "_setup_docker", timeout=1200, now=now or False)
+	def setup_docker(self, now: bool | None = None, throw_on_failure: bool = False):
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"_setup_docker",
+			timeout=1200,
+			now=now or False,
+			throw_on_failure=throw_on_failure,
+		)
 
-	def _setup_docker(self):
+	def _setup_docker(self, throw_on_failure: bool = False):
 		try:
-			ansible = Ansible(
+			play = Ansible(
 				playbook="docker.yml",
 				server=self,
 				user=self._ssh_user(),
 				port=self._ssh_port(),
-			)
-			ansible.run()
+				variables={"docker_data_root": self.docker_data_root},
+			).run()
 		except Exception:
 			log_error("Docker Setup Exception", server=self.as_dict())
+			if throw_on_failure:
+				raise
+			return
+
+		if play.status != "Success" and throw_on_failure:
+			frappe.throw(f"docker.yml failed on {self.name}. See Ansible Play {play.name}.")  # nosemgrep
 
 	def setup_archived_folder(self):
 		frappe.enqueue_doc(
@@ -3888,6 +3977,7 @@ class Server(BaseServer):
 					"certificate_full_chain": certificate.full_chain,
 					"certificate_intermediate_chain": certificate.intermediate_chain,
 					"docker_depends_on_mounts": self.docker_depends_on_mounts,
+					"docker_data_root": self.docker_data_root,
 					"db_port": db_port,
 					"agent_repository_branch_or_commit_ref": self.get_agent_repository_branch(),
 					"agent_update_args": " --skip-repo-setup=true",
@@ -4419,6 +4509,8 @@ class Server(BaseServer):
 			self.doctype,
 			self.name,
 			"_install_earlyoom",
+			queue="long",
+			timeout=3600,
 		)
 
 	def _install_earlyoom(self):
@@ -4438,6 +4530,39 @@ class Server(BaseServer):
 		mount_points = set(mount.mount_point for mount in self.mounts)
 		bench_mount_points = set(["/home/frappe/benches"])
 		return bench_mount_points.issubset(mount_points)
+
+	@property
+	def docker_data_root(self) -> str:
+		if find(self.mounts, lambda mount: mount.mount_point == DOCKER_DATA_MNT_POINT):
+			return DOCKER_DATA_MNT_POINT
+		return ""
+
+	def add_docker_mount(self, volume_id: str):
+		"""Add a mount at DOCKER_DATA_MNT_POINT. The docker role then uses it as the data root."""
+		mount = self.append("mounts", {"volume_id": volume_id, "mount_point": DOCKER_DATA_MNT_POINT})
+		self.set_properties_of_mount(mount)
+		self.save()
+
+	def mount_docker_volume(self):
+		# Only this mount: a run with all mounts copies stale root disk files over the bind mount sources
+		mount = find(self.mounts, lambda mount: mount.mount_point == DOCKER_DATA_MNT_POINT)
+		mounts_json = json.dumps([mount.as_dict()], indent=4, default=str)
+		play = Ansible(
+			playbook="mount.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+			variables={
+				"all_mounts_json": mounts_json,
+				"volume_mounts_json": mounts_json,
+				"bind_mounts_json": "[]",
+			},
+		).run()
+		self.reload()
+		if self._set_mount_status(play):
+			self.save()
+		if play.status != "Success":
+			raise Exception(f"mount.yml failed on {self.name}. See Ansible Play {play.name}.")
 
 	@dashboard_whitelist()
 	def create_snapshot(self, consistent: bool = False) -> str:
@@ -4884,9 +5009,12 @@ def process_cleanup_unused_files_job_update(job):
 	# A forced cleanup breaks glass for room; restore the buffer once it settles.
 	if job.status not in ("Success", "Failure"):
 		return
+	server = frappe.get_doc(job.server_type, job.server)
+	# A failed cleanup can still free some space.
+	server.publish_storage_update()
 	if not json.loads(job.request_data or "{}").get("force"):
 		return
-	frappe.get_doc(job.server_type, job.server).restore_glass_file()
+	server.restore_glass_file()
 
 
 WAZUH_SERVER_TYPES = (
@@ -5050,7 +5178,7 @@ def get_teams_with_unpaid_invoices_over_threshold():
 		.where(
 			(team.enabled == 1)
 			& (team.free_account == 0)
-			& (team.extend_payment_due_suspension == 0)
+			& (team.name.notin(teams_with_running_extension()))
 			& (invoice.status == "Unpaid")
 			& (invoice.docstatus < 2)
 			& (invoice.type == "Subscription")
@@ -5337,3 +5465,9 @@ def _create_capacity_incident_for_cluster(
 			server=server,
 			exception=exc,
 		)
+
+
+def restore_configs_after_extend(server: BaseServer, play: AnsiblePlay):
+	# A dashboard disk increase runs no press job, so nothing else restores what a full disk truncated
+	if play.status == "Success" and server.doctype == "Server":
+		server.restore_truncated_configs()

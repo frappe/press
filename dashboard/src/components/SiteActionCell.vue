@@ -73,6 +73,9 @@ function getSiteActionHandler(action) {
 		'Schedule backup': defineAsyncComponent(
 			() => import('./site/SiteScheduleBackup.vue'),
 		),
+		'Prune old logs': defineAsyncComponent(
+			() => import('./site/PruneLogsDialog.vue'),
+		),
 	}
 	if (actionDialogs[action]) {
 		const dialog = h(actionDialogs[action], { site: site.doc.name })

@@ -2,9 +2,10 @@
 # For license information, please see license.txt
 from __future__ import annotations
 
+import hmac
 import json
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import frappe
 import frappe.utils
@@ -15,15 +16,20 @@ from frappe.core.utils import find
 from frappe.exceptions import DoesNotExistError
 from frappe.query_builder.custom import ConstantColumn
 from frappe.rate_limiter import rate_limit
+from frappe.sessions import get_csrf_token
 from frappe.utils import cint, get_url
 from frappe.utils.data import sha256_hash
 from frappe.utils.oauth import get_oauth2_authorize_url, get_oauth_keys
 from frappe.utils.password import get_decrypted_password
+from frappe.utils.verified_command import get_signed_params
 from frappe.website.utils import build_response
+from markupsafe import Markup, escape  # type: ignore[import-not-found]
 
 from press.guards import mfa
 from press.guards.role_guard import roles_enabled, skip_roles
+from press.overrides import login_after_signup
 from press.press.doctype.account_request.account_request import filter_ad_click_url_args
+from press.press.doctype.signup_consent.signup_consent import record_signup_consent
 from press.press.doctype.team.team import (
 	Team,
 	get_child_team_members,
@@ -39,12 +45,18 @@ from press.utils import (
 )
 from press.utils import otp as otp_purpose
 from press.utils import user as user_utils
+from press.utils.central import Central
 from press.utils.otp import OneTimePassword
-from press.utils.telemetry import capture
 
 if TYPE_CHECKING:
+	from datetime import datetime
+
 	from press.press.doctype.account_request.account_request import AccountRequest
+	from press.press.doctype.team_deletion_request.team_deletion_request import TeamDeletionRequest
 	from press.press.doctype.user_2fa_recovery_code import User2FARecoveryCode
+
+# Product trials whose India signups go to Cloud v2.
+V2_SIGNUP_PRODUCTS = ("erpnext", "hrms", "lending")
 
 
 @frappe.whitelist(allow_guest=True)
@@ -55,7 +67,11 @@ def signup(
 	referrer: str | None = None,
 	aid: str | None = None,
 	url_args: str | None = None,
+	agreed_to_terms: bool = False,
 ) -> str:
+	if not agreed_to_terms:
+		frappe.throw(_("Please agree to the Terms & Policies to sign up"))
+
 	frappe.utils.validate_email_address(email, True)
 
 	email = email.strip().lower()
@@ -99,6 +115,7 @@ def signup(
 		# so a returning visitor's pre-signup browsing still stitches.
 		frappe.db.set_value("Account Request", account_request, "pulse_anonymous_id", aid)
 
+	record_signup_consent(email, account_request)
 	return account_request
 
 
@@ -122,9 +139,6 @@ def verify_otp(account_request: str, otp: str) -> str:
 		frappe.throw("Invalid OTP. Please try again.")
 
 	ip_tracker and ip_tracker.add_success_attempt()
-
-	if account_request_doc.product_trial:
-		capture("otp_verified", "fc_product_trial", account_request_doc.name)
 
 	return account_request_doc.ensure_request_key()
 
@@ -245,8 +259,9 @@ def setup_account(  # noqa: C901
 	oauth_domain=False,
 	site_domain=None,
 	share_details_consent=False,
+	promotional_emails_consent=False,
 ):
-	account_request = get_account_request_from_key(key)
+	account_request: AccountRequest = get_account_request_from_key(key)
 	if not account_request:
 		frappe.throw("Invalid or Expired Key")
 
@@ -268,8 +283,15 @@ def setup_account(  # noqa: C901
 
 	# pass lead to local partner if consent given
 	account_request.agreed_to_partner_consent = share_details_consent
+	account_request.unsubscribed_from_drip_emails = not promotional_emails_consent
 	account_request.country = country
 	account_request.save()
+
+	if _signs_up_on_v2(account_request.product_trial, country, is_invitation) and (
+		login_url := _get_v2_login_url(account_request, first_name, last_name, phone)
+	):
+		account_request.db_set("request_key", None)
+		return {"redirect_url": login_url}
 
 	team = account_request.team
 	email = account_request.email
@@ -304,16 +326,40 @@ def setup_account(  # noqa: C901
 			doc.append("child_team_members", {"child_team": team})
 			doc.save()
 
-	# Telemetry: Created account
-	if account_request.product_trial:
-		capture("created_account", "fc_product_trial", account_request.name)
-	else:
-		capture("completed_signup", "fc_signup", account_request.email)
-	frappe.local.login_manager.login_as(email)
-
+	login_route = login_after_signup(email)
 	account_request.db_set("request_key", None)
-
+	if login_route:
+		return {"redirect_url": login_route}
 	return account_request.name
+
+
+def _signs_up_on_v2(product_trial: str | None, country: str | None, is_invitation: bool) -> bool:
+	"""India signups for these products move to Cloud v2. An invitation joins a v1 team, so it stays."""
+	return product_trial in V2_SIGNUP_PRODUCTS and country == "India" and not is_invitation
+
+
+def _get_v2_login_url(account_request: AccountRequest, first_name, last_name, phone) -> str | None:
+	"""Register the signup on v2 and return its login URL, or None when Central is not configured."""
+	central = Central()
+	if not central.is_configured:
+		return None
+
+	# The setup form hides the name fields for an existing user, and Central rejects an empty first name.
+	if not first_name:
+		first_name, last_name = frappe.db.get_value(
+			"User", account_request.email, ["first_name", "last_name"]
+		)
+
+	return central.create_signup(
+		email=account_request.email,
+		first_name=first_name,
+		last_name=last_name,
+		country=account_request.country,
+		product=account_request.product_trial,
+		phone=phone,
+		anonymous_id=account_request.pulse_anonymous_id,
+		agreed_to_partner_consent=bool(account_request.agreed_to_partner_consent),
+	)
 
 
 @frappe.whitelist()
@@ -473,15 +519,85 @@ def request_team_deletion():
 	return doc.name
 
 
-@frappe.whitelist(allow_guest=True)
-def delete_team(team):
+# Guest: the signed link is the only credential. This page writes nothing.
+@frappe.whitelist(allow_guest=True, methods=["GET"])  # nosemgrep: guest-whitelisted-method
+def delete_team(team: str):
 	from frappe.utils.verified_command import verify_request
 
+	if not verify_request():
+		return None
+
+	action = "/api/method/press.api.account.confirm_team_deletion?" + frappe.safe_decode(
+		frappe.request.query_string
+	)
+	form = Markup(
+		'<p>{message}</p><form method="post" action="{action}">'
+		'<input type="hidden" name="csrf_token" value="{csrf}">'
+		'<button type="submit" class="btn btn-primary btn-sm btn-block">{button}</button></form>'
+	).format(
+		message=_("Confirm that you want to delete this team. This cannot be undone."),
+		action=action,
+		csrf=get_csrf_token(),
+		button=_("Confirm deletion"),
+	)
+	return frappe.respond_as_web_page(_("Confirm team deletion"), form, primary_action="")
+
+
+# Guest: the owner may be logged out. The signed query string is checked before any change.
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep: guest-whitelisted-method
+def confirm_team_deletion(team: str):
+	query = frappe.safe_decode(frappe.request.query_string)
+	if not hmac.compare_digest(query.encode(), get_signed_params({"team": team}).encode()):
+		return respond_to_team_deletion("invalid", team)
+
+	caller = frappe.session.user
+	with user_utils.as_administrator():
+		return confirm_team_deletion_as_administrator(team, caller)
+
+
+def confirm_team_deletion_as_administrator(team: str, caller: str | None):
+	requests = cast(
+		"list[tuple[str, datetime]]",
+		frappe.db.get_values(
+			"Team Deletion Request", {"team": team}, ["name", "creation"], order_by="", for_update=True
+		),
+	)
+	if not requests:
+		return respond_to_team_deletion("invalid", team)
+	name = max(requests, key=lambda request: request[1])[0]
+	doc = cast("TeamDeletionRequest", frappe.get_doc("Team Deletion Request", name, for_update=True))
+
+	if doc.status != "Pending Verification":
+		return respond_to_team_deletion("expired", team)
+
+	try:
+		doc.confirm_deletion()
+	except frappe.ValidationError as error:
+		frappe.db.rollback()
+		return frappe.respond_as_web_page(
+			_("Could not delete team"), escape(str(error)), http_status_code=417
+		)
+	# Commit the access lock before queueing or ending sessions, which also commits.
+	frappe.db.commit()  # nosemgrep
+	# The scheduler recovers at its next run if the queue is unavailable.
+	for action in (doc.enqueue_deletion, doc.clear_user_sessions):
+		try:
+			action()
+		except Exception:
+			frappe.log_error(title="Team deletion confirmation", message=frappe.get_traceback())
+			frappe.db.commit()  # nosemgrep
+
+	if caller in doc.pending_users:
+		# Do not let Frappe's after-response hook restore a deleted session from memory.
+		frappe.local.session_obj = None
+		if login_manager := getattr(frappe.local, "login_manager", None):
+			login_manager.clear_cookies()
+	return respond_to_team_deletion("confirmed", team)
+
+
+def respond_to_team_deletion(key: str, team: str):
 	responses = {
-		"invalid": [
-			("Link Invalid", "This link is invalid or expired."),
-			{"indicator_color": "red"},
-		],
+		"invalid": [("Link Invalid", "This link is invalid or expired."), {"indicator_color": "red"}],
 		"confirmed": [
 			(
 				"Confirmed",
@@ -494,28 +610,7 @@ def delete_team(team):
 			{"indicator_color": "red"},
 		],
 	}
-
-	def respond_as_web_page(key):
-		frappe.respond_as_web_page(*responses[key][0], **responses[key][1])
-
-	if verify_request() or frappe.flags.in_test:
-		frappe.set_user("Administrator")
-	else:
-		return respond_as_web_page("invalid")
-
-	try:
-		doc = frappe.get_last_doc("Team Deletion Request", {"team": team})
-	except frappe.DoesNotExistError:
-		return respond_as_web_page("invalid")
-
-	if doc.status != "Pending Verification":
-		return respond_as_web_page("expired")
-
-	doc.status = "Deletion Verified"
-	doc.save()
-	frappe.db.commit()
-
-	return respond_as_web_page("confirmed")
+	frappe.respond_as_web_page(*responses[key][0], **responses[key][1])
 
 
 @frappe.whitelist(allow_guest=True)
@@ -526,8 +621,6 @@ def validate_request_key(key, timezone=None):
 	if account_request:
 		data = get_country_info()
 		possible_country = data.get("country") or get_country_from_timezone(timezone)
-		if not (account_request.is_saas_signup() or account_request.invited_by_parent_team):
-			capture("clicked_verify_link", "fc_signup", account_request.email)
 		return {
 			"email": account_request.email,
 			"first_name": account_request.first_name,
@@ -1085,6 +1178,14 @@ def redirect_to(location):
 	)
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+@rate_limit(limit=30, seconds=60)
+def login_with_frappe_io():
+	"""Send the browser to the frappe.io login page, or to the home page."""
+	frappe.local.response.type = "redirect"
+	frappe.local.response.location = get_frappe_io_auth_url() or "/"
+
+
 def get_frappe_io_auth_url() -> str | None:
 	"""Get auth url for oauth login with frappe.io."""
 
@@ -1202,6 +1303,7 @@ def user_permissions():
 		"admin_access",
 		"allow_billing",
 		"allow_webhook_configuration",
+		"allow_troubleshoot",
 		"allow_apps",
 		"allow_partner",
 		"allow_dashboard",
@@ -1212,6 +1314,7 @@ def user_permissions():
 		"allow_site_creation",
 		"allow_bench_creation",
 		"allow_server_creation",
+		"allow_creation_on_servers",
 	]
 	select_fields = [PressRole.name] + [PressRole[field] for field in permission_fields]
 	result = (
@@ -1240,6 +1343,7 @@ def user_permissions():
 		"admin": is_admin,
 		"billing": is_admin or permissions["allow_billing"],
 		"webhook": is_admin or permissions["allow_webhook_configuration"],
+		"troubleshoot": is_admin or permissions["allow_troubleshoot"],
 		"apps": is_admin or permissions["allow_apps"],
 		"partner": is_admin or permissions["allow_partner"],
 		"partner_dashboard": is_admin or permissions["allow_dashboard"],
@@ -1247,8 +1351,12 @@ def user_permissions():
 		"partner_customer": is_admin or permissions["allow_customer"],
 		"partner_contribution": is_admin or permissions["allow_contribution"],
 		"partner_local_payment": is_admin or permissions["allow_local_payment"],
-		"site_creation": is_admin or permissions["allow_site_creation"],
-		"bench_creation": is_admin or permissions["allow_bench_creation"],
+		"site_creation": is_admin
+		or permissions["allow_site_creation"]
+		or permissions["allow_creation_on_servers"],
+		"bench_creation": is_admin
+		or permissions["allow_bench_creation"]
+		or permissions["allow_creation_on_servers"],
 		"server_creation": is_admin or permissions["allow_server_creation"],
 	}
 	frappe.cache.set_value(cache_key, result, expires_in_sec=60 * 5)

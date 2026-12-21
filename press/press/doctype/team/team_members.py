@@ -19,8 +19,10 @@ PERMISSION_FIELDS = [
 	"allow_partner",
 	"allow_server_creation",
 	"allow_site_creation",
+	"allow_troubleshoot",
 	"allow_webhook_configuration",
 	"all_release_groups",
+	"all_repositories",
 	"all_servers",
 	"all_sites",
 ]
@@ -73,6 +75,7 @@ class RoleDict(TypedDict):
 	allow_partner: bool
 	allow_server_creation: bool
 	allow_site_creation: bool
+	allow_troubleshoot: bool
 	allow_webhook_configuration: bool
 	all_release_groups: bool
 	all_servers: bool

@@ -53,10 +53,12 @@ class IncreaseDiskSizeJob(PressJob):
 			self.wait_for_server_to_be_accessible_oci()
 			self.add_glass_file_oci()
 
-		# TODO: Enable after a manual trial with the button on Server
-		# self.restore_truncated_configs()
+		self.restore_truncated_configs()
 
-		if self.server_type == "Server":
+		# The Docker volume grows online, and a shared server would restart every customer bench
+		if self.server_type == "Server" and not self.server_doc.is_docker_volume(
+			self.arguments_dict.labels.get("mountpoint")
+		):
 			self.restart_active_benches()
 
 	@task
@@ -119,7 +121,7 @@ class IncreaseDiskSizeJob(PressJob):
 
 		self.server_doc._add_glass_file()
 
-	@task(queue="long", timeout=900)
+	@task(queue="long", timeout=3600)
 	def restore_truncated_configs(self):
 		self.server_doc.restore_truncated_configs()
 

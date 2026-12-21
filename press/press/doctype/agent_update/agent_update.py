@@ -225,12 +225,18 @@ class AgentUpdate(Document):
 		)
 		frappe.msgprint("Splitting updates queued in background.")
 
-	def _split_updates(self, no_of_batches: int):
+	def _split_updates(self, no_of_batches: int):  # noqa: C901
 		frappe.db.get_value(self.doctype, self.name, "name", for_update=True)
 
-		if self.status != "Pending":
+		if self.status not in ("Pending", "Paused"):
 			frappe.throw(
-				"Updates can only be split while the status is Pending. This update has already started, so it can no longer be split."
+				f"You can split this update only when it is Pending or Paused. It is {self.status} now."
+			)
+
+		current = self.current_agent_update_to_process
+		if current and current.status != "Pending":
+			frappe.throw(
+				f"The update on {current.server} is still in progress. Wait for it to finish, then split again."
 			)
 
 		if not self.servers:
@@ -309,6 +315,10 @@ class AgentUpdate(Document):
 					"parent": new_agent_updates[i],
 				},
 			)
+
+		# The rows moved without a save, so a form opened before the split still holds all of them.
+		# Change modified so that a save from that form fails, instead of moving the rows back.
+		frappe.db.set_value(self.doctype, self.name, "modified", frappe.utils.now())
 
 		frappe.msgprint(f"Agent Update has been split into {no_of_batches} batches")
 
@@ -424,9 +434,9 @@ class AgentUpdate(Document):
 
 	@frappe.whitelist()
 	def execute(self):
-		if self.status not in ["Pending", "Running"]:
+		if self.status not in ["Pending", "Running", "Paused"]:
 			frappe.throw(
-				"This update can only be executed while it is Pending or Running. It has already finished, so there's nothing to execute."
+				f"You can start this update only when it is Pending, Running or Paused. It is {self.status} now."
 			)
 
 		if self._process_next_step():

@@ -16,6 +16,8 @@ from press.api.client import (
 	check_document_write_access,
 	get,
 	get_list,
+	insert,
+	run_doc_method,
 	set_value,
 	values_being_set,
 	writable_values,
@@ -574,6 +576,42 @@ class TestSetValue(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Subscription", subscription.name, "enabled"), 1)
 
 
+@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+@patch("press.press.doctype.site.site._change_dns_record", new=Mock())
+class TestInsertSite(FrappeTestCase):
+	def setUp(self):
+		super().setUp()
+		self.team = create_test_press_admin_team()
+		self.team.allocate_credit_amount(1000, source="Prepaid Credits", remark="Test")
+		self.team.payment_mode = "Prepaid Credits"
+		self.team.save()
+		self.bench = create_test_bench(user=self.team.user)
+		self.domain = frappe.db.get_single_value("Press Settings", "domain")
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def site_payload(self, subdomain: str, **extra) -> dict:
+		"""What the bench list's Add Site dialog sends."""
+		return {
+			"doctype": "Site",
+			"subdomain": subdomain,
+			"apps": [{"app": "frappe"}],
+			"cluster": self.bench.cluster,
+			"group": self.bench.group,
+			"domain": self.domain,
+			**extra,
+		}
+
+	def test_insert_refuses_a_site_without_a_plan_so_it_cannot_go_unbilled(self):
+		sign_in_as(self.team)
+		with self.assertRaisesRegex(frappe.ValidationError, "Please select a plan for the site"):
+			insert(self.site_payload("no-plan-site"))
+
+		self.assertFalse(frappe.db.exists("Site", {"subdomain": "no-plan-site"}))
+
+
 class TestSupportAgentTeamFilter(FrappeTestCase):
 	"""The dashboard shows a support agent a page it must also fill with data.
 
@@ -648,3 +686,57 @@ class TestSupportAgentTeamFilter(FrappeTestCase):
 		]
 
 		self.assertEqual(names, [])
+
+
+@patch("frappe.sendmail", new=Mock())
+class TestRunDocMethod(FrappeTestCase):
+	def setUp(self):
+		super().setUp()
+		self.team = create_test_press_admin_team()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def test_a_repeat_dashboard_call_reaches_a_method_that_takes_params(self):
+		"""frappe-ui re-sends the last request as `args` when `submit()` gets no params (ticket 85114)."""
+		site = create_test_site(team=self.team.name)
+		first_call = {"dt": "Site", "dn": site.name, "method": "restore_tables", "args": None}
+		repeat_call = {"dt": "Site", "dn": site.name, "method": "restore_tables", "args": first_call}
+
+		sign_in_as(self.team)
+		frappe.local.request = frappe._dict(method="POST", headers={})
+		self.addCleanup(delattr, frappe.local, "request")
+		with self.assertRaisesRegex(frappe.ValidationError, "This site has no failed update"):
+			run_doc_method(**repeat_call)
+
+
+@patch("frappe.sendmail", new=Mock())
+class TestGetListPaging(FrappeTestCase):
+	"""Start and limit go into the SQL text, so get_list accepts only whole numbers."""
+
+	def setUp(self):
+		super().setUp()
+		self.team = create_test_press_admin_team()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def test_get_list_accepts_start_and_limit_sent_as_digit_strings(self):
+		create_test_site(team=self.team.name)
+		sign_in_as(self.team)
+
+		rows = get_list("Site", start="0", limit="10")
+
+		self.assertEqual(len(rows), 1)
+
+	def test_get_list_rejects_sql_in_start_before_it_reaches_the_query(self):
+		sign_in_as(self.team)
+		with self.assertRaisesRegex(frappe.ValidationError, "start must be a non-negative integer"):
+			get_list("Site", start="AND extractvalue(1,CONCAT(0x7e,(SELECT version())))-- -")
+
+	def test_get_list_rejects_a_negative_limit(self):
+		sign_in_as(self.team)
+		with self.assertRaisesRegex(frappe.ValidationError, "limit must be a non-negative integer"):
+			get_list("Site", limit=-1)

@@ -28005,7 +28005,7 @@
 		"vcpu": 0
 	},
 	{
-		"allow_downgrading_from_other_plan": 1,
+		"allow_downgrading_from_other_plan": 0,
 		"allowed_apps": [],
 		"cloud_providers": [
 			{
@@ -28024,17 +28024,17 @@
 		"docstatus": 0,
 		"doctype": "Site Plan",
 		"document_type": "Site",
-		"enabled": 1,
+		"enabled": 0,
 		"instance_type": null,
 		"interval": "Daily",
 		"is_frappe_plan": 0,
 		"is_trial_plan": 0,
-		"legacy_plan": 0,
+		"legacy_plan": 1,
 		"max_database_usage": 1024,
 		"max_storage_usage": 2560,
 		"memory": 0,
 		"minimum_server_price_usd": 0.0,
-		"modified": "2026-05-22 11:48:46.996281",
+		"modified": "2026-12-01 22:27:22.234706",
 		"monitor_access": 0,
 		"name": "USD 5 - Hetzner",
 		"offsite_backups": 1,
@@ -28467,7 +28467,7 @@
 		"vcpu": 0
 	},
 	{
-		"allow_downgrading_from_other_plan": 1,
+		"allow_downgrading_from_other_plan": 0,
 		"allowed_apps": [],
 		"cloud_providers": [
 			{
@@ -28486,17 +28486,17 @@
 		"docstatus": 0,
 		"doctype": "Site Plan",
 		"document_type": "Site",
-		"enabled": 1,
+		"enabled": 0,
 		"instance_type": null,
 		"interval": "Daily",
 		"is_frappe_plan": 0,
 		"is_trial_plan": 0,
-		"legacy_plan": 0,
+		"legacy_plan": 1,
 		"max_database_usage": 250,
 		"max_storage_usage": 2560,
 		"memory": 0,
 		"minimum_server_price_usd": 0.0,
-		"modified": "2026-05-22 11:48:46.996281",
+		"modified": "2026-12-01 22:27:17.280934",
 		"monitor_access": 0,
 		"name": "USD 5",
 		"offsite_backups": 0,

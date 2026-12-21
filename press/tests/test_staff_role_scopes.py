@@ -36,7 +36,6 @@ SHELL_ROLES = {
 HYBRID_ROLE = "Press Hybrid Server Manager"
 
 SYSTEM_MANAGER_ONLY = {
-	"Bare Metal Inventory",
 	"Build Cache Shell",
 	"Certificate Authority",
 	"Mail Setup",
@@ -46,14 +45,13 @@ SYSTEM_MANAGER_ONLY = {
 	"Saas Remote Login",
 	"Site Access Token",
 	"SSH Certificate Authority",
-	"Telegram Group",
+	"Troubleshoot Settings",
 }
 
 SECURITY_READ_ONLY = {
 	"Audit Log",
 	"Cookie Preference Log",
 	"MariaDB Audit Log",
-	"Site User Session",
 	"SQL Playground Log",
 	"User 2FA",
 }
@@ -94,6 +92,7 @@ SECRET_FIELDS = {
 
 # Secrets that SREs need, and support does not
 INFRASTRUCTURE_SECRET_FIELDS = {
+	"Bare Metal Inventory": ["root_password", "bmc_password", "default_password"],
 	"Cluster": ["frappe_compute_api_key"],
 	"Monitor Server": ["webhook_token"],
 	"Storage Integration Subscription": ["secret_key"],
@@ -132,7 +131,11 @@ PROFILE_SCOPES = {
 	"Press Finance": (["Invoice", "Site Plan", "Payout Order"], ["Site", "Server", "Team"]),
 	"Press Product Team": (["Product Trial", "Saas App", "Dashboard Banner"], ["Site", "Invoice"]),
 	"Press Marketplace Team": (["Marketplace App", "App Release Approval Request"], ["Server", "Invoice"]),
-	"Press Partnerships": (["Partner Lead", "Partner Tier", "ERPNext Consultant"], ["Site", "Invoice"]),
+	# Web Form for the PMM feedback form, which lives on the site and not in Press
+	"Press Partnerships": (
+		["Partner Lead", "Partner Tier", "ERPNext Consultant", "Web Form"],
+		["Site", "Invoice"],
+	),
 }
 
 
@@ -198,6 +201,12 @@ class TestStaffRoleScopes(FrappeTestCase):
 			"Has Role", {"parenttype": "Role Profile", "parent": "Press Employee"}, pluck="role"
 		)
 		self.assertEqual(set(roles), {"Press Employee", "Press User"})
+
+	def test_partnerships_profile_gives_the_pmm_and_web_form_roles(self):
+		roles = frappe.get_all(
+			"Has Role", {"parenttype": "Role Profile", "parent": "Press Partnerships"}, pluck="role"
+		)
+		self.assertEqual(set(roles), {"Partner Manager", "Partner Excellence", "Website Manager"})
 
 	def test_saving_an_employee_keeps_the_base_roles_next_to_a_job_profile(self):
 		user = frappe.get_doc("User", create_staff_user("Press Employee", "Press Support Engineer"))
@@ -326,6 +335,14 @@ class TestStaffRoleScopes(FrappeTestCase):
 				self.assertTrue(frappe.has_permission("Virtual Disk Resize", ptype, user=engineer))
 				self.assertFalse(frappe.has_permission("Virtual Disk Resize", ptype, user=l1))
 		self.assertFalse(frappe.has_permission("Virtual Disk Resize", "delete", user=engineer))
+
+	def test_only_support_engineers_read_troubleshoot_transcripts(self):
+		engineer = create_staff_user("Press Support Engineer")
+		l1 = create_staff_user("Press Support L1")
+		for doctype in ("Troubleshoot Conversation", "Troubleshoot Message"):
+			with self.subTest(doctype=doctype):
+				self.assertTrue(frappe.has_permission(doctype, "read", user=engineer))
+				self.assertFalse(frappe.has_permission(doctype, "read", user=l1))
 
 	def test_scope_roles_cannot_call_methods_that_return_secrets(self):
 		frappe.set_user(create_staff_user(*PROFILE_SCOPES))

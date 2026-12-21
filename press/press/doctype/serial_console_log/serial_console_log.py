@@ -9,6 +9,7 @@ from io import StringIO
 import frappe
 import pexpect
 from frappe.model.document import Document
+from frappe.utils import add_days, now_datetime
 
 from press.access.server_console import check_console_access, check_console_role
 from press.access.staff_roles import needs_staff_role
@@ -52,6 +53,11 @@ class SerialConsoleLog(Document):
 		server_type: DF.Link
 		virtual_machine: DF.Link
 	# end: auto-generated types
+
+	@staticmethod
+	def clear_old_logs(days: int = 365):
+		"""The console output can hold data from the server."""
+		frappe.db.delete("Serial Console Log", {"creation": ("<", add_days(now_datetime(), -days))})
 
 	def validate(self):
 		self.command, self.message = SYSRQ_COMMANDS.get(self.action, ("h", "HELP"))

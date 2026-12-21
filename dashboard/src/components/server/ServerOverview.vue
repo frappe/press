@@ -13,6 +13,17 @@
 			<Button
 				class="ml-auto min-w-[7rem]"
 				variant="outline"
+				:route="{
+					name: 'Server Detail Actions',
+					params: { name: $appServer.doc.name },
+					query: { action: 'Cleanup Server' },
+				}"
+			>
+				Cleanup Server
+			</Button>
+			<Button
+				class="ml-2 min-w-[7rem]"
+				variant="outline"
 				link="https://docs.frappe.io/cloud/storage-addons"
 			>
 				More Info
@@ -141,8 +152,14 @@
 								</div>
 							</div>
 							<div v-else-if="d.type === 'progress'">
-								<div class="flex items-center justify-between space-x-2">
+								<div class="flex flex-wrap items-center justify-between gap-2">
 									<div class="text-base text-ink-gray-7">{{ d.label }}</div>
+									<TabButtons
+										v-if="d.storageSwitch"
+										class="ml-auto"
+										:buttons="[{ label: 'Disk' }, { label: 'Docker' }]"
+										v-model="storageView"
+									/>
 									<div v-if="d.actions" class="flex items-center space-x-2">
 										<Badge
 											v-if="d.actionRequired"
@@ -169,6 +186,9 @@
 										<Tooltip v-if="d.help" :text="d.help">
 											<lucide-info class="mt-2 h-4 w-4 text-ink-gray-5" />
 										</Tooltip>
+									</div>
+									<div v-if="d.note" class="mt-1 text-sm text-ink-gray-5">
+										{{ d.note }}
 									</div>
 								</div>
 							</div>
@@ -209,7 +229,12 @@
 </template>
 
 <script>
-import { createResource, getCachedDocumentResource, Progress } from 'frappe-ui'
+import {
+	createResource,
+	getCachedDocumentResource,
+	Progress,
+	TabButtons,
+} from 'frappe-ui'
 import { defineAsyncComponent, h } from 'vue'
 import { toast } from 'vue-sonner'
 import { confirmDialog, renderDialog } from '../../utils/components'
@@ -223,10 +248,14 @@ import ServerLoadAverage from './ServerLoadAverage.vue'
 import ServerPlansDialog from './ServerPlansDialog.vue'
 import StorageBreakdownDialog from './StorageBreakdownDialog.vue'
 
+// Prometheus scrapes node_exporter every 15s, so read again after one scrape.
+const STORAGE_RESCRAPE_DELAY_MS = 20000
+
 export default {
 	props: ['server'],
 	components: {
 		Progress,
+		TabButtons,
 		Badge,
 		ServerLoadAverage,
 		ServerPlansDialog,
@@ -240,9 +269,13 @@ export default {
 			startedScaleDown: false,
 			autoscaleDiscount: null,
 			planTypes: {},
+			storageRefreshTimers: [],
+			storageView: 'Disk',
 		}
 	},
 	async mounted() {
+		this.$socket.on('doc_update', this.onStorageUpdate)
+
 		const get = createResource({
 			url: 'press.api.server.get_autoscale_discount',
 			method: 'GET',
@@ -251,8 +284,26 @@ export default {
 		this.autoscaleDiscount = await get.fetch()
 		this.fetchPlanTypes()
 	},
+	beforeUnmount() {
+		this.$socket.off('doc_update', this.onStorageUpdate)
+		this.storageRefreshTimers.forEach(clearTimeout)
+	},
 
 	methods: {
+		onStorageUpdate(data) {
+			if (data.name !== this.server || !data.storage_updated) return
+			const resource = [
+				this.$appServer,
+				this.$dbServer,
+				this.$dbReplicaServer,
+			].find((server) => server?.name === data.storage_updated)
+			if (!resource) return
+			// DetailPage already reloads the page's own server on doc_update.
+			if (resource !== this.$appServer) resource.reload()
+			this.storageRefreshTimers.push(
+				setTimeout(() => resource.reload(), STORAGE_RESCRAPE_DELAY_MS),
+			)
+		},
 		async fetchPlanTypes() {
 			const plans = createResource({ url: 'press.api.server.plans' })
 			const data = await plans.fetch({ name: 'Server' })
@@ -544,6 +595,9 @@ export default {
 									diskSize - (currentPlan?.disk || 0) > 0
 										? `Add-on storage: ${diskSize - (currentPlan?.disk || 0)} GB`
 										: '',
+								note: doc.auto_increase_storage
+									? 'Auto Increase Storage is on'
+									: '',
 								actions: [
 									{
 										label: 'Increase Storage',
@@ -739,9 +793,23 @@ export default {
 										}
 										return true
 									}),
+								...this.dockerStorage(serverType, currentUsage),
 							},
 						]),
 			]
+		},
+		dockerStorage(serverType, usage) {
+			if (serverType !== 'Server' || !usage.docker_disk_size) return {}
+			if (this.storageView !== 'Docker') return { storageSwitch: true }
+			return {
+				storageSwitch: true,
+				actionRequired: '',
+				progress_value: (usage.docker_disk / usage.docker_disk_size) * 100,
+				value: `${usage.docker_disk || 0} GB of ${Math.round(usage.docker_disk_size)} GB`,
+				help: '',
+				note: 'Auto Increase Storage is on',
+				actions: [],
+			}
 		},
 	},
 	computed: {
