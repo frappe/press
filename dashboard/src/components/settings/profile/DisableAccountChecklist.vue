@@ -39,12 +39,13 @@
 			</li>
 		</ul>
 		<a
+			v-if="!deleting"
 			:href="docsLink"
 			target="_blank"
 			rel="noopener noreferrer"
 			class="mt-3 inline-block text-p-sm text-ink-gray-6 underline underline-offset-2 hover:text-ink-gray-8"
 		>
-			Read how to disable or delete the account
+			Read how to disable the account
 		</a>
 	</section>
 </template>
