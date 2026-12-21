@@ -253,7 +253,7 @@ class TestErasure(DeletionRequestTestCase):
 
 		self.start_and_erase()
 
-		self.assertEqual(len(self.steps()), 7)
+		self.assertEqual(len(self.steps()), 8)
 		self.assertEqual(set(self.steps().values()), {"Done"})
 
 	def test_failed_deletion_shows_the_step_where_it_stopped(self):
@@ -266,6 +266,7 @@ class TestErasure(DeletionRequestTestCase):
 		self.assertEqual(self.status(), "Confirmed")
 		self.assertEqual(steps.pop("User Erased"), "Pending")
 		self.assertEqual(steps.pop("Legacy Team Renamed"), "Pending")
+		self.assertEqual(steps.pop("Member Accounts Deleted"), "Pending")
 		self.assertEqual(set(steps.values()), {"Done"})
 
 	def test_retry_skips_the_steps_that_the_failed_run_completed(self):
@@ -278,7 +279,7 @@ class TestErasure(DeletionRequestTestCase):
 
 		redaction.assert_not_called()
 		self.assertEqual(self.status(), "Deleted")
-		self.assertEqual(len(self.steps()), 7)
+		self.assertEqual(len(self.steps()), 8)
 		self.assertEqual(set(self.steps().values()), {"Done"})
 
 	def test_retry_after_the_user_erasure_completes_the_later_steps(self):

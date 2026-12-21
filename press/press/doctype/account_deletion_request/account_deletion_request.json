@@ -11,9 +11,11 @@
 		"status",
 		"verified_by",
 		"verified_on",
+		"deleted_with",
 		"progress_section",
 		"failures",
 		"teams",
+		"members",
 		"steps"
 	],
 	"fields": [
@@ -86,11 +88,26 @@
 			"label": "Steps",
 			"options": "Account Deletion Step",
 			"read_only": 1
+		},
+		{
+			"description": "The request of the owner of a team, when this account was deleted with the team",
+			"fieldname": "deleted_with",
+			"fieldtype": "Link",
+			"label": "Deleted With",
+			"options": "Account Deletion Request",
+			"read_only": 1
+		},
+		{
+			"description": "The members of the teams that the user owns, as team and email. Those in no other team are deleted after the teams.",
+			"fieldname": "members",
+			"fieldtype": "Small Text",
+			"label": "Members",
+			"read_only": 1
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-21 12:00:00.000000",
+	"modified": "2026-12-21 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Account Deletion Request",

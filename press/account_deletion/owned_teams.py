@@ -4,8 +4,8 @@
 
 Press never drops the sites or servers of a team for its owner. The owner drops or moves them and
 pays the invoices first. The deletion then disables each team, so it is no longer billed, and
-erases its personal data. Members keep their accounts and leave the team. The invoices stay for
-the law, and the placeholder user owns the team.
+erases its personal data. Members leave the team, and `members` deletes the accounts of those in no
+other team. The invoices stay for the law, and the placeholder user owns the team.
 """
 
 from __future__ import annotations
