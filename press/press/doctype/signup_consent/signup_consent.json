@@ -53,7 +53,7 @@
 	"in_create": 1,
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-12-21 12:00:00.000000",
+	"modified": "2026-12-21 16:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Signup Consent",
@@ -65,6 +65,16 @@
 			"read": 1,
 			"report": 1,
 			"role": "System Manager"
+		},
+		{
+			"read": 1,
+			"report": 1,
+			"role": "Press Infrastructure Manager"
+		},
+		{
+			"read": 1,
+			"report": 1,
+			"role": "Press Infrastructure Reader"
 		}
 	],
 	"row_format": "Dynamic",
