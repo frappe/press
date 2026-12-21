@@ -106,8 +106,7 @@ def callback(job_id: str | None = None):
 	"""
 	if not job_id:
 		return
-	remote_addr = frappe.request.environ["HTTP_X_FORWARDED_FOR"]
-	server = validate_server_request(remote_addr)
+	server = validate_server_request(frappe.local.request_ip)
 
 	# Request origin not authorized to update job status.
 	if not server:
