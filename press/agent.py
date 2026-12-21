@@ -36,6 +36,9 @@ if TYPE_CHECKING:
 	)
 	from press.press.doctype.site.site import Site
 	from press.press.doctype.site_backup.site_backup import SiteBackup
+	from press.press.doctype.site_backup_download_request.site_backup_download_request import (
+		SiteBackupDownloadRequest,
+	)
 	from press.press.doctype.virtual_machine.virtual_machine import VirtualMachine
 
 
@@ -45,6 +48,8 @@ MINIMUM_RESTORE_TIMEOUT = 4 * 3600
 # The agent's MAX_TIMEOUT. The agent ignores a longer timeout and uses its 4 hour default.
 # fail_old_jobs fails a job after STUCK_JOB_DAYS (2 days), so the limit stays under it.
 MAXIMUM_AGENT_JOB_TIMEOUT = 47 * 3600
+# A few hundred GB of files at S3 speed, with room to spare
+BACKUP_DOWNLOAD_TIMEOUT = 12 * 3600
 # A log is a file name only: it goes into an agent path
 LOG_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*")
 
@@ -2121,6 +2126,26 @@ Response: {reason or getattr(result, "text", "Unknown")}
 			"auth": auth,
 			"path": backups_path,
 		}
+
+	def prepare_backup_download(
+		self, request: SiteBackupDownloadRequest, bucket: str, archives: list[dict]
+	) -> AgentJob:
+		from press.press.doctype.backup_bucket.backup_bucket import get_bucket_auth
+
+		return self.create_agent_job(
+			"Prepare Backup Download",
+			"server/backup-downloads",
+			data={
+				"archives": archives,
+				"auth": get_bucket_auth(bucket, read=True),
+				"agent_job_timeout": BACKUP_DOWNLOAD_TIMEOUT,
+			},
+			site=request.site,
+			reference_doctype=request.doctype,
+			reference_name=request.name,
+			# Several requests of a site share the path, and each needs its own job
+			deduplicate=False,
+		)
 
 
 class AgentCallbackException(Exception):

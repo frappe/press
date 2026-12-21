@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 	from press.press.doctype.backup_bucket.backup_bucket import BackupBucket
 
 BACKUP_FILE_KEYS = ("database", "public", "private", "config")
+# Objects under these prefixes have no Remote File, and their own doctypes delete them
+UNTRACKED_PREFIXES = ("downloads/",)
 
 
 def get_team_prefix(team: str) -> str:
@@ -160,7 +162,9 @@ def poll_file_statuses_from_bucket(bucket):
 
 	# Delete s3 files that are not tracked with Remote Files
 	remote_file_paths = set(file["file_path"] for file in remote_files)
-	file_only_on_s3 = available_files - remote_file_paths
+	file_only_on_s3 = {
+		key for key in available_files - remote_file_paths if not key.startswith(UNTRACKED_PREFIXES)
+	}
 	delete_s3_files({bucket["name"]: list(file_only_on_s3)})
 	frappe.db.commit()
 

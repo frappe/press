@@ -445,6 +445,9 @@ class Site(Document, TagHelpers):
 		doc.can_manage_backup_schedule = (
 			self.offsite_backups_available() or self.plan_allows_backup_schedule()
 		)
+		doc.backup_download_requests_enabled = bool(
+			frappe.db.get_value("Server", self.server, "enable_backup_download_requests")
+		)
 		doc.last_updated = self.last_updated
 		doc.creation_failure_retention_days = CREATION_FAILURE_RETENTION_DAYS
 		doc.has_scheduled_updates = bool(
@@ -1867,6 +1870,24 @@ class Site(Document, TagHelpers):
 			return RemoteFile("Remote File", remote_file).get_download_link()
 		except ClientError:
 			log_error(title="Offsite Backup Response Exception")
+
+	@dashboard_whitelist()
+	def get_backup_download_requests(self, history=False):
+		from press.press.doctype.site_backup_download_request.dashboard import get_requests
+
+		return get_requests(self.name, history=bool(history))
+
+	@dashboard_whitelist()
+	def request_backup_download(self, backup):
+		from press.press.doctype.site_backup_download_request.dashboard import create_request
+
+		return create_request(self.name, backup)
+
+	@dashboard_whitelist()
+	def get_backup_download_request_link(self, request, archive):
+		from press.press.doctype.site_backup_download_request.dashboard import get_download_link
+
+		return get_download_link(self.name, request, archive)
 
 	def site_migration_scheduled(self):
 		return frappe.db.get_value(

@@ -110,6 +110,7 @@
 		"backups_section",
 		"skip_scheduled_backups",
 		"stream_backups",
+		"enable_backup_download_requests",
 		"standalone_section",
 		"is_standalone",
 		"column_break_edyf",
@@ -554,6 +555,13 @@
 			"label": "Stream Backups"
 		},
 		{
+			"default": "0",
+			"description": "Sites on this server can prepare downloads of backups whose files are in the shared files store",
+			"fieldname": "enable_backup_download_requests",
+			"fieldtype": "Check",
+			"label": "Enable Backup Download Requests"
+		},
+		{
 			"fieldname": "column_break_pdbx",
 			"fieldtype": "Column Break"
 		},
@@ -876,7 +884,7 @@
 			"link_fieldname": "app_server"
 		}
 	],
-	"modified": "2026-12-10 14:00:00.000000",
+	"modified": "2026-12-17 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Server",
