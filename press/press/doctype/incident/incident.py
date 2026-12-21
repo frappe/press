@@ -941,10 +941,12 @@ class Incident(WebsiteGenerator):
 
 	@property
 	def is_ongoing(self) -> bool:
-		from press.press.doctype.alertmanager_webhook_log.alertmanager_webhook_log import disk_full_servers
+		from press.press.doctype.alertmanager_webhook_log.alertmanager_webhook_log import (
+			app_servers_with_alert,
+		)
 
 		if self.is_disk_full:
-			return self.server in disk_full_servers()
+			return self.server in app_servers_with_alert(DISK_FULL_ALERT)
 		if self.is_deploy_failure:
 			return any(self.subject == deploy_failure_subject(rate) for rate in failing_deploy_rates())
 		if self.is_stuck_builds:
