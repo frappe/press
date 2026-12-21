@@ -865,6 +865,7 @@ class TestSite(FrappeTestCase):
 	def test_warning_mail_is_sent_once_a_day_for_site_above_100_percent(self):
 		frappe.db.set_single_value("Press Settings", "enforce_storage_limits", 1)
 		team = create_test_team()
+		team.db_set("troubleshoot_enabled", 0)
 		site = create_test_site(public_server=True, team=team.name)
 		site.current_disk_usage = 110
 		site.check_if_disk_usage_exceeded()
