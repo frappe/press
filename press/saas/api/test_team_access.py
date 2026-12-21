@@ -7,6 +7,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import set_request
 
+from press.press.doctype.account_deletion_request.test_account_deletion_request import create_request
 from press.press.doctype.team.test_team import create_test_team
 from press.saas.api import whitelist_saas_api
 
@@ -48,10 +49,7 @@ class TestSaasTeamAccess(FrappeTestCase):
 			self.assertEqual(protected_saas_method(), self.team.user)
 
 	def test_site_token_cannot_access_a_team_marked_for_deletion(self):
-		with patch("frappe.sendmail"):
-			request = {"doctype": "Personal Data Deletion Request", "email": self.team.user}
-			request = frappe.get_doc(request).insert(ignore_permissions=True)
-		request.db_set("status", "Pending Approval")
+		create_request(str(self.team.user)).db_set("status", "Confirmed")
 		with (
 			patch("frappe.get_value", return_value=self.site),
 			self.assertRaisesRegex(frappe.AuthenticationError, "Team is marked for deletion"),

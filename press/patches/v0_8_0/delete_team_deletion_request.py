@@ -1,4 +1,4 @@
-"""Account deletion runs only through Personal Data Deletion Request now."""
+"""Account deletion runs only through Account Deletion Request now."""
 
 import frappe
 
@@ -18,7 +18,7 @@ def execute():
 
 
 def log_deletions_in_progress():
-	"""The old job is gone. Staff finish these with a Personal Data Deletion Request of the owner."""
+	"""The old job is gone. Staff finish these with an Account Deletion Request for the owner."""
 	doctype = DOCTYPES[0]
 	if not frappe.db.table_exists(doctype):
 		return

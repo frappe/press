@@ -397,8 +397,8 @@ class Team(Document):
 		if not force:
 			frappe.throw(
 				f"You are only deleting the Team Document for {self.name}. To continue to do so, pass"
-				" force=True with this call. To delete the team and its personal data, the owner"
-				" requests the deletion of their account at /request-to-delete-data."
+				" force=True with this call. To delete the team and its personal data, create an Account"
+				" Deletion Request for the owner."
 			)
 		return super().delete()
 
