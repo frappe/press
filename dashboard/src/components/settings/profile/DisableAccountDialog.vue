@@ -226,6 +226,7 @@ const consequences = computed(() => {
 	if (deleting.value) {
 		return [
 			'Your account is disabled now, and billing stops.',
+			`Your active sites are suspended now, and archived on ${deletionDate.value}.`,
 			`You can log in and restore the account until ${deletionDate.value}.`,
 		]
 	}
