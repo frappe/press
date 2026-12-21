@@ -213,9 +213,23 @@ class TestScheduleAccountDeletionAPI(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		frappe.db.rollback()
 
+	def test_a_customer_cannot_delete_the_account_yet(self):
+		team = create_test_team()
+		frappe.db.set_value("User", team.user, "user_type", "Website User")
+		frappe.clear_document_cache("User", team.user)
+		frappe.set_user(str(team.user))
+
+		with patch.object(account, "get_current_team", return_value=team):
+			self.assertRaisesRegex(
+				frappe.PermissionError, "not available yet", account.schedule_account_deletion
+			)
+
+		self.assertFalse(frappe.db.exists(DOCTYPE, {"email": team.user}))
+
 	def test_a_member_who_is_not_the_owner_cannot_delete_the_account(self):
 		team = create_test_team()
 		member = str(create_test_team().user)
+		frappe.db.set_value("User", member, "user_type", "System User")
 		frappe.set_user(member)
 
 		with patch.object(account, "get_current_team", return_value=team):
