@@ -2741,12 +2741,25 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		"""Whether a disk alert on this mountpoint should resize it without asking the team"""
 		if self.is_docker_volume(mountpoint):
 			return True
-		if self.provider not in DISK_RESIZE_PROVIDERS:
+		if self.provider not in DISK_RESIZE_PROVIDERS or self.failed_volume_extend_play():
 			return False
 		return bool(self.auto_increase_storage or (self.has_data_volume and mountpoint == "/"))
 
 	def is_docker_volume(self, mountpoint: str | None) -> bool:
 		return bool(getattr(self, "has_docker_volume", False)) and mountpoint == DOCKER_DATA_MNT_POINT
+
+	def failed_volume_extend_play(self) -> str | None:
+		"""The last Extend EC2 Volume play if it failed: the filesystem missed the resize, e.g. MBR at 2 TiB"""
+		if self.provider != "AWS EC2":
+			return None
+		play = frappe.db.get_value(
+			"Ansible Play",
+			{"server": self.name, "play": "Extend EC2 Volume"},
+			["name", "status"],
+			order_by="creation desc",
+			as_dict=True,
+		)
+		return play.name if play and play.status == "Failure" else None
 
 	def calculated_increase_disk_size(
 		self,
