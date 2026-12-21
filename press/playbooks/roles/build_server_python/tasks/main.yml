@@ -18,6 +18,10 @@
       - tk-dev
       - uuid-dev
       - zlib1g-dev
+  register: python_build_dependencies
+  until: python_build_dependencies is succeeded
+  retries: 15
+  delay: 20
 
 - name: Download Python Source
   get_url:
