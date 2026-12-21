@@ -89,7 +89,7 @@ ALLOWED_OPTIONS_ENDPOINTS = [
 ]
 
 
-def hook():  # noqa: C901
+def hook():
 	reject_disabled_user()
 
 	if frappe.form_dict.cmd:
@@ -102,6 +102,11 @@ def hook():  # noqa: C901
 	if frappe.request.method == "OPTIONS" and path in ALLOWED_OPTIONS_ENDPOINTS:
 		return
 
+	validate_path(path)
+
+
+def validate_path(path: str):
+	"""Throw if the session user may not call `path`."""
 	user_type = frappe.get_cached_value("User", frappe.session.user, "user_type")
 
 	# Allow unchecked access to System Users
