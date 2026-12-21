@@ -480,11 +480,11 @@ def schedule_account_deletion(totp_code: str | None = None):
 
 @frappe.whitelist()
 def account_deletion_requirements():
-	from press.press.doctype.site.site import ARCHIVE_AFTER_SUSPEND_DAYS
+	from press.press.doctype.site.site import ARCHIVE_AFTER_DISABLE_DAYS
 
 	return {
 		"grace_period_days": GRACE_PERIOD_DAYS,
-		"archive_after_suspend_days": ARCHIVE_AFTER_SUSPEND_DAYS,
+		"archive_after_disable_days": ARCHIVE_AFTER_DISABLE_DAYS,
 		"teams": get_deletion_requirements(frappe.session.user),
 	}
 
