@@ -62,3 +62,12 @@ class TestSSHCertificateAuthority(FrappeTestCase):
 		self.assertEqual(fingerprint, fingerprint_of(public_key))
 		valid_to = datetime.fromisoformat(details.split("Valid: from ")[1].split(" to ")[1].split()[0])
 		self.assertGreater(valid_to, datetime.now() + timedelta(weeks=51))
+
+	def test_sign_host_key_returns_a_host_certificate_when_press_settings_has_no_domain(self):
+		# An empty identity used to swallow the -h flag and give a user certificate
+		frappe.db.set_single_value("Press Settings", "domain", "")
+		ca = create_test_ssh_certificate_authority(self)
+
+		details, _ = read_certificate(self, ca.sign_host_key(create_test_host_public_key(self)))
+
+		self.assertIn("host certificate", details)
