@@ -227,7 +227,6 @@ const consequences = computed(() => {
 		return [
 			'Your account is disabled now, and billing stops.',
 			`You can log in and restore the account until ${deletionDate.value}.`,
-			'After that, we permanently delete your account, your personal data and every team that you own, with all their data.',
 		]
 	}
 	const archived = archiveDays.value ? ` after ${archiveDays.value} days` : ''
