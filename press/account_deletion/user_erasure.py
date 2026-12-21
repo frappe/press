@@ -9,9 +9,7 @@ first, on the replica when there is one, and then changed by name in small commi
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import frappe
 from frappe import _
@@ -19,16 +17,7 @@ from frappe.model.rename_doc import get_link_fields
 from frappe.query_builder import Table
 from frappe.utils import create_batch
 
-from press.press.doctype.team_deletion_request.timing import SLOW_COLUMN_SECONDS, record_duration
 from press.utils.deleted_user import DELETED_USER
-
-if TYPE_CHECKING:
-	from contextlib import AbstractContextManager
-
-	from press.press.doctype.team_deletion_request.timing import Timing
-	from press.press.doctype.team_member_deletion_request.team_member_deletion_request import (
-		TeamMemberDeletionRequest,
-	)
 
 BATCH_SIZE = 500
 
@@ -63,23 +52,20 @@ OWN_ROW_DOCTYPES = frozenset(
 	}
 )
 
-# Contacts are deleted with the user. The deletion request keeps its own rows until the end.
-SKIPPED_DOCTYPES = frozenset({"Contact", "Team Member Deletion Request"})
+# Contacts are deleted with the user
+SKIPPED_DOCTYPES = frozenset({"Contact"})
 
 
 class UserErasure:
-	def __init__(self, row: TeamMemberDeletionRequest, team: str):
-		self.row = row
-		self.team: str | None = team
-		self.user = str(row.team_member)
-		self.erased = set(json.loads(row.erased_columns or "[]"))
+	"""A retry erases again from the start. Rows that a column already erased no longer match."""
+
+	def __init__(self, user: str, teams: list[str]):
+		self.user = user
+		self.teams = teams
 
 	def erase(self):
 		for column in self.get_columns():
-			if column.key not in self.erased:
-				with self.record_duration(column) as timing:
-					timing.rows = column.erase(self.user)
-				self.mark_erased(column.key)
+			column.erase(self.user)
 		self.reassign_singles()
 		self.delete_contacts()
 		self.delete_notification_settings()
@@ -87,20 +73,11 @@ class UserErasure:
 		self.delete_user()
 
 	def get_columns(self) -> list[Column]:
-		return get_columns(self.team)
-
-	def record_duration(self, column: Column) -> AbstractContextManager[Timing]:
-		# A slow column with few rows is a scan without an index
-		return record_duration(str(self.row.parent), f"erase_users: {column.key}", SLOW_COLUMN_SECONDS)
-
-	def mark_erased(self, key: str):
-		self.erased.add(key)
-		value = json.dumps(sorted(self.erased))
-		frappe.db.set_value(
-			self.row.doctype, str(self.row.name), "erased_columns", value, update_modified=False
-		)
-		# Progress must outlive a timeout, so the retry can skip this column
-		frappe.db.commit()  # nosemgrep
+		"""Large tables without an index on the column are erased in each team of the user."""
+		columns = get_columns()
+		for team in self.teams:
+			columns += [column for column in get_audit_columns(team) if column.team]
+		return columns
 
 	def reassign_singles(self):
 		singles = Table("tabSingles")
@@ -145,12 +122,7 @@ class Column:
 	# The Dynamic Link type column. Limits the rows to the documents named by the email.
 	doctype_column: str | None = None
 
-	@property
-	def key(self) -> str:
-		return f"{self.table}.{self.name}"
-
-	def erase(self, user: str) -> int:
-		"""Returns the number of rows that matched."""
+	def erase(self, user: str):
 		rows = self.matching_rows(user)
 		for names in create_batch(rows, BATCH_SIZE):
 			self.erase_rows(list(names), user)
@@ -158,7 +130,6 @@ class Column:
 			frappe.db.commit()  # nosemgrep
 		# A cached copy would otherwise write the old value back on its next save
 		frappe.clear_document_cache(self.table.removeprefix("tab"))
-		return len(rows)
 
 	@frappe.read_only()
 	def matching_rows(self, user: str) -> list[str]:
@@ -208,9 +179,9 @@ def delete_passwords(doctype: str, names: list[str]):
 		frappe.qb.from_(auth).delete().where(auth.doctype == doctype).where(auth.name.isin(names)).run()
 
 
-def get_columns(team: str | None) -> list[Column]:
+def get_columns() -> list[Column]:
 	"""Deletions first, so that fewer rows are left to reassign."""
-	columns = get_link_columns() + list(EMAIL_COLUMNS) + get_own_document_columns() + get_audit_columns(team)
+	columns = get_link_columns() + list(EMAIL_COLUMNS) + get_own_document_columns() + get_audit_columns(None)
 	return sorted(columns, key=lambda column: not column.delete)
 
 

@@ -8,8 +8,8 @@ from unittest.mock import Mock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from press.account_deletion.team_redaction import TeamRedaction
 from press.press.doctype.team.test_team import create_paid_invoice, create_test_team
-from press.press.doctype.team_deletion_request.team_redaction import TeamRedaction
 from press.utils.deleted_user import DELETED_USER, REDACTED
 
 
@@ -196,6 +196,38 @@ class TestTeamRedaction(FrappeTestCase):
 
 		data = json.loads(frappe.db.get_value("Version", version, "data"))
 		self.assertEqual(data["changed"], [["customer_name", "", REDACTED]])
+
+	def test_redaction_deletes_the_cards_and_resets_the_payment_mode(self):
+		name = str(self.team.name)
+		card = {"doctype": "Stripe Payment Method", "name": frappe.generate_hash(), "team": name}
+		frappe.get_doc({**card, "name_on_card": "Jane Doe", "is_default": 1}).db_insert()
+		charge = {"doctype": "Stripe Micro Charge Record", "name": frappe.generate_hash()}
+		frappe.get_doc({**charge, "stripe_payment_method": card["name"]}).db_insert()
+		self.team.db_set({"default_payment_method": card["name"], "payment_mode": "Card"})
+		version = create_version("Stripe Payment Method", card["name"], [["name_on_card", "", "Jane Doe"]])
+
+		TeamRedaction(self.team, [self.user]).redact()
+
+		self.assertFalse(frappe.db.exists("Stripe Payment Method", card["name"]))
+		self.assertFalse(frappe.db.exists("Version", version))
+		fields = ["default_payment_method", "payment_mode"]
+		self.assertEqual(frappe.db.get_value("Team", name, fields), (None, None))
+		self.assertIsNone(frappe.db.get_value(charge["doctype"], charge["name"], "stripe_payment_method"))
+
+	def test_redaction_clears_the_payment_records_and_their_history(self):
+		mandate = {"doctype": "Razorpay Mandate", "name": frappe.generate_hash(), "team": self.team.name}
+		frappe.get_doc({**mandate, "upi_vpa": "jane@okbank", "contact": "+919812345678"}).db_insert()
+		changed = [["upi_vpa", "", "jane@okbank"], ["contact", "", "+919812345678"], ["status", "", "Active"]]
+		version = create_version("Razorpay Mandate", mandate["name"], changed)
+
+		TeamRedaction(self.team, [self.user]).redact()
+
+		values = frappe.db.get_value("Razorpay Mandate", mandate["name"], ["upi_vpa", "contact"])
+		self.assertEqual(values, (None, None))
+		data = str(frappe.db.get_value("Version", version, "data"))
+		self.assertNotIn("jane@okbank", data)
+		self.assertNotIn("+919812345678", data)
+		self.assertIn("Active", data)
 
 	def test_redaction_matches_multi_line_values_escaped_in_change_history(self):
 		self.team.db_set("billing_name", "Jane\nCorp")

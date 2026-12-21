@@ -55,10 +55,6 @@ ALLOWED_PATHS = [
 	"/api/method/press.partner.doctype.partner_onboarding.partner_onboarding.submit_for_approval",
 	"/api/method/press.partner.doctype.partner_onboarding.partner_onboarding.unregister",
 	"/api/method/frappe.website.doctype.web_form.web_form.accept",
-	# The signed link and the button of an account deletion request. Both check the signature.
-	# The link keeps Frappe's path, and override_whitelisted_methods sends it to Press.
-	"/api/method/frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request.confirm_deletion",
-	"/api/method/press.press.doctype.team_deletion_request.personal_data_erasure.delete_account",
 	"/api/method/frappe.core.doctype.user.user.test_password_strength",
 	"/api/method/frappe.core.doctype.user.user.update_password",
 	"/api/method/get_central_migration_data",
@@ -82,7 +78,13 @@ DENIED_PATHS = [
 
 DENIED_WILDCARD_PATHS = [
 	"/api/",
+	# Frappe's account deletion form. Support staff create Account Deletion Requests instead.
+	"/request-to-delete-data",
 ]
+
+WEB_FORM_ACCEPT = "/api/method/frappe.website.doctype.web_form.web_form.accept"
+# Frappe saves a web form that is not published also, so the path alone does not stop it
+DENIED_WEB_FORM_DOCTYPES = ("Personal Data Deletion Request",)
 
 ALLOWED_OPTIONS_ENDPOINTS = [
 	"/api/method/press.mcp.handler",
@@ -113,7 +115,7 @@ def validate_path(path: str):
 	if user_type == "System User":
 		return
 
-	if path in DENIED_PATHS:
+	if path in DENIED_PATHS or (path == WEB_FORM_ACCEPT and is_denied_web_form(frappe.form_dict.web_form)):
 		log(path, user_type)
 		frappe.throw("Access not allowed for this URL", frappe.AuthenticationError)
 
@@ -129,6 +131,13 @@ def validate_path(path: str):
 			frappe.throw("Access not allowed for this URL", frappe.AuthenticationError)
 
 	return
+
+
+def is_denied_web_form(web_form) -> bool:
+	"""By the DocType, because the database finds a web form by its name in any case."""
+	if not isinstance(web_form, str):
+		return True
+	return frappe.db.get_value("Web Form", web_form, "doc_type") in DENIED_WEB_FORM_DOCTYPES
 
 
 def reject_disabled_user():
