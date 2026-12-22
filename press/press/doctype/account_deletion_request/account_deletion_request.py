@@ -9,9 +9,14 @@
 3. A job erases the teams that the user owns, removes the user from every other team, erases the
    user, and mails the owner. `press.account_deletion.erasure` holds the job.
 4. The job then makes a request for each member of the owned teams who is in no other team.
+
+An owner can also ask in the dashboard. `press.account_deletion.schedule` then disables their teams
+and starts the deletion after a grace period, unless they restore the account first.
 """
 
 from __future__ import annotations
+
+from contextlib import contextmanager
 
 import frappe
 from frappe import _
@@ -25,7 +30,17 @@ from press.account_deletion.owned_teams import OwnedTeams
 
 FRAPPE_WEB_FORM = "request-to-delete-data"
 # The buttons and the job change these. A save from the form or the API must not.
-PROTECTED_FIELDS = ("status", "failures", "teams", "members", "deleted_with", "verified_by", "verified_on")
+PROTECTED_FIELDS = (
+	"status",
+	"delete_after",
+	"disabled_teams",
+	"failures",
+	"teams",
+	"members",
+	"deleted_with",
+	"verified_by",
+	"verified_on",
+)
 
 
 class AccountDeletionRequest(Document):
@@ -39,11 +54,13 @@ class AccountDeletionRequest(Document):
 
 		from press.press.doctype.account_deletion_step.account_deletion_step import AccountDeletionStep
 
+		delete_after: DF.Datetime | None
 		deleted_with: DF.Link | None
+		disabled_teams: DF.SmallText | None
 		email: DF.Data
 		failures: DF.Int
 		members: DF.SmallText | None
-		status: DF.Literal["Pending", "Confirmed", "Deleted", "Failed"]
+		status: DF.Literal["Pending", "Scheduled", "Confirmed", "Deleted", "Failed"]
 		steps: DF.Table[AccountDeletionStep]
 		teams: DF.SmallText | None
 		verification: DF.SmallText
@@ -53,7 +70,7 @@ class AccountDeletionRequest(Document):
 
 	def validate(self):
 		self.validate_protected_fields()
-		if self.status == "Pending":
+		if self.is_new() or self.status == "Pending":
 			self.validate_pending()
 		elif not self.is_new() and (
 			self.has_value_changed("email") or self.has_value_changed("verification")
@@ -81,27 +98,37 @@ class AccountDeletionRequest(Document):
 			frappe.throw(_("The request {0} is open for this email already.").format(other))
 
 	def on_trash(self):
-		if self.status != "Pending":
+		# A restore deletes the scheduled request of the owner
+		if self.status not in ("Pending", "Scheduled"):
 			frappe.throw(_("Only a request that has not started can be deleted."))
 
 	@frappe.whitelist()
 	def start_deletion(self):
 		"""Paying an invoice commits, which ends the row lock. The file lock keeps a second click out."""
 		self.check_permission("write")
+		with self.lock_request():
+			self.start_locked()
+
+	@contextmanager
+	def lock_request(self):
+		"""The start and the restore of a scheduled deletion wait for each other."""
 		try:
 			with filelock(f"account_deletion_request_{self.name}", timeout=0):
-				self.start_locked()
+				yield
 		except LockTimeoutError:
 			frappe.throw(_("The deletion is starting already."))
 
 	def start_locked(self):
+		# A plain read can miss a restore that committed after this transaction began
+		frappe.db.get_value(self.doctype, self.name, "status", for_update=True)
 		self.reload()
-		if self.status != "Pending":
+		if self.status not in ("Pending", "Scheduled"):
 			frappe.throw(_("The deletion has started already."))
 		validate_owned_teams(self.email)
-		self.update(
-			{"status": "Confirmed", "verified_by": frappe.session.user, "verified_on": now_datetime()}
-		)
+		if self.status == "Pending":
+			# The owner verified a scheduled request in the dashboard
+			self.update({"verified_by": frappe.session.user, "verified_on": now_datetime()})
+		self.status = "Confirmed"
 		self.flags.starting_deletion = True
 		self.save()
 		lock_account(self.email)

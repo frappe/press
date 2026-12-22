@@ -140,6 +140,8 @@ DOCTYPE_SERVER_TYPE_MAP = {
 }
 
 ARCHIVE_AFTER_SUSPEND_DAYS = 21
+# The sites of a disabled account. The Disable Account dialog promises a week.
+ARCHIVE_AFTER_DISABLE_DAYS = 7
 # Disk and database usage are percentages of the plan limit. A site above this value exceeds its plan.
 SITE_USAGE_LIMIT_PERCENT = 100
 SUSPEND_AFTER_USAGE_EXCEEDED_DAYS = 5
@@ -2179,8 +2181,17 @@ class Site(Document, TagHelpers):
 		"""A broken site still serves requests, so an update must not leave it in maintenance mode."""
 		return self.status_before_update in ("Active", "Broken")
 
+	@property
+	def unsuspend_after_update(self) -> bool:
+		"""The suspension was lifted while an update or a move was running on the site."""
+		return self.status_before_update == "Suspended" and not self.suspended_at
+
 	def reset_previous_status(self, fix_broken=False):
 		if self.status == "Archived":
+			return
+		if self.unsuspend_after_update:
+			self.status_before_update = None
+			self.lift_suspension("Suspension lifted during a site update")
 			return
 		self.status = self.status_before_update
 		self.status_before_update = None
@@ -3474,6 +3485,9 @@ class Site(Document, TagHelpers):
 	@frappe.whitelist()
 	@site_action(["Suspended"], disallowed_message="You can unsuspend only suspended site.")
 	def unsuspend(self, reason=None):
+		self.lift_suspension(reason)
+
+	def lift_suspension(self, reason=None):
 		log_site_activity(self.name, "Unsuspend Site", reason)
 		self.status = "Active"
 		self.suspended_at = None
@@ -3975,7 +3989,8 @@ class Site(Document, TagHelpers):
 		if self.status == "Suspended":
 			self.unsuspend(reason="Disk usage issue resolved")
 		elif self.status_before_update == "Suspended":
-			self.status_before_update = "Active"
+			# Unsuspending now could let users in mid-migration. It happens when the update ends.
+			self.suspended_at = None
 
 		if save:
 			self.save()
@@ -6125,21 +6140,10 @@ def get_suspended_time(site: str):
 
 def archive_suspended_sites():
 	archive_at_once = 6
-	archive_threshold = frappe.utils.add_to_date(frappe.utils.now(), days=-ARCHIVE_AFTER_SUSPEND_DAYS)
-
-	SiteTable = frappe.qb.DocType("Site")
-
-	sites_to_drop = (
-		frappe.qb.from_(SiteTable)
-		.where(
-			(SiteTable.status == "Suspended")
-			& (SiteTable.suspended_at.isnotnull())
-			& (SiteTable.suspended_at <= archive_threshold)
-		)
-		.select(SiteTable.name, SiteTable.bench)
-		.limit(archive_at_once)
-		.run(as_dict=True)
-	)
+	sites_to_drop = get_suspended_sites(ARCHIVE_AFTER_SUSPEND_DAYS).limit(archive_at_once).run(as_dict=True)
+	if len(sites_to_drop) < archive_at_once:
+		query = get_notified_sites_of_disabled_teams().limit(archive_at_once - len(sites_to_drop))
+		sites_to_drop += query.run(as_dict=True)
 
 	for site_dict in sites_to_drop:
 		try:
@@ -6156,24 +6160,70 @@ def archive_suspended_sites():
 			frappe.db.rollback()
 
 
-def notify_sites_before_archival():
-	notify_threshold = frappe.utils.add_to_date(
-		frappe.utils.now(), days=-(ARCHIVE_AFTER_SUSPEND_DAYS - NOTIFY_BEFORE_ARCHIVAL_DAYS)
-	)
-	archive_threshold = frappe.utils.add_to_date(frappe.utils.now(), days=-ARCHIVE_AFTER_SUSPEND_DAYS)
-
+def get_suspended_sites(days: int):
 	SiteTable = frappe.qb.DocType("Site")
-	sites_to_notify = (
+	return (
 		frappe.qb.from_(SiteTable)
 		.where(
 			(SiteTable.status == "Suspended")
 			& (SiteTable.suspended_at.isnotnull())
-			& (SiteTable.suspended_at <= notify_threshold)
-			& (SiteTable.suspended_at > archive_threshold)
+			& (SiteTable.suspended_at <= frappe.utils.add_to_date(frappe.utils.now(), days=-days))
 		)
 		.select(SiteTable.name, SiteTable.bench, SiteTable.host_name)
-		.run(as_dict=True)
 	)
+
+
+def get_suspended_sites_of_disabled_teams(days: int):
+	"""Only the sites that the disable suspended. A site suspended before it keeps its old clock."""
+	from frappe.query_builder import Interval
+
+	SiteTable, TeamTable = frappe.qb.DocType("Site"), frappe.qb.DocType("Team")
+	ActivityTable = frappe.qb.DocType("Site Activity")
+	# Suspend logs the activity just before it sets suspended_at
+	suspended_by_disable = (
+		frappe.qb.from_(ActivityTable)
+		.select(ActivityTable.site)
+		.where(
+			(ActivityTable.action == "Suspend Site")
+			& (ActivityTable.reason == "Account disabled")
+			& (ActivityTable.creation >= SiteTable.suspended_at - Interval(minutes=1))
+		)
+	)
+	query = get_suspended_sites(days).inner_join(TeamTable).on(TeamTable.name == SiteTable.team)
+	return query.where((TeamTable.enabled == 0) & SiteTable.name.isin(suspended_by_disable))
+
+
+def get_notified_sites_of_disabled_teams():
+	"""Only after the notice, so a site suspended before the shorter period also gets its notice."""
+	SiteTable, ActivityTable = frappe.qb.DocType("Site"), frappe.qb.DocType("Site Activity")
+	notified = (
+		frappe.qb.from_(ActivityTable)
+		.select(ActivityTable.site)
+		.where(
+			(ActivityTable.action == "Archive Notification")
+			& (ActivityTable.creation >= SiteTable.suspended_at)
+			& (
+				ActivityTable.creation
+				<= frappe.utils.add_to_date(frappe.utils.now(), days=-NOTIFY_BEFORE_ARCHIVAL_DAYS)
+			)
+		)
+	)
+	# The query of all suspended sites already returns the sites past the longer period
+	archive_threshold = frappe.utils.add_to_date(frappe.utils.now(), days=-ARCHIVE_AFTER_SUSPEND_DAYS)
+	query = get_suspended_sites_of_disabled_teams(ARCHIVE_AFTER_DISABLE_DAYS)
+	return query.where(SiteTable.name.isin(notified) & (SiteTable.suspended_at > archive_threshold))
+
+
+def notify_sites_before_archival():
+	SiteTable = frappe.qb.DocType("Site")
+	archive_threshold = frappe.utils.add_to_date(frappe.utils.now(), days=-ARCHIVE_AFTER_SUSPEND_DAYS)
+	notify_after = ARCHIVE_AFTER_SUSPEND_DAYS - NOTIFY_BEFORE_ARCHIVAL_DAYS
+	query = get_suspended_sites(notify_after).where(SiteTable.suspended_at > archive_threshold)
+	sites = query.run(as_dict=True)
+	# No lower bound: the archive of these sites waits for the notice
+	disabled = get_suspended_sites_of_disabled_teams(ARCHIVE_AFTER_DISABLE_DAYS - NOTIFY_BEFORE_ARCHIVAL_DAYS)
+	sites += disabled.run(as_dict=True)
+	sites_to_notify = {site.name: site for site in sites}.values()
 
 	for site_dict in sites_to_notify:
 		if frappe.db.get_value("Bench", site_dict.bench, "managed_database_service"):

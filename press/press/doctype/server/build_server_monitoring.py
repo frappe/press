@@ -6,7 +6,7 @@ from __future__ import annotations
 import frappe
 from frappe.query_builder.functions import Count, Min
 
-from press.press.doctype.server.server_monitoring import RAVEN_SERVER_ALERTS_CHANNEL
+from press.press.doctype.server.server_monitoring import RAVEN_DEPLOY_ALERTS_CHANNEL
 from press.utils.raven import send_raven_message
 
 STUCK_BUILD_MINUTES = 60
@@ -78,7 +78,7 @@ def _send_stuck_build_servers_alert(servers: list[frappe._dict]) -> None:
 		"| --- | --- | --- |",
 	]
 	lines.extend(_describe_stuck_build_server(row) for row in servers)
-	send_raven_message("\n".join(lines), RAVEN_SERVER_ALERTS_CHANNEL)
+	send_raven_message("\n".join(lines), RAVEN_DEPLOY_ALERTS_CHANNEL)
 
 
 def _describe_stuck_build_server(row: frappe._dict) -> str:
