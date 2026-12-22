@@ -86,7 +86,7 @@ def own_ips() -> list[str]:
 def protected_networks() -> list[Network]:
 	production_ips = fail2ban.parse_ips(frappe.db.get_single_value("Press Settings", "production_server_ip"))
 	if not production_ips:
-		frappe.throw("Set Production Server IPs in Press Settings, so that servers never block Press.")
+		frappe.throw("The IP blocklist could block Press. Set Production Server IPs in Press Settings.")
 	return parse([*RESERVED_NETWORKS, *production_ips, *press_host_ips(), *fail2ban.ignore_ips().split()])
 
 
