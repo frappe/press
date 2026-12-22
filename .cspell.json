@@ -841,6 +841,17 @@
 		"syscheck",
 		"yara",
 		"yarac",
+<<<<<<< HEAD
 		"certifi"
+=======
+		"certifi",
+		"frappectl",
+		"TCPOFO",
+		"Spamhaus",
+		"nftables",
+		"saddr",
+		"daddr",
+		"getaddrinfo"
+>>>>>>> 5bb11b3 (feat(security): Block abusive networks on servers with an IP blocklist)
 	]
 }
