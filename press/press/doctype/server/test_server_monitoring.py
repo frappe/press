@@ -449,7 +449,9 @@ class TestFailedPublicGroupBuilds(FrappeTestCase):
 		alert_on_failed_public_group_builds()
 
 		send_raven_message.assert_called_once()
-		line = next(line for line in send_raven_message.call_args[0][0].splitlines() if build in line)
+		message, channel = send_raven_message.call_args[0]
+		self.assertEqual(channel, "frappe-cloud-deploy-alerts")
+		line = next(line for line in message.splitlines() if build in line)
 		self.assertIn(f"[Group {group}]", line)
 		self.assertIn("| incompatible app version found | - |", line)
 
