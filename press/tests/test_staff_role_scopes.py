@@ -49,7 +49,6 @@ SYSTEM_MANAGER_ONLY = {
 
 SECURITY_READ_ONLY = {
 	"Audit Log",
-	"Cookie Preference Log",
 	"MariaDB Audit Log",
 	"SQL Playground Log",
 	"User 2FA",
