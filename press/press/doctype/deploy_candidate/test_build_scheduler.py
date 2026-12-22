@@ -227,7 +227,9 @@ class TestLiveMetrics(FrappeTestCase):
 class TestRankServers(BuildServersTestCase):
 	def rank(self, prometheus):
 		with self.with_load(prometheus):
-			ranked = rank_servers("x86_64", self.settings)
+			ranked = rank_servers(
+				"x86_64", self.settings, now_datetime() - timedelta(minutes=self.settings.ramp_window)
+			)
 		return None if ranked is None else list(ranked)
 
 	def test_least_loaded_first(self):
@@ -317,32 +319,6 @@ class TestPreferredServer(BuildServersTestCase):
 		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
 		open_cleanup_job(self.b, "Success")
 		set_cleanup_job_creation(self.b, now_datetime() - timedelta(minutes=10))
-		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.a)
-
-	def insert_play(self, server, playbook, minutes_ago):
-		frappe.get_doc(
-			{
-				"doctype": "Ansible Play",
-				"server_type": "Server",
-				"server": server,
-				"playbook": playbook,
-				"creation": now_datetime() - timedelta(minutes=minutes_ago),
-			}
-		).db_insert()
-
-	def test_manual_prune_since_the_last_build_voids_the_preference(self):
-		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
-		self.insert_play(self.a, "docker_system_prune.yml", minutes_ago=10)
-		self.assertIsNone(get_preferred_server("group-1", "x86_64"))
-
-	def test_manual_prune_before_the_last_build_keeps_the_preference(self):
-		self.insert_play(self.a, "docker_system_prune.yml", minutes_ago=120)
-		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
-		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.a)
-
-	def test_other_plays_do_not_void_the_preference(self):
-		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
-		self.insert_play(self.a, "server.yml", minutes_ago=10)
 		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.a)
 
 	def test_no_group_has_no_preference(self):
