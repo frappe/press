@@ -320,7 +320,10 @@ class EnterpriseContract(Document):
 		# Staff, from Desk: check frappe.io now instead of waiting for the hourly job.
 		self.check_permission("write")
 		if self.status != "Pending Signature":
-			frappe.throw("Only a contract waiting for Frappe's signature can be synced")
+			frappe.throw(
+				"This contract is not waiting for Frappe's signature, so there is nothing to sync. "
+				"Sync Signature works only on contracts in Pending Signature."
+			)
 		return sync_signature_from_frappe_io(self.name)
 
 	# A renewal paid after the paid year ended starts on the day it is paid; the gap is not covered.

@@ -3,10 +3,12 @@
 
 import json
 import os
+from io import BytesIO
 from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.utils import add_days, add_years, getdate
+from pypdf import PdfWriter
 
 from press.press.doctype.enterprise_contract.enterprise_contract import create_contract
 from press.press.doctype.enterprise_contract.signature_request import (
@@ -156,7 +158,17 @@ class TestSignatureRequest(EnterpriseContractTestCase):
 		)
 
 
-PDF = b"%PDF-1.7 signed agreement"
+# Frappe opens an uploaded PDF to check it for JavaScript, so the agreement must be a real PDF.
+def pdf(title: str) -> bytes:
+	writer = PdfWriter()
+	writer.add_blank_page(width=72, height=72)
+	writer.add_metadata({"/Title": title})
+	output = BytesIO()
+	writer.write(output)
+	return output.getvalue()
+
+
+PDF = pdf("Signed agreement")
 CONTRACT_SAVE = "press.press.doctype.enterprise_contract.enterprise_contract.EnterpriseContract.save"
 
 
@@ -227,7 +239,7 @@ class TestSignedAgreementSync(EnterpriseContractTestCase):
 	def test_latest_of_several_signed_orders_is_used(self):
 		contract = self.paid_contract()
 		newest, older = self.order(contract, "EOF-0002"), self.order(contract, "EOF-0001")
-		connection, client = self.frappe_io([newest, older], pdfs={"EOF-0001": b"%PDF old"})
+		connection, client = self.frappe_io([newest, older], pdfs={"EOF-0001": pdf("Older agreement")})
 
 		with connection:
 			sync_signed_contracts()
@@ -338,7 +350,7 @@ class TestSignedAgreementSync(EnterpriseContractTestCase):
 	def test_sync_button_is_only_for_contracts_waiting_for_a_signature(self):
 		contract = create_contract(self.team, self.make_order())
 
-		with self.assertRaisesRegex(frappe.ValidationError, "waiting for Frappe's signature"):
+		with self.assertRaisesRegex(frappe.ValidationError, "nothing to sync"):
 			contract.sync_signature()
 
 	def test_sync_button_needs_write_access(self):
