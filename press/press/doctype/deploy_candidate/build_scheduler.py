@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from datetime import timedelta
 
 import frappe
@@ -158,6 +159,39 @@ def get_active_builds(server: str) -> list[frappe._dict]:
 	)
 
 
+def get_preferred_server(group: str | None, platform: str) -> str | None:
+	"""The server that ran the group's last build, while its build cache is still there. None after a prune."""
+	if not group:
+		return None
+
+	last_build = frappe.get_all(
+		"Deploy Candidate Build",
+		filters={
+			"group": group,
+			"platform": platform,
+			"build_server": ("is", "set"),
+			"build_start": ("is", "set"),
+		},
+		fields=["build_server", "build_start"],
+		order_by="build_start desc",
+		limit=1,
+	)
+	if not last_build:
+		return None
+
+	server, build_start = last_build[0].build_server, last_build[0].build_start
+	# A prune clears the cache, so a server pruned since the last build holds nothing for it
+	pruned = frappe.db.exists(
+		"Press Job",
+		{
+			"job_type": "Trigger Build Server Cleanup",
+			"server": server,
+			"creation": (">", build_start),
+		},
+	)
+	return None if pruned else server
+
+
 def rank_servers_by_build_count(platform: str) -> dict[str, float]:
 	"""Fallback when Prometheus is down: fewest active builds first, all counted as equally free"""
 	servers = frappe.get_all(
@@ -184,11 +218,11 @@ def dispatch_pending_builds():
 	waiting = frappe.get_all(
 		"Deploy Candidate Build",
 		{"status": "Pending", "build_server": ("is", "not set")},
-		["name", "platform"],
+		["name", "platform", "group", "no_cache"],
 		order_by="pending_start asc",
 	)
 	for platform in {build.platform for build in waiting}:
-		builds = [build.name for build in waiting if build.platform == platform]
+		builds = [build for build in waiting if build.platform == platform]
 		free = rank_servers(platform, settings)
 		if free is None:
 			# Prometheus is down: rank by build count instead of load
@@ -199,25 +233,56 @@ def dispatch_pending_builds():
 		if not free:
 			continue
 
-		# Each server's share of the waiting builds follows how free it is
-		total = sum(free.values())
-		shares = {server: int(len(builds) * room / total) for server, room in free.items()}
-		# Rounding down leaves a few builds over: one each to the servers ranked first
-		for server in list(free)[: len(builds) - sum(shares.values())]:
-			shares[server] += 1
+		assigned = assign_servers(builds, free)
+		# Start them oldest first, whichever server each got
+		for build in builds:
+			if build.name not in assigned:
+				continue
+			frappe.db.set_value("Deploy Candidate Build", build.name, "build_server", assigned[build.name])
+			frappe.enqueue_doc(
+				"Deploy Candidate Build",
+				build.name,
+				"start_build",
+				queue="build",
+				enqueue_after_commit=True,
+			)
 
-		# The oldest builds go to the server ranked first
-		for server in free:
-			for build in builds[: shares[server]]:
-				frappe.db.set_value("Deploy Candidate Build", build, "build_server", server)
-				frappe.enqueue_doc(
-					"Deploy Candidate Build",
-					build,
-					"start_build",
-					queue="build",
-					enqueue_after_commit=True,
-				)
-			builds = builds[shares[server] :]
+
+def assign_servers(builds: list[frappe._dict], free: dict[str, float]) -> dict[str, str]:
+	"""Build name -> server for waiting builds of one platform, oldest first, servers in rank order.
+	A build goes back to the server that ran its group's last build while that server has room."""
+	# Each server's share of the waiting builds follows how free it is
+	total = sum(free.values())
+	shares = {server: int(len(builds) * room / total) for server, room in free.items()}
+	# Rounding down leaves a few builds over: one each to the servers ranked first
+	for server in list(free)[: len(builds) - sum(shares.values())]:
+		shares[server] += 1
+
+	# A build reuses its last server's cache. Those builds count against the server's share, so a burst
+	# of them does not pile onto one server. A lone build may follow its cache even when rounding gives 0.
+	assigned: dict[str, str] = {}
+	affinity: Counter[str] = Counter()
+	for build in builds:
+		if build.no_cache:
+			continue
+		preferred = get_preferred_server(build.group, build.platform)
+		if preferred and preferred in free and affinity[preferred] < max(shares[preferred], 1):
+			assigned[build.name] = preferred
+			affinity[preferred] += 1
+
+	# The oldest of the rest go to the server ranked first
+	rest = [build for build in builds if build.name not in assigned]
+	for server in free:
+		share = max(shares[server] - affinity[server], 0)
+		for build in rest[:share]:
+			assigned[build.name] = server
+		rest = rest[share:]
+
+	# Builds pushed out by a lone build that followed its cache: one each to the servers ranked first
+	for build, server in zip(rest, free, strict=False):
+		assigned[build.name] = server
+
+	return assigned
 
 
 def send_waiting_builds_when_scheduler_is_off():

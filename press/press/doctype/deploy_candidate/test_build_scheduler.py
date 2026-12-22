@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import ExitStack
 from datetime import timedelta
 from unittest.mock import Mock, patch
@@ -17,6 +18,7 @@ from press.press.doctype.deploy_candidate.build_scheduler import (
 	accepts,
 	dispatch_pending_builds,
 	get_free_capacity,
+	get_preferred_server,
 	get_prometheus_metrics,
 	get_scheduler_settings,
 	rank_servers,
@@ -263,6 +265,91 @@ class TestRankServers(BuildServersTestCase):
 		self.assertEqual(ranked, [self.a, self.b])
 
 
+def set_cleanup_job_creation(server: str, creation):
+	frappe.db.set_value(
+		"Press Job",
+		{"server": server, "job_type": "Trigger Build Server Cleanup"},
+		"creation",
+		creation,
+		update_modified=False,
+	)
+
+
+class TestPreferredServer(BuildServersTestCase):
+	def test_last_server_of_the_group_is_preferred(self):
+		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
+		insert_build("Success", self.b, group="group-1", started_minutes_ago=30)
+		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.b)
+
+	def test_other_platform_and_other_group_are_ignored(self):
+		insert_build("Success", self.a, platform="arm64", group="group-1", started_minutes_ago=10)
+		insert_build("Success", self.b, group="group-2", started_minutes_ago=10)
+		self.assertIsNone(get_preferred_server("group-1", "x86_64"))
+
+	def test_failed_build_still_counts(self):
+		insert_build("Failure", self.a, group="group-1", started_minutes_ago=10)
+		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.a)
+
+	def test_build_that_never_started_is_not_the_last_build(self):
+		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
+		insert_build("Pending", self.b, group="group-1")
+		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.a)
+
+	def test_prune_since_the_last_build_voids_the_preference(self):
+		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
+		open_cleanup_job(self.a, "Success")
+		set_cleanup_job_creation(self.a, now_datetime() - timedelta(minutes=10))
+		self.assertIsNone(get_preferred_server("group-1", "x86_64"))
+
+	def test_running_prune_voids_the_preference(self):
+		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
+		open_cleanup_job(self.a, "Running")
+		set_cleanup_job_creation(self.a, now_datetime() - timedelta(minutes=10))
+		self.assertIsNone(get_preferred_server("group-1", "x86_64"))
+
+	def test_prune_before_the_last_build_keeps_the_preference(self):
+		open_cleanup_job(self.a, "Success")
+		set_cleanup_job_creation(self.a, now_datetime() - timedelta(hours=2))
+		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
+		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.a)
+
+	def test_prune_on_another_server_does_not_matter(self):
+		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
+		open_cleanup_job(self.b, "Success")
+		set_cleanup_job_creation(self.b, now_datetime() - timedelta(minutes=10))
+		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.a)
+
+	def insert_play(self, server, playbook, minutes_ago):
+		frappe.get_doc(
+			{
+				"doctype": "Ansible Play",
+				"server_type": "Server",
+				"server": server,
+				"playbook": playbook,
+				"creation": now_datetime() - timedelta(minutes=minutes_ago),
+			}
+		).db_insert()
+
+	def test_manual_prune_since_the_last_build_voids_the_preference(self):
+		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
+		self.insert_play(self.a, "docker_system_prune.yml", minutes_ago=10)
+		self.assertIsNone(get_preferred_server("group-1", "x86_64"))
+
+	def test_manual_prune_before_the_last_build_keeps_the_preference(self):
+		self.insert_play(self.a, "docker_system_prune.yml", minutes_ago=120)
+		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
+		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.a)
+
+	def test_other_plays_do_not_void_the_preference(self):
+		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
+		self.insert_play(self.a, "server.yml", minutes_ago=10)
+		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.a)
+
+	def test_no_group_has_no_preference(self):
+		insert_build("Success", self.a, started_minutes_ago=10)
+		self.assertIsNone(get_preferred_server(None, "x86_64"))
+
+
 @patch("frappe.db.commit", new=Mock())
 @patch.object(AgentJob, "enqueue_http_request", new=Mock())
 @patch.object(DeployCandidateBuild, "build")
@@ -356,6 +443,89 @@ class TestDispatchPendingBuilds(BuildServersTestCase):
 		self.dispatch({self.a: roomy, self.b: busy})
 		# Oldest first to the freest: shares of 10 builds by 0.9 : 0.2, plus the one rounding leaves over
 		self.assertEqual([self.server_of(build) for build in builds], [self.a] * 9 + [self.b])
+
+	def past_build(self, server, group="group-1"):
+		return insert_build("Success", server, group=group, started_minutes_ago=60)
+
+	def test_build_goes_to_its_last_server_even_when_another_is_freer(self, enqueue_doc):
+		self.past_build(self.a)
+		build = insert_build(group="group-1")
+		self.dispatch({self.a: capacity(cpu=0.5), self.b: capacity()})
+		self.assertEqual(self.server_of(build), self.a)
+
+	def test_affinity_skips_a_server_over_its_io_threshold(self, enqueue_doc):
+		self.past_build(self.a)
+		build = insert_build(group="group-1")
+		self.dispatch({self.a: capacity(io_busy=0.9), self.b: capacity()})
+		self.assertEqual(self.server_of(build), self.b)
+
+	def test_affinity_skips_a_server_whose_agent_declines(self, enqueue_doc):
+		self.past_build(self.a)
+		build = insert_build(group="group-1")
+		self.dispatch(
+			{self.a: capacity(), self.b: capacity()},
+			agent={self.a: capacity(accept=False), self.b: capacity()},
+		)
+		self.assertEqual(self.server_of(build), self.b)
+
+	def test_affinity_skips_a_server_that_just_took_a_build(self, enqueue_doc):
+		# A ramping server's load does not show its newest build yet, so it must not take another on affinity
+		self.past_build(self.a)
+		insert_build("Preparing", self.a, started_minutes_ago=1)
+		build = insert_build(group="group-1")
+		self.dispatch({self.a: capacity(), self.b: capacity(cpu=0.5)})
+		self.assertEqual(self.server_of(build), self.b)
+
+	def test_affinity_skips_a_ramping_server_when_prometheus_cannot_answer(self, enqueue_doc):
+		self.past_build(self.a)
+		insert_build("Pending", self.a)
+		build = insert_build(group="group-1")
+		self.dispatch(None)
+		# Ranked by build count, a has one more than b and c
+		self.assertIn(self.server_of(build), (self.b, self.c))
+
+	def test_prune_since_the_last_build_sends_the_build_elsewhere_by_load(self, enqueue_doc):
+		self.past_build(self.a)
+		open_cleanup_job(self.a, "Success")
+		build = insert_build(group="group-1")
+		self.dispatch({self.a: capacity(cpu=0.5), self.b: capacity()})
+		self.assertEqual(self.server_of(build), self.b)
+
+	def test_no_cache_build_ignores_its_last_server(self, enqueue_doc):
+		self.past_build(self.a)
+		build = insert_build(group="group-1", no_cache=1)
+		self.dispatch({self.a: capacity(cpu=0.5), self.b: capacity()})
+		self.assertEqual(self.server_of(build), self.b)
+
+	def test_affinity_builds_count_against_the_server_share(self, enqueue_doc):
+		builds = []
+		for i in range(4):
+			self.past_build(self.a, group=f"group-{i}")
+			builds.append(
+				insert_build(group=f"group-{i}", pending_start=now_datetime() - timedelta(minutes=4 - i))
+			)
+		self.dispatch({self.a: capacity(), self.b: capacity()})
+		# Equally free, so shares are 2 and 2: a takes two of the builds that prefer it, b the rest
+		self.assertEqual(Counter(self.server_of(build) for build in builds), Counter({self.a: 2, self.b: 2}))
+
+	def test_other_builds_fill_what_affinity_leaves_of_a_share(self, enqueue_doc):
+		self.past_build(self.b)
+		affinity = insert_build(group="group-1", pending_start=now_datetime() - timedelta(minutes=4))
+		others = [insert_build(pending_start=now_datetime() - timedelta(minutes=3 - i)) for i in range(3)]
+		self.dispatch({self.a: capacity(), self.b: capacity()})
+		# Equal servers have no fixed rank order, so check counts, not positions
+		self.assertEqual(self.server_of(affinity), self.b)
+		self.assertEqual(
+			Counter(self.server_of(build) for build in [affinity, *others]), Counter({self.a: 2, self.b: 2})
+		)
+
+	def test_builds_start_oldest_first_with_affinity(self, enqueue_doc):
+		self.past_build(self.b)
+		older = insert_build(pending_start=now_datetime() - timedelta(minutes=2))
+		newer = insert_build(group="group-1", pending_start=now_datetime())
+		self.dispatch({self.a: capacity(), self.b: capacity(cpu=0.5)})
+		self.assertEqual((self.server_of(older), self.server_of(newer)), (self.a, self.b))
+		self.assertEqual(self.started(enqueue_doc), [older, newer])
 
 	def test_builds_wait_when_every_server_is_full(self, enqueue_doc):
 		build = insert_build()
