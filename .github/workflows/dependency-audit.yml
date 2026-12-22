@@ -93,6 +93,8 @@ jobs:
             GHSA-78g4-xqwv-q3g8 PYSEC-2026-4327 PYSEC-2026-4332
             PYSEC-2026-4363
             CVE-2026-128066 CVE-2026-128067
+            # pillow 12.3.0: no fix listed. Only ImageMath, which press doesn't use.
+            CVE-2026-137940
             # dnspython 2.8.0: the fixes in 2.9.0 and 2.9.2 need Python 3.11+.
             CVE-2026-114605 CVE-2026-128089
             # soupsieve 2.10 (from beautifulsoup4): the fixes in 3.0.2 and
