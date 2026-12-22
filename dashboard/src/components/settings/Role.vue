@@ -123,12 +123,7 @@
 		:allow_customer="role.doc?.allow_customer"
 		:allow_leads="role.doc?.allow_leads"
 		:allow_contribution="role.doc?.allow_contribution"
-<<<<<<< HEAD
-		:disabled="user != team.doc?.user"
-=======
-		:allow_local_payment="role.doc?.allow_local_payment"
 		:disabled="!session.isTeamAdmin"
->>>>>>> f28bfae (fix(dashboard): Let team admins change role permissions)
 		@update="
 			(key: string, value: boolean) => {
 				role.setValueDebounced.submit({
