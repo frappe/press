@@ -55,7 +55,8 @@ class TestStuckBuildServers(FrappeTestCase):
 
 		alert_on_stuck_build_servers()
 
-		message = send_raven_message.call_args[0][0]
+		message, channel = send_raven_message.call_args[0]
+		self.assertEqual(channel, "frappe-cloud-deploy-alerts")
 		line = next(line for line in message.splitlines() if self.server in line)
 		self.assertIn(f"| {STUCK_BUILD_MINIMUM_COUNT} |", line)
 

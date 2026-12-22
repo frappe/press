@@ -63,6 +63,14 @@ class TestDeployFailureIncident(FrappeTestCase):
 			],
 		)
 
+	def test_failing_deploys_are_alerted_in_the_deploy_alerts_channel(self):
+		with patch.object(server_monitoring, "send_raven_message") as send_raven_message:
+			self.alert(ALL_DEPLOYS)
+
+		message, channel = send_raven_message.call_args[0]
+		self.assertIn("All deploys", message)
+		self.assertEqual(channel, "frappe-cloud-deploy-alerts")
+
 	def test_deploys_still_failing_next_hour_open_no_second_incident(self):
 		self.alert(REGISTRY_DEPLOYS)
 		self.alert(REGISTRY_DEPLOYS)
