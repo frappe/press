@@ -2196,6 +2196,33 @@ class BaseServer(Document, TagHelpers):
 			port=self._ssh_port(),
 		).run()
 
+	@frappe.whitelist()
+	def setup_ip_blocklist(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_setup_ip_blocklist", queue="long", timeout=1200)
+
+	def _setup_ip_blocklist(self):
+		Ansible(
+			playbook="ip_blocklist.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+			variables={
+				"ip_blocklist_url": frappe.utils.get_url("/api/method/press.security.ip_blocklist.get")
+			},
+		).run()
+
+	@frappe.whitelist()
+	def remove_ip_blocklist(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_remove_ip_blocklist", queue="long", timeout=1200)
+
+	def _remove_ip_blocklist(self):
+		Ansible(
+			playbook="ip_blocklist_remove.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+		).run()
+
 	def validate_mounts(self):
 		if not self.virtual_machine:
 			return

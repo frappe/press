@@ -847,6 +847,11 @@
 		"yarac",
 		"certifi",
 		"frappectl",
-		"TCPOFO"
+		"TCPOFO",
+		"Spamhaus",
+		"nftables",
+		"saddr",
+		"daddr",
+		"getaddrinfo"
 	]
 }

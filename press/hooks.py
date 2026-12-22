@@ -362,6 +362,7 @@ scheduler_events = {
 		],
 		"0 */2 * * *": [
 			"press.signup_e2e.run_signup_e2e",
+			"press.security.ip_blocklist.refresh",
 		],
 		"0 */6 * * *": [
 			"press.press.doctype.server.server.cleanup_unused_files",
@@ -545,6 +546,7 @@ export_python_type_annotations = True
 default_log_clearing_doctypes = {
 	"Alertmanager Webhook Log": 60,
 	"Request Abuse Daily": 90,
+	"Network Blocklist": 30,
 	# Payment logs hold personal data of the payer. A year covers refunds, disputes and reconciliation.
 	"Mpesa Request Log": 365,
 	"Razorpay Webhook Log": 365,
