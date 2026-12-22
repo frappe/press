@@ -1087,6 +1087,71 @@ class TestSite(FrappeTestCase):
 		self.assertFalse(site.site_usage_exceeded)
 		self.assertIsNone(site.site_usage_exceeded_on)
 
+	def _suspended_site_with_running_update(self) -> Site:
+		plan = create_test_plan("Site", price_usd=10.0, price_inr=750.0, plan_name="USD 10")
+		site: Site = create_test_site(plan=plan.name, public_server=True, team=create_test_team().name)
+		site.create_subscription(plan=plan.name)
+		site.suspend("Trial ended")
+		site.reload()
+		site.ready_for_move()
+		return site
+
+	def _change_plan(self, site: Site):
+		plan = create_test_plan("Site", price_usd=20.0, price_inr=1500.0, plan_name="USD 20")
+		site.change_plan(plan.name, ignore_card_setup=True)
+		site.reload()
+
+	def test_plan_change_during_an_update_unsuspends_the_site_when_the_update_ends(self):
+		site = self._suspended_site_with_running_update()
+
+		with patch.object(Site, "update_site_status_on_proxy") as update_proxy:
+			self._change_plan(site)
+			self.assertEqual(site.status, "Pending")
+			self.assertTrue(site.get_config_value_for_key("maintenance_mode"))
+			update_proxy.assert_not_called()
+
+			site.reset_previous_status(fix_broken=True)
+			update_proxy.assert_called_once_with("activated")
+
+		site.reload()
+		self.assertEqual(site.status, "Active")
+		self.assertIsNone(site.status_before_update)
+		self.assertIsNone(site.suspended_at)
+		self.assertFalse(site.get_config_value_for_key("maintenance_mode"))
+
+	def test_suspended_site_stays_suspended_after_an_update_without_a_plan_change(self):
+		site = self._suspended_site_with_running_update()
+
+		with patch.object(Site, "update_site_status_on_proxy") as update_proxy:
+			site.reset_previous_status(fix_broken=True)
+			update_proxy.assert_not_called()
+
+		site.reload()
+		self.assertEqual(site.status, "Suspended")
+		self.assertTrue(site.suspended_at)
+
+	def test_site_suspended_again_after_a_plan_change_stays_suspended_when_the_update_ends(self):
+		site = self._suspended_site_with_running_update()
+		self._change_plan(site)
+		site.suspend("Unpaid Invoices")
+		site.reload()
+
+		site.reset_previous_status(fix_broken=True)
+
+		site.reload()
+		self.assertEqual(site.status, "Suspended")
+		self.assertTrue(site.get_config_value_for_key("maintenance_mode"))
+
+	def test_plan_change_during_a_server_move_activates_the_site_on_the_destination(self):
+		site = self._suspended_site_with_running_update()
+		self._change_plan(site)
+
+		SiteMigration.reset_site_status_on_destination(Mock(site=site.name))
+
+		site.reload()
+		self.assertEqual(site.status, "Active")
+		self.assertFalse(site.get_config_value_for_key("maintenance_mode"))
+
 	def test_reset_disk_usage_exceed_alert_on_reducing_disk_size(self):
 		team = create_test_team()
 		plan_10 = create_test_plan("Site", price_usd=10.0, price_inr=750.0, plan_name="USD 10")
