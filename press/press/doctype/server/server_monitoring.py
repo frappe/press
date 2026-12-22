@@ -17,6 +17,7 @@ from press.utils import log_error
 from press.utils.raven import send_raven_message
 
 RAVEN_SERVER_ALERTS_CHANNEL = "frappe-cloud-server-alerts"
+RAVEN_DEPLOY_ALERTS_CHANNEL = "frappe-cloud-deploy-alerts"
 PROMETHEUS_REGEX_META_CHAR_PATTERN = re.compile(r"([\\.^$*+?()[\]{}|])")
 
 # No dedicated signup channel yet, so signup alerts land with the other alerts
@@ -976,7 +977,7 @@ def _send_deploy_failure_alert(rates: list[FailureRate]) -> None:
 		lines.extend(_describe_deploy_failure_rate(rate))
 		lines.append("")
 
-	send_raven_message("\n".join(lines).strip(), RAVEN_SERVER_ALERTS_CHANNEL)
+	send_raven_message("\n".join(lines).strip(), RAVEN_DEPLOY_ALERTS_CHANNEL)
 
 
 def _describe_deploy_failure_rate(rate: FailureRate) -> list[str]:
@@ -1173,7 +1174,7 @@ def _send_failed_public_group_builds_alert(builds: list[FailedPublicGroupBuild])
 		"| --- | --- | --- | --- |",
 	]
 	lines.extend(_describe_failed_public_group_build(build) for build in builds)
-	send_raven_message("\n".join(lines), RAVEN_SERVER_ALERTS_CHANNEL)
+	send_raven_message("\n".join(lines), RAVEN_DEPLOY_ALERTS_CHANNEL)
 
 
 def _describe_failed_public_group_build(build: FailedPublicGroupBuild) -> str:
