@@ -350,6 +350,8 @@ class Team(Document):
 		self.reject_reenabling_team_for_banned_team()
 		if self.enabled and self.has_value_changed("enabled"):
 			self.validate_not_being_deleted()
+			if not self.is_new():
+				self.cancel_scheduled_deletion()
 
 	def before_insert(self):
 		self.currency = "INR" if self.country == "India" else "USD"
@@ -443,6 +445,12 @@ class Team(Document):
 
 		if is_team_marked_for_deletion(str(self.name)):
 			frappe.throw(_("Cannot enable a team marked for deletion"))
+
+	def cancel_scheduled_deletion(self):
+		"""The restore dialog and Desk both enable the team this way."""
+		from press.account_deletion.schedule import cancel_scheduled_deletion
+
+		cancel_scheduled_deletion(self.user)
 
 	def validate_accepts_new_members(self):
 		"""An invitation sent before the deletion was confirmed must not add a member after it."""

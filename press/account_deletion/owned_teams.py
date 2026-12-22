@@ -85,10 +85,13 @@ def describe_active_resources(team: str) -> str:
 	"""
 	parts = []
 	for doctype, singular, plural in ACTIVE_RESOURCES:
-		count = frappe.db.count(doctype, {"team": team, "status": ("!=", "Archived")})
-		if count:
+		if count := count_active(doctype, team):
 			parts.append(f"{count} active {singular if count == 1 else plural}")
 	return " and ".join(parts)
+
+
+def count_active(doctype: str, team: str) -> int:
+	return frappe.db.count(doctype, {"team": team, "status": ("!=", "Archived")})
 
 
 def finalize(invoice: str) -> bool:

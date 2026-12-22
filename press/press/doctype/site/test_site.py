@@ -32,6 +32,7 @@ from press.press.doctype.remote_file.test_remote_file import (
 )
 from press.press.doctype.server.server import BaseServer, Server, notice_message_id
 from press.press.doctype.site.site import (
+	ARCHIVE_AFTER_DISABLE_DAYS,
 	ARCHIVE_AFTER_SUSPEND_DAYS,
 	ENCRYPTION_KEYS,
 	NOTIFY_BEFORE_ARCHIVAL_DAYS,
@@ -745,6 +746,73 @@ class TestSite(FrappeTestCase):
 		site_recent.reload()
 		self.assertEqual(site_to_notify_and_archive.status, "Pending")  # site is being archived
 		self.assertEqual(site_recent.status, "Suspended")  # Do not archive recently suspended site
+
+	@patch("press.press.doctype.site.site.frappe.db.commit", new=Mock())
+	@patch("press.press.doctype.site.site.frappe.db.rollback", new=Mock())
+	@patch("frappe.sendmail", new=Mock())
+	def test_sites_of_a_disabled_team_are_archived_after_a_week_and_the_notice(self):
+		disabled_site = self.create_suspended_site(ARCHIVE_AFTER_DISABLE_DAYS + 1, "Account disabled")
+		enabled_site = self.create_suspended_site(ARCHIVE_AFTER_DISABLE_DAYS + 1, "Account disabled")
+		enabled_site.db_set("team", create_test_team().name)
+		frappe.db.set_value("Team", disabled_site.team, "enabled", 0)
+
+		notify_sites_before_archival()
+		archive_suspended_sites()
+
+		# A site suspended before the shorter period gets its notice first
+		self.assertEqual(self.get_status(disabled_site), "Suspended")
+		self.assertTrue(self.was_notified(disabled_site))
+		self.assertFalse(self.was_notified(enabled_site))
+
+		self.log_activity(disabled_site, "Archive Notification", None, NOTIFY_BEFORE_ARCHIVAL_DAYS)
+		archive_suspended_sites()
+
+		self.assertEqual(self.get_status(disabled_site), "Pending")  # site is being archived
+		self.assertEqual(self.get_status(enabled_site), "Suspended")
+
+	@patch("press.press.doctype.site.site.frappe.db.commit", new=Mock())
+	@patch("press.press.doctype.site.site.frappe.db.rollback", new=Mock())
+	@patch("frappe.sendmail", new=Mock())
+	def test_a_site_suspended_before_the_disable_keeps_the_longer_period(self):
+		site = self.create_suspended_site(ARCHIVE_AFTER_DISABLE_DAYS + 1, "Team banned")
+		frappe.db.set_value("Team", site.team, "enabled", 0)
+		self.log_activity(site, "Archive Notification", None, NOTIFY_BEFORE_ARCHIVAL_DAYS)
+
+		notify_sites_before_archival()
+		archive_suspended_sites()
+
+		self.assertEqual(self.get_status(site), "Suspended")
+
+	@patch("press.press.doctype.site.site.frappe.db.commit", new=Mock())
+	@patch("press.press.doctype.site.site.frappe.db.rollback", new=Mock())
+	def test_a_site_past_both_periods_is_archived_once(self):
+		site = self.create_suspended_site(ARCHIVE_AFTER_SUSPEND_DAYS + 1, "Account disabled")
+		frappe.db.set_value("Team", site.team, "enabled", 0)
+		self.log_activity(site, "Archive Notification", None, NOTIFY_BEFORE_ARCHIVAL_DAYS)
+		errors = frappe.db.count("Error Log", {"method": "Suspended Site Archival Error"})
+
+		archive_suspended_sites()
+
+		self.assertEqual(self.get_status(site), "Pending")
+		self.assertEqual(frappe.db.count("Error Log", {"method": "Suspended Site Archival Error"}), errors)
+
+	def create_suspended_site(self, days_ago: int, reason: str):
+		site = create_test_site()
+		site.db_set("status", "Suspended")
+		site.db_set("suspended_at", frappe.utils.add_days(frappe.utils.now_datetime(), -days_ago))
+		self.log_activity(site, "Suspend Site", reason, days_ago)
+		return site
+
+	def log_activity(self, site, action: str, reason: str | None, days_ago: int):
+		activity = log_site_activity(site.name, action, reason)
+		created = frappe.utils.add_days(frappe.utils.now_datetime(), -days_ago)
+		activity.db_set("creation", created, update_modified=False)
+
+	def get_status(self, site) -> str:
+		return frappe.db.get_value("Site", site.name, "status")
+
+	def was_notified(self, site) -> bool:
+		return bool(frappe.db.exists("Site Activity", {"site": site.name, "action": "Archive Notification"}))
 
 	def test_archival_details_name_the_user_who_archived_the_site_and_the_reason(self):
 		site = create_test_site()
