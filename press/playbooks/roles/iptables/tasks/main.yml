@@ -42,13 +42,26 @@
     - udp
     - tcp
 
-- name: Block metadata server from the host itself
+- name: Remove metadata server rule that also blocks root
   iptables:
     chain: OUTPUT
     protocol: tcp
     destination: 169.254.169.254
     destination_port: '80, 443'
     match: multiport
+    jump: REJECT
+    reject_with: icmp-port-unreachable
+    state: absent
+
+# cloud-init runs as root and reads the metadata at each boot.
+- name: Block metadata server from all host users except root
+  iptables:
+    chain: OUTPUT
+    protocol: tcp
+    destination: 169.254.169.254
+    destination_port: '80, 443'
+    match: multiport
+    uid_owner: '!0'
     action: insert
     rule_num: 1
     jump: REJECT
