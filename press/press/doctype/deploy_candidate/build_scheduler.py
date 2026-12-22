@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import frappe
 from frappe.utils import now_datetime
@@ -93,7 +93,7 @@ def get_free_capacity(signals: dict, thresholds: dict) -> float:
 	return max(1 - busiest, 0)
 
 
-def rank_servers(platform: str, settings: frappe._dict) -> dict[str, float] | None:
+def rank_servers(platform: str, settings: frappe._dict, ramp_start: datetime) -> dict[str, float] | None:
 	"""Build servers with room and how free each is, freest first. None when Prometheus cannot answer."""
 	servers = frappe.get_all(
 		"Server",
@@ -112,7 +112,6 @@ def rank_servers(platform: str, settings: frappe._dict) -> dict[str, float] | No
 	if metrics is None:
 		return None
 
-	ramp_start = now_datetime() - timedelta(minutes=settings.ramp_window)
 	free = {}
 	not_ramping = []
 	ramping = []
@@ -136,7 +135,7 @@ def rank_servers(platform: str, settings: frappe._dict) -> dict[str, float] | No
 	return {server: free[server] for server in not_ramping + ramping}
 
 
-def has_ramping_build(builds: list[frappe._dict], ramp_start) -> bool:
+def has_ramping_build(builds: list[frappe._dict], ramp_start: datetime) -> bool:
 	"""A ramping build's load does not show on its server yet"""
 	for build in builds:
 		if build.status == "Pending":
@@ -221,9 +220,11 @@ def dispatch_pending_builds():
 		["name", "platform", "group", "no_cache"],
 		order_by="pending_start asc",
 	)
+	# One cut-off for the whole run, so ranking and affinity agree on which servers are ramping
+	ramp_start = now_datetime() - timedelta(minutes=settings.ramp_window)
 	for platform in {build.platform for build in waiting}:
 		builds = [build for build in waiting if build.platform == platform]
-		free = rank_servers(platform, settings)
+		free = rank_servers(platform, settings, ramp_start)
 		if free is None:
 			# Prometheus is down: rank by build count instead of load
 			free = rank_servers_by_build_count(platform)
@@ -233,7 +234,7 @@ def dispatch_pending_builds():
 		if not free:
 			continue
 
-		assigned = assign_servers(builds, free)
+		assigned = assign_servers(builds, free, ramp_start)
 		# Start them oldest first, whichever server each got
 		for build in builds:
 			if build.name not in assigned:
@@ -248,7 +249,9 @@ def dispatch_pending_builds():
 			)
 
 
-def assign_servers(builds: list[frappe._dict], free: dict[str, float]) -> dict[str, str]:
+def assign_servers(
+	builds: list[frappe._dict], free: dict[str, float], ramp_start: datetime
+) -> dict[str, str]:
 	"""Build name -> server for waiting builds of one platform, oldest first, servers in rank order.
 	A build goes back to the server that ran its group's last build while that server has room."""
 	# Each server's share of the waiting builds follows how free it is
@@ -266,7 +269,13 @@ def assign_servers(builds: list[frappe._dict], free: dict[str, float]) -> dict[s
 		if build.no_cache:
 			continue
 		preferred = get_preferred_server(build.group, build.platform)
-		if preferred and preferred in free and affinity[preferred] < max(shares[preferred], 1):
+		if (
+			preferred
+			and preferred in free
+			and affinity[preferred] < max(shares[preferred], 1)
+			# A ramping server's load does not show its newest build yet: affinity must not stack builds on it
+			and not has_ramping_build(get_active_builds(preferred), ramp_start)
+		):
 			assigned[build.name] = preferred
 			affinity[preferred] += 1
 
