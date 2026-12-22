@@ -1,0 +1,9 @@
+---
+- name: Install Build Server Python
+  hosts: all
+  become: yes
+  become_user: root
+  gather_facts: no
+
+  roles:
+    - role: build_server_python

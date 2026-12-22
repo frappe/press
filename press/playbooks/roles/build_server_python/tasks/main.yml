@@ -1,0 +1,47 @@
+---
+# The agent's pre-build check compiles an app with python3.14 when its requires-python allows 3.14.
+# Ubuntu 22.04 has no python3.14 package, so build it from source into /usr/local.
+- name: Install Python Build Dependencies
+  apt:
+    update_cache: yes
+    state: present
+    pkg:
+      - build-essential
+      - libbz2-dev
+      - libffi-dev
+      - libgdbm-dev
+      - liblzma-dev
+      - libncursesw5-dev
+      - libreadline-dev
+      - libsqlite3-dev
+      - libssl-dev
+      - tk-dev
+      - uuid-dev
+      - zlib1g-dev
+  register: python_build_dependencies
+  until: python_build_dependencies is succeeded
+  retries: 15
+  delay: 20
+
+- name: Download Python Source
+  get_url:
+    url: 'https://www.python.org/ftp/python/{{ python_version }}/Python-{{ python_version }}.tgz'
+    dest: '/usr/local/src/Python-{{ python_version }}.tgz'
+    checksum: 'sha256:{{ python_source_sha256 }}'
+
+- name: Extract Python Source
+  unarchive:
+    src: '/usr/local/src/Python-{{ python_version }}.tgz'
+    dest: /usr/local/src
+    remote_src: yes
+    creates: '/usr/local/src/Python-{{ python_version }}/configure'
+
+# It only runs compileall, so no --enable-optimizations: its profile run fails a signal test under async.
+# altinstall leaves /usr/bin/python3 and the system python3.10 alone.
+- name: Build and Install Python
+  shell: './configure && make -j"$(nproc)" && make altinstall'
+  args:
+    chdir: '/usr/local/src/Python-{{ python_version }}'
+    creates: '/usr/local/bin/python{{ python_version.rsplit(".", 1)[0] }}'
+  async: 3600
+  poll: 30

@@ -1818,6 +1818,32 @@ class TestAWSStaticIP(FrappeTestCase):
 		self.assertIsNone(frappe.db.get_value("Server", self.server.name, "nat_server"))
 
 
+class TestPrunesOldImages(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_server_without_benches_prunes_old_images(self):
+		# A build server that is out of rotation still needs the image prune
+		server = create_test_server(use_for_build=False)
+
+		self.assertTrue(server.prunes_old_images())
+
+	def test_server_with_a_bench_keeps_old_images(self):
+		from press.press.doctype.site.test_site import create_test_bench
+
+		bench = create_test_bench()
+
+		self.assertFalse(frappe.get_doc("Server", bench.server).prunes_old_images())
+
+	def test_server_with_only_archived_benches_prunes_old_images(self):
+		from press.press.doctype.site.test_site import create_test_bench
+
+		bench = create_test_bench()
+		bench.db_set("status", "Archived")
+
+		self.assertTrue(frappe.get_doc("Server", bench.server).prunes_old_images())
+
+
 @patch.object(BaseServer, "after_insert", new=Mock())
 @patch.object(BaseServer, "run_press_job", new=Mock())
 @patch.object(Cluster, "check_machine_availability", new=Mock(return_value=True))

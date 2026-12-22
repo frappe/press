@@ -12,7 +12,12 @@ from press.press.doctype.alertmanager_webhook_log.alertmanager_webhook_log impor
 from press.press.doctype.alertmanager_webhook_log.test_alertmanager_webhook_log import (
 	create_test_alertmanager_webhook_log,
 )
-from press.press.doctype.incident.incident import DISK_FULL_ALERT, Incident, resolve_incidents
+from press.press.doctype.incident.incident import (
+	BUILD_SERVER_DISK_FULL_ALERT,
+	DISK_FULL_ALERT,
+	Incident,
+	resolve_incidents,
+)
 from press.press.doctype.incident.test_incident import MockTwilioCallList, MockTwilioClient
 from press.press.doctype.prometheus_alert_rule.test_prometheus_alert_rule import (
 	create_test_prometheus_alert_rule,
@@ -149,3 +154,49 @@ class TestDiskFullIncident(FrappeTestCase):
 			incident._call_humans()
 
 		self.assertEqual(calls_create.call_count, 1)  # the public server only
+
+
+@patch(
+	"press.press.doctype.alertmanager_webhook_log.alertmanager_webhook_log.enqueue_doc",
+	new=foreground_enqueue_doc,
+)
+@patch.object(AlertmanagerWebhookLog, "react", new=Mock())
+@patch("press.press.doctype.incident.incident.frappe.db.commit", new=Mock())
+@patch("press.press.doctype.press_settings.press_settings.Client", new=MockTwilioClient)
+@patch("press.press.doctype.incident.incident.enqueue_doc", new=foreground_enqueue_doc)
+@patch("tenacity.nap.time", new=Mock())  # no sleep
+class TestBuildServerDiskFullIncident(FrappeTestCase):
+	def setUp(self):
+		super().setUp()
+		set_up_one_engineer_to_call()
+		self.rule = create_test_prometheus_alert_rule(name=BUILD_SERVER_DISK_FULL_ALERT)
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def alert(self, instance: str, status: str = "firing"):
+		create_test_alertmanager_webhook_log(alert=self.rule, instance=instance, status=status)
+
+	def test_alert_on_build_server_in_rotation_creates_incident(self):
+		server = create_test_server(use_for_build=True).name
+		self.alert(server)
+
+		incident = frappe.get_last_doc("Incident")
+		self.assertEqual(
+			(incident.server, incident.status, incident.subject),
+			(server, "Validating", f"Build server disk full: {server}"),
+		)
+
+	def test_alert_on_build_server_out_of_rotation_creates_no_incident(self):
+		server = create_test_server(use_for_build=False).name
+		self.alert(server)
+		self.assertFalse(frappe.db.exists("Incident", {"server": server}))
+
+	def test_incident_auto_resolves_when_alert_resolves(self):
+		server = create_test_server(use_for_build=True).name
+		self.alert(server)
+		self.alert(server, status="resolved")
+
+		resolve_incidents()
+
+		self.assertEqual(frappe.db.get_value("Incident", {"server": server}, "status"), "Auto-Resolved")
