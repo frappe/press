@@ -4,6 +4,24 @@
 		"docstatus": 0,
 		"doctype": "Agent Job Type",
 		"max_retry_count": 3,
+		"modified": "2026-12-17 12:00:00.000000",
+		"name": "Prune Files",
+		"request_method": "POST",
+		"request_path": "benches/{bench}/sites/{site}/files/prune",
+		"steps": [
+			{
+				"parent": "Prune Files",
+				"parentfield": "steps",
+				"parenttype": "Agent Job Type",
+				"step_name": "Prune Files"
+			}
+		]
+	},
+	{
+		"disabled_auto_retry": 0,
+		"docstatus": 0,
+		"doctype": "Agent Job Type",
+		"max_retry_count": 3,
 		"modified": "2026-12-07 12:00:00.000000",
 		"name": "Prune Logs",
 		"request_method": "POST",

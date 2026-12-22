@@ -225,3 +225,44 @@ class TestFrappeListedAsDependency(FrappeTestCase):
 		details = self.get_details(output)
 
 		self.assertNotIn("<img", details["message"])
+
+
+NO_DEPENDENCY_FILE_OUTPUT = "No python dependency file found"
+
+
+class TestNoPythonDependencyFile(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def get_details(self, exc: BaseException, build=None):
+		return get_details(
+			deploy_candidate=frappe._dict(),
+			deploy_candidate_build=build or make_failed_build(NO_DEPENDENCY_FILE_OUTPUT),
+			exc=exc,
+		)
+
+	def test_names_the_app_from_the_exception(self):
+		details = self.get_details(Exception(NO_DEPENDENCY_FILE_OUTPUT, "erpnext"))
+
+		self.assertTrue(details["is_actionable"])
+		self.assertIn("<b>erpnext</b> does not have", details["message"])
+
+	def test_names_the_failed_app_step_when_the_exception_has_no_app(self):
+		details = self.get_details(Exception(NO_DEPENDENCY_FILE_OUTPUT, None))
+
+		self.assertTrue(details["is_actionable"])
+		self.assertIn("<b>my_app</b> does not have", details["message"])
+		self.assertNotIn("None", details["message"])
+
+	def test_falls_back_to_default_message_when_no_app_is_known(self):
+		build = frappe._dict(
+			build_output=NO_DEPENDENCY_FILE_OUTPUT,
+			get_first_step=lambda *args: frappe._dict(
+				stage="Validate", step="Pre-build", stage_slug="validate"
+			),
+		)
+
+		details = self.get_details(Exception("PLACEHOLDER_EXCEPTION"), build)
+
+		self.assertFalse(details["is_actionable"])
+		self.assertEqual(details["title"], "Build Failed")

@@ -2181,8 +2181,17 @@ class Site(Document, TagHelpers):
 		"""A broken site still serves requests, so an update must not leave it in maintenance mode."""
 		return self.status_before_update in ("Active", "Broken")
 
+	@property
+	def unsuspend_after_update(self) -> bool:
+		"""The suspension was lifted while an update or a move was running on the site."""
+		return self.status_before_update == "Suspended" and not self.suspended_at
+
 	def reset_previous_status(self, fix_broken=False):
 		if self.status == "Archived":
+			return
+		if self.unsuspend_after_update:
+			self.status_before_update = None
+			self.lift_suspension("Suspension lifted during a site update")
 			return
 		self.status = self.status_before_update
 		self.status_before_update = None
@@ -3476,6 +3485,9 @@ class Site(Document, TagHelpers):
 	@frappe.whitelist()
 	@site_action(["Suspended"], disallowed_message="You can unsuspend only suspended site.")
 	def unsuspend(self, reason=None):
+		self.lift_suspension(reason)
+
+	def lift_suspension(self, reason=None):
 		log_site_activity(self.name, "Unsuspend Site", reason)
 		self.status = "Active"
 		self.suspended_at = None
@@ -3857,6 +3869,22 @@ class Site(Document, TagHelpers):
 	@dashboard_whitelist()
 	@safe_for_readers
 	@action_guard(SiteActions.DevTools)
+	def get_prunable_files(self):
+		from press.press.doctype.site.file_pruning import get_prunable_files
+
+		return get_prunable_files(self)
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Inactive", "Suspended", "Broken"])
+	@action_guard(SiteActions.DevTools)
+	def prune_files(self, file_types: list[str], older_than_days: int):
+		from press.press.doctype.site.file_pruning import prune_files
+
+		return prune_files(self, file_types, older_than_days)
+
+	@dashboard_whitelist()
+	@safe_for_readers
+	@action_guard(SiteActions.DevTools)
 	def get_database_performance_report(self):
 		from press.press.report.mariadb_slow_queries.mariadb_slow_queries import get_data as get_slow_queries
 
@@ -3961,7 +3989,8 @@ class Site(Document, TagHelpers):
 		if self.status == "Suspended":
 			self.unsuspend(reason="Disk usage issue resolved")
 		elif self.status_before_update == "Suspended":
-			self.status_before_update = "Active"
+			# Unsuspending now could let users in mid-migration. It happens when the update ends.
+			self.suspended_at = None
 
 		if save:
 			self.save()
@@ -4306,6 +4335,13 @@ class Site(Document, TagHelpers):
 				"description": "Delete old document versions, error logs and other logs to free up database space",
 				"button_label": "Prune",
 				"doc_method": "prune_logs",
+				"group": "Dangerous Actions",
+			},
+			{
+				"action": "Prune old files",
+				"description": "Delete old public files, private files and onsite backups to free up disk space",
+				"button_label": "Prune",
+				"doc_method": "prune_files",
 				"group": "Dangerous Actions",
 			},
 			{

@@ -9,6 +9,7 @@ from frappe.utils import cstr
 from press.api.client import dashboard_whitelist
 from press.press.doctype.communication_info.communication_info import get_communication_info
 from press.press.doctype.press_notification.reference import find_reference
+from press.utils import log_error
 from press.utils.redact import redact_secrets
 
 
@@ -133,16 +134,21 @@ class PressNotification(Document):
 		)
 
 	def send_resource_access(self):
-		if self.reference_doctype == "Site":
-			mails = get_communication_info("Email", "Site Activity", "Site", str(self.reference_name))
-		else:
-			mails = get_communication_info("Email", "General", "Team", self.team)
-		frappe.sendmail(
-			recipients=mails,
-			subject=str(self.title),
-			template="resource_access",
-			args={"message": self.message, "link": f"dashboard/{resource_route(self)}"},
-		)
+		# The access already happened (an admin login, a backup link), so an email
+		# problem must not fail it. The notification itself is still saved.
+		try:
+			if self.reference_doctype == "Site":
+				mails = get_communication_info("Email", "Site Activity", "Site", str(self.reference_name))
+			else:
+				mails = get_communication_info("Email", "General", "Team", self.team)
+			frappe.sendmail(
+				recipients=mails,
+				subject=str(self.title),
+				template="resource_access",
+				args={"message": self.message, "link": f"dashboard/{resource_route(self)}"},
+			)
+		except Exception:
+			log_error("Resource Access Email Error", doc=self)
 
 	@dashboard_whitelist()
 	def mark_as_addressed(self):

@@ -59,6 +59,9 @@
             dhcp4: true
             dhcp4-overrides:
               use-routes: false
+            # cloud-init turns DHCPv6 on, and netplan wants the same use-routes for both
+            dhcp6-overrides:
+              use-routes: false
             routes:
               - to: default
                 via: {{ network_gateway }}
