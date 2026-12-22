@@ -123,7 +123,7 @@
 		:allow_customer="role.doc?.allow_customer"
 		:allow_leads="role.doc?.allow_leads"
 		:allow_contribution="role.doc?.allow_contribution"
-		:disabled="user != team.doc?.user"
+		:disabled="!session.isTeamAdmin"
 		@update="
 			(key: string, value: boolean) => {
 				role.setValueDebounced.submit({
@@ -138,8 +138,7 @@
 import { Button, createDocumentResource, TabButtons } from 'frappe-ui'
 import { ref } from 'vue'
 import { toast } from 'vue-sonner'
-import { getSessionUser, session } from '../../data/session'
-import { getTeam } from '../../data/team'
+import { session } from '../../data/session'
 import { confirmDialog } from '../../utils/components'
 import { getToastErrorMessage } from '../../utils/toast'
 import RoleMembers from './RoleMembers.vue'
@@ -150,8 +149,6 @@ const props = defineProps<{
 	id: string
 }>()
 
-const team = getTeam()
-const user = getSessionUser()
 const tab = ref<'members' | 'resources' | 'permissions'>('members')
 
 const role = createDocumentResource({
