@@ -19,6 +19,7 @@ class NetworkBlocklist(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		artex_networks: DF.Code | None
 		networks: DF.Code | None
 		spamhaus_networks: DF.Code | None
 		total: DF.Int
@@ -36,6 +37,7 @@ class NetworkBlocklist(Document):
 		self.name = str(name)
 
 	def validate(self):
-		networks = ip_blocklist.blockable_networks((self.spamhaus_networks or "").split())
+		downloaded = f"{self.spamhaus_networks or ''}\n{self.artex_networks or ''}"
+		networks = ip_blocklist.blockable_networks(downloaded.split())
 		self.networks = "\n".join(networks)
 		self.total = len(networks)

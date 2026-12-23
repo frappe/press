@@ -1901,7 +1901,7 @@
 			"label": "Production Server IPs"
 		},
 		{
-			"description": "IPs or networks that every server with the IP blocklist blocks, one per line. The Spamhaus DROP list is added automatically. This list is public.",
+			"description": "IPs or networks that every server with the IP blocklist blocks, one per line. The Spamhaus DROP and ThreatBook ARTEX lists are added automatically. This list is public.",
 			"fieldname": "blocked_ips",
 			"fieldtype": "Small Text",
 			"label": "Blocked IPs"
@@ -2142,7 +2142,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-23 01:40:00.000000",
+	"modified": "2026-12-24 05:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",
