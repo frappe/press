@@ -10,7 +10,7 @@ import responses
 from frappe.tests.utils import FrappeTestCase
 
 from press.agent import Agent
-from press.api.site import all
+from press.api.site import all, update_config
 from press.press.doctype.agent_job.agent_job import AgentJob, poll_pending_jobs
 from press.press.doctype.agent_job.test_agent_job import fake_agent_job
 from press.press.doctype.app.test_app import create_test_app
@@ -40,6 +40,13 @@ from press.press.doctype.site.test_site import create_test_site
 from press.press.doctype.site_backup.test_site_backup import create_test_site_backup
 from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.team.test_team import create_test_press_admin_team
+
+
+def create_site_with_secret(secret: str, team: str):
+	frappe.get_doc({"doctype": "Site Config Key", "key": "test_secret", "type": "Password"}).insert()
+	site = create_test_site(team=team)
+	site.update_config({"test_secret": secret})
+	return site
 
 
 @patch("press.press.doctype.site.site._change_dns_record", new=Mock())
@@ -1050,8 +1057,15 @@ erpnext 0.8.3	    HEAD
 		site.reload()
 		self.assertEqual(site.server, other_server.name)
 
-	def test_update_config(self):
-		pass
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_update_config_masks_password_values_in_its_response(self):
+		site = create_site_with_secret("s3cret", self.team.name)
+
+		response = update_config(site.name, [{"key": "test_secret", "value": "*******", "type": "Password"}])
+
+		self.assertEqual({row.key: row.value for row in response}["test_secret"], "*******")
+		site.reload()
+		self.assertEqual(json.loads(site.config)["test_secret"], "s3cret")
 
 	def test_uploaded_backup_info_rejects_path_outside_team_prefix(self):
 		from press.api.site import uploaded_backup_info

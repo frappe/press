@@ -3051,14 +3051,15 @@ class Site(Document, TagHelpers):
 	def delete_config(self, key):
 		"""Deletes a key from site configuration, meant for dashboard and API users"""
 		if key in get_client_blacklisted_keys():
-			return None
+			return
 
 		updated_config = []
 		for row in self.configuration:
 			if row.key != key and not row.internal:
 				updated_config.append({"key": row.key, "value": row.value, "type": row.type})
 
-		return self.update_site_config(updated_config)
+		# Do not return the agent job: it is internal
+		self.update_site_config(updated_config)
 
 	def delete_multiple_config(self, keys: list[str]):
 		# relies on self._keys_removed_in_last_update in self.validate

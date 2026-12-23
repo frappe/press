@@ -314,6 +314,15 @@ class TestAPIBenchConfig(FrappeTestCase):
 		)
 		self.assertEqual(new_bench_config, {"http_timeout": 120})
 
+	def test_update_config_masks_password_values_in_its_response(self):
+		self.create_password_key("test_secret")
+
+		response = update_config(
+			self.rg.name, [{"key": "test_secret", "value": "s3cret", "type": "Password"}]
+		)
+
+		self.assertEqual({row["key"]: row["value"] for row in response}["test_secret"], "*******")
+
 	def test_masked_password_sent_back_to_the_api_keeps_its_value(self):
 		self.create_password_key("test_secret")
 		update_config(self.rg.name, [{"key": "test_secret", "value": "s3cret", "type": "Password"}])
