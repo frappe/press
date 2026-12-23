@@ -41,6 +41,7 @@ class SchedulerSettings(typing.TypedDict):
 	ramp_window: int  # minutes
 	speed_window: int  # hours
 	ramp_cost: float
+	affinity_window: int  # hours
 
 
 class WaitingBuild(typing.TypedDict):

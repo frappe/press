@@ -11,6 +11,7 @@ def execute():
 		"build_ramp_window": 2,
 		"build_speed_window": 24,
 		"build_ramp_cost": 0.15,
+		"build_affinity_window": 6,
 	}
 	for field, value in defaults.items():
 		if not frappe.db.get_single_value("Press Settings", field):

@@ -99,6 +99,7 @@ SETTINGS_FIELDS = (
 	"build_ramp_window",
 	"build_speed_window",
 	"build_ramp_cost",
+	"build_affinity_window",
 )
 
 
@@ -117,6 +118,7 @@ class TestSchedulerSettings(FrappeTestCase):
 		self.assertEqual(settings["ramp_window"], 2)
 		self.assertEqual(settings["speed_window"], 24)
 		self.assertEqual(settings["ramp_cost"], 0.15)
+		self.assertEqual(settings["affinity_window"], 6)
 
 	def test_cleared_threshold_is_rejected_when_the_scheduler_is_on(self):
 		set_build_scheduler_defaults.execute()
@@ -383,49 +385,58 @@ class TestPreferredServer(BuildServersTestCase):
 	def test_last_server_of_the_group_is_preferred(self):
 		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
 		insert_build("Success", self.b, group="group-1", started_minutes_ago=30)
-		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.b)
+		self.assertEqual(get_preferred_server("group-1", "x86_64", 6), self.b)
 
 	def test_other_platform_and_other_group_are_ignored(self):
 		insert_build("Success", self.a, platform="arm64", group="group-1", started_minutes_ago=10)
 		insert_build("Success", self.b, group="group-2", started_minutes_ago=10)
-		self.assertIsNone(get_preferred_server("group-1", "x86_64"))
+		self.assertIsNone(get_preferred_server("group-1", "x86_64", 6))
 
 	def test_failed_build_still_counts(self):
 		insert_build("Failure", self.a, group="group-1", started_minutes_ago=10)
-		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.a)
+		self.assertEqual(get_preferred_server("group-1", "x86_64", 6), self.a)
 
 	def test_build_that_never_started_is_not_the_last_build(self):
 		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
 		insert_build("Pending", self.b, group="group-1")
-		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.a)
+		self.assertEqual(get_preferred_server("group-1", "x86_64", 6), self.a)
 
 	def test_prune_since_the_last_build_voids_the_preference(self):
 		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
 		open_cleanup_job(self.a, "Success")
 		set_cleanup_job_creation(self.a, now_datetime() - timedelta(minutes=10))
-		self.assertIsNone(get_preferred_server("group-1", "x86_64"))
+		self.assertIsNone(get_preferred_server("group-1", "x86_64", 6))
 
 	def test_running_prune_voids_the_preference(self):
 		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
 		open_cleanup_job(self.a, "Running")
 		set_cleanup_job_creation(self.a, now_datetime() - timedelta(minutes=10))
-		self.assertIsNone(get_preferred_server("group-1", "x86_64"))
+		self.assertIsNone(get_preferred_server("group-1", "x86_64", 6))
 
 	def test_prune_before_the_last_build_keeps_the_preference(self):
 		open_cleanup_job(self.a, "Success")
 		set_cleanup_job_creation(self.a, now_datetime() - timedelta(hours=2))
 		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
-		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.a)
+		self.assertEqual(get_preferred_server("group-1", "x86_64", 6), self.a)
 
 	def test_prune_on_another_server_does_not_matter(self):
 		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
 		open_cleanup_job(self.b, "Success")
 		set_cleanup_job_creation(self.b, now_datetime() - timedelta(minutes=10))
-		self.assertEqual(get_preferred_server("group-1", "x86_64"), self.a)
+		self.assertEqual(get_preferred_server("group-1", "x86_64", 6), self.a)
+
+	def test_last_build_older_than_the_window_has_no_preference(self):
+		# Past about 6 hours a warm cache saves little, so the build goes where it runs best
+		insert_build("Success", self.a, group="group-1", started_minutes_ago=7 * 60)
+		self.assertIsNone(get_preferred_server("group-1", "x86_64", 6))
+
+	def test_window_of_0_turns_affinity_off(self):
+		insert_build("Success", self.a, group="group-1", started_minutes_ago=10)
+		self.assertIsNone(get_preferred_server("group-1", "x86_64", 0))
 
 	def test_no_group_has_no_preference(self):
 		insert_build("Success", self.a, started_minutes_ago=10)
-		self.assertIsNone(get_preferred_server(None, "x86_64"))
+		self.assertIsNone(get_preferred_server(None, "x86_64", 6))
 
 
 @patch("frappe.db.commit", new=Mock())
@@ -492,7 +503,7 @@ class TestAssignServers(BuildServersTestCase):
 			order_by="pending_start asc",
 		)
 		weights = weights or {server: 1.0 for server in room}
-		return assign_servers(waiting, room, weights, ramp_cost=0.15)
+		return assign_servers(waiting, room, weights, ramp_cost=0.15, affinity_window=6)
 
 	def waiting(self, count):
 		return [
@@ -672,6 +683,13 @@ class TestDispatchPendingBuilds(BuildServersTestCase):
 	def test_prune_since_the_last_build_sends_the_build_elsewhere_by_load(self, enqueue_doc):
 		self.past_build(self.a)
 		open_cleanup_job(self.a, "Success")
+		build = insert_build(group="group-1")
+		self.dispatch({self.a: capacity(cpu=0.5), self.b: capacity()})
+		self.assertEqual(self.server_of(build), self.b)
+
+	def test_affinity_window_comes_from_settings(self, enqueue_doc):
+		insert_build("Success", self.a, group="group-1", started_minutes_ago=90)
+		frappe.db.set_single_value("Press Settings", "build_affinity_window", 1)
 		build = insert_build(group="group-1")
 		self.dispatch({self.a: capacity(cpu=0.5), self.b: capacity()})
 		self.assertEqual(self.server_of(build), self.b)
