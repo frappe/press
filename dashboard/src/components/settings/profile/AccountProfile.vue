@@ -97,9 +97,7 @@
 				:title="teamEnabled ? 'Disable Account' : 'Enable Account'"
 				:subtitle="
 					teamEnabled
-						? $team.doc.is_desk_user
-							? 'Disable or delete your account, and stop billing'
-							: 'Disable your account and stop billing'
+						? 'Disable or delete your account, and stop billing'
 						: 'Enable your account and resume billing'
 				"
 			>
