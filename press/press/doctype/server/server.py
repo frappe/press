@@ -2018,6 +2018,17 @@ class BaseServer(Document, TagHelpers):
 			port=self._ssh_port(),
 		).run()
 
+	def block_tls(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_block_tls")
+
+	def _block_tls(self):
+		Ansible(
+			playbook="block_tls.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+		).run()
+
 	@frappe.whitelist()
 	def update_tls_certificate(self, throw_on_failure: bool = False):
 		from press.press.doctype.tls_certificate.tls_certificate import (
@@ -2959,6 +2970,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		# Common config for both Server and Database Server
 		self.set_swappiness()
 		self.block_sctp()
+		self.block_tls()
 		self.add_glass_file()
 		self.install_filebeat()
 
@@ -3007,6 +3019,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 
 		self.set_swappiness()
 		self.block_sctp()
+		self.block_tls()
 		self.add_glass_file()
 		self.install_filebeat()
 		self.install_wazuh_agent_if_configured()

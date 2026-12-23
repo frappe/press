@@ -6,6 +6,7 @@
   roles:
     - role: essentials
     - role: block_sctp
+    - role: block_tls
     - role: user
     - role: nginx
     - role: agent
