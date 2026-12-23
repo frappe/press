@@ -8,9 +8,12 @@ from frappe.database.database import Database
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, now_datetime
 
+from press.press.doctype.agent_job import agent_job_cleanup
 from press.press.doctype.agent_job.agent_job_cleanup import (
 	delete_agent_jobs_for_archived_benches,
+	delete_old_binlog_purge_jobs,
 	delete_old_cleanup_unused_files_jobs,
+	delete_old_database_schema_jobs,
 	delete_site_updates_for_archived_sites,
 )
 from press.press.doctype.agent_job.test_agent_job import create_test_agent_job
@@ -51,6 +54,59 @@ class TestAgentJobCleanup(FrappeTestCase):
 		self.assertFalse(job_exists(old))
 		self.assertTrue(job_exists(recent))
 		self.assertTrue(job_exists(other))
+
+	def test_deletes_finished_database_schema_jobs_older_than_a_day(self):
+		old = {"creation": add_to_date(now_datetime(), hours=-25)}
+		recent = {"creation": add_to_date(now_datetime(), hours=-23)}
+		job_type = "Fetch Database Table Schema"
+		finished = [
+			create_job(job_type, status=status, **old)
+			for status in ("Success", "Failure", "Delivery Failure")
+		]
+		running = create_job(job_type, status="Running", **old)
+		recent_job = create_job(job_type, status="Success", **recent)
+		other = create_job(status="Success", **old)
+
+		delete_old_database_schema_jobs()
+
+		for job in finished:
+			self.assertFalse(job_exists(job))
+		for job in (running, recent_job, other):
+			self.assertTrue(job_exists(job))
+
+	def test_deletes_only_old_successful_binlog_purge_jobs(self):
+		job_type = "Purge Binlogs By Size Limit"
+		old = {"creation": add_to_date(now_datetime(), days=-6)}
+		successful = create_job(job_type, status="Success", **old)
+		failed = create_job(job_type, status="Failure", **old)
+		recent = create_job(job_type, status="Success", creation=add_to_date(now_datetime(), days=-4))
+
+		delete_old_binlog_purge_jobs()
+
+		self.assertFalse(job_exists(successful))
+		self.assertTrue(job_exists(failed))
+		self.assertTrue(job_exists(recent))
+
+	@patch.object(agent_job_cleanup, "DATABASE_SCHEMA_LIMIT", 3)
+	@patch.object(agent_job_cleanup, "DATABASE_SCHEMA_BATCH", 2)
+	def test_one_run_deletes_the_oldest_schema_jobs_up_to_the_limit_in_batches(self):
+		# Years ago, so that jobs already on the test site are never older
+		jobs = [
+			create_job(
+				"Fetch Database Table Schema",
+				status="Success",
+				creation=add_to_date(now_datetime(), years=-20, days=day),
+			)
+			for day in range(4)
+		]
+
+		with patch.object(
+			agent_job_cleanup, "delete_agent_jobs", wraps=agent_job_cleanup.delete_agent_jobs
+		) as delete:
+			delete_old_database_schema_jobs()
+
+		self.assertEqual([len(call.args[0]) for call in delete.call_args_list], [2, 1])
+		self.assertEqual([job_exists(job) for job in jobs], [False, False, False, True])
 
 	def test_deletes_bench_jobs_of_benches_archived_long_ago(self):
 		old_bench = create_test_bench()

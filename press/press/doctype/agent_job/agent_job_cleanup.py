@@ -9,10 +9,16 @@ frappe.db.delete to Server Scripts, so the scripts cannot run there.
 from __future__ import annotations
 
 import frappe
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils import add_to_date, create_batch, now_datetime
 
 CLEANUP_UNUSED_FILES_DAYS = 5
 CLEANUP_UNUSED_FILES_BATCH = 5000
+DATABASE_SCHEMA_DAYS = 1
+DATABASE_SCHEMA_LIMIT = 500
+DATABASE_SCHEMA_BATCH = 50
+BINLOG_PURGE_DAYS = 5
+BINLOG_PURGE_LIMIT = 10000
+BINLOG_PURGE_BATCH = 1000
 ARCHIVED_BENCH_MONTHS = 3
 ARCHIVED_BENCH_BATCH = 10000
 ARCHIVED_SITE_MONTHS = 3
@@ -30,6 +36,46 @@ def delete_old_cleanup_unused_files_jobs():
 	)
 	delete_agent_jobs(jobs)
 	frappe.db.commit()
+
+
+def delete_old_database_schema_jobs():
+	"""Each job stores a site's full schema, often several MB. The dashboard reads its copy in Redis."""
+	delete_old_jobs(
+		"Fetch Database Table Schema",
+		["Success", "Failure", "Delivery Failure"],
+		days=DATABASE_SCHEMA_DAYS,
+		limit=DATABASE_SCHEMA_LIMIT,
+		batch_size=DATABASE_SCHEMA_BATCH,
+	)
+
+
+def delete_old_binlog_purge_jobs():
+	"""Every database server runs this purge up to every 10 minutes. Failed jobs stay for debugging."""
+	delete_old_jobs(
+		"Purge Binlogs By Size Limit",
+		["Success"],
+		days=BINLOG_PURGE_DAYS,
+		limit=BINLOG_PURGE_LIMIT,
+		batch_size=BINLOG_PURGE_BATCH,
+	)
+
+
+def delete_old_jobs(job_type: str, statuses: list[str], days: int, limit: int, batch_size: int):
+	"""Delete the oldest jobs first, and commit each batch to keep the transactions small."""
+	jobs = frappe.get_all(
+		"Agent Job",
+		{
+			"job_type": job_type,
+			"status": ("in", statuses),
+			"creation": ("<", add_to_date(now_datetime(), days=-days)),
+		},
+		pluck="name",
+		order_by="creation asc",
+		limit=limit,
+	)
+	for batch in create_batch(jobs, batch_size):
+		delete_agent_jobs(batch)
+		frappe.db.commit()
 
 
 def delete_agent_jobs_for_archived_benches():
