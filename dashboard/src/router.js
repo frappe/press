@@ -245,6 +245,19 @@ let router = createRouter({
 			],
 		},
 		{
+			name: 'Enterprise Application Support',
+			path: '/enterprise-support',
+			component: () => import('./pages/EnterpriseContract.vue'),
+			meta: { title: 'Enterprise Application Support' },
+		},
+		{
+			name: 'Contract',
+			path: '/enterprise-support/:name',
+			component: () => import('./pages/EnterpriseContractDetail.vue'),
+			props: true,
+			meta: { title: 'Contract' },
+		},
+		{
 			path: '/settings',
 			name: 'Settings',
 			redirect: { name: 'SettingsProfile' },
