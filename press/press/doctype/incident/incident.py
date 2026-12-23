@@ -570,7 +570,7 @@ class Incident(WebsiteGenerator):
 	@cached_property
 	def down_bench(self):
 		down_benches = self.monitor_server.get_benches_down_for_server(str(self.server))
-		return down_benches[0] if down_benches else None
+		return next(iter(down_benches), None)
 
 	@frappe.whitelist()
 	def restart_down_benches(self):
@@ -1108,8 +1108,16 @@ def validate_incidents():
 		if frappe.utils.now_datetime() - incident_dict.creation > timedelta(
 			seconds=get_confirmation_threshold_duration()
 		):
-			incident = Incident("Incident", incident_dict.name)
-			incident.confirm()
+			confirm_incident(incident_dict.name)
+
+
+def confirm_incident(name: str):
+	"""One incident that fails must not keep the others from being confirmed, as only those get calls"""
+	try:
+		Incident("Incident", name).confirm()
+		frappe.db.commit()
+	except Exception:
+		log_error(f"Error while confirming incident {name}")
 
 
 def resolve_incidents():
