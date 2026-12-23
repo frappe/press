@@ -49,6 +49,7 @@ def get_scheduler_settings() -> SchedulerSettings:
 		ramp_window=settings.build_ramp_window,
 		speed_window=settings.build_speed_window,
 		ramp_cost=settings.build_ramp_cost,
+		affinity_window=settings.build_affinity_window,
 	)
 
 
@@ -212,8 +213,9 @@ def get_active_builds(server: str) -> list[ActiveBuild]:
 	)
 
 
-def get_preferred_server(group: str | None, platform: str) -> str | None:
-	"""The server that ran the group's last build, while its build cache is still there. None after a prune."""
+def get_preferred_server(group: str | None, platform: str, hours: int) -> str | None:
+	"""The server that ran the group's last build, while its build cache is still there.
+	None after a prune, or when the last build is over `hours` old: by then the cache saves little."""
 	if not group:
 		return None
 
@@ -223,7 +225,7 @@ def get_preferred_server(group: str | None, platform: str) -> str | None:
 			"group": group,
 			"platform": platform,
 			"build_server": ("is", "set"),
-			"build_start": ("is", "set"),
+			"build_start": (">", now_datetime() - timedelta(hours=hours)),
 		},
 		fields=["build_server", "build_start"],
 		order_by="build_start desc",
@@ -291,7 +293,7 @@ def dispatch_pending_builds():
 
 		room = get_room(free, settings, ramp_start)
 		weights = get_speed_weights(list(free), settings["speed_window"])
-		assigned = assign_servers(builds, room, weights, settings["ramp_cost"])
+		assigned = assign_servers(builds, room, weights, settings["ramp_cost"], settings["affinity_window"])
 		# Start them oldest first, whichever server each got
 		for build in builds:
 			if build["name"] not in assigned:
@@ -309,7 +311,7 @@ def dispatch_pending_builds():
 
 
 def assign_servers(
-	builds: list[WaitingBuild], room: Room, weights: SpeedWeights, ramp_cost: float
+	builds: list[WaitingBuild], room: Room, weights: SpeedWeights, ramp_cost: float, affinity_window: int
 ) -> Assignments:
 	"""Build name -> server for waiting builds of one platform, oldest first.
 	Builds left once no server has room wait for the next run."""
@@ -318,7 +320,11 @@ def assign_servers(
 	preferred_server = cache(get_preferred_server)
 	assigned: Assignments = {}
 	for build in builds:
-		preferred = None if build["no_cache"] else preferred_server(build["group"], build["platform"])
+		preferred = (
+			None
+			if build["no_cache"]
+			else preferred_server(build["group"], build["platform"], affinity_window)
+		)
 		server = pick_server(preferred, room, weights)
 		if not server:
 			break

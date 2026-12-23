@@ -127,6 +127,7 @@
 		"build_ramp_window",
 		"build_speed_window",
 		"build_ramp_cost",
+		"build_affinity_window",
 		"minimum_rebuild_memory",
 		"new_bench_concurrency_limit",
 		"column_break_66",
@@ -1429,6 +1430,13 @@
 			"fieldname": "build_ramp_cost",
 			"fieldtype": "Float",
 			"label": "Build Ramp Cost"
+		},
+		{
+			"default": "6",
+			"description": "A build goes back to the server that ran its group's last build, to reuse its cache, only if that build started within this many hours. Past about 6 hours the cache saves little. 0 turns this off.",
+			"fieldname": "build_affinity_window",
+			"fieldtype": "Int",
+			"label": "Build Affinity Window (Hours)"
 		},
 		{
 			"default": "10",

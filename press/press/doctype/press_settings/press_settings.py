@@ -57,6 +57,7 @@ class PressSettings(Document):
 		bench_configuration: DF.Code
 		blocked_ips: DF.SmallText | None
 		branch: DF.Data | None
+		build_affinity_window: DF.Int
 		build_cpu_threshold: DF.Float
 		build_directory: DF.Data | None
 		build_io_threshold: DF.Float
