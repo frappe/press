@@ -29,7 +29,11 @@ class NetworkBlocklist(Document):
 		frappe.db.delete("Network Blocklist", {"creation": ("<", add_days(now_datetime(), -days))})
 
 	def autoname(self):
-		self.name = str(int(time.time()))
+		"""Unix time. A second list in the same second gets the next free second."""
+		name = int(time.time())
+		while frappe.db.exists("Network Blocklist", str(name)):
+			name += 1
+		self.name = str(name)
 
 	def validate(self):
 		networks = ip_blocklist.blockable_networks((self.spamhaus_networks or "").split())

@@ -14,7 +14,7 @@
 			"read_only": 1
 		},
 		{
-			"description": "The list that servers get: Spamhaus DROP and the Blocked IPs of Press Settings, without networks that are unsafe to block",
+			"description": "The list that servers get: Spamhaus DROP and the Blocked IPs of Press Settings, without the Network Blocklist Exceptions and networks that are unsafe to block",
 			"fieldname": "networks",
 			"fieldtype": "Code",
 			"label": "Networks",
@@ -49,6 +49,18 @@
 			"read": 1,
 			"report": 1,
 			"role": "Press Security Manager"
+		},
+		{
+			"export": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Infrastructure Manager"
+		},
+		{
+			"export": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Support Engineer"
 		}
 	],
 	"sort_field": "creation",

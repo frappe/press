@@ -7,7 +7,9 @@ This role blocks known abusive networks on a server, in both directions.
 - the [Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) list, which a job downloads every 2 hours
 - the IP addresses in **Press Settings > General > Blocked IPs**
 
-Each download, and each change of the **Blocked IPs**, makes a **Network Blocklist** document. The last document is the current list. Log Settings deletes documents after 30 days.
+To unblock a false positive, add a **Network Blocklist Exception**. Press removes only that IP address or network from the list. The rest of a larger blocked network stays blocked. An exception also applies to the **Blocked IPs**.
+
+Each download, and each change of the **Blocked IPs** or the exceptions, makes a **Network Blocklist** document. The last document is the current list. Log Settings deletes documents after 30 days.
 
 Press validates the list, and the servers load it without a check. Press leaves out each network that:
 
