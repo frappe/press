@@ -18,6 +18,7 @@ from press.account_deletion.schedule import (
 )
 from press.api import account
 from press.press.doctype.account_deletion_request import account_deletion_request
+from press.press.doctype.site.site import ARCHIVE_AFTER_SUSPEND_DAYS, archive_suspended_sites
 from press.press.doctype.site.test_site import create_test_site
 from press.press.doctype.team.test_team import create_test_team
 
@@ -54,6 +55,26 @@ class TestScheduledDeletion(IntegrationTestCase):
 		self.assertEqual((request.status, request.verified_by), ("Scheduled", self.email))
 		days = (get_datetime(request.delete_after) - now_datetime()).total_seconds() / 86400
 		self.assertAlmostEqual(days, GRACE_PERIOD_DAYS, places=2)
+
+	def test_grace_period_is_the_archive_period_of_suspended_sites(self):
+		self.assertEqual(GRACE_PERIOD_DAYS, ARCHIVE_AFTER_SUSPEND_DAYS)
+
+	@patch("frappe.db.rollback", new=Mock())
+	def test_archive_of_suspended_sites_leaves_the_sites_of_a_scheduled_deletion(self):
+		scheduled_site = self.create_site_due_for_archive(self.team.name)
+		other_site = self.create_site_due_for_archive(create_test_team().name)
+		self.schedule()
+
+		archive_suspended_sites()
+
+		self.assertEqual(frappe.db.get_value("Site", scheduled_site, "status"), "Suspended")
+		self.assertEqual(frappe.db.get_value("Site", other_site, "status"), "Pending")
+
+	def create_site_due_for_archive(self, team: str) -> str:
+		site = create_test_site()
+		suspended_at = add_days(now_datetime(), -ARCHIVE_AFTER_SUSPEND_DAYS - 1)
+		site.db_set({"team": team, "status": "Suspended", "suspended_at": suspended_at})
+		return str(site.name)
 
 	def test_schedule_disables_every_team_that_the_owner_owns_and_keeps_the_user_enabled(self):
 		self.schedule()
