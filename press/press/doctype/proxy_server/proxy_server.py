@@ -265,7 +265,7 @@ class ProxyServer(BaseServer):
 		)
 
 	def _run_on_proxy(self, step: str, command: str) -> str:
-		result = AnsibleAdHoc(sources=f"{self.name},").run(command, self.name)[0]
+		result = AnsibleAdHoc(sources=f"{self.name},").run(command, self.name, raw_params=True)[0]
 		if result["status"] != "Success":
 			frappe.throw(f"{step} failed on {self.name}: {result['error'] or result['exception']}")
 		return result["output"]
