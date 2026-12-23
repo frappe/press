@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Block the networks that Press lists, in both directions. Usage: ip-blocklist <url>
+
+Press validates the list. See press/security/ip_blocklist.py.
+"""
+
+import json
+import subprocess
+import sys
+import urllib.request
+
+# nft applies this in one transaction. The counters keep their values between runs.
+# Networks expire on their own, so a server that cannot reach Press stops blocking after a day.
+# nft 0.9.3 (Ubuntu 20.04) finds the sets only from "add rule", not from a second table block.
+# Linux 5.4 keeps removed networks when a set is flushed and filled at once, so recreate the sets.
+RULESET = """
+table inet ip_blocklist {
+	counter dropped_incoming { }
+	counter rejected_outgoing { }
+	set networks4 { type ipv4_addr; flags interval, timeout; timeout 1d; }
+	set networks6 { type ipv6_addr; flags interval, timeout; timeout 1d; }
+	chain incoming { type filter hook prerouting priority -300; policy accept; }
+	chain outgoing { type filter hook output priority -10; policy accept; }
+	chain forwarded { type filter hook forward priority -10; policy accept; }
+	chain reject_outgoing { }
+}
+flush table inet ip_blocklist
+delete set inet ip_blocklist networks4
+delete set inet ip_blocklist networks6
+add set inet ip_blocklist networks4 { type ipv4_addr; flags interval, timeout; timeout 1d; }
+add set inet ip_blocklist networks6 { type ipv6_addr; flags interval, timeout; timeout 1d; }
+add rule inet ip_blocklist incoming ip saddr @networks4 counter name dropped_incoming drop
+add rule inet ip_blocklist incoming ip6 saddr @networks6 counter name dropped_incoming drop
+add rule inet ip_blocklist outgoing ip daddr @networks4 jump reject_outgoing
+add rule inet ip_blocklist outgoing ip6 daddr @networks6 jump reject_outgoing
+add rule inet ip_blocklist forwarded ip daddr @networks4 jump reject_outgoing
+add rule inet ip_blocklist forwarded ip6 daddr @networks6 jump reject_outgoing
+add rule inet ip_blocklist reject_outgoing limit rate 10/minute log prefix "ip-blocklist-out: "
+add rule inet ip_blocklist reject_outgoing counter name rejected_outgoing reject
+"""
+
+
+def main(url):
+    networks = fetch(url)
+    apply(networks)
+    print(f"Blocking {len(networks)} networks")
+
+
+def fetch(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "frappe-cloud-ip-blocklist"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.load(response)["message"]
+
+
+def apply(networks):
+    ipv4 = [network for network in networks if ":" not in network]
+    ipv6 = [network for network in networks if ":" in network]
+    ruleset = RULESET + add_elements("networks4", ipv4) + add_elements("networks6", ipv6)
+    subprocess.run(["nft", "-f", "-"], input=ruleset, encoding="utf-8", check=True)
+
+
+def add_elements(name, networks):
+    return f"add element inet ip_blocklist {name} {{ {', '.join(networks)} }}\n" if networks else ""
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

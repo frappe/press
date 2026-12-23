@@ -841,6 +841,11 @@
 		"syscheck",
 		"yara",
 		"yarac",
-		"certifi"
+		"certifi",
+		"Spamhaus",
+		"nftables",
+		"saddr",
+		"daddr",
+		"getaddrinfo"
 	]
 }

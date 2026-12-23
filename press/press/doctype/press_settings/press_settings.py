@@ -12,7 +12,7 @@ from frappe.utils import get_url, validate_email_address
 from twilio.rest import Client
 
 from press.api.billing import get_stripe
-from press.security import fail2ban
+from press.security import fail2ban, ip_blocklist
 
 
 class PressSettings(Document):
@@ -50,6 +50,7 @@ class PressSettings(Document):
 		backup_region: DF.Data | None
 		backup_rotation_scheme: DF.Literal["FIFO", "Grandfather-father-son"]
 		bench_configuration: DF.Code
+		blocked_ips: DF.SmallText | None
 		branch: DF.Data | None
 		build_cpu_threshold: DF.Float
 		build_directory: DF.Data | None
@@ -303,6 +304,8 @@ class PressSettings(Document):
 	def validate(self):
 		fail2ban.validate_ips(self.fail2ban_ignore_ips)
 		self.validate_production_server_ips()
+		if self.blocked_ips and self.has_value_changed("blocked_ips"):
+			ip_blocklist.validate_ips(self.blocked_ips)
 
 		if self.max_concurrent_physical_restorations > 5:
 			frappe.throw("Please set Max Concurrent Physical Restorations to less than 5.")
@@ -348,6 +351,8 @@ class PressSettings(Document):
 
 	def on_update(self):
 		self.sync_firewalls_on_production_ip_change()
+		if self.has_value_changed("blocked_ips"):
+			ip_blocklist.rebuild()
 
 	def sync_firewalls_on_production_ip_change(self):
 		"""Server firewalls allow the production IPs. Without a sync, they keep the old ones."""

@@ -1,0 +1,41 @@
+# Copyright (c) 2026, Frappe and contributors
+# For license information, please see license.txt
+
+import time
+
+import frappe
+from frappe.model.document import Document
+from frappe.utils import add_days, now_datetime
+
+from press.security import ip_blocklist
+
+
+class NetworkBlocklist(Document):
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.types import DF
+
+		networks: DF.Code | None
+		spamhaus_networks: DF.Code | None
+		total: DF.Int
+	# end: auto-generated types
+
+	@staticmethod
+	def clear_old_logs(days: int = 30):
+		frappe.db.delete("Network Blocklist", {"creation": ("<", add_days(now_datetime(), -days))})
+
+	def autoname(self):
+		"""Unix time. A second list in the same second gets the next free second."""
+		name = int(time.time())
+		while frappe.db.exists("Network Blocklist", str(name)):
+			name += 1
+		self.name = str(name)
+
+	def validate(self):
+		networks = ip_blocklist.blockable_networks((self.spamhaus_networks or "").split())
+		self.networks = "\n".join(networks)
+		self.total = len(networks)
