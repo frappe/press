@@ -27,7 +27,8 @@ if TYPE_CHECKING:
 		AccountDeletionRequest,
 	)
 
-GRACE_PERIOD_DAYS = 7
+# Keep equal to ARCHIVE_AFTER_SUSPEND_DAYS. An import of it from site.py is circular.
+GRACE_PERIOD_DAYS = 21
 
 
 def schedule_deletion(email: str) -> AccountDeletionRequest:
@@ -101,6 +102,11 @@ def get_disabled_teams(request) -> list[str]:
 
 def get_scheduled_request(email: str) -> str | None:
 	return frappe.db.get_value(DOCTYPE, {"email": email, "status": "Scheduled"})
+
+
+def get_teams_scheduled_for_deletion() -> list[str]:
+	emails = frappe.get_all(DOCTYPE, {"status": "Scheduled"}, pluck="email")
+	return frappe.get_all("Team", {"user": ("in", emails)}, pluck="name") if emails else []
 
 
 def get_deletion_date(email: str) -> str | None:

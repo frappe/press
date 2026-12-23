@@ -187,7 +187,7 @@ const needs2FA = computed(() => Boolean(team.doc?.user_info?.is_2fa_enabled))
 const has2FACode = computed(() => !needs2FA.value || Boolean(totpCode.value))
 const gracePeriodDays = computed(() => requirements.data?.grace_period_days)
 const archiveDays = computed(
-	() => requirements.data?.archive_after_disable_days,
+	() => requirements.data?.archive_after_suspend_days,
 )
 
 const canDisable = computed(() => has2FACode.value)
