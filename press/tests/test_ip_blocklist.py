@@ -56,11 +56,13 @@ class TestIPBlocklist(FrappeTestCase):
 	def clear_cache(self):
 		ip_blocklist.get.clear_cache()
 
-	def refresh(self, *networks):
+	def refresh(self, *networks, artex="192.168.0.1:8787"):
+		"""The default ARTEX address is private, so the list leaves it out."""
 		v4_url, v6_url = ip_blocklist.SPAMHAUS_URLS
 		with responses.RequestsMock() as spamhaus:
 			spamhaus.get(v4_url, body=spamhaus_response(*networks))
 			spamhaus.get(v6_url, body=spamhaus_response("2a06:e480::/29"))
+			spamhaus.get(ip_blocklist.ARTEX_URL, body=f"# Last updated: 2026-12-23 10:00:01\n{artex}\n")
 			ip_blocklist.refresh()
 		ip_blocklist.get.clear_cache()
 
@@ -70,6 +72,42 @@ class TestIPBlocklist(FrappeTestCase):
 		self.refresh("1.10.16.0/20")
 
 		self.assertEqual(ip_blocklist.get(), ["1.10.16.0/20", "198.51.100.7/32", "2a06:e480::/29"])
+
+	def test_list_has_each_artex_ip_once_without_its_ports_also_after_a_rebuild(self):
+		self.refresh("1.10.16.0/20", artex="8.134.154.188:80\n8.134.154.188:443\n1.10.16.9:8787")
+
+		networks = ["1.10.16.0/20", "8.134.154.188/32", "2a06:e480::/29"]
+		self.assertEqual(ip_blocklist.get(), networks)
+		self.assertEqual(ip_blocklist.last("artex_networks").split(), ["8.134.154.188/32", "1.10.16.9/32"])
+
+		ip_blocklist.rebuild()
+		self.assertEqual(self.get_new_list(), networks)
+
+	def test_rebuild_works_with_a_list_from_before_the_artex_download(self):
+		self.refresh("1.10.16.0/20")
+		frappe.db.set_value("Network Blocklist", ip_blocklist.last("name"), "artex_networks", None)
+
+		ip_blocklist.rebuild()
+
+		self.assertEqual(self.get_new_list(), ["1.10.16.0/20", "2a06:e480::/29"])
+
+	def test_failed_empty_or_invalid_artex_download_keeps_the_last_list(self):
+		self.refresh("1.10.16.0/20", artex="8.134.154.188:80")
+
+		for artex, error, message in (
+			("", frappe.ValidationError, "is empty"),
+			("<html>Not found</html>", ValueError, "does not appear to be"),
+			("1.2.3.4 }; flush ruleset:80", ValueError, "does not appear to be"),
+			("1.2.0.0/16:80", ValueError, "does not appear to be"),
+		):
+			with self.subTest(artex=artex), responses.RequestsMock() as threatbook:
+				threatbook.get(ip_blocklist.ARTEX_URL, body=f"# Last updated\n{artex}\n")
+				self.assertRaisesRegex(error, message, ip_blocklist.refresh)
+		with responses.RequestsMock() as threatbook:
+			threatbook.get(ip_blocklist.ARTEX_URL, status=503)
+			self.assertRaises(requests.HTTPError, ip_blocklist.refresh)
+
+		self.assertEqual(self.get_new_list(), ["1.10.16.0/20", "8.134.154.188/32", "2a06:e480::/29"])
 
 	def test_list_leaves_out_networks_that_include_a_proxy_or_the_press_host_or_a_private_network(self):
 		create_test_proxy_server().db_set("ip", "1.10.16.9")
@@ -234,9 +272,12 @@ class TestIPBlocklist(FrappeTestCase):
 		self.refresh("1.10.16.0/20")
 		self.assertNotIn("198.51.100.0/24", ip_blocklist.get())
 
-	def test_failed_incomplete_or_invalid_download_keeps_the_last_list(self):
+	def test_failed_incomplete_or_invalid_spamhaus_download_keeps_the_last_list(self):
 		self.refresh("1.10.16.0/20")
 		url = ip_blocklist.SPAMHAUS_URLS[0]
+		artex = patch.object(ip_blocklist, "fetch_artex", return_value=[])
+		artex.start()
+		self.addCleanup(artex.stop)
 
 		with responses.RequestsMock() as spamhaus:
 			spamhaus.get(url, status=503)

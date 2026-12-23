@@ -4,8 +4,13 @@ This role blocks known abusive networks on a server, in both directions.
 
 `press.security.ip_blocklist.get` returns the list. It contains:
 
-- the [Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) list, which a job downloads every 2 hours
+- the [Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) list
+- the [ThreatBook ARTEX](https://threatbook.io/hubfs/Feeds/ARTEX.txt) list: servers with a public console of ARTEX, an AI attack tool
 - the IP addresses in **Press Settings > General > Blocked IPs**
+
+A job downloads both lists every 2 hours. When one download fails, Press keeps the last version of both lists.
+
+The ARTEX list shows where ARTEX is installed. It does not prove that a server attacks others, so expect more false positives than from Spamhaus.
 
 To unblock a false positive, add a **Network Blocklist Exception**. Press removes only that IP address or network from the list. The rest of a larger blocked network stays blocked. An exception also applies to the **Blocked IPs**.
 
