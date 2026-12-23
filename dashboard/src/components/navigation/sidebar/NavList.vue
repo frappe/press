@@ -169,6 +169,17 @@ const list = computed(() => {
 		},
 
 		{
+			name: 'Enterprise',
+			icon: LucideFileSignature,
+			route: '/enterprise-support',
+			isActive: ['Enterprise Application Support', 'Contract'].includes(
+				routeName,
+			),
+			condition: $team.doc?.is_desk_user || $session.hasBillingAccess,
+			disabled: enforce2FA,
+		},
+
+		{
 			name: 'Partnership',
 			icon: LucideGlobe,
 			route: activePartner ? '/partners' : '/partner-onboarding',
