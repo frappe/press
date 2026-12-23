@@ -18,6 +18,7 @@ from press.account_deletion.schedule import (
 )
 from press.api import account
 from press.press.doctype.account_deletion_request import account_deletion_request
+from press.press.doctype.site.test_site import create_test_site
 from press.press.doctype.team.test_team import create_test_team
 
 DOCTYPE = "Account Deletion Request"
@@ -213,23 +214,35 @@ class TestScheduleAccountDeletionAPI(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		frappe.db.rollback()
 
-	def test_a_customer_cannot_delete_the_account_yet(self):
+	def test_a_customer_deletes_and_restores_all_their_teams(self):
 		team = create_test_team()
+		second_team = create_test_team()
+		second_team.db_set("user", team.user)
+		site = create_test_site(team=second_team.name)
 		frappe.db.set_value("User", team.user, "user_type", "Website User")
 		frappe.clear_document_cache("User", team.user)
 		frappe.set_user(str(team.user))
 
 		with patch.object(account, "get_current_team", return_value=team):
-			self.assertRaisesRegex(
-				frappe.PermissionError, "not available yet", account.schedule_account_deletion
-			)
+			account.schedule_account_deletion()
+
+		self.assertEqual(frappe.db.get_value(DOCTYPE, {"email": team.user}, "status"), "Scheduled")
+		self.assertEqual(self.get_enabled(team, second_team), [0, 0])
+		self.assertEqual(frappe.db.get_value("Site", site.name, "status"), "Suspended")
+
+		account.reactivate_account()
 
 		self.assertFalse(frappe.db.exists(DOCTYPE, {"email": team.user}))
+		self.assertEqual(self.get_enabled(team, second_team), [1, 1])
+		self.assertEqual(frappe.db.get_value("Site", site.name, "status"), "Active")
+		self.assertEqual(frappe.session.user, team.user)
+
+	def get_enabled(self, *teams) -> list[int]:
+		return [frappe.db.get_value("Team", team.name, "enabled") for team in teams]
 
 	def test_a_member_who_is_not_the_owner_cannot_delete_the_account(self):
 		team = create_test_team()
 		member = str(create_test_team().user)
-		frappe.db.set_value("User", member, "user_type", "System User")
 		frappe.set_user(member)
 
 		with patch.object(account, "get_current_team", return_value=team):

@@ -28,7 +28,6 @@
 				</div>
 
 				<div
-					v-if="canChooseDelete"
 					class="rounded-lg border p-3 transition-colors"
 					:class="
 						deleting
@@ -169,9 +168,6 @@ const acknowledged = ref(false)
 const checklistReady = ref(false)
 const totpCode = ref('')
 const scheduledFor = ref(null)
-
-// Only staff can delete for now, to try it on production before customers
-const canChooseDelete = computed(() => Boolean(team.doc?.is_desk_user))
 
 // Disable needs it too, for the archive period of suspended sites
 const requirements = createResource({

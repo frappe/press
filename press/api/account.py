@@ -470,9 +470,6 @@ def disable_account(totp_code: str | None):
 @frappe.whitelist()
 def schedule_account_deletion(totp_code: str | None = None):
 	"""The owner can restore the account at login until the date that this returns."""
-	# Staff try it on production before customers get it
-	if not user_utils.is_desk_user():
-		frappe.throw(_("Account deletion is not available yet."), frappe.PermissionError)
 	team = get_current_team(get_doc=True)
 	validate_account_owner(team, totp_code, _("delete"))
 	return schedule_deletion(frappe.session.user).delete_after
