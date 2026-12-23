@@ -4,8 +4,8 @@
 
 Like a disabled account, the teams of the owner are disabled at once, which suspends their sites.
 The owner can log in and restore the account during the grace period. After it, the hourly job
-archives the sites and then starts the deletion, which runs as for a request from support. The owner
-drops the servers and pays the invoices first, as for a disabled account.
+archives the sites and the bench groups, and then starts the deletion, which runs as for a request
+from support. The owner drops the servers and pays the invoices first, as for a disabled account.
 """
 
 from __future__ import annotations
@@ -16,17 +16,21 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, now_datetime
 
+from press.account_deletion.bench_groups import archive_bench_groups, get_bench_groups
 from press.account_deletion.erasure import DOCTYPE, get_request
+from press.account_deletion.members import get_members
 from press.account_deletion.owned_teams import OwnedTeams, count_active, has_unpaid_invoices
 from press.press.doctype.team.team import Team
 from press.utils import get_disabled_team_of_user
+from press.utils.user import as_administrator
 
 if TYPE_CHECKING:
 	from press.press.doctype.account_deletion_request.account_deletion_request import (
 		AccountDeletionRequest,
 	)
 
-GRACE_PERIOD_DAYS = 7
+# Keep equal to ARCHIVE_AFTER_SUSPEND_DAYS. An import of it from site.py is circular.
+GRACE_PERIOD_DAYS = 21
 
 
 def schedule_deletion(email: str) -> AccountDeletionRequest:
@@ -87,9 +91,11 @@ def create_request(email: str, teams: list[str]) -> AccountDeletionRequest:
 
 def disable_teams(request: AccountDeletionRequest):
 	"""All of them, so that the owner logs in to the restore dialog and not to another team."""
-	for name in get_disabled_teams(request):
-		# A restore keeps the cards, and the erasure detaches them on Stripe
-		Team("Team", name).disable_account(keep_cards=True)
+	# A customer can write only to their current team, and it is disabled after the first one
+	with as_administrator():
+		for name in get_disabled_teams(request):
+			# A restore keeps the cards, and the erasure detaches them on Stripe
+			Team("Team", name).disable_account(keep_cards=True)
 
 
 def get_disabled_teams(request) -> list[str]:
@@ -98,6 +104,11 @@ def get_disabled_teams(request) -> list[str]:
 
 def get_scheduled_request(email: str) -> str | None:
 	return frappe.db.get_value(DOCTYPE, {"email": email, "status": "Scheduled"})
+
+
+def get_teams_scheduled_for_deletion() -> list[str]:
+	emails = frappe.get_all(DOCTYPE, {"status": "Scheduled"}, pluck="email")
+	return frappe.get_all("Team", {"user": ("in", emails)}, pluck="name") if emails else []
 
 
 def get_deletion_date(email: str) -> str | None:
@@ -155,7 +166,9 @@ def start_when_sites_are_archived(name: str):
 	with request.lock_request():
 		if frappe.db.get_value(DOCTYPE, name, "status", for_update=True) != "Scheduled":
 			return
-		if archive_sites(OwnedTeams(request.email).teams):
+		teams = OwnedTeams(request.email).teams
+		if archive_sites(teams):
+			archive_bench_groups(teams)
 			request.start_locked()
 
 
@@ -191,9 +204,16 @@ def archive_site(name: str):
 		)
 
 
-def get_deletion_requirements(email: str) -> list[dict]:
-	"""What blocks the deletion, for each team that the user owns."""
+def get_deletion_requirements(email: str) -> dict:
+	"""What blocks the deletion, for each team that the user owns, and what it deletes in all of them."""
 	teams = frappe.get_all("Team", {"user": email}, ["name", "team_title"], order_by="creation")
+	return {
+		"teams": get_blockers(teams),
+		"totals": count_deleted_resources(email, [team.name for team in teams]),
+	}
+
+
+def get_blockers(teams: list) -> list[dict]:
 	return [
 		{
 			"team": team.name,
@@ -203,3 +223,13 @@ def get_deletion_requirements(email: str) -> list[dict]:
 		}
 		for team in teams
 	]
+
+
+def count_deleted_resources(email: str, teams: list[str]) -> dict[str, int]:
+	"""A member of two teams counts once, so these are not a sum over the teams."""
+	return {
+		"teams": len(teams),
+		"sites": len(get_sites(teams)),
+		"benches": len(get_bench_groups(teams)),
+		"members": len({user for _team, user in get_members(teams, email)}),
+	}

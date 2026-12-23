@@ -18,17 +18,21 @@
 			</div>
 
 			<div v-else class="space-y-4">
-				<div :id="consequencesId" class="text-p-base text-ink-gray-7">
-					<p>
-						{{ deleting ? 'When you confirm:' : 'By confirming this action:' }}
-					</p>
+				<p
+					v-if="deleting"
+					:id="consequencesId"
+					class="text-p-base text-ink-gray-7"
+				>
+					{{ deletionText }}
+				</p>
+				<div v-else :id="consequencesId" class="text-p-base text-ink-gray-7">
+					<p>By confirming this action:</p>
 					<ul class="mt-2 list-disc space-y-1.5 pl-5 marker:text-ink-gray-4">
 						<li v-for="line in consequences" :key="line">{{ line }}</li>
 					</ul>
 				</div>
 
 				<div
-					v-if="canChooseDelete"
 					class="rounded-lg border p-3 transition-colors"
 					:class="
 						deleting
@@ -149,6 +153,7 @@ import { Checkbox, createResource, ErrorMessage, FormControl } from 'frappe-ui'
 import { computed, ref, useId, watch } from 'vue'
 import { session } from '../../../data/session'
 import { getTeam } from '../../../data/team'
+import { describeDeletion } from '../../../utils/accountDeletion'
 import dayjs, { dayjsLocal } from '../../../utils/dayjs'
 import DisableAccountChecklist from './DisableAccountChecklist.vue'
 
@@ -170,9 +175,6 @@ const checklistReady = ref(false)
 const totpCode = ref('')
 const scheduledFor = ref(null)
 
-// Only staff can delete for now, to try it on production before customers
-const canChooseDelete = computed(() => Boolean(team.doc?.is_desk_user))
-
 // Disable needs it too, for the archive period of suspended sites
 const requirements = createResource({
 	url: 'press.api.account.account_deletion_requirements',
@@ -191,7 +193,7 @@ const needs2FA = computed(() => Boolean(team.doc?.user_info?.is_2fa_enabled))
 const has2FACode = computed(() => !needs2FA.value || Boolean(totpCode.value))
 const gracePeriodDays = computed(() => requirements.data?.grace_period_days)
 const archiveDays = computed(
-	() => requirements.data?.archive_after_disable_days,
+	() => requirements.data?.archive_after_suspend_days,
 )
 
 const canDisable = computed(() => has2FACode.value)
@@ -227,14 +229,11 @@ const icon = computed(() =>
 		: { name: 'pause-circle', appearance: 'warning' },
 )
 
+const deletionText = computed(() =>
+	describeDeletion(requirements.data?.totals, deletionDate.value),
+)
+
 const consequences = computed(() => {
-	if (deleting.value) {
-		return [
-			'Your account is disabled now, and billing stops.',
-			`Your active sites are suspended now, and archived on ${deletionDate.value}.`,
-			`You can log in and restore the account until ${deletionDate.value}.`,
-		]
-	}
 	const archived = archiveDays.value
 		? ` after ${archiveDays.value} days`
 		: ' later'

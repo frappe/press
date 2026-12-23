@@ -1,0 +1,8 @@
+[Unit]
+Description=Probe the hosts that builds download from every minute
+
+[Timer]
+OnCalendar=minutely
+
+[Install]
+WantedBy=timers.target

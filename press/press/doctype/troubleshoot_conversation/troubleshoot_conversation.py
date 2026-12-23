@@ -680,7 +680,8 @@ class TroubleshootConversation(Document):
 				"Troubleshoot didn't draft that ticket in this conversation. File it from the conversation where it was drafted."
 			)
 		submitted = ticket(subject, description, fields)
-		submitted["description"] += ticket_form.resource_line(self.resource_type, self.resource)
+		links = ticket_form.resource_line(self.resource_type, self.resource)
+		submitted["description"] = links + submitted["description"]
 		return self.send_once(
 			draft, submitted["subject"], lambda: Helpdesk().file_ticket(submitted, self.name)
 		)

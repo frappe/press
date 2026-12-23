@@ -80,6 +80,16 @@ function getSiteActionHandler(action) {
 			() => import('./site/PruneFilesDialog.vue'),
 		),
 	}
+	const planActions = [
+		'Manage Product Warranty',
+		'Configure compute allocation',
+	]
+
+	if (planActions.includes(action) && !site.doc.current_plan) {
+		toast.error('This site has no plan set. Please contact support.')
+		return
+	}
+
 	if (actionDialogs[action]) {
 		const dialog = h(actionDialogs[action], { site: site.doc.name })
 		renderDialog(dialog)

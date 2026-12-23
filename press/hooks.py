@@ -111,6 +111,7 @@ permission_query_conditions = {
 	"Subscription": ("press.press.doctype.subscription.subscription.get_permission_query_conditions"),
 	"Stripe Payment Method": "press.press.doctype.stripe_payment_method.stripe_payment_method.get_permission_query_conditions",
 	"Balance Transaction": "press.press.doctype.balance_transaction.balance_transaction.get_permission_query_conditions",
+	"Enterprise Contract": "press.press.doctype.enterprise_contract.enterprise_contract.get_permission_query_conditions",
 	"Invoice": "press.press.doctype.invoice.invoice.get_permission_query_conditions",
 	"App Source": ("press.press.doctype.app_source.app_source.get_permission_query_conditions"),
 	"App Release": ("press.press.doctype.app_release.app_release.get_permission_query_conditions"),
@@ -145,6 +146,7 @@ has_permission = {
 	"Subscription": "press.overrides.has_permission",
 	"Stripe Payment Method": "press.overrides.has_permission",
 	"Balance Transaction": "press.overrides.has_permission",
+	"Enterprise Contract": "press.overrides.has_permission",
 	"Invoice": "press.press.doctype.invoice.invoice.has_permission",
 	"App Source": "press.overrides.has_permission",
 	"App Release": "press.press.doctype.app_release.app_release.has_permission",
@@ -286,6 +288,7 @@ scheduler_events = {
 		# "press.press.doctype.team.team.auto_trust_teams_with_consecutive_paid_invoices",
 		"press.press.doctype.database_server.database_server.upload_audit_logs_to_s3",
 		"press.press.doctype.site_backup.site_backup.alert_if_backup_success_rate_is_low",
+		"press.press.doctype.enterprise_contract.signature_request.sync_signed_contracts",
 	],
 	"hourly_long": [
 		"press.press.doctype.scheduled_deploy_settings.scheduled_deploy_settings.deploy_scheduled_release_groups",
@@ -359,6 +362,7 @@ scheduler_events = {
 		],
 		"0 */2 * * *": [
 			"press.signup_e2e.run_signup_e2e",
+			"press.security.ip_blocklist.refresh",
 		],
 		"0 */6 * * *": [
 			"press.press.doctype.server.server.cleanup_unused_files",
@@ -452,6 +456,9 @@ scheduler_events = {
 		"0 9 * * 2": [
 			"press.press.doctype.build_metric.build_metric.create_build_metric",
 		],
+		"5 0 1 * *": [
+			"press.press.doctype.enterprise_contract.partner_contribution.send_partner_transactions",
+		],
 		"*/30 * 1 * *": [
 			"press.press.doctype.invoice.invoice.finalize_monthly_draft_invoices",
 		],
@@ -539,6 +546,7 @@ export_python_type_annotations = True
 default_log_clearing_doctypes = {
 	"Alertmanager Webhook Log": 60,
 	"Request Abuse Daily": 90,
+	"Network Blocklist": 30,
 	# Payment logs hold personal data of the payer. A year covers refunds, disputes and reconciliation.
 	"Mpesa Request Log": 365,
 	"Razorpay Webhook Log": 365,

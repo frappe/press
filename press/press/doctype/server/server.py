@@ -2018,6 +2018,17 @@ class BaseServer(Document, TagHelpers):
 			port=self._ssh_port(),
 		).run()
 
+	def block_tls(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_block_tls")
+
+	def _block_tls(self):
+		Ansible(
+			playbook="block_tls.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+		).run()
+
 	@frappe.whitelist()
 	def update_tls_certificate(self, throw_on_failure: bool = False):
 		from press.press.doctype.tls_certificate.tls_certificate import (
@@ -2180,6 +2191,33 @@ class BaseServer(Document, TagHelpers):
 	def _remove_fail2ban(self):
 		Ansible(
 			playbook="fail2ban_remove.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+		).run()
+
+	@frappe.whitelist()
+	def setup_ip_blocklist(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_setup_ip_blocklist", queue="long", timeout=1200)
+
+	def _setup_ip_blocklist(self):
+		Ansible(
+			playbook="ip_blocklist.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+			variables={
+				"ip_blocklist_url": frappe.utils.get_url("/api/method/press.security.ip_blocklist.get")
+			},
+		).run()
+
+	@frappe.whitelist()
+	def remove_ip_blocklist(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_remove_ip_blocklist", queue="long", timeout=1200)
+
+	def _remove_ip_blocklist(self):
+		Ansible(
+			playbook="ip_blocklist_remove.yml",
 			server=self,
 			user=self._ssh_user(),
 			port=self._ssh_port(),
@@ -2784,8 +2822,8 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				mountpoint=mountpoint or self.guess_data_disk_mountpoint(),
 				is_auto_triggered=True,
 				is_warning=True,
-				database_server=server.name if server.name[0] == "m" else None,
-				server=server.name if server.name[0] == "f" else None,
+				database_server=server.name if server.doctype == "Database Server" else None,
+				server=server.name if server.doctype == "Server" else None,
 			)
 
 			return False
@@ -2959,6 +2997,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		# Common config for both Server and Database Server
 		self.set_swappiness()
 		self.block_sctp()
+		self.block_tls()
 		self.add_glass_file()
 		self.install_filebeat()
 
@@ -3007,6 +3046,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 
 		self.set_swappiness()
 		self.block_sctp()
+		self.block_tls()
 		self.add_glass_file()
 		self.install_filebeat()
 		self.install_wazuh_agent_if_configured()
@@ -4007,6 +4047,24 @@ class Server(BaseServer):
 			self.status = "Broken"
 			log_error("Server Setup Exception", server=self.as_dict())
 		self.save()
+
+	@frappe.whitelist()
+	def install_build_server_egress_probe(self):
+		frappe.enqueue_doc(
+			self.doctype, self.name, "_install_build_server_egress_probe", queue="long", timeout=1200
+		)
+
+	def _install_build_server_egress_probe(self):
+		"""Time requests to GitHub, PyPI and npm from this server, for the alert on bad routes."""
+		try:
+			Ansible(
+				playbook="build_server_egress_probe.yml",
+				server=self,
+				user=self._ssh_user(),
+				port=self._ssh_port(),
+			).run()
+		except Exception:
+			log_error("Build Server Egress Probe Install Exception", doc=self)
 
 	def get_proxy_ip(self):
 		# In case of standalone setup, proxy is not required.

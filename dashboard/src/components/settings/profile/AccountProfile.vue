@@ -93,13 +93,18 @@
 				</template>
 			</ListItem>
 			<ListItem
+				v-if="!ownsCurrentTeam"
+				class="border-t"
+				title="Disable Account"
+				:subtitle="notOwnerText"
+			/>
+			<ListItem
+				v-else
 				class="border-t"
 				:title="teamEnabled ? 'Disable Account' : 'Enable Account'"
 				:subtitle="
 					teamEnabled
-						? $team.doc.is_desk_user
-							? 'Disable or delete your account, and stop billing'
-							: 'Disable your account and stop billing'
+						? 'Disable or delete your account, and stop billing'
 						: 'Enable your account and resume billing'
 				"
 			>
@@ -242,13 +247,24 @@ export default {
 	},
 	mounted() {
 		// Billing and search open this dialog with ?disable=1
-		if (this.$route.query.disable && this.teamEnabled) {
+		if (this.$route.query.disable && this.ownsCurrentTeam && this.teamEnabled) {
 			this.showDisableAccountDialog = true
 		}
 	},
 	computed: {
 		teamEnabled() {
 			return this.$team.doc.enabled
+		},
+		ownsCurrentTeam() {
+			return this.$team.doc.user === this.$session.user
+		},
+		notOwnerText() {
+			// The Switch Team dialog offers these teams
+			const ownsATeam = this.$team.doc.valid_teams?.some(
+				(team) => team.user === this.$session.user,
+			)
+			const nextStep = ownsATeam ? 'switch to your own team' : 'contact support'
+			return `You don't own this team. To disable or delete your account, ${nextStep}.`
 		},
 		user() {
 			return this.$team?.doc?.user_info

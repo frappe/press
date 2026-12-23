@@ -470,9 +470,6 @@ def disable_account(totp_code: str | None):
 @frappe.whitelist()
 def schedule_account_deletion(totp_code: str | None = None):
 	"""The owner can restore the account at login until the date that this returns."""
-	# Staff try it on production before customers get it
-	if not user_utils.is_desk_user():
-		frappe.throw(_("Account deletion is not available yet."), frappe.PermissionError)
 	team = get_current_team(get_doc=True)
 	validate_account_owner(team, totp_code, _("delete"))
 	return schedule_deletion(frappe.session.user).delete_after
@@ -480,12 +477,12 @@ def schedule_account_deletion(totp_code: str | None = None):
 
 @frappe.whitelist()
 def account_deletion_requirements():
-	from press.press.doctype.site.site import ARCHIVE_AFTER_DISABLE_DAYS
+	from press.press.doctype.site.site import ARCHIVE_AFTER_SUSPEND_DAYS
 
 	return {
 		"grace_period_days": GRACE_PERIOD_DAYS,
-		"archive_after_disable_days": ARCHIVE_AFTER_DISABLE_DAYS,
-		"teams": get_deletion_requirements(frappe.session.user),
+		"archive_after_suspend_days": ARCHIVE_AFTER_SUSPEND_DAYS,
+		**get_deletion_requirements(frappe.session.user),
 	}
 
 
@@ -502,7 +499,7 @@ def validate_account_owner(team: Team, totp_code: str | None, action: str):
 
 	if user != team.user:
 		frappe.throw(
-			f"Only the team owner can {action} this account. Please ask the team owner to do this. {docs.doc_link(docs.DISABLE_ACCOUNT)}."
+			f"You can only {action} your account from a team you own. Switch to your own team. {docs.doc_link(docs.DISABLE_ACCOUNT)}."
 		)
 
 

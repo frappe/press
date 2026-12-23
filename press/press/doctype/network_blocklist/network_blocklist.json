@@ -1,0 +1,75 @@
+{
+	"actions": [],
+	"creation": "2026-12-23 02:10:00.000000",
+	"description": "The networks that servers block. The last document is the current list.",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": ["total", "networks", "spamhaus_networks"],
+	"fields": [
+		{
+			"fieldname": "total",
+			"fieldtype": "Int",
+			"in_list_view": 1,
+			"label": "Total",
+			"read_only": 1
+		},
+		{
+			"description": "The list that servers get: Spamhaus DROP and the Blocked IPs of Press Settings, without the Network Blocklist Exceptions and networks that are unsafe to block",
+			"fieldname": "networks",
+			"fieldtype": "Code",
+			"label": "Networks",
+			"read_only": 1
+		},
+		{
+			"description": "As downloaded",
+			"fieldname": "spamhaus_networks",
+			"fieldtype": "Code",
+			"label": "Spamhaus Networks",
+			"read_only": 1
+		}
+	],
+	"in_create": 1,
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-12-23 15:20:00.000000",
+	"modified_by": "Administrator",
+	"module": "Press",
+	"name": "Network Blocklist",
+	"naming_rule": "By script",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"export": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager"
+		},
+		{
+			"export": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Security Manager"
+		},
+		{
+			"export": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Infrastructure Manager"
+		},
+		{
+			"export": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Support Engineer"
+		},
+		{
+			"export": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Support L1"
+		}
+	],
+	"sort_field": "creation",
+	"sort_order": "DESC",
+	"states": []
+}
