@@ -16,6 +16,8 @@ SPAMHAUS_URLS = (
 	"https://www.spamhaus.org/drop/drop_v4.json",
 	"https://www.spamhaus.org/drop/drop_v6.json",
 )
+# Servers with a public console of ARTEX, an AI attack tool. ThreatBook updates the list daily.
+ARTEX_URL = "https://threatbook.io/hubfs/Feeds/ARTEX.txt"
 
 RESERVED_NETWORKS = (
 	"0.0.0.0/8",
@@ -44,39 +46,52 @@ def get() -> list[str]:
 
 def refresh():
 	"""Spamhaus allows one download an hour, so only a scheduled job calls this."""
-	create([network for url in SPAMHAUS_URLS for network in fetch(url)])
+	artex = fetch_artex()  # First, so that a retry after it fails does not download Spamhaus again
+	spamhaus = [network for url in SPAMHAUS_URLS for network in fetch_spamhaus(url)]
+	create("\n".join(spamhaus), "\n".join(artex))
 
 
 def rebuild():
 	"""Apply a change of the Blocked IPs or the exceptions without a download."""
-	spamhaus = last("spamhaus_networks")
-	if spamhaus is not None:
-		create(spamhaus.split())
+	downloaded = last(["spamhaus_networks", "artex_networks"])
+	if downloaded is not None:
+		create(*downloaded)
 
 
-def create(spamhaus: list[str]):
-	frappe.get_doc(doctype="Network Blocklist", spamhaus_networks="\n".join(spamhaus)).insert(
+def create(spamhaus: str, artex: str | None):
+	frappe.get_doc(doctype="Network Blocklist", spamhaus_networks=spamhaus, artex_networks=artex).insert(
 		ignore_permissions=True
 	)
 
 
-def last(field: str) -> str | None:
+def last(field: str | list[str]):
 	return frappe.db.get_value("Network Blocklist", {}, field, order_by="creation desc")
 
 
-def blockable_networks(spamhaus: list[str]) -> list[str]:
+def blockable_networks(downloaded: list[str]) -> list[str]:
 	protected = protected_networks()
-	networks = [network for network in parse([*spamhaus, *own_ips()]) if is_blockable(network, protected)]
+	networks = [network for network in parse([*downloaded, *own_ips()]) if is_blockable(network, protected)]
 	return [str(network) for network in merge(exclude(networks, exceptions()))]
 
 
-def fetch(url: str) -> list[str]:
+def fetch_spamhaus(url: str) -> list[str]:
 	response = requests.get(url, timeout=30)
 	response.raise_for_status()
 	*records, metadata = [json.loads(line) for line in response.text.splitlines()]
 	if metadata.get("records") != len(records):
 		frappe.throw(f"{url} is incomplete")
 	return [str(network) for network in parse([record["cidr"] for record in records])]
+
+
+def fetch_artex() -> list[str]:
+	"""Each line is ip:port. The port is only the console, so block the whole IP."""
+	response = requests.get(ARTEX_URL, timeout=30)
+	response.raise_for_status()
+	endpoints = [line for line in response.text.splitlines() if line and not line.startswith("#")]
+	if not endpoints:
+		frappe.throw(f"{ARTEX_URL} is empty")
+	ips = dict.fromkeys(endpoint.rpartition(":")[0] for endpoint in endpoints)
+	return [str(ipaddress.ip_network(ipaddress.ip_address(ip))) for ip in ips]
 
 
 def own_ips() -> list[str]:
