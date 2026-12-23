@@ -28,7 +28,6 @@
 				</div>
 
 				<div
-					v-if="canChooseDelete"
 					class="rounded-lg border p-3 transition-colors"
 					:class="
 						deleting
@@ -170,9 +169,6 @@ const checklistReady = ref(false)
 const totpCode = ref('')
 const scheduledFor = ref(null)
 
-// Only staff can delete for now, to try it on production before customers
-const canChooseDelete = computed(() => Boolean(team.doc?.is_desk_user))
-
 // Disable needs it too, for the archive period of suspended sites
 const requirements = createResource({
 	url: 'press.api.account.account_deletion_requirements',
@@ -191,7 +187,7 @@ const needs2FA = computed(() => Boolean(team.doc?.user_info?.is_2fa_enabled))
 const has2FACode = computed(() => !needs2FA.value || Boolean(totpCode.value))
 const gracePeriodDays = computed(() => requirements.data?.grace_period_days)
 const archiveDays = computed(
-	() => requirements.data?.archive_after_disable_days,
+	() => requirements.data?.archive_after_suspend_days,
 )
 
 const canDisable = computed(() => has2FACode.value)

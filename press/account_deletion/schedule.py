@@ -20,13 +20,15 @@ from press.account_deletion.erasure import DOCTYPE, get_request
 from press.account_deletion.owned_teams import OwnedTeams, count_active, has_unpaid_invoices
 from press.press.doctype.team.team import Team
 from press.utils import get_disabled_team_of_user
+from press.utils.user import as_administrator
 
 if TYPE_CHECKING:
 	from press.press.doctype.account_deletion_request.account_deletion_request import (
 		AccountDeletionRequest,
 	)
 
-GRACE_PERIOD_DAYS = 7
+# Keep equal to ARCHIVE_AFTER_SUSPEND_DAYS. An import of it from site.py is circular.
+GRACE_PERIOD_DAYS = 21
 
 
 def schedule_deletion(email: str) -> AccountDeletionRequest:
@@ -87,9 +89,11 @@ def create_request(email: str, teams: list[str]) -> AccountDeletionRequest:
 
 def disable_teams(request: AccountDeletionRequest):
 	"""All of them, so that the owner logs in to the restore dialog and not to another team."""
-	for name in get_disabled_teams(request):
-		# A restore keeps the cards, and the erasure detaches them on Stripe
-		Team("Team", name).disable_account(keep_cards=True)
+	# A customer can write only to their current team, and it is disabled after the first one
+	with as_administrator():
+		for name in get_disabled_teams(request):
+			# A restore keeps the cards, and the erasure detaches them on Stripe
+			Team("Team", name).disable_account(keep_cards=True)
 
 
 def get_disabled_teams(request) -> list[str]:
@@ -98,6 +102,11 @@ def get_disabled_teams(request) -> list[str]:
 
 def get_scheduled_request(email: str) -> str | None:
 	return frappe.db.get_value(DOCTYPE, {"email": email, "status": "Scheduled"})
+
+
+def get_teams_scheduled_for_deletion() -> list[str]:
+	emails = frappe.get_all(DOCTYPE, {"status": "Scheduled"}, pluck="email")
+	return frappe.get_all("Team", {"user": ("in", emails)}, pluck="name") if emails else []
 
 
 def get_deletion_date(email: str) -> str | None:
