@@ -55,9 +55,9 @@ class TestAgentJobCleanup(FrappeTestCase):
 		self.assertTrue(job_exists(recent))
 		self.assertTrue(job_exists(other))
 
-	def test_deletes_finished_database_schema_jobs_older_than_a_day(self):
-		old = {"creation": add_to_date(now_datetime(), hours=-25)}
-		recent = {"creation": add_to_date(now_datetime(), hours=-23)}
+	def test_deletes_finished_database_schema_jobs_older_than_two_weeks(self):
+		old = {"creation": add_to_date(now_datetime(), days=-15)}
+		recent = {"creation": add_to_date(now_datetime(), days=-13)}
 		job_type = "Fetch Database Table Schema"
 		finished = [
 			create_job(job_type, status=status, **old)
@@ -76,10 +76,10 @@ class TestAgentJobCleanup(FrappeTestCase):
 
 	def test_deletes_only_old_successful_binlog_purge_jobs(self):
 		job_type = "Purge Binlogs By Size Limit"
-		old = {"creation": add_to_date(now_datetime(), days=-6)}
+		old = {"creation": add_to_date(now_datetime(), days=-15)}
 		successful = create_job(job_type, status="Success", **old)
 		failed = create_job(job_type, status="Failure", **old)
-		recent = create_job(job_type, status="Success", creation=add_to_date(now_datetime(), days=-4))
+		recent = create_job(job_type, status="Success", creation=add_to_date(now_datetime(), days=-13))
 
 		delete_old_binlog_purge_jobs()
 
