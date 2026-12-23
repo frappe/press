@@ -261,23 +261,7 @@ def assign_servers(
 	for server in list(free)[: len(builds) - sum(shares.values())]:
 		shares[server] += 1
 
-	# A build reuses its last server's cache. Those builds count against the server's share, so a burst
-	# of them does not pile onto one server. A lone build may follow its cache even when rounding gives 0.
-	assigned: dict[str, str] = {}
-	affinity: Counter[str] = Counter()
-	for build in builds:
-		if build.no_cache:
-			continue
-		preferred = get_preferred_server(build.group, build.platform)
-		if (
-			preferred
-			and preferred in free
-			and affinity[preferred] < max(shares[preferred], 1)
-			# A ramping server's load does not show its newest build yet: affinity must not stack builds on it
-			and not has_ramping_build(get_active_builds(preferred), ramp_start)
-		):
-			assigned[build.name] = preferred
-			affinity[preferred] += 1
+	assigned, affinity = assign_affinity_builds(builds, free, shares, ramp_start)
 
 	# The oldest of the rest go to the server ranked first
 	rest = [build for build in builds if build.name not in assigned]
@@ -292,6 +276,37 @@ def assign_servers(
 		assigned[build.name] = server
 
 	return assigned
+
+
+def assign_affinity_builds(
+	builds: list[frappe._dict], free: dict[str, float], shares: dict[str, int], ramp_start: datetime
+) -> tuple[dict[str, str], Counter[str]]:
+	"""Builds that go back to the server that ran their group's last build, and how many each server took.
+
+	Those builds count against the server's share, so a burst of them does not pile onto one server.
+	A lone build may follow its cache even when rounding gives its server a share of 0."""
+	assigned: dict[str, str] = {}
+	affinity: Counter[str] = Counter()
+	# Builds get their servers only after the run, so history and ramp stay the same within it
+	preferred_by_group: dict[tuple[str, str], str | None] = {}
+	ramping: dict[str, bool] = {}
+	for build in builds:
+		if build.no_cache:
+			continue
+		key = (build.group, build.platform)
+		if key not in preferred_by_group:
+			preferred_by_group[key] = get_preferred_server(build.group, build.platform)
+		preferred = preferred_by_group[key]
+		if not preferred or preferred not in free or affinity[preferred] >= max(shares[preferred], 1):
+			continue
+		# A ramping server's load does not show its newest build yet: affinity must not stack builds on it
+		if preferred not in ramping:
+			ramping[preferred] = has_ramping_build(get_active_builds(preferred), ramp_start)
+		if not ramping[preferred]:
+			assigned[build.name] = preferred
+			affinity[preferred] += 1
+
+	return assigned, affinity
 
 
 def send_waiting_builds_when_scheduler_is_off():

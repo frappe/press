@@ -16,7 +16,9 @@ from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.deploy_candidate.build_scheduler import (
 	accepts,
+	assign_servers,
 	dispatch_pending_builds,
+	get_active_builds,
 	get_free_capacity,
 	get_preferred_server,
 	get_prometheus_metrics,
@@ -379,6 +381,39 @@ class TestPreBuild(BuildServersTestCase):
 		frappe.db.set_single_value("Press Settings", "use_live_load_build_scheduler", 0)
 		self.assertIsNotNone(self.pre_build().build_server)
 		build.assert_called_once()
+
+
+class TestAssignServers(BuildServersTestCase):
+	def assign(self, builds):
+		waiting = frappe.get_all(
+			"Deploy Candidate Build",
+			{"name": ("in", builds)},
+			["name", "platform", "group", "no_cache"],
+			order_by="pending_start asc",
+		)
+		ramp_start = now_datetime() - timedelta(minutes=self.settings.ramp_window)
+		return assign_servers(waiting, {self.a: 1.0, self.b: 1.0}, ramp_start)
+
+	def test_history_is_read_once_per_group_and_platform(self):
+		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
+		builds = [
+			insert_build(group="group-1", pending_start=now_datetime() - timedelta(minutes=i))
+			for i in range(3)
+		]
+		with patch(f"{MODULE}.get_preferred_server", wraps=get_preferred_server) as lookup:
+			self.assign(builds)
+		self.assertEqual(lookup.call_count, 1)
+
+	def test_ramp_is_checked_once_per_server(self):
+		for i in range(3):
+			insert_build("Success", self.a, group=f"group-{i}", started_minutes_ago=60)
+		builds = [
+			insert_build(group=f"group-{i}", pending_start=now_datetime() - timedelta(minutes=i))
+			for i in range(3)
+		]
+		with patch(f"{MODULE}.get_active_builds", wraps=get_active_builds) as active:
+			self.assign(builds)
+		self.assertEqual([call.args for call in active.call_args_list], [(self.a,)])
 
 
 @patch("press.press.doctype.deploy_candidate.build_scheduler.frappe.enqueue_doc")
