@@ -256,6 +256,7 @@ scheduler_events = {
 		"press.press.doctype.request_abuse_daily.request_abuse_daily.record_yesterday",
 	],
 	"hourly": [
+		"press.partner.doctype.lead_reminder.lead_reminder.send_due_reminders",
 		"press.press.doctype.site.backups.cleanup_local",
 		"press.press.doctype.agent_job.agent_job.update_job_step_status",
 		"press.press.doctype.bench.bench.archive_obsolete_benches",

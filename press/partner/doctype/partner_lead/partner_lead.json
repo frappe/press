@@ -44,6 +44,7 @@
 		"section_break_uzlc",
 		"next_action_date",
 		"followup",
+		"reminders",
 		"requirement_details_section",
 		"requirement",
 		"partner_tab",
@@ -314,6 +315,12 @@
 			"options": "Lead Followup"
 		},
 		{
+			"fieldname": "reminders",
+			"fieldtype": "Table",
+			"label": "Reminders",
+			"options": "Lead Reminder"
+		},
+		{
 			"fieldname": "next_action_date",
 			"fieldtype": "Date",
 			"label": "Next Action Date"
@@ -392,7 +399,7 @@
 	"grid_page_length": 50,
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-11-06 21:00:00.000000",
+	"modified": "2026-12-21 16:30:00.000000",
 	"modified_by": "Administrator",
 	"module": "Partner",
 	"name": "Partner Lead",

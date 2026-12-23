@@ -1,6 +1,13 @@
 <template>
 	<div class="mx-auto w-full max-w-5xl">
-		<ObjectList :options="leadfollowups">
+		<FollowupReminders
+			ref="reminders"
+			class="mb-5"
+			:lead-id="route.params.leadId"
+			:member-names="memberNames"
+			@log="(reminder) => openFollowupDialog('', reminder)"
+		/>
+		<ObjectList :key="listVersion" :options="leadfollowups">
 			<template #header-left>
 				<h2 class="text-lg font-semibold text-ink-gray-9">Follow-ups</h2>
 			</template>
@@ -13,13 +20,21 @@ import { computed, h, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { getTeam } from '../../data/team'
-import { confirmDialog, renderDialog } from '../../utils/components'
+import { confirmDialog, icon, renderDialog } from '../../utils/components'
 import { date } from '../../utils/format'
 import ObjectList from '../ObjectList.vue'
 import FollowupNote from './FollowupNote.vue'
+import FollowupReminders from './FollowupReminders.vue'
 import UpdateFollowupDialog from './UpdateFollowupDialog.vue'
 
 const route = useRoute()
+const reminders = ref(null)
+const listVersion = ref(0)
+
+function reload() {
+	listVersion.value++
+	reminders.value?.reload()
+}
 
 const memberNames = ref({})
 getTeam()
@@ -35,20 +50,23 @@ const cellClass = 'self-start py-3'
 
 function twoLineCell(title, subtitle) {
 	return h('div', { class: 'min-w-0 text-base leading-5' }, [
-		h('div', { class: 'truncate text-ink-gray-9' }, title),
+		h('div', { class: 'truncate text-ink-gray-9' }, title || '–'),
 		h('div', { class: 'truncate text-sm leading-5 text-ink-gray-5' }, subtitle),
 	])
 }
 
-function openFollowupDialog(id, listResource) {
+function openFollowupDialog(id, reminder) {
 	renderDialog(
 		h(UpdateFollowupDialog, {
 			modelValue: true,
 			id,
 			leadId: route.params.leadId,
+			reminder,
 			onSaved: () => {
-				toast.success('Followup saved successfully')
-				listResource.reload()
+				toast.success(
+					reminder ? 'Follow-up saved and reminder closed' : 'Follow-up saved',
+				)
+				reload()
 			},
 		}),
 	)
@@ -86,12 +104,13 @@ const leadfollowups = computed(() => {
 				label: 'Notes',
 				fieldname: 'discussion',
 				type: 'Component',
-				component: ({ row }) => h(FollowupNote, { note: row.discussion || '' }),
+				component: ({ row }) =>
+					h(FollowupNote, { note: row.discussion || '–' }),
 				width: 'minmax(240px, 1fr)',
 				cellClass,
 			},
 			{
-				label: 'Followup By',
+				label: 'Follow-up By',
 				fieldname: 'followup_by',
 				width: '140px',
 				cellClass,
@@ -99,11 +118,11 @@ const leadfollowups = computed(() => {
 				format: (email) => memberNames.value[email] || email,
 			},
 		],
-		rowActions: ({ row, listResource }) => {
+		rowActions: ({ row }) => {
 			return [
 				{
 					label: 'Update',
-					onClick: () => openFollowupDialog(row.name, listResource),
+					onClick: () => openFollowupDialog(row.name),
 				},
 				{
 					label: 'Remove',
@@ -126,7 +145,7 @@ const leadfollowups = computed(() => {
 										})
 										.then(() => {
 											hide()
-											listResource.reload()
+											reload()
 										})
 								},
 							},
@@ -135,17 +154,17 @@ const leadfollowups = computed(() => {
 				},
 			]
 		},
-		primaryAction: ({ listResource }) => {
+		primaryAction: () => {
 			return {
-				label: 'Add Followup',
+				label: 'Add Follow-up',
 				variant: 'solid',
 				slots: {
-					prefix: 'plus',
+					prefix: icon('plus'),
 				},
-				onClick: () => openFollowupDialog('', listResource),
+				onClick: () => openFollowupDialog(''),
 			}
 		},
-		orderBy: 'date desc',
+		orderBy: 'date desc, idx desc',
 	}
 })
 

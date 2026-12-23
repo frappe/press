@@ -1101,9 +1101,47 @@ def update_followup_details(id: str, lead: str, followup_details: dict[str, Any]
 				"discussion": details.discussion,
 			},
 		)
+		if details.reminder:
+			doc.close_logged_reminder(details.reminder)
+		if details.reminder_date:
+			doc.save_reminder(
+				{"date": details.reminder_date, "user": details.followup_by, "contact": details.spoke_to}
+			)
 
 	doc.save(ignore_permissions=True)
 	doc.reload()
+
+
+@frappe.whitelist()
+@role_guard.api("partner")
+def get_lead_reminders(lead: str) -> list[dict] | None:
+	if not is_lead_team(lead):
+		return None
+	return frappe.get_doc("Partner Lead", lead).get_reminders()
+
+
+@frappe.whitelist(methods=["POST"])
+@role_guard.api("partner")
+def save_lead_reminder(lead: str, details: dict[str, Any], id: str | None = None) -> None:
+	doc = get_lead_for_reminder_change(lead)
+	doc.save_reminder(details, id)
+	doc.save(ignore_permissions=True)
+
+
+@frappe.whitelist(methods=["POST"])
+@role_guard.api("partner")
+def delete_lead_reminder(lead: str, id: str) -> None:
+	doc = get_lead_for_reminder_change(lead)
+	doc.close_reminder(id)
+	doc.save(ignore_permissions=True)
+
+
+def get_lead_for_reminder_change(lead: str):
+	if not is_lead_team(lead):
+		frappe.throw(
+			"You don't have permission to change this reminder. Only the team that owns the lead can make changes."
+		)
+	return frappe.get_doc("Partner Lead", lead)
 
 
 @frappe.whitelist()

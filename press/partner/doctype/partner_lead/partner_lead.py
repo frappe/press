@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import frappe
+from frappe.core.utils import find
 from frappe.model.document import Document
 
+from press.partner.doctype.lead_reminder.lead_reminder import CLOSED_LEAD_STATUSES
 from press.utils import get_current_team
 
 
@@ -18,6 +20,7 @@ class PartnerLead(Document):
 		from frappe.types import DF
 
 		from press.partner.doctype.lead_followup.lead_followup import LeadFollowup
+		from press.partner.doctype.lead_reminder.lead_reminder import LeadReminder
 
 		additional_comments: DF.SmallText | None
 		assistance_type: DF.Literal["Pre-sales Demo", "Plan suggestion", "Proposal", "Closing a deal"]
@@ -86,6 +89,7 @@ class PartnerLead(Document):
 		passed_date: DF.Date | None
 		plan_proposed: DF.Data | None
 		probability: DF.Literal["Hot", "Cold", "Warm"]
+		reminders: DF.Table[LeadReminder]
 		require_deal_assistance: DF.Check
 		requirement: DF.Text | None
 		requirements: DF.SmallText | None
@@ -140,6 +144,49 @@ class PartnerLead(Document):
 		"is_starter_pack",
 		"lead_owner",
 	)
+
+	def get_reminders(self) -> list[dict] | None:
+		"""The reminders, soonest first, or None when the lead is closed and sends none."""
+		if self.status in CLOSED_LEAD_STATUSES:
+			return None
+
+		reminders = [
+			{
+				"name": row.name,
+				"date": row.date,
+				"user": row.user,
+				"contact": row.contact,
+				"note": row.note,
+				"is_due": row.is_due,
+				"sent": row.sent,
+			}
+			for row in self.reminders
+		]
+		return sorted(reminders, key=lambda reminder: reminder["date"])
+
+	def get_reminder(self, name: str):
+		return find(self.reminders, lambda row: row.name == name)
+
+	def find_reminder(self, name: str):
+		reminder = self.get_reminder(name)
+		if not reminder:
+			frappe.throw("This reminder no longer exists. It may already be done.")
+		return reminder
+
+	def save_reminder(self, details: dict, name: str | None = None):
+		reminder = self.find_reminder(name) if name else self.append("reminders", {})
+		reminder.set_date(details.get("date"))
+		reminder.set_user(details.get("user"), self.partner_team)
+		reminder.contact = details.get("contact")
+		reminder.note = details.get("note")
+
+	def close_reminder(self, name: str):
+		self.remove(self.find_reminder(name))
+
+	def close_logged_reminder(self, name: str):
+		"""Close the reminder a follow-up was logged for, unless it is already closed."""
+		if reminder := self.get_reminder(name):
+			self.remove(reminder)
 
 	@staticmethod
 	def get_list_query(query, filters=None, **list_args):

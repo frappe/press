@@ -1,5 +1,5 @@
 <template>
-	<Dialog v-model="show" :options="{ title: 'Update Followup Details' }">
+	<Dialog v-model="show" :options="{ title }">
 		<template #body-content>
 			<div class="flex flex-col gap-4">
 				<div
@@ -39,7 +39,7 @@
 					<Button
 						class="w-full"
 						variant="solid"
-						label="Update Followup Details"
+						:label="id ? 'Update' : 'Add Follow-up'"
 						:loading="updateFollowup.loading"
 						@click="updateFollowup.submit()"
 					/>
@@ -57,7 +57,9 @@ import {
 	FormControl,
 } from 'frappe-ui'
 import { computed, reactive, ref } from 'vue'
+import session from '../../data/session'
 import { getTeam } from '../../data/team'
+import { date } from '../../utils/format'
 
 const props = defineProps({
 	id: {
@@ -66,21 +68,28 @@ const props = defineProps({
 	leadId: {
 		type: String,
 	},
+	// The reminder this follow-up answers; saving closes it
+	reminder: {
+		type: Object,
+	},
 })
 const emit = defineEmits(['saved'])
 const show = defineModel()
+const title = props.id ? 'Update Follow-up' : 'Add Follow-up'
 const followup_details = reactive({
-	followup_date: '',
-	followup_by: '',
+	followup_date: props.id ? '' : date(new Date(), 'YYYY-MM-DD'),
+	followup_by: props.id ? '' : session.user,
 	communication_type: '',
-	spoke_to: '',
+	spoke_to: props.reminder?.contact || '',
 	designation: '',
 	discussion: '',
+	reminder: props.reminder?.name,
+	reminder_date: '',
 })
 
 createResource({
 	url: 'press.api.partner.fetch_followup_details',
-	auto: true,
+	auto: Boolean(props.id),
 	makeParams: () => {
 		return { id: props.id, lead: props.leadId }
 	},
@@ -135,7 +144,7 @@ const team = getTeam()
 const members = ref([])
 team.getTeamMembers.submit().then((data) => {
 	members.value = data.map((member) => ({
-		label: member.first_name + ' ' + member.last_name,
+		label: member.full_name || member.name,
 		value: member.name,
 	}))
 })
@@ -148,12 +157,12 @@ const sections = computed(() => {
 			fields: [
 				{
 					fieldtype: 'Date',
-					label: 'Followup Date',
+					label: 'Follow-up Date',
 					fieldname: 'followup_date',
 				},
 				{
 					fieldtype: 'Select',
-					label: 'Followup By',
+					label: 'Follow-up By',
 					fieldname: 'followup_by',
 					options: members.value,
 				},
@@ -161,7 +170,7 @@ const sections = computed(() => {
 		},
 		{
 			name: 'Communication Type',
-			columns: 1,
+			columns: props.id ? 1 : 2,
 			fields: [
 				{
 					fieldtype: 'Select',
@@ -169,6 +178,16 @@ const sections = computed(() => {
 					fieldname: 'communication_type',
 					options: communicationTypes.value,
 				},
+				// Reminders are separate from the log, so an edit has none to set
+				...(props.id
+					? []
+					: [
+							{
+								fieldtype: 'Date',
+								label: 'Next Reminder (optional)',
+								fieldname: 'reminder_date',
+							},
+						]),
 			],
 		},
 		{
