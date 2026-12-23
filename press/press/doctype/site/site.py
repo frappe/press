@@ -1168,6 +1168,10 @@ class Site(Document, TagHelpers):
 		if find(self.apps, lambda x: x.app == app):
 			return None
 
+		bench_apps = frappe.get_doc("Bench", self.bench).apps
+		if not find(bench_apps, lambda x: x.app == app):
+			frappe.throw(_("App {0} is not available on the bench of this site").format(app))
+
 		agent = Agent(self.server)
 		job = agent.install_app_site(self, app)
 		log_site_activity(self.name, "Install App", app, job.name)
@@ -1184,6 +1188,9 @@ class Site(Document, TagHelpers):
 		from press.marketplace.doctype.marketplace_app_feedback.marketplace_app_feedback import (
 			collect_app_uninstall_feedback,
 		)
+
+		if not find(self.apps, lambda x: x.app == app):
+			frappe.throw(_("App {0} is not installed on this site").format(app))
 
 		collect_app_uninstall_feedback(app, feedback, self.name)
 		agent = Agent(self.server)
