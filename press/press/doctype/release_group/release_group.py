@@ -2069,9 +2069,8 @@ class ReleaseGroup(Document, TagHelpers):
 		app_source = self.get_app_source(app)
 		app_source.create_release(force=True)
 
-	@frappe.whitelist()
-	def archive(self):
-		# Cancel any pending/scheduled version upgrades linked to this bench
+	def cancel_version_upgrades(self):
+		"""Cancel the pending and scheduled version upgrades to this bench group."""
 		version_upgrades = frappe.db.get_all(
 			"Version Upgrade",
 			filters={
@@ -2083,6 +2082,9 @@ class ReleaseGroup(Document, TagHelpers):
 		for upgrade_name in version_upgrades:
 			frappe.db.set_value("Version Upgrade", upgrade_name, "status", "Cancelled")
 
+	@frappe.whitelist()
+	def archive(self):
+		self.cancel_version_upgrades()
 		benches = frappe.get_all("Bench", filters={"group": self.name, "status": "Active"}, pluck="name")
 		for bench in benches:
 			frappe.get_doc("Bench", bench).archive()

@@ -482,7 +482,7 @@ def account_deletion_requirements():
 	return {
 		"grace_period_days": GRACE_PERIOD_DAYS,
 		"archive_after_suspend_days": ARCHIVE_AFTER_SUSPEND_DAYS,
-		"teams": get_deletion_requirements(frappe.session.user),
+		**get_deletion_requirements(frappe.session.user),
 	}
 
 
@@ -499,7 +499,7 @@ def validate_account_owner(team: Team, totp_code: str | None, action: str):
 
 	if user != team.user:
 		frappe.throw(
-			f"Only the team owner can {action} this account. Please ask the team owner to do this. {docs.doc_link(docs.DISABLE_ACCOUNT)}."
+			f"You can only {action} your account from a team you own. Switch to your own team. {docs.doc_link(docs.DISABLE_ACCOUNT)}."
 		)
 
 
