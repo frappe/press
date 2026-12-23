@@ -2795,8 +2795,8 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				mountpoint=mountpoint or self.guess_data_disk_mountpoint(),
 				is_auto_triggered=True,
 				is_warning=True,
-				database_server=server.name if server.name[0] == "m" else None,
-				server=server.name if server.name[0] == "f" else None,
+				database_server=server.name if server.doctype == "Database Server" else None,
+				server=server.name if server.doctype == "Server" else None,
 			)
 
 			return False
