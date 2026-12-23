@@ -116,6 +116,9 @@
 		"build_cpu_threshold",
 		"build_memory_threshold",
 		"build_ramp_window",
+		"build_speed_window",
+		"build_ramp_cost",
+		"build_affinity_window",
 		"minimum_rebuild_memory",
 		"new_bench_concurrency_limit",
 		"column_break_66",
@@ -1357,6 +1360,27 @@
 			"fieldname": "build_ramp_window",
 			"fieldtype": "Int",
 			"label": "Build Ramp Window (Minutes)"
+		},
+		{
+			"default": "24",
+			"description": "How many hours of successful builds say how fast a build server is. Faster servers get more builds. 0 weighs all servers the same.",
+			"fieldname": "build_speed_window",
+			"fieldtype": "Int",
+			"label": "Build Speed Window (Hours)"
+		},
+		{
+			"default": "0.15",
+			"description": "How much of a server's room one build that just started is expected to take, before its load shows. Each such build lowers its server's room by this much.",
+			"fieldname": "build_ramp_cost",
+			"fieldtype": "Float",
+			"label": "Build Ramp Cost"
+		},
+		{
+			"default": "6",
+			"description": "A build goes back to the server that ran its group's last build, to reuse its cache, only if that build started within this many hours. Past about 6 hours the cache saves little. 0 turns this off.",
+			"fieldname": "build_affinity_window",
+			"fieldtype": "Int",
+			"label": "Build Affinity Window (Hours)"
 		},
 		{
 			"default": "10",
