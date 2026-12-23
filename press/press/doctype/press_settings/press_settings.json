@@ -117,6 +117,7 @@
 		"build_memory_threshold",
 		"build_ramp_window",
 		"build_speed_window",
+		"build_ramp_cost",
 		"minimum_rebuild_memory",
 		"new_bench_concurrency_limit",
 		"column_break_66",
@@ -1365,6 +1366,13 @@
 			"fieldname": "build_speed_window",
 			"fieldtype": "Int",
 			"label": "Build Speed Window (Hours)"
+		},
+		{
+			"default": "0.15",
+			"description": "How much of a server's room one build that just started is expected to take, before its load shows. Each such build lowers its server's room by this much.",
+			"fieldname": "build_ramp_cost",
+			"fieldtype": "Float",
+			"label": "Build Ramp Cost"
 		},
 		{
 			"default": "10",

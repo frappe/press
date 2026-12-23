@@ -1,14 +1,27 @@
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import datetime, timedelta
+from functools import cache
 from statistics import median
+from typing import cast
 
 import frappe
 from frappe.query_builder.functions import UnixTimestamp
 from frappe.utils import now_datetime
 
 from press.agent import Agent
+from press.press.doctype.deploy_candidate.build_scheduler_types import (
+	ActiveBuild,
+	Assignments,
+	FreeCapacity,
+	Room,
+	SchedulerSettings,
+	Signals,
+	SpeedWeights,
+	Thresholds,
+	WaitingBuild,
+)
 from press.press.doctype.deploy_candidate.utils import (
 	get_active_build_count_by_build_server,
 	get_build_server_with_least_active_builds,
@@ -23,11 +36,11 @@ from press.press.doctype.server.server_monitoring import (
 from press.utils import servers_using_alternative_port_for_communication
 
 
-def get_scheduler_settings() -> frappe._dict:
+def get_scheduler_settings() -> SchedulerSettings:
 	"""Defaults live in press_settings.json and are stored by the set_build_scheduler_defaults patch"""
 
 	settings = frappe.get_doc("Press Settings")
-	return frappe._dict(
+	return SchedulerSettings(
 		thresholds={
 			"io": settings.build_io_threshold,
 			"cpu": settings.build_cpu_threshold,
@@ -35,6 +48,7 @@ def get_scheduler_settings() -> frappe._dict:
 		},
 		ramp_window=settings.build_ramp_window,
 		speed_window=settings.build_speed_window,
+		ramp_cost=settings.build_ramp_cost,
 	)
 
 
@@ -42,7 +56,7 @@ def get_scheduler_settings() -> frappe._dict:
 WHOLE_DISK = "nvme[0-9]+n[0-9]+|sd[a-z]+|vd[a-z]+|xvd[a-z]+"
 
 
-def get_prometheus_metrics(servers: list[str]) -> dict[str, dict] | None:
+def get_prometheus_metrics(servers: list[str]) -> dict[str, Signals] | None:
 	"""clear -> {io_busy, cpu, memory} over the last 5 minutes. None when Prometheus cannot answer."""
 	connection = _get_public_server_pool_prometheus_connection()
 	if not connection:
@@ -61,7 +75,7 @@ def get_prometheus_metrics(servers: list[str]) -> dict[str, dict] | None:
 		"cpu": f'1 - avg by (instance) (rate(node_cpu_seconds_total{{{selector}, mode="idle"}}[5m]))',
 		"memory": f"1 - node_memory_MemAvailable_bytes{{{selector}}} / node_memory_MemTotal_bytes{{{selector}}}",
 	}
-	metrics: dict[str, dict] = {}
+	metrics: dict[str, dict[str, float]] = {}
 	for signal, query in queries.items():
 		results = _query_prometheus_vector(query, *connection)
 		if results is None:
@@ -71,10 +85,12 @@ def get_prometheus_metrics(servers: list[str]) -> dict[str, dict] | None:
 			metrics.setdefault(server, {})[signal] = float(result["value"][1])
 
 	# A server missing a signal has no recent scrape, so its load is unknown
-	return {server: values for server, values in metrics.items() if len(values) == len(queries)}
+	return {
+		server: cast("Signals", values) for server, values in metrics.items() if len(values) == len(queries)
+	}
 
 
-def accepts(server: str, thresholds: dict) -> bool:
+def accepts(server: str, thresholds: Thresholds) -> bool:
 	"""Final yes or no from the agent's live check, for a spike Prometheus has not scraped yet.
 	No answer counts as no."""
 	try:
@@ -86,7 +102,7 @@ def accepts(server: str, thresholds: dict) -> bool:
 	return bool(capacity and capacity["accept"])
 
 
-def get_free_capacity(signals: dict, thresholds: dict) -> float:
+def get_free_capacity(signals: Signals, thresholds: Thresholds) -> float:
 	"""Room left on the busiest signal: 1 is idle, 0 is at its threshold or over it"""
 	busiest = max(
 		signals["io_busy"] / thresholds["io"],
@@ -96,7 +112,7 @@ def get_free_capacity(signals: dict, thresholds: dict) -> float:
 	return max(1 - busiest, 0)
 
 
-def get_speed_weights(servers: list[str], hours: int) -> dict[str, float]:
+def get_speed_weights(servers: list[str], hours: int) -> SpeedWeights:
 	"""server -> how fast its builds of the last few hours ran against the slowest server's, by median build time:
 	1 for the slowest, 2 for twice as fast. A server with no successful build in that time counts as the slowest."""
 	window_start = now_datetime() - timedelta(hours=hours)
@@ -133,10 +149,8 @@ def get_speed_weights(servers: list[str], hours: int) -> dict[str, float]:
 	return {server: slowest / duration[server] if server in duration else 1.0 for server in servers}
 
 
-def rank_servers(platform: str, settings: frappe._dict, ramp_start: datetime) -> dict[str, float] | None:
-	"""Build servers with room and how much each can take, most first. None when Prometheus cannot answer.
-
-	A server's free capacity is weighed by how fast its recent builds ran, so faster servers get more builds."""
+def get_free_capacities(platform: str, settings: SchedulerSettings) -> FreeCapacity | None:
+	"""Build servers with room and how free each is. None when Prometheus cannot answer."""
 	servers = frappe.get_all(
 		"Server",
 		{
@@ -154,41 +168,38 @@ def rank_servers(platform: str, settings: frappe._dict, ramp_start: datetime) ->
 	if metrics is None:
 		return None
 
-	weights = get_speed_weights(servers, settings.speed_window)
-	free = {}
-	not_ramping = []
-	ramping = []
-
+	free: FreeCapacity = {}
 	for server in servers:
 		if server not in metrics:
 			continue  # No recent scrape, so its load is unknown
 
-		free[server] = get_free_capacity(metrics[server], settings.thresholds) * weights[server]
-		if not free[server]:
-			continue  # Full
+		capacity = get_free_capacity(metrics[server], settings["thresholds"])
+		if capacity:  # A full server is left out
+			free[server] = capacity
 
-		if has_ramping_build(get_active_builds(server), ramp_start):
-			ramping.append(server)
-		else:
-			not_ramping.append(server)
-
-	# A ramping server's load does not show its newest build yet, so it goes after the others
-	not_ramping.sort(key=lambda server: free[server], reverse=True)
-	ramping.sort(key=lambda server: free[server], reverse=True)
-	return {server: free[server] for server in not_ramping + ramping}
+	return free
 
 
-def has_ramping_build(builds: list[frappe._dict], ramp_start: datetime) -> bool:
+def get_room(free: FreeCapacity, settings: SchedulerSettings, ramp_start: datetime) -> Room:
+	"""server -> room left once its ramping builds show: free capacity less the ramp cost of each.
+	Prometheus does not see a ramping build's load yet, so this is the estimate in its place.
+	Keeps the order of free, which assign_servers uses to break ties."""
+	return {
+		server: room - count_ramping_builds(get_active_builds(server), ramp_start) * settings["ramp_cost"]
+		for server, room in free.items()
+	}
+
+
+def count_ramping_builds(builds: list[ActiveBuild], ramp_start: datetime) -> int:
 	"""A ramping build's load does not show on its server yet"""
-	for build in builds:
-		if build.status == "Pending":
-			return True
-		if build.build_start and build.build_start > ramp_start:
-			return True
-	return False
+	return sum(
+		1
+		for build in builds
+		if build["status"] == "Pending" or (build["build_start"] and build["build_start"] > ramp_start)
+	)
 
 
-def get_active_builds(server: str) -> list[frappe._dict]:
+def get_active_builds(server: str) -> list[ActiveBuild]:
 	return frappe.get_all(
 		"Deploy Candidate Build",
 		filters={
@@ -234,7 +245,7 @@ def get_preferred_server(group: str | None, platform: str) -> str | None:
 	return None if pruned else server
 
 
-def rank_servers_by_build_count(platform: str) -> dict[str, float]:
+def rank_servers_by_build_count(platform: str) -> FreeCapacity:
 	"""Fallback when Prometheus is down: fewest active builds first, all counted as equally free"""
 	servers = frappe.get_all(
 		"Server",
@@ -251,41 +262,46 @@ def rank_servers_by_build_count(platform: str) -> dict[str, float]:
 
 
 def dispatch_pending_builds():
-	"""Runs every 5 seconds: give every waiting build a server, more of them to the freer servers.
+	"""Runs every 5 seconds: give waiting builds a server, more of them to the roomier and faster servers.
 	Does nothing while builds are suspended."""
 	if not frappe.db.get_single_value("Press Settings", "use_live_load_build_scheduler") or is_suspended():
 		return
 
 	settings = get_scheduler_settings()
-	waiting = frappe.get_all(
+	waiting: list[WaitingBuild] = frappe.get_all(
 		"Deploy Candidate Build",
 		{"status": "Pending", "build_server": ("is", "not set")},
 		["name", "platform", "group", "no_cache"],
 		order_by="pending_start asc",
 	)
-	# One cut-off for the whole run, so ranking and affinity agree on which servers are ramping
-	ramp_start = now_datetime() - timedelta(minutes=settings.ramp_window)
-	for platform in {build.platform for build in waiting}:
-		builds = [build for build in waiting if build.platform == platform]
-		free = rank_servers(platform, settings, ramp_start)
+	ramp_start = now_datetime() - timedelta(minutes=settings["ramp_window"])
+	for platform in {build["platform"] for build in waiting}:
+		builds = [build for build in waiting if build["platform"] == platform]
+		free = get_free_capacities(platform, settings)
 		if free is None:
 			# Prometheus is down: rank by build count instead of load
 			free = rank_servers_by_build_count(platform)
 
 		# Prometheus says how free each server is; the agent's live check only says yes or no
-		free = {server: room for server, room in free.items() if accepts(server, settings.thresholds)}
+		free = {
+			server: capacity for server, capacity in free.items() if accepts(server, settings["thresholds"])
+		}
 		if not free:
 			continue
 
-		assigned = assign_servers(builds, free, ramp_start)
+		room = get_room(free, settings, ramp_start)
+		weights = get_speed_weights(list(free), settings["speed_window"])
+		assigned = assign_servers(builds, room, weights, settings["ramp_cost"])
 		# Start them oldest first, whichever server each got
 		for build in builds:
-			if build.name not in assigned:
+			if build["name"] not in assigned:
 				continue
-			frappe.db.set_value("Deploy Candidate Build", build.name, "build_server", assigned[build.name])
+			frappe.db.set_value(
+				"Deploy Candidate Build", build["name"], "build_server", assigned[build["name"]]
+			)
 			frappe.enqueue_doc(
 				"Deploy Candidate Build",
-				build.name,
+				build["name"],
 				"start_build",
 				queue="build",
 				enqueue_after_commit=True,
@@ -293,63 +309,35 @@ def dispatch_pending_builds():
 
 
 def assign_servers(
-	builds: list[frappe._dict], free: dict[str, float], ramp_start: datetime
-) -> dict[str, str]:
-	"""Build name -> server for waiting builds of one platform, oldest first, servers in rank order.
-	A build goes back to the server that ran its group's last build while that server has room."""
-	# Each server's share of the waiting builds follows how free it is
-	total = sum(free.values())
-	shares = {server: int(len(builds) * room / total) for server, room in free.items()}
-	# Rounding down leaves a few builds over: one each to the servers ranked first
-	for server in list(free)[: len(builds) - sum(shares.values())]:
-		shares[server] += 1
+	builds: list[WaitingBuild], room: Room, weights: SpeedWeights, ramp_cost: float
+) -> Assignments:
+	"""Build name -> server for waiting builds of one platform, oldest first.
+	Builds left once no server has room wait for the next run."""
+	room = dict(room)  # Lowered below as builds are handed out
+	# Builds get their servers only after the run, so a group's history does not change within it
+	preferred_server = cache(get_preferred_server)
+	assigned: Assignments = {}
+	for build in builds:
+		preferred = None if build["no_cache"] else preferred_server(build["group"], build["platform"])
+		server = pick_server(preferred, room, weights)
+		if not server:
+			break
 
-	assigned, affinity = assign_affinity_builds(builds, free, shares, ramp_start)
-
-	# The oldest of the rest go to the server ranked first
-	rest = [build for build in builds if build.name not in assigned]
-	for server in free:
-		share = max(shares[server] - affinity[server], 0)
-		for build in rest[:share]:
-			assigned[build.name] = server
-		rest = rest[share:]
-
-	# Builds pushed out by a lone build that followed its cache: one each to the servers ranked first
-	for build, server in zip(rest, free, strict=False):
-		assigned[build.name] = server
+		assigned[build["name"]] = server
+		room[server] -= ramp_cost  # The build ramps too, so it counts against its server's room
 
 	return assigned
 
 
-def assign_affinity_builds(
-	builds: list[frappe._dict], free: dict[str, float], shares: dict[str, int], ramp_start: datetime
-) -> tuple[dict[str, str], Counter[str]]:
-	"""Builds that go back to the server that ran their group's last build, and how many each server took.
+def pick_server(preferred: str | None, room: Room, weights: SpeedWeights) -> str | None:
+	"""The preferred server while it has room, so the build reuses its cache.
+	Otherwise the server with the highest room times speed weight. None when no server has room."""
+	with_room = [server for server in room if room[server] > 0]
+	if preferred in with_room:
+		return preferred
 
-	Those builds count against the server's share, so a burst of them does not pile onto one server.
-	A lone build may follow its cache even when rounding gives its server a share of 0."""
-	assigned: dict[str, str] = {}
-	affinity: Counter[str] = Counter()
-	# Builds get their servers only after the run, so history and ramp stay the same within it
-	preferred_by_group: dict[tuple[str, str], str | None] = {}
-	ramping: dict[str, bool] = {}
-	for build in builds:
-		if build.no_cache:
-			continue
-		key = (build.group, build.platform)
-		if key not in preferred_by_group:
-			preferred_by_group[key] = get_preferred_server(build.group, build.platform)
-		preferred = preferred_by_group[key]
-		if not preferred or preferred not in free or affinity[preferred] >= max(shares[preferred], 1):
-			continue
-		# A ramping server's load does not show its newest build yet: affinity must not stack builds on it
-		if preferred not in ramping:
-			ramping[preferred] = has_ramping_build(get_active_builds(preferred), ramp_start)
-		if not ramping[preferred]:
-			assigned[build.name] = preferred
-			affinity[preferred] += 1
-
-	return assigned, affinity
+	# max keeps the first of equal scores: fewest active builds first in the fallback
+	return max(with_room, key=lambda server: room[server] * weights[server], default=None)
 
 
 def send_waiting_builds_when_scheduler_is_off():

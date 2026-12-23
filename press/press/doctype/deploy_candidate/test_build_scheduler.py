@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections import Counter
 from contextlib import ExitStack
 from datetime import timedelta
 from unittest.mock import Mock, patch
@@ -18,13 +17,13 @@ from press.press.doctype.deploy_candidate.build_scheduler import (
 	accepts,
 	assign_servers,
 	dispatch_pending_builds,
-	get_active_builds,
+	get_free_capacities,
 	get_free_capacity,
 	get_preferred_server,
 	get_prometheus_metrics,
+	get_room,
 	get_scheduler_settings,
 	get_speed_weights,
-	rank_servers,
 	send_waiting_builds_when_scheduler_is_off,
 )
 from press.press.doctype.deploy_candidate.test_build_server_selection import open_cleanup_job
@@ -99,6 +98,7 @@ SETTINGS_FIELDS = (
 	"build_memory_threshold",
 	"build_ramp_window",
 	"build_speed_window",
+	"build_ramp_cost",
 )
 
 
@@ -113,15 +113,24 @@ class TestSchedulerSettings(FrappeTestCase):
 		set_build_scheduler_defaults.execute()
 		settings = get_scheduler_settings()
 
-		self.assertEqual(settings.thresholds, {"io": 0.80, "cpu": 0.85, "memory": 0.85})
-		self.assertEqual(settings.ramp_window, 2)
-		self.assertEqual(settings.speed_window, 24)
+		self.assertEqual(settings["thresholds"], {"io": 0.80, "cpu": 0.85, "memory": 0.85})
+		self.assertEqual(settings["ramp_window"], 2)
+		self.assertEqual(settings["speed_window"], 24)
+		self.assertEqual(settings["ramp_cost"], 0.15)
 
 	def test_cleared_threshold_is_rejected_when_the_scheduler_is_on(self):
 		set_build_scheduler_defaults.execute()
 		settings = frappe.get_doc("Press Settings")
 		settings.use_live_load_build_scheduler = 1
 		settings.build_io_threshold = 0
+		self.assertRaises(frappe.ValidationError, settings.validate_build_scheduler_settings)
+
+	def test_ramp_cost_of_0_is_rejected_when_the_scheduler_is_on(self):
+		# At 0 one run would send every waiting build to the top server
+		set_build_scheduler_defaults.execute()
+		settings = frappe.get_doc("Press Settings")
+		settings.use_live_load_build_scheduler = 1
+		settings.build_ramp_cost = 0
 		self.assertRaises(frappe.ValidationError, settings.validate_build_scheduler_settings)
 
 	def test_patch_keeps_values_already_set(self):
@@ -132,8 +141,8 @@ class TestSchedulerSettings(FrappeTestCase):
 		set_build_scheduler_defaults.execute()
 		settings = get_scheduler_settings()
 
-		self.assertEqual(settings.thresholds["io"], 0.6)
-		self.assertEqual(settings.ramp_window, 5)
+		self.assertEqual(settings["thresholds"]["io"], 0.6)
+		self.assertEqual(settings["ramp_window"], 5)
 
 
 class TestStuckBuildRetry(FrappeTestCase):
@@ -229,65 +238,58 @@ class TestLiveMetrics(FrappeTestCase):
 		self.assertIsNone(self.live_metrics(None, None, None, connection=None))
 
 
-class TestRankServers(BuildServersTestCase):
-	def rank(self, prometheus):
+class TestFreeCapacities(BuildServersTestCase):
+	def free(self, prometheus):
 		with self.with_load(prometheus):
-			ranked = rank_servers(
-				"x86_64", self.settings, now_datetime() - timedelta(minutes=self.settings.ramp_window)
-			)
-		return None if ranked is None else list(ranked)
+			return get_free_capacities("x86_64", self.settings)
 
-	def test_least_loaded_first(self):
-		ranked = self.rank(
+	def test_each_server_gets_the_room_left_on_its_busiest_signal(self):
+		free = self.free(
 			{self.a: capacity(cpu=0.51), self.b: capacity(io_busy=0.76), self.c: capacity(io_busy=0.44)}
 		)
-		self.assertEqual(ranked, [self.c, self.a, self.b])
+		self.assertEqual(
+			{server: round(room, 2) for server, room in free.items()},
+			{self.a: 0.4, self.b: 0.05, self.c: 0.45},
+		)
 
 	def test_full_server_is_left_out(self):
-		self.assertEqual(self.rank({self.a: capacity(io_busy=0.80), self.b: capacity()}), [self.b])
+		self.assertEqual(set(self.free({self.a: capacity(io_busy=0.80), self.b: capacity()})), {self.b})
 
 	def test_server_missing_from_prometheus_is_left_out(self):
-		self.assertEqual(self.rank({self.b: capacity()}), [self.b])
+		self.assertEqual(set(self.free({self.b: capacity()})), {self.b})
 
 	def test_none_when_prometheus_cannot_answer(self):
-		self.assertIsNone(self.rank(None))
+		self.assertIsNone(self.free(None))
 
 	def test_server_in_cleanup_is_left_out(self):
 		open_cleanup_job(self.a)
-		self.assertEqual(self.rank({self.a: capacity(), self.b: capacity(cpu=0.5)}), [self.b])
+		self.assertEqual(set(self.free({self.a: capacity(), self.b: capacity(cpu=0.5)})), {self.b})
 
-	def test_server_with_a_ramping_build_goes_after_the_others(self):
+
+class TestRoom(BuildServersTestCase):
+	def room(self, free):
+		return get_room(free, self.settings, now_datetime() - timedelta(minutes=self.settings["ramp_window"]))
+
+	def test_server_without_ramping_builds_keeps_its_free_capacity(self):
+		self.assertEqual(self.room({self.a: 0.6}), {self.a: 0.6})
+
+	def test_each_ramping_build_takes_the_ramp_cost_off_the_room(self):
 		insert_build("Preparing", self.a, started_minutes_ago=1)
-		ranked = self.rank({self.a: capacity(), self.b: capacity(cpu=0.5)})
-		self.assertEqual(ranked, [self.b, self.a])
+		insert_build("Running", self.a, started_minutes_ago=1)
+		self.assertAlmostEqual(self.room({self.a: 1.0})[self.a], 0.7)
 
-	def test_server_given_a_build_that_has_not_started_counts_as_ramping(self):
+	def test_build_given_a_server_that_has_not_started_counts_as_ramping(self):
 		insert_build("Pending", self.a)
-		ranked = self.rank({self.a: capacity(), self.b: capacity(cpu=0.5)})
-		self.assertEqual(ranked, [self.b, self.a])
-
-	def test_faster_server_ranks_first_at_equal_load(self):
-		insert_finished_build(self.a, 600)
-		insert_finished_build(self.b, 300)
-		self.assertEqual(self.rank({self.a: capacity(), self.b: capacity()}), [self.b, self.a])
-
-	def test_speed_window_comes_from_settings(self):
-		insert_finished_build(self.a, 600, hours_ago=2)
-		insert_finished_build(self.b, 300, hours_ago=2)
-		self.settings.speed_window = 1
-		self.assertEqual(self.rank({self.a: capacity(), self.b: capacity(cpu=0.3)}), [self.a, self.b])
-
-	def test_speed_can_outweigh_load(self):
-		# a is 0.5 free, b 0.3 free but twice as fast
-		insert_finished_build(self.a, 600)
-		insert_finished_build(self.b, 300)
-		ranked = self.rank({self.a: capacity(cpu=0.425), self.b: capacity(cpu=0.595)})
-		self.assertEqual(ranked, [self.b, self.a])
+		self.assertAlmostEqual(self.room({self.a: 1.0})[self.a], 0.85)
 
 	def test_build_older_than_the_ramp_window_is_not_ramping(self):
 		insert_build("Running", self.a, started_minutes_ago=3)
-		ranked = self.rank({self.a: capacity(), self.b: capacity(cpu=0.5)})
-		self.assertEqual(ranked, [self.a, self.b])
+		self.assertEqual(self.room({self.a: 1.0}), {self.a: 1.0})
+
+	def test_ramp_cost_comes_from_settings(self):
+		insert_build("Pending", self.a)
+		self.settings["ramp_cost"] = 0.4
+		self.assertAlmostEqual(self.room({self.a: 1.0})[self.a], 0.6)
 
 
 def insert_finished_build(
@@ -482,15 +484,55 @@ class TestPreBuild(BuildServersTestCase):
 
 
 class TestAssignServers(BuildServersTestCase):
-	def assign(self, builds):
+	def assign(self, builds, room, weights=None):
 		waiting = frappe.get_all(
 			"Deploy Candidate Build",
 			{"name": ("in", builds)},
 			["name", "platform", "group", "no_cache"],
 			order_by="pending_start asc",
 		)
-		ramp_start = now_datetime() - timedelta(minutes=self.settings.ramp_window)
-		return assign_servers(waiting, {self.a: 1.0, self.b: 1.0}, ramp_start)
+		weights = weights or {server: 1.0 for server in room}
+		return assign_servers(waiting, room, weights, ramp_cost=0.15)
+
+	def waiting(self, count):
+		return [
+			insert_build(pending_start=now_datetime() - timedelta(minutes=count - i)) for i in range(count)
+		]
+
+	def test_each_build_handed_out_lowers_its_server_room(self):
+		builds = self.waiting(3)
+		assigned = self.assign(builds, {self.a: 1.0, self.b: 0.9})
+		# a 1.0 -> 0.85, then b 0.9 -> 0.75, then a 0.85
+		self.assertEqual([assigned[build] for build in builds], [self.a, self.b, self.a])
+
+	def test_score_is_room_times_speed_weight(self):
+		(build,) = self.waiting(1)
+		assigned = self.assign([build], {self.a: 0.5, self.b: 0.3}, weights={self.a: 1.0, self.b: 2.0})
+		self.assertEqual(assigned[build], self.b)
+
+	def test_ties_go_to_the_server_that_comes_first(self):
+		(build,) = self.waiting(1)
+		self.assertEqual(self.assign([build], {self.b: 1.0, self.a: 1.0})[build], self.b)
+
+	def test_server_without_room_gets_no_builds(self):
+		builds = self.waiting(2)
+		self.assertEqual(self.assign(builds, {self.a: 0.0, self.b: -0.1}), {})
+
+	def test_builds_wait_once_room_runs_out(self):
+		builds = self.waiting(3)
+		assigned = self.assign(builds, {self.a: 0.25})
+		# 0.25 -> 0.10 -> -0.05: the third build waits for the next run
+		self.assertEqual(assigned, {builds[0]: self.a, builds[1]: self.a})
+
+	def test_affinity_follows_the_preferred_server_while_it_has_room(self):
+		insert_build("Success", self.b, group="group-1", started_minutes_ago=60)
+		build = insert_build(group="group-1")
+		self.assertEqual(self.assign([build], {self.a: 1.0, self.b: 0.2})[build], self.b)
+
+	def test_affinity_skips_the_preferred_server_without_room(self):
+		insert_build("Success", self.b, group="group-1", started_minutes_ago=60)
+		build = insert_build(group="group-1")
+		self.assertEqual(self.assign([build], {self.a: 1.0, self.b: 0.0})[build], self.a)
 
 	def test_history_is_read_once_per_group_and_platform(self):
 		insert_build("Success", self.a, group="group-1", started_minutes_ago=60)
@@ -499,19 +541,8 @@ class TestAssignServers(BuildServersTestCase):
 			for i in range(3)
 		]
 		with patch(f"{MODULE}.get_preferred_server", wraps=get_preferred_server) as lookup:
-			self.assign(builds)
+			self.assign(builds, {self.a: 1.0, self.b: 1.0})
 		self.assertEqual(lookup.call_count, 1)
-
-	def test_ramp_is_checked_once_per_server(self):
-		for i in range(3):
-			insert_build("Success", self.a, group=f"group-{i}", started_minutes_ago=60)
-		builds = [
-			insert_build(group=f"group-{i}", pending_start=now_datetime() - timedelta(minutes=i))
-			for i in range(3)
-		]
-		with patch(f"{MODULE}.get_active_builds", wraps=get_active_builds) as active:
-			self.assign(builds)
-		self.assertEqual([call.args for call in active.call_args_list], [(self.a,)])
 
 
 @patch("press.press.doctype.deploy_candidate.build_scheduler.frappe.enqueue_doc")
@@ -546,12 +577,57 @@ class TestDispatchPendingBuilds(BuildServersTestCase):
 		self.assertEqual(self.started(enqueue_doc), [first, second])
 
 	def test_freer_server_gets_more_builds(self, enqueue_doc):
-		builds = [insert_build(pending_start=now_datetime() - timedelta(minutes=10 - i)) for i in range(10)]
+		builds = [insert_build(pending_start=now_datetime() - timedelta(minutes=6 - i)) for i in range(6)]
 		roomy = capacity(io_busy=0.08, cpu=0.085, memory=0.085)  # load 0.1, 0.9 free
 		busy = capacity(io_busy=0.64, cpu=0.68, memory=0.68)  # load 0.8, 0.2 free
 		self.dispatch({self.a: roomy, self.b: busy})
-		# Oldest first to the freest: shares of 10 builds by 0.9 : 0.2, plus the one rounding leaves over
-		self.assertEqual([self.server_of(build) for build in builds], [self.a] * 9 + [self.b])
+		# a's room drops by 0.15 a build: 0.9, 0.75, 0.6, 0.45, 0.3, then 0.15 is below b's 0.2
+		self.assertEqual([self.server_of(build) for build in builds], [self.a] * 5 + [self.b])
+
+	def test_builds_wait_when_room_runs_out(self, enqueue_doc):
+		builds = [insert_build(pending_start=now_datetime() - timedelta(minutes=8 - i)) for i in range(8)]
+		self.dispatch({self.a: capacity()})
+		# 0.875 free takes six builds at 0.15 each; the last two wait for the next run
+		self.assertEqual([self.server_of(build) for build in builds], [self.a] * 6 + [None] * 2)
+		self.assertEqual(self.started(enqueue_doc), builds[:6])
+
+	def test_ramping_server_with_more_room_takes_the_build(self, enqueue_doc):
+		insert_build("Preparing", self.a, started_minutes_ago=1)
+		build = insert_build()
+		# a: 0.875 free less 0.15 for its ramping build; b: about 0.41 free
+		self.dispatch({self.a: capacity(), self.b: capacity(cpu=0.5)})
+		self.assertEqual(self.server_of(build), self.a)
+
+	def test_ramping_server_with_less_room_does_not_take_the_build(self, enqueue_doc):
+		insert_build("Preparing", self.a, started_minutes_ago=1)
+		insert_build("Pending", self.a)
+		build = insert_build()
+		# a: 0.875 free less 0.3 for two ramping builds; b: 0.75 free
+		self.dispatch({self.a: capacity(), self.b: capacity(io_busy=0.2)})
+		self.assertEqual(self.server_of(build), self.b)
+
+	def test_faster_server_takes_the_build_at_equal_load(self, enqueue_doc):
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 300)
+		build = insert_build()
+		self.dispatch({self.a: capacity(), self.b: capacity()})
+		self.assertEqual(self.server_of(build), self.b)
+
+	def test_speed_can_outweigh_load(self, enqueue_doc):
+		# a is 0.5 free, b 0.3 free but twice as fast
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 300)
+		build = insert_build()
+		self.dispatch({self.a: capacity(cpu=0.425), self.b: capacity(cpu=0.595)})
+		self.assertEqual(self.server_of(build), self.b)
+
+	def test_speed_window_comes_from_settings(self, enqueue_doc):
+		insert_finished_build(self.a, 600, hours_ago=2)
+		insert_finished_build(self.b, 300, hours_ago=2)
+		frappe.db.set_single_value("Press Settings", "build_speed_window", 1)
+		build = insert_build()
+		self.dispatch({self.a: capacity(), self.b: capacity(cpu=0.3)})
+		self.assertEqual(self.server_of(build), self.a)
 
 	def past_build(self, server, group="group-1"):
 		return insert_build("Success", server, group=group, started_minutes_ago=60)
@@ -577,21 +653,21 @@ class TestDispatchPendingBuilds(BuildServersTestCase):
 		)
 		self.assertEqual(self.server_of(build), self.b)
 
-	def test_affinity_skips_a_server_that_just_took_a_build(self, enqueue_doc):
-		# A ramping server's load does not show its newest build yet, so it must not take another on affinity
+	def test_affinity_follows_a_ramping_server_with_room(self, enqueue_doc):
 		self.past_build(self.a)
 		insert_build("Preparing", self.a, started_minutes_ago=1)
 		build = insert_build(group="group-1")
-		self.dispatch({self.a: capacity(), self.b: capacity(cpu=0.5)})
-		self.assertEqual(self.server_of(build), self.b)
+		self.dispatch({self.a: capacity(), self.b: capacity()})
+		self.assertEqual(self.server_of(build), self.a)
 
-	def test_affinity_skips_a_ramping_server_when_prometheus_cannot_answer(self, enqueue_doc):
+	def test_affinity_skips_a_server_whose_ramping_builds_use_up_its_room(self, enqueue_doc):
+		# a: 0.25 free, less 0.3 for two ramping builds
 		self.past_build(self.a)
+		insert_build("Preparing", self.a, started_minutes_ago=1)
 		insert_build("Pending", self.a)
 		build = insert_build(group="group-1")
-		self.dispatch(None)
-		# Ranked by build count, a has one more than b and c
-		self.assertIn(self.server_of(build), (self.b, self.c))
+		self.dispatch({self.a: capacity(cpu=0.6375), self.b: capacity()})
+		self.assertEqual(self.server_of(build), self.b)
 
 	def test_prune_since_the_last_build_sends_the_build_elsewhere_by_load(self, enqueue_doc):
 		self.past_build(self.a)
@@ -606,27 +682,16 @@ class TestDispatchPendingBuilds(BuildServersTestCase):
 		self.dispatch({self.a: capacity(cpu=0.5), self.b: capacity()})
 		self.assertEqual(self.server_of(build), self.b)
 
-	def test_affinity_builds_count_against_the_server_share(self, enqueue_doc):
+	def test_affinity_builds_use_up_the_server_room(self, enqueue_doc):
 		builds = []
 		for i in range(4):
 			self.past_build(self.a, group=f"group-{i}")
 			builds.append(
 				insert_build(group=f"group-{i}", pending_start=now_datetime() - timedelta(minutes=4 - i))
 			)
-		self.dispatch({self.a: capacity(), self.b: capacity()})
-		# Equally free, so shares are 2 and 2: a takes two of the builds that prefer it, b the rest
-		self.assertEqual(Counter(self.server_of(build) for build in builds), Counter({self.a: 2, self.b: 2}))
-
-	def test_other_builds_fill_what_affinity_leaves_of_a_share(self, enqueue_doc):
-		self.past_build(self.b)
-		affinity = insert_build(group="group-1", pending_start=now_datetime() - timedelta(minutes=4))
-		others = [insert_build(pending_start=now_datetime() - timedelta(minutes=3 - i)) for i in range(3)]
-		self.dispatch({self.a: capacity(), self.b: capacity()})
-		# Equal servers have no fixed rank order, so check counts, not positions
-		self.assertEqual(self.server_of(affinity), self.b)
-		self.assertEqual(
-			Counter(self.server_of(build) for build in [affinity, *others]), Counter({self.a: 2, self.b: 2})
-		)
+		# a: 0.25 free -> 0.10 -> -0.05, so it takes two of the builds that prefer it and b the rest
+		self.dispatch({self.a: capacity(cpu=0.6375), self.b: capacity()})
+		self.assertEqual([self.server_of(build) for build in builds], [self.a, self.a, self.b, self.b])
 
 	def test_builds_start_oldest_first_with_affinity(self, enqueue_doc):
 		self.past_build(self.b)
@@ -685,6 +750,15 @@ class TestDispatchPendingBuilds(BuildServersTestCase):
 		build = insert_build()
 		self.dispatch(None, agent={self.a: capacity(), self.b: capacity()})
 		self.assertEqual(self.server_of(build), self.a)
+
+	def test_fallback_charges_ramping_builds_too(self, enqueue_doc):
+		insert_build("Running", self.a, started_minutes_ago=1)
+		self.busy(self.b, 2)
+		self.busy(self.c, 3)
+		build = insert_build()
+		self.dispatch(None)
+		# a has the fewest builds, but its ramping build leaves it 0.85 against 1.0 on b and c
+		self.assertEqual(self.server_of(build), self.b)
 
 	def test_fallback_offers_the_build_to_the_next_server_when_one_declines(self, enqueue_doc):
 		self.busy(self.a, 2)
