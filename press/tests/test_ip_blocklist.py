@@ -1,6 +1,5 @@
 import json
 import runpy
-from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -16,6 +15,7 @@ from press.press.doctype.network_blocklist.network_blocklist import NetworkBlock
 from press.press.doctype.press_settings.test_press_settings import create_test_press_settings
 from press.press.doctype.proxy_server.test_proxy_server import create_test_proxy_server
 from press.security import ip_blocklist
+from press.tests.test_staff_role_scopes import create_staff_user
 from press.utils.test import foreground_enqueue_doc
 
 
@@ -37,10 +37,10 @@ class TestIPBlocklist(FrappeTestCase):
 		self.settings.save()
 		frappe.db.delete("Network Blocklist")
 		self.clear_cache()
-		# The names are unix times, so each new list needs its own second
+		frappe.db.delete("Network Blocklist Exception")
 		clock = patch(
 			"press.press.doctype.network_blocklist.network_blocklist.time",
-			Mock(time=Mock(side_effect=count(1798000000))),
+			Mock(time=Mock(return_value=1798000000)),
 		)
 		clock.start()
 		self.addCleanup(clock.stop)
@@ -142,6 +142,73 @@ class TestIPBlocklist(FrappeTestCase):
 			self.settings.save()
 			ip_blocklist.get.clear_cache()
 			self.assertEqual(ip_blocklist.get(), ["1.10.16.0/20", "2a06:e480::/29"])
+
+	def except_network(self, network):
+		return frappe.get_doc(
+			doctype="Network Blocklist Exception", network=network, reason="False positive"
+		).insert()
+
+	def get_new_list(self):
+		ip_blocklist.get.clear_cache()
+		return ip_blocklist.get()
+
+	def test_exception_unblocks_only_its_part_of_a_blocked_network_until_someone_deletes_it(self):
+		self.refresh("1.10.16.0/22")
+
+		with responses.RequestsMock():
+			exception = self.except_network("1.10.17.9/24")
+			self.assertEqual(exception.network, "1.10.17.0/24")
+			self.assertEqual(self.get_new_list(), ["1.10.16.0/24", "1.10.18.0/23", "2a06:e480::/29"])
+
+			exception.network = "1.10.18.0/23"
+			exception.save()
+			self.assertEqual(self.get_new_list(), ["1.10.16.0/23", "2a06:e480::/29"])
+
+			exception.delete()
+			self.assertEqual(self.get_new_list(), ["1.10.16.0/22", "2a06:e480::/29"])
+
+	def test_security_sre_and_l2_support_can_read_lists_and_change_exceptions_and_l1_support_cannot(self):
+		self.refresh("1.10.16.0/22")
+
+		for profile in (
+			"Press Security Engineer",
+			"Press Site Reliability Engineer",
+			"Press Support Engineer",
+		):
+			with self.subTest(profile=profile), self.set_user(create_staff_user(profile)):
+				self.assertTrue(frappe.has_permission("Network Blocklist", "read"))
+				self.assertFalse(frappe.has_permission("Network Blocklist", "write"))
+				exception = self.except_network("1.10.16.0/23")
+				self.assertEqual(self.get_new_list(), ["1.10.18.0/23", "2a06:e480::/29"])
+				exception.reason = "Used by a customer"
+				exception.save()
+				exception.delete()
+				self.assertEqual(self.get_new_list(), ["1.10.16.0/22", "2a06:e480::/29"])
+
+		with self.set_user(create_staff_user("Press Support L1")):
+			self.assertFalse(frappe.has_permission("Network Blocklist", "read"))
+			self.assertRaises(frappe.PermissionError, self.except_network, "1.10.16.0/23")
+
+	def test_exception_applies_to_blocked_ips_to_smaller_networks_and_to_later_downloads(self):
+		self.settings.blocked_ips = "198.51.100.7"
+		self.settings.save()
+		self.except_network("198.51.100.0/24")
+		self.except_network("2a06:e480::/29")
+
+		self.refresh("1.10.16.0/20")
+
+		self.assertEqual(ip_blocklist.get(), ["1.10.16.0/20"])
+
+	def test_exception_rejects_a_value_that_is_invalid_or_too_wide_or_that_exists(self):
+		self.except_network("203.0.113.7")
+
+		for network, message in (
+			("frappe.cloud", "frappe.cloud is not an IP address or network"),
+			("203.0.113.7 203.0.113.8", "is not an IP address or network"),
+			("0.0.0.0/0", "0.0.0.0/0 is too wide"),
+		):
+			self.assertRaisesRegex(frappe.ValidationError, message, self.except_network, network)
+		self.assertRaises(frappe.UniqueValidationError, self.except_network, "203.0.113.7/32")
 
 	def test_log_settings_deletes_lists_after_30_days_and_keeps_newer_lists(self):
 		self.refresh("1.10.16.0/20")

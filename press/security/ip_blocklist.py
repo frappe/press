@@ -48,7 +48,7 @@ def refresh():
 
 
 def rebuild():
-	"""Apply a change of the Blocked IPs without a download."""
+	"""Apply a change of the Blocked IPs or the exceptions without a download."""
 	spamhaus = last("spamhaus_networks")
 	if spamhaus is not None:
 		create(spamhaus.split())
@@ -67,7 +67,7 @@ def last(field: str) -> str | None:
 def blockable_networks(spamhaus: list[str]) -> list[str]:
 	protected = protected_networks()
 	networks = [network for network in parse([*spamhaus, *own_ips()]) if is_blockable(network, protected)]
-	return [str(network) for network in merge(networks)]
+	return [str(network) for network in merge(exclude(networks, exceptions()))]
 
 
 def fetch(url: str) -> list[str]:
@@ -83,6 +83,10 @@ def own_ips() -> list[str]:
 	return fail2ban.parse_ips(frappe.db.get_single_value("Press Settings", "blocked_ips"))
 
 
+def exceptions() -> list[Network]:
+	return parse(frappe.get_all("Network Blocklist Exception", pluck="network"))
+
+
 def protected_networks() -> list[Network]:
 	production_ips = fail2ban.parse_ips(frappe.db.get_single_value("Press Settings", "production_server_ip"))
 	if not production_ips:
@@ -96,9 +100,15 @@ def press_host_ips() -> set[str]:
 
 
 def is_blockable(network: Network, protected: list[Network]) -> bool:
-	return network.prefixlen >= WIDEST_PREFIX[network.version] and not any(
-		network.version == other.version and network.overlaps(other) for other in protected
-	)
+	return not is_too_wide(network) and not any(overlaps(network, other) for other in protected)
+
+
+def is_too_wide(network: Network) -> bool:
+	return network.prefixlen < WIDEST_PREFIX[network.version]
+
+
+def overlaps(network: Network, other: Network) -> bool:
+	return network.version == other.version and network.overlaps(other)
 
 
 def validate_ips(value):
@@ -109,6 +119,21 @@ def validate_ips(value):
 			frappe.throw(
 				f"{network} in Blocked IPs is too wide, or includes a private network, Press, a proxy or a bastion."
 			)
+
+
+def exclude(networks: list[Network], exceptions: list[Network]) -> list[Network]:
+	for exception in exceptions:
+		networks = [rest for network in networks for rest in cut(network, exception)]
+	return networks
+
+
+def cut(network: Network, exception: Network) -> list[Network]:
+	"""The parts of the network outside the exception. They stay blocked."""
+	if not overlaps(network, exception):
+		return [network]
+	if network.prefixlen >= exception.prefixlen:
+		return []
+	return list(network.address_exclude(exception))  # type: ignore[arg-type]
 
 
 def merge(networks: list[Network]) -> list[Network]:
