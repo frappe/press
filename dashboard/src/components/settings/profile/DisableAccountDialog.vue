@@ -18,10 +18,15 @@
 			</div>
 
 			<div v-else class="space-y-4">
-				<div :id="consequencesId" class="text-p-base text-ink-gray-7">
-					<p>
-						{{ deleting ? 'When you confirm:' : 'By confirming this action:' }}
-					</p>
+				<p
+					v-if="deleting"
+					:id="consequencesId"
+					class="text-p-base text-ink-gray-7"
+				>
+					{{ deletionText }}
+				</p>
+				<div v-else :id="consequencesId" class="text-p-base text-ink-gray-7">
+					<p>By confirming this action:</p>
 					<ul class="mt-2 list-disc space-y-1.5 pl-5 marker:text-ink-gray-4">
 						<li v-for="line in consequences" :key="line">{{ line }}</li>
 					</ul>
@@ -148,6 +153,7 @@ import { Checkbox, createResource, ErrorMessage, FormControl } from 'frappe-ui'
 import { computed, ref, useId, watch } from 'vue'
 import { session } from '../../../data/session'
 import { getTeam } from '../../../data/team'
+import { describeDeletion } from '../../../utils/accountDeletion'
 import dayjs, { dayjsLocal } from '../../../utils/dayjs'
 import DisableAccountChecklist from './DisableAccountChecklist.vue'
 
@@ -223,14 +229,11 @@ const icon = computed(() =>
 		: { name: 'pause-circle', appearance: 'warning' },
 )
 
+const deletionText = computed(() =>
+	describeDeletion(requirements.data?.totals, deletionDate.value),
+)
+
 const consequences = computed(() => {
-	if (deleting.value) {
-		return [
-			'Your account is disabled now, and billing stops.',
-			`Your active sites are suspended now, and archived on ${deletionDate.value}.`,
-			`You can log in and restore the account until ${deletionDate.value}.`,
-		]
-	}
 	const archived = archiveDays.value
 		? ` after ${archiveDays.value} days`
 		: ' later'

@@ -1,6 +1,7 @@
 # Copyright (c) 2026, Frappe and Contributors
 # See license.txt
 
+from functools import partial
 from unittest.mock import Mock, patch
 
 import frappe
@@ -224,7 +225,7 @@ class TestScheduledDeletion(IntegrationTestCase):
 
 	def test_requirements_list_each_owned_team_with_its_blockers(self):
 		with patch.object(schedule, "count_active", return_value=2):
-			rows = get_deletion_requirements(self.email)
+			rows = get_deletion_requirements(self.email)["teams"]
 
 		self.assertEqual({row["team"] for row in rows}, {self.team.name, self.second_team.name})
 		self.assertEqual((rows[0]["servers"], rows[0]["unpaid_invoices"]), (2, False))
@@ -261,16 +262,21 @@ class TestScheduleAccountDeletionAPI(IntegrationTestCase):
 	def get_enabled(self, *teams) -> list[int]:
 		return [frappe.db.get_value("Team", team.name, "enabled") for team in teams]
 
-	def test_a_member_who_is_not_the_owner_cannot_delete_the_account(self):
+	def test_a_user_cannot_disable_or_delete_their_account_from_a_team_they_do_not_own(self):
 		team = create_test_team()
-		member = str(create_test_team().user)
-		frappe.set_user(member)
+		own_team = create_test_team()
+		frappe.set_user(str(own_team.user))
 
-		with patch.object(account, "get_current_team", return_value=team):
-			self.assertRaisesRegex(
-				frappe.ValidationError,
-				"Only the team owner can delete this account",
-				account.schedule_account_deletion,
-			)
+		for action, call in (
+			("disable", partial(account.disable_account, None)),
+			("delete", account.schedule_account_deletion),
+		):
+			with self.subTest(action=action), patch.object(account, "get_current_team", return_value=team):
+				self.assertRaisesRegex(
+					frappe.ValidationError,
+					f"You can only {action} your account from a team you own. Switch to your own team.",
+					call,
+				)
 
-		self.assertFalse(frappe.db.exists(DOCTYPE, {"email": team.user}))
+		self.assertEqual(self.get_enabled(team, own_team), [1, 1])
+		self.assertFalse(frappe.db.exists(DOCTYPE, {"email": ("in", (team.user, own_team.user))}))
