@@ -2445,7 +2445,7 @@ def update_config(name, config):
 
 	site = frappe.get_doc("Site", name)
 	site.update_site_config(sanitized_config)
-	return list(filter(lambda x: not x.internal, site.configuration))
+	return site_config(name)
 
 
 @frappe.whitelist()
