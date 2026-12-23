@@ -836,6 +836,24 @@ class TestAgentJobNotifications(FrappeTestCase):
 		self.assertEqual(details["title"], "Site Migrate")
 
 	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_timed_out_update_does_not_blame_an_app_that_printed_a_warning(self):
+		site, bench = self.site_with_app("dummy_app")
+		job = self.update_job(
+			site,
+			bench,
+			"rq.timeouts.JobTimeoutException: Task exceeded maximum timeout value (14400 seconds)",
+		)
+		job.output = (
+			"/home/frappe/frappe-bench/apps/dummy_app/dummy_app/hooks.py:3: DeprecationWarning: old\n"
+			"Executing dummy_app.patches.fix_rates"
+		)
+
+		details = get_details(job, "", "")
+
+		self.assertFalse(details["is_actionable"])
+		self.assertEqual(details["title"], "Site Migrate")
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
 	def test_app_name_with_digits_is_not_skipped(self):
 		site, bench = self.site_with_app("dummy_app2")
 		job = self.update_job(
