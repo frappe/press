@@ -52,9 +52,6 @@
 		"paypal_enabled",
 		"column_break_123",
 		"razorpay_key_secret",
-<<<<<<< HEAD
-=======
-		"razorpay_max_order_amount_inr",
 		"bank_transfer_section",
 		"bank_account_name",
 		"bank_name",
@@ -62,7 +59,6 @@
 		"column_break_bank_transfer",
 		"bank_account_number",
 		"bank_ifsc_code",
->>>>>>> 07b4001 (feat(enterprise-contract): Sell Enterprise Warranty contracts per plan)
 		"erpnext_authentication",
 		"erpnext_url",
 		"erpnext_api_key",
@@ -480,14 +476,6 @@
 			"label": "Razorpay Key Secret"
 		},
 		{
-<<<<<<< HEAD
-=======
-			"description": "The most that one INR order can be, including GST. Leave empty for no check.",
-			"fieldname": "razorpay_max_order_amount_inr",
-			"fieldtype": "Currency",
-			"label": "Razorpay Max Order Amount (INR)"
-		},
-		{
 			"description": "Shown to INR customers who pay an Enterprise contract by NEFT/RTGS",
 			"fieldname": "bank_transfer_section",
 			"fieldtype": "Section Break",
@@ -523,7 +511,6 @@
 			"label": "IFSC Code"
 		},
 		{
->>>>>>> 07b4001 (feat(enterprise-contract): Sell Enterprise Warranty contracts per plan)
 			"collapsible": 1,
 			"fieldname": "erpnext_authentication",
 			"fieldtype": "Section Break",

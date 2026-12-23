@@ -284,11 +284,7 @@ scheduler_events = {
 		"press.press.doctype.server.server_monitoring.alert_on_failed_public_group_builds",
 		# "press.press.doctype.team.team.auto_trust_teams_with_consecutive_paid_invoices",
 		"press.press.doctype.database_server.database_server.upload_audit_logs_to_s3",
-<<<<<<< HEAD
-=======
-		"press.press.doctype.site_backup.site_backup.alert_if_backup_success_rate_is_low",
 		"press.press.doctype.enterprise_contract.signature_request.sync_signed_contracts",
->>>>>>> 29007b1 (feat(enterprise-contract): pick up the signed agreement from frappe.io hourly, with a Desk button to check now)
 	],
 	"hourly_long": [
 		"press.press.doctype.scheduled_deploy_settings.scheduled_deploy_settings.deploy_scheduled_release_groups",
