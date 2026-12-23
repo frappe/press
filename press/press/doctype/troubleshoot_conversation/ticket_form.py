@@ -124,14 +124,14 @@ def resource_values() -> dict:
 
 
 def resource_line(resource_type: str | None, resource: str | None) -> str:
-	"""The description's closing line: the picked site, bench or server, with its dashboard and desk pages."""
+	"""The description's first line: the picked site, bench or server, with its dashboard and desk pages."""
 	if not resource or resource_type not in RESOURCE_PAGES:
 		return ""
 	noun, folder = RESOURCE_PAGES[resource_type]
 	title = resource if resource_type == "Site" else frappe.db.get_value(resource_type, resource, "title")
 	dashboard = f"{get_url()}/dashboard/{folder}/{quote(resource, safe='')}"
 	desk = get_url_to_form(resource_type, resource)
-	return f"\n\n{noun}: {title or resource} ([dashboard]({dashboard})) ([desk]({desk}))"
+	return f"{noun}: {title or resource} ([dashboard]({dashboard})) ([desk]({desk}))\n\n"
 
 
 def choices(form: dict, fields: dict) -> dict:

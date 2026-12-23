@@ -91,7 +91,7 @@ class TestSupportTicket(TicketFormTestCase):
 		self.helpdesk.file_ticket.assert_called_once_with(
 			{
 				"subject": "Site is slow since 11am",
-				"description": "Edited by the user." + ticket_form.resource_line("Site", self.site),
+				"description": ticket_form.resource_line("Site", self.site) + "Edited by the user.",
 				"custom_app": "Frappe Cloud",
 				"custom_reference_module": "Custom",
 				"ticket_type": "Bug",
