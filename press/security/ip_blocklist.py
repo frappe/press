@@ -89,7 +89,7 @@ def fetch_artex() -> list[str]:
 	response.raise_for_status()
 	endpoints = [line for line in response.text.splitlines() if line and not line.startswith("#")]
 	if not endpoints:
-		frappe.throw(f"{ARTEX_URL} is empty")
+		frappe.throw(f"{ARTEX_URL} is empty. Check if ThreatBook moved the list, then change ARTEX_URL.")
 	ips = dict.fromkeys(endpoint.rpartition(":")[0] for endpoint in endpoints)
 	return [str(ipaddress.ip_network(ipaddress.ip_address(ip))) for ip in ips]
 
