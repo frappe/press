@@ -39,7 +39,7 @@ if typing.TYPE_CHECKING:
 INVESTIGATION_WINDOW = 5  # Use 5m timeframe
 DATABASE_RECOVERY_POLL_SECONDS = 30
 DATABASE_RECOVERY_TIMEOUT = datetime.timedelta(minutes=10)  # A reboot that takes longer needs a human
-REBOOT_CLOCK_MARGIN = datetime.timedelta(minutes=2)  # The reboot step saves after the reboot starts
+REBOOT_CLOCK_MARGIN = datetime.timedelta(minutes=2)  # The reboot step finishes after the reboot starts
 # ponytail: stuck Press Jobs stay Running for weeks, so only recent ones pause the actions
 RECENT_PRESS_JOB = datetime.timedelta(hours=6)
 RESOURCE_CAUSES = ("has_high_cpu_load", "has_high_memory_usage", "has_high_system_load")
@@ -377,6 +377,7 @@ class DatabaseInvestigationActions:
 			else:
 				virtual_machine_doc.reboot()
 			step.status = StepStatus.Success
+			step.finished_at = frappe.utils.now_datetime()
 		except Exception as e:
 			step.status = StepStatus.Failure
 			step.output = str(e)
@@ -391,14 +392,19 @@ class DatabaseInvestigationActions:
 			step.output = "The reboot failed, so MariaDB will not come back"
 			step.save()
 			return
+		if not reboot.finished_at:  # Rebooted before this field existed, so the wait has no start
+			step.status = StepStatus.Failure
+			step.output = "The time of the reboot is not known, so the wait cannot end"
+			step.save()
+			return
 
 		time.sleep(DATABASE_RECOVERY_POLL_SECONDS)
 		step.is_waiting = True
 		step.attempt = (step.attempt or 0) + 1
 		step.status = StepStatus.Running
-		if self._database_is_back_since(reboot.modified):
+		if self._database_is_back_since(reboot.finished_at):
 			step.status = StepStatus.Success
-		elif frappe.utils.now_datetime() - reboot.modified > DATABASE_RECOVERY_TIMEOUT:
+		elif frappe.utils.now_datetime() - reboot.finished_at > DATABASE_RECOVERY_TIMEOUT:
 			step.status = StepStatus.Failure
 			step.output = "MariaDB did not come back within the wait time"
 		step.save()
@@ -426,7 +432,7 @@ class DatabaseInvestigationActions:
 		return frappe.db.get_value(
 			"Action Step",
 			{"parent": self.investigator.name, "method_name": method.__name__},
-			["status", "modified"],
+			["status", "finished_at"],
 			as_dict=True,
 		)
 
