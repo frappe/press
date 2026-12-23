@@ -144,6 +144,8 @@ class TestProxyServerSSHHostCertificate(FrappeTestCase):
 		certificate = commands[1].removeprefix("echo ").split(" > ")[0].strip("'")
 		self.assertIn("host certificate", read_certificate(self, certificate)[0])
 		self.assertEqual(commands[2], "docker kill --signal HUP ssh")
+		# Without raw params, Ansible reads the "=" in the base64 of the certificate as a module parameter.
+		self.assertTrue(all(call.kwargs.get("raw_params") for call in run.call_args_list))
 
 	def test_renew_ssh_host_certificate_stops_when_the_host_key_cannot_be_read(self):
 		proxy = self._proxy_with_ca()
