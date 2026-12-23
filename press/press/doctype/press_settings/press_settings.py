@@ -56,6 +56,7 @@ class PressSettings(Document):
 		build_io_threshold: DF.Float
 		build_memory_threshold: DF.Float
 		build_ramp_window: DF.Int
+		build_speed_window: DF.Int
 		build_server: DF.Link | None
 		central_migration_server: DF.Link | None
 		certbot_directory: DF.Data

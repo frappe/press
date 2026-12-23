@@ -23,6 +23,7 @@ from press.press.doctype.deploy_candidate.build_scheduler import (
 	get_preferred_server,
 	get_prometheus_metrics,
 	get_scheduler_settings,
+	get_speed_weights,
 	rank_servers,
 	send_waiting_builds_when_scheduler_is_off,
 )
@@ -97,6 +98,7 @@ SETTINGS_FIELDS = (
 	"build_cpu_threshold",
 	"build_memory_threshold",
 	"build_ramp_window",
+	"build_speed_window",
 )
 
 
@@ -113,6 +115,7 @@ class TestSchedulerSettings(FrappeTestCase):
 
 		self.assertEqual(settings.thresholds, {"io": 0.80, "cpu": 0.85, "memory": 0.85})
 		self.assertEqual(settings.ramp_window, 2)
+		self.assertEqual(settings.speed_window, 24)
 
 	def test_cleared_threshold_is_rejected_when_the_scheduler_is_on(self):
 		set_build_scheduler_defaults.execute()
@@ -263,10 +266,105 @@ class TestRankServers(BuildServersTestCase):
 		ranked = self.rank({self.a: capacity(), self.b: capacity(cpu=0.5)})
 		self.assertEqual(ranked, [self.b, self.a])
 
+	def test_faster_server_ranks_first_at_equal_load(self):
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 300)
+		self.assertEqual(self.rank({self.a: capacity(), self.b: capacity()}), [self.b, self.a])
+
+	def test_speed_window_comes_from_settings(self):
+		insert_finished_build(self.a, 600, hours_ago=2)
+		insert_finished_build(self.b, 300, hours_ago=2)
+		self.settings.speed_window = 1
+		self.assertEqual(self.rank({self.a: capacity(), self.b: capacity(cpu=0.3)}), [self.a, self.b])
+
+	def test_speed_can_outweigh_load(self):
+		# a is 0.5 free, b 0.3 free but twice as fast
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 300)
+		ranked = self.rank({self.a: capacity(cpu=0.425), self.b: capacity(cpu=0.595)})
+		self.assertEqual(ranked, [self.b, self.a])
+
 	def test_build_older_than_the_ramp_window_is_not_ramping(self):
 		insert_build("Running", self.a, started_minutes_ago=3)
 		ranked = self.rank({self.a: capacity(), self.b: capacity(cpu=0.5)})
 		self.assertEqual(ranked, [self.a, self.b])
+
+
+def insert_finished_build(
+	server: str, seconds: int, hours_ago: float = 1, status: str = "Success", created_hours_ago=None
+):
+	end = now_datetime() - timedelta(hours=hours_ago)
+	start = end - timedelta(seconds=seconds)
+	created = now_datetime() - timedelta(hours=created_hours_ago) if created_hours_ago else start
+	return insert_build(status, server, build_start=start, build_end=end, creation=created)
+
+
+class TestSpeedWeights(BuildServersTestCase):
+	def weights(self, hours=24):
+		return get_speed_weights([self.a, self.b, self.c], hours)
+
+	def test_slowest_server_weighs_1_and_faster_ones_more(self):
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 300)
+		insert_finished_build(self.c, 400)
+		self.assertEqual(self.weights(), {self.a: 1.0, self.b: 2.0, self.c: 1.5})
+
+	def test_weight_follows_the_median_of_recent_builds(self):
+		# One huge build does not drag the server down: the average here would be 500
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 200)
+		insert_finished_build(self.b, 300)
+		insert_finished_build(self.b, 1000)
+		self.assertEqual(self.weights()[self.b], 2.0)
+
+	def test_builds_that_took_no_time_do_not_count(self):
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 0)
+		self.assertEqual(self.weights()[self.b], 1.0)
+
+	def test_server_without_recent_builds_weighs_1(self):
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 300)
+		self.assertEqual(self.weights()[self.c], 1.0)
+
+	def test_all_weigh_1_without_any_recent_builds(self):
+		self.assertEqual(self.weights(), {self.a: 1.0, self.b: 1.0, self.c: 1.0})
+
+	def test_failed_builds_do_not_count(self):
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 300)
+		insert_finished_build(self.b, 60, status="Failure")
+		self.assertEqual(self.weights()[self.b], 2.0)
+
+	def test_builds_older_than_the_window_do_not_count(self):
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 300)
+		insert_finished_build(self.b, 60, hours_ago=5)
+		self.assertEqual(self.weights(hours=4)[self.b], 2.0)
+
+	def test_builds_created_over_4_hours_before_the_window_do_not_count(self):
+		# Any build that ends in the window was created at most 4 hours before it, so older ones need no look
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 300)
+		insert_finished_build(self.b, 60, created_hours_ago=9)
+		self.assertEqual(self.weights(hours=4)[self.b], 2.0)
+
+	def test_build_created_within_4_hours_before_the_window_counts(self):
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 300, created_hours_ago=7)
+		self.assertEqual(self.weights(hours=4)[self.b], 2.0)
+
+	def test_window_of_0_weighs_all_servers_the_same(self):
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 300)
+		self.assertEqual(self.weights(hours=0), {self.a: 1.0, self.b: 1.0, self.c: 1.0})
+
+	def test_builds_on_other_servers_do_not_count(self):
+		other = create_test_server(platform="x86_64", use_for_build=True).name
+		insert_finished_build(self.a, 600)
+		insert_finished_build(self.b, 300)
+		insert_finished_build(other, 6000)
+		self.assertEqual(self.weights()[self.a], 1.0)
 
 
 def set_cleanup_job_creation(server: str, creation):

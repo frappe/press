@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
+from statistics import median
 
 import frappe
+from frappe.query_builder.functions import UnixTimestamp
 from frappe.utils import now_datetime
 
 from press.agent import Agent
@@ -32,6 +34,7 @@ def get_scheduler_settings() -> frappe._dict:
 			"memory": settings.build_memory_threshold,
 		},
 		ramp_window=settings.build_ramp_window,
+		speed_window=settings.build_speed_window,
 	)
 
 
@@ -93,8 +96,47 @@ def get_free_capacity(signals: dict, thresholds: dict) -> float:
 	return max(1 - busiest, 0)
 
 
+def get_speed_weights(servers: list[str], hours: int) -> dict[str, float]:
+	"""server -> how fast its builds of the last few hours ran against the slowest server's, by median build time:
+	1 for the slowest, 2 for twice as fast. A server with no successful build in that time counts as the slowest."""
+	window_start = now_datetime() - timedelta(hours=hours)
+	build = frappe.qb.DocType("Deploy Candidate Build")
+	rows = (
+		frappe.qb.from_(build)
+		.select(
+			build.build_server,
+			(UnixTimestamp(build.build_end) - UnixTimestamp(build.build_start)).as_("duration"),
+		)
+		.where(
+			# Only creation is indexed. Builds older than 4 hours count as stuck, so any build that
+			# ends in the window was created at most 4 hours before it.
+			(build.creation > window_start - timedelta(hours=4))
+			& build.build_server.isin(servers)
+			& (build.status == "Success")
+			& build.build_start.isnotnull()
+			# In our speed calculation timewindow
+			& (build.build_end > window_start)
+		)
+		.run(as_dict=True)
+	)
+	durations = defaultdict(list)
+	for row in rows:
+		if row.duration:  # A build that took no time says nothing about speed
+			durations[row.build_server].append(float(row.duration))
+	# Median, so a few huge builds do not make a server look slow
+	duration = {server: median(values) for server, values in durations.items()}
+	if not duration:
+		# No weights if no duration
+		return {server: 1.0 for server in servers}
+
+	slowest = max(duration.values())
+	return {server: slowest / duration[server] if server in duration else 1.0 for server in servers}
+
+
 def rank_servers(platform: str, settings: frappe._dict, ramp_start: datetime) -> dict[str, float] | None:
-	"""Build servers with room and how free each is, freest first. None when Prometheus cannot answer."""
+	"""Build servers with room and how much each can take, most first. None when Prometheus cannot answer.
+
+	A server's free capacity is weighed by how fast its recent builds ran, so faster servers get more builds."""
 	servers = frappe.get_all(
 		"Server",
 		{
@@ -112,6 +154,7 @@ def rank_servers(platform: str, settings: frappe._dict, ramp_start: datetime) ->
 	if metrics is None:
 		return None
 
+	weights = get_speed_weights(servers, settings.speed_window)
 	free = {}
 	not_ramping = []
 	ramping = []
@@ -120,7 +163,7 @@ def rank_servers(platform: str, settings: frappe._dict, ramp_start: datetime) ->
 		if server not in metrics:
 			continue  # No recent scrape, so its load is unknown
 
-		free[server] = get_free_capacity(metrics[server], settings.thresholds)
+		free[server] = get_free_capacity(metrics[server], settings.thresholds) * weights[server]
 		if not free[server]:
 			continue  # Full
 
