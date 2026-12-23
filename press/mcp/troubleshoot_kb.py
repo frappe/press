@@ -131,11 +131,12 @@ class KnowledgeBase:
 
 	def issue(self, product: str, issue_id: str) -> dict:
 		self.check([product])
-		for found in self.issues:
-			if found["product"] == product and found["id"] == issue_id:
-				return found
-		frappe.throw(f"No issue {issue_id} in {product}. Read the product's page with read_troubleshoot_kb.")
-		return None
+		matches = [found for found in self.issues if found["product"] == product and found["id"] == issue_id]
+		if not matches:
+			frappe.throw(
+				f"No issue {issue_id} in {product}. Read the product's page with read_troubleshoot_kb."
+			)
+		return matches[0]
 
 	def issue_texts(self, issues: list[dict]) -> dict[str, str]:
 		"""Each issue's Markdown without its front matter, keyed by path."""
@@ -194,7 +195,7 @@ class Ranker:
 	def __init__(self, issues: list[dict]):
 		self.total = len(issues)
 		self.docs = [(tag_stems(issue), title_stems(issue)) for issue in issues]
-		self.df = Counter()
+		self.df: Counter[str] = Counter()
 		for tags, title in self.docs:
 			self.df.update(tags | title)
 
