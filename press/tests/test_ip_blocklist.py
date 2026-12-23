@@ -167,7 +167,7 @@ class TestIPBlocklist(FrappeTestCase):
 			exception.delete()
 			self.assertEqual(self.get_new_list(), ["1.10.16.0/22", "2a06:e480::/29"])
 
-	def test_security_sre_and_l2_support_can_read_lists_and_change_exceptions_and_l1_support_cannot(self):
+	def test_security_sre_and_l2_support_change_exceptions_and_l1_support_only_reads(self):
 		self.refresh("1.10.16.0/22")
 
 		for profile in (
@@ -186,7 +186,8 @@ class TestIPBlocklist(FrappeTestCase):
 				self.assertEqual(self.get_new_list(), ["1.10.16.0/22", "2a06:e480::/29"])
 
 		with self.set_user(create_staff_user("Press Support L1")):
-			self.assertFalse(frappe.has_permission("Network Blocklist", "read"))
+			self.assertTrue(frappe.has_permission("Network Blocklist", "read"))
+			self.assertTrue(frappe.has_permission("Network Blocklist Exception", "read"))
 			self.assertRaises(frappe.PermissionError, self.except_network, "1.10.16.0/23")
 
 	def test_exception_applies_to_blocked_ips_to_smaller_networks_and_to_later_downloads(self):
