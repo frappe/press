@@ -314,6 +314,28 @@ class TestAPIBenchConfig(FrappeTestCase):
 		)
 		self.assertEqual(new_bench_config, {"http_timeout": 120})
 
+	def test_masked_password_sent_back_to_the_api_keeps_its_value(self):
+		self.create_password_key("test_secret")
+		update_config(self.rg.name, [{"key": "test_secret", "value": "s3cret", "type": "Password"}])
+
+		update_config(self.rg.name, bench_config(self.rg.name))
+
+		self.assertEqual(self.saved_common_site_config()["test_secret"], "s3cret")
+
+	def test_masked_password_sent_back_from_the_dashboard_keeps_its_value(self):
+		self.create_password_key("test_secret")
+		self.rg.update_config({"test_secret": "s3cret"})  # pragma: allowlist secret
+
+		self.rg.update_config({"test_secret": "*******"})
+
+		self.assertEqual(self.saved_common_site_config()["test_secret"], "s3cret")
+
+	def create_password_key(self, key: str):
+		frappe.get_doc({"doctype": "Site Config Key", "key": key, "type": "Password"}).insert()
+
+	def saved_common_site_config(self) -> dict:
+		return frappe.parse_json(frappe.db.get_value("Release Group", self.rg.name, "common_site_config"))
+
 	def test_json_config_key_rejects_a_value_that_isnt_json(self):
 		self.assertRaisesRegex(
 			frappe.ValidationError,

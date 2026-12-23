@@ -378,7 +378,7 @@ def format_config_value(group: str, c: frappe._dict):
 	elif c.type == "JSON":
 		c.value = parse_json_config_value(c.key, c.value)
 	elif c.type == "Password" and c.value == "*******":
-		c.value = frappe.get_value("Site Config", {"key": c.key, "parent": group}, "value")
+		c.value = frappe.get_value("Common Site Config", {"key": c.key, "parent": group}, "value")
 
 
 @frappe.whitelist()
