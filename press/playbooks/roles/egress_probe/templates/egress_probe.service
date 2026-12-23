@@ -1,0 +1,15 @@
+[Unit]
+Description=Probe the hosts that builds download from
+After=network-online.target
+
+[Service]
+Type=oneshot
+# curl writes the --write-out line for each URL, also when the request fails (code 000).
+# The rename keeps node_exporter from reading a half-written file.
+ExecStart=/bin/sh -c '/usr/bin/curl --silent --max-time 15 \
+{% for url in egress_probe_urls %}
+  --output /dev/null "{{ url }}" \
+{% endfor %}
+  --write-out "egress_probe_duration_seconds{url=\\"%%{url_effective}\\",code=\\"%%{http_code}\\"} %%{time_total}\\n" \
+  > /var/lib/node_exporter/textfile/egress_probe.prom.tmp; \
+  mv -f /var/lib/node_exporter/textfile/egress_probe.prom.tmp /var/lib/node_exporter/textfile/egress_probe.prom'
