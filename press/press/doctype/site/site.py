@@ -6034,16 +6034,9 @@ def get_suspended_time(site: str):
 
 
 def archive_suspended_sites():
-<<<<<<< HEAD
-	archive_at_once = 15
-	sites_to_drop = get_suspended_sites(ARCHIVE_AFTER_SUSPEND_DAYS).limit(archive_at_once).run(as_dict=True)
-	if len(sites_to_drop) < archive_at_once:
-		query = get_notified_sites_of_disabled_teams().limit(archive_at_once - len(sites_to_drop))
-		sites_to_drop += query.run(as_dict=True)
-=======
 	from press.account_deletion.schedule import get_teams_scheduled_for_deletion
 
-	archive_at_once = 6
+	archive_at_once = 15
 	archive_threshold = frappe.utils.add_to_date(frappe.utils.now(), days=-ARCHIVE_AFTER_SUSPEND_DAYS)
 
 	SiteTable = frappe.qb.DocType("Site")
@@ -6062,7 +6055,6 @@ def archive_suspended_sites():
 	if teams := get_teams_scheduled_for_deletion():
 		query = query.where(SiteTable.team.notin(teams))
 	sites_to_drop = query.run(as_dict=True)
->>>>>>> 1973f61 (fix(account-deletion): Archive suspended sites after 21 days everywhere)
 
 	for site_dict in sites_to_drop:
 		try:
