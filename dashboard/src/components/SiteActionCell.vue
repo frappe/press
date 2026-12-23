@@ -76,6 +76,9 @@ function getSiteActionHandler(action) {
 		'Prune old logs': defineAsyncComponent(
 			() => import('./site/PruneLogsDialog.vue'),
 		),
+		'Prune old files': defineAsyncComponent(
+			() => import('./site/PruneFilesDialog.vue'),
+		),
 	}
 	const planActions = [
 		'Manage Product Warranty',
