@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 	from press.press.doctype.site.site import Site
 
 ROTATE_ENCRYPTION_KEY_JOB_TYPE = "Rotate Encryption Key"
+CHECKLIST_DAYS = 30
 FINISHED_JOB_STATUSES = ("Success", "Failure", "Delivery Failure")
 
 
@@ -104,6 +105,16 @@ class SiteEncryptionKeyRotation(Document):
 
 def has_running_rotation(site: str) -> bool:
 	return bool(frappe.db.exists("Site Encryption Key Rotation", {"site": site, "status": "Running"}))
+
+
+def delete_old_checklists():
+	"""The names of saved secrets help an attacker too, so don't keep them longer than needed."""
+	filters = {
+		"attached_to_doctype": "Site Encryption Key Rotation",
+		"creation": ("<", frappe.utils.add_days(None, -CHECKLIST_DAYS)),
+	}
+	for file in frappe.get_all("File", filters, pluck="name"):
+		frappe.delete_doc("File", file, ignore_permissions=True)
 
 
 def validate_retry(job: AgentJob):

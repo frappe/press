@@ -3,23 +3,26 @@
 
 from __future__ import annotations
 
+import base64
 from typing import TYPE_CHECKING
 
 import frappe
 
 from press.agent import Agent, AgentRequestSkippedException
+from press.press.doctype.site.saved_secrets_checklist import make_checklist
+from press.utils import log_error
 
 if TYPE_CHECKING:
 	from press.press.doctype.site.site import Site
 
-MAX_SECRETS = 10_000
+ROTATION = "Site Encryption Key Rotation"
+BATCH_SIZE = 10_000
+PREVIEW_SIZE = 5
+JOB_TIMEOUT_SECONDS = 300
+RESULT_SECONDS = 3600
 # Under the Agent's 30s gunicorn timeout
 MAX_STATEMENT_TIME_SECONDS = 20
 
-# Counts stay right when there are more secrets than MAX_SECRETS
-SECRET_COUNTS_QUERY = """
-SELECT doctype, fieldname, COUNT(*) FROM `__Auth` WHERE encrypted = 1 GROUP BY doctype, fieldname ORDER BY doctype, fieldname
-"""
 SECRET_NAMES_QUERY = """
 SELECT doctype, name, fieldname FROM `__Auth` WHERE encrypted = 1 ORDER BY doctype, fieldname, name
 """
@@ -34,30 +37,150 @@ DELETE FROM `tabDefaultValue` WHERE RIGHT(defkey, 10) = '_otpsecret' OR RIGHT(de
 """
 
 
+TWO_FACTOR_LOGIN = "two-factor login"
+DEFAULT_STEPS = (
+	"Create a new password or secret with that service, save it on your site, then turn off the old one."
+)
+STEPS = {
+	(
+		"User",
+		"api_secret",
+	): "Other apps connect to your site with it. Open the user, click Generate Keys under "
+	"API Access, and give the new secret to the app.",
+	(
+		"User",
+		TWO_FACTOR_LOGIN,
+	): "If you reset it, they get an email with the steps the next time they log in. "
+	"If not, open the user and click Password > Reset OTP Secret.",
+}
+
+
 class SavedSecrets:
 	"""The passwords and secrets that a site keeps encrypted in its database. Never reads their values."""
 
 	def __init__(self, site: Site):
 		self.site = site
 
-	def get_names(self) -> dict:
-		queries = (SECRET_COUNTS_QUERY, SECRET_NAMES_QUERY, TWO_FACTOR_USERS_QUERY)
-		results = self._run(";\n".join(query.strip() for query in queries)) or []
-		if not results:
-			frappe.throw("We couldn't read the list from your site. Please try again in a few minutes.")
-		counts, secrets, two_factor_users = results
+	def start_reading(self):
+		if self._get_result().get("status") == "Pending":
+			return
+		# Expires soon after the job's timeout, so a job that died doesn't block the next one
+		self._set_result({"status": "Pending"}, JOB_TIMEOUT_SECONDS + 60)
+		frappe.enqueue_doc(
+			"Site", self.site.name, "_read_saved_secrets", queue="short", timeout=JOB_TIMEOUT_SECONDS
+		)
+
+	def read(self):
+		"""Runs in a background job. The dashboard polls for the result."""
+		try:
+			groups = self.get_groups()
+			content = make_checklist(self.site.name, groups) if groups else None
+			preview = [
+				{**group, "count": len(group["names"]), "names": group["names"][:PREVIEW_SIZE]}
+				for group in groups
+			]
+			self._set_result({"status": "Success", "groups": preview, "content": content})
+		except Exception:
+			self._set_result({"status": "Failure"})
+			log_error("Failed to read the saved secrets of a site", doc=self.site)
+
+	def get_preview(self) -> dict:
+		result = self._get_result()
 		return {
-			"counts": [
-				{"doctype": doctype, "fieldname": fieldname, "count": count}
-				for doctype, fieldname, count in counts["output"]["data"]
-			],
-			"secrets": [
-				{"doctype": doctype, "name": name, "fieldname": fieldname}
-				for doctype, name, fieldname in secrets["output"]["data"]
-			],
-			"two_factor_users": [user for (user,) in two_factor_users["output"]["data"]],
-			"has_more": secrets["truncated"] or two_factor_users["truncated"],
+			"status": result.get("status"),
+			"groups": result.get("groups", []),
+			"last_change": self.get_last_change(),
 		}
+
+	def get_last_change(self) -> dict | None:
+		"""The latest key change that still has its checklist."""
+		file = frappe.get_all(
+			"File",
+			{"attached_to_doctype": ROTATION, "attached_to_name": ("in", self._rotations())},
+			["attached_to_name", "creation"],
+			order_by="creation desc",
+			limit=1,
+		)
+		if not file:
+			return None
+		job = frappe.db.get_value(ROTATION, file[0].attached_to_name, "agent_job")
+		return {"job": job, "changed_on": file[0].creation}
+
+	def get_checklist(self, job: str | None = None) -> dict:
+		"""The file kept from the key change that `job` made, or the one just made."""
+		content = (self._get_saved_checklist(job) if job else None) or self._get_result().get("content")
+		if not content:
+			frappe.throw("This list is no longer available. Please close this window and open it again.")
+		return {"file_name": self.file_name, "content": base64.b64encode(content or b"").decode()}
+
+	def save_checklist(self, rotation: str):
+		"""Keep the names from before a reset, which removes some of them from the site."""
+		content = self._get_result().get("content")
+		if not content:
+			return
+		file = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": self.file_name,
+				"attached_to_doctype": ROTATION,
+				"attached_to_name": rotation,
+				"is_private": 1,
+				"content": content,
+			}
+		).insert(ignore_permissions=True)
+		# The owner of a file can always open it, even after leaving the team
+		file.db_set("owner", "Administrator")
+
+	def get_groups(self) -> list[dict]:
+		names: dict[tuple[str, str], list[str]] = {}
+		start, has_more = 0, True
+		while has_more:
+			secrets, two_factor_users = self._read_batch(start)
+			for doctype, name, fieldname in secrets["output"]["data"]:
+				names.setdefault((doctype, fieldname), []).append(name)
+			for (user,) in two_factor_users["output"]["data"]:
+				names.setdefault(("User", TWO_FACTOR_LOGIN), []).append(user)
+			has_more = secrets["truncated"] or two_factor_users["truncated"]
+			start += BATCH_SIZE
+		return [
+			{"doctype": key[0], "field": key[1], "names": names[key], "steps": STEPS.get(key, DEFAULT_STEPS)}
+			for key in sorted(names)
+		]
+
+	def _read_batch(self, start: int) -> list[dict]:
+		# One row more than the batch, so the Agent can tell that there are more
+		limit = f"LIMIT {start}, {BATCH_SIZE + 1}"
+		results = self._run(
+			f"{SECRET_NAMES_QUERY.strip()} {limit};\n{TWO_FACTOR_USERS_QUERY.strip()} {limit}"
+		)
+		if not results:
+			frappe.throw("Could not read the names from the site's database")
+		return results or []
+
+	def _get_saved_checklist(self, job: str) -> bytes | None:
+		rotation = frappe.db.get_value(ROTATION, {"site": self.site.name, "agent_job": job})
+		file = rotation and frappe.db.get_value(
+			"File", {"attached_to_doctype": ROTATION, "attached_to_name": rotation}
+		)
+		return frappe.get_doc("File", file).get_content() if file else None
+
+	def _rotations(self) -> list[str]:
+		return frappe.get_all(ROTATION, {"site": self.site.name}, pluck="name") or [""]
+
+	@property
+	def file_name(self) -> str:
+		return f"{self.site.name}-passwords-to-change.xlsx"
+
+	@property
+	def cache_key(self) -> str:
+		# With the team, so a new owner never sees the names that the last one read
+		return f"saved_secrets:{self.site.name}:{self.site.team}"
+
+	def _get_result(self) -> dict:
+		return frappe.cache.get_value(self.cache_key, expires=True) or {}
+
+	def _set_result(self, result: dict, expires_in: int = RESULT_SECONDS):
+		frappe.cache.set_value(self.cache_key, result, expires_in_sec=expires_in)
 
 	def reset_login_secrets(self):
 		"""Stop every API secret and authenticator app from working, so stolen ones do too."""
@@ -73,7 +196,7 @@ class SavedSecrets:
 				self.site,
 				query,
 				commit,
-				max_rows=MAX_SECRETS,
+				max_rows=BATCH_SIZE,
 				max_statement_time=MAX_STATEMENT_TIME_SECONDS,
 			)
 		except AgentRequestSkippedException:
