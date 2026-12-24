@@ -1580,6 +1580,8 @@ class Site(Document, TagHelpers):
 	@site_action(["Active", "Broken", "Inactive"])
 	def rotate_encryption_key(self, reset_login_secrets: bool = False) -> dict:
 		self.check_can_change_encryption_key()
+		if reset_login_secrets:
+			SavedSecrets(self).check_list_is_ready()
 		# Lock the site until this request commits, so only one rotation can start
 		status = frappe.db.get_value("Site", self.name, "status", for_update=True)
 		if status not in ("Active", "Broken", "Inactive"):

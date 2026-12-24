@@ -37,6 +37,8 @@ export function useSavedSecrets(site: string) {
 
 	const state = reactive({
 		data: null as SavedSecrets | null,
+		/** Known before the list is ready, and also if reading it fails */
+		lastChange: null as LastChange | null,
 		loading: false,
 		error: null as any,
 		loaded: Promise.resolve(),
@@ -60,6 +62,7 @@ export function useSavedSecrets(site: string) {
 	async function waitForResult(): Promise<SavedSecrets> {
 		for (let poll = 0; poll < MAX_POLLS; poll++) {
 			const result = await run('get_saved_secrets')
+			state.lastChange = result.last_change
 			if (result.status === 'Success') return result
 			if (result.status !== 'Pending') break
 			await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))

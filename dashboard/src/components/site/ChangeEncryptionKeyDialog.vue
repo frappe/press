@@ -221,6 +221,10 @@ const changeKey = createResource({
 const isChanging = computed(() => changeKey.loading || waitingForList.value)
 
 async function submit() {
+	// A reset needs the list, so read it again if something failed before
+	if (resetLoginSecrets.value && (savedSecrets.error || changeKey.error)) {
+		savedSecrets.reload()
+	}
 	// Press keeps this list with the key change, so let it finish first
 	waitingForList.value = true
 	await savedSecrets.loaded
