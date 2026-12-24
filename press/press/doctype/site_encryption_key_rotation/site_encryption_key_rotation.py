@@ -63,7 +63,10 @@ class SiteEncryptionKeyRotation(Document):
 		if config.get("db_type", "mariadb") != "mariadb":
 			frappe.throw("The encryption key can only be rotated on sites that use MariaDB.")
 		if not config.get("encryption_key"):
-			frappe.throw("This site has no encryption key yet, so there is nothing to rotate.")
+			frappe.throw(
+				"This site has no encryption key yet, so there is nothing to rotate. "
+				"The site creates one when you first save a password in it."
+			)
 		self.old_encryption_key = config["encryption_key"]
 		self.old_backup_encryption_key = config.get("backup_encryption_key")
 
