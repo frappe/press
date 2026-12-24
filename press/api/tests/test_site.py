@@ -42,8 +42,6 @@ from press.press.doctype.site_plan.test_site_plan import create_test_plan
 from press.press.doctype.team.test_team import create_test_press_admin_team
 
 
-<<<<<<< HEAD
-=======
 def create_site_with_secret(secret: str, team: str):
 	frappe.get_doc({"doctype": "Site Config Key", "key": "test_secret", "type": "Password"}).insert()
 	site = create_test_site(team=team)
@@ -51,8 +49,6 @@ def create_site_with_secret(secret: str, team: str):
 	return site
 
 
-@patch("press.press.doctype.site.site._change_dns_record", new=Mock())
->>>>>>> 39d4aa1 (fix(config): Return masked config from config updates)
 class TestAPISite(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
