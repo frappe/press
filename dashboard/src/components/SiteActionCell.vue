@@ -246,6 +246,7 @@ function onRotateDatabasePassword() {
                 <li>Your site can't reach its database until the new password is in its site config. This usually takes under two minutes.</li>
                 <li>Anything that connects with the site's own database login stops working until you update it. This includes external tools, scripts, and database access set up before database users were introduced. Users you added in <b>Manage database users</b> are not affected.</li>
                 <li>Site updates, backups, and table restores running at that time can fail. Wait for them to finish first.</li>
+                <li>You can still restore backups taken before this. Your site keeps the new password after a restore.</li>
                 <li>If your site reads from a replica, those reads can fail until the replica catches up.</li>
             </ul>
         `,
