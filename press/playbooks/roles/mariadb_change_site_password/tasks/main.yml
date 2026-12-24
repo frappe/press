@@ -1,5 +1,16 @@
 ---
 # Logs in as root through /root/.my.cnf. Privileges are left as they are.
+# db_user comes from the site's own config, so the site must have that user's current password.
+- name: Check Site's Database Login
+  mysql_query:
+    query: SELECT 1 FROM mysql.user WHERE User = %s AND Password = %s
+    positional_args:
+      - '{{ db_user }}'
+      - '{{ current_password_hash }}'
+  register: site_login
+  failed_when: site_login.rowcount[0] == 0
+  no_log: true
+
 - name: Change Site Database User Password
   mysql_user:
     name: '{{ db_user }}'

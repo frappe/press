@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import re
 from collections import defaultdict
 from contextlib import suppress
 from datetime import datetime, timedelta
@@ -112,6 +113,7 @@ from press.utils import (
 	human_readable,
 	is_list,
 	log_error,
+	mariadb_password_hash,
 	unique,
 	validate_subdomain,
 )
@@ -1591,6 +1593,9 @@ class Site(Document, TagHelpers):
 		self.validate_no_password_rotation_in_progress()
 		config = self.fetch_info()["config"]
 		db_user = config.get("db_user") or config["db_name"]
+		# It comes from the site's own config, so allow only a plain name
+		if not re.fullmatch(r"[A-Za-z0-9_.-]+", db_user):
+			frappe.throw("The database user in the site config isn't valid.")
 		password = frappe.generate_hash(length=32)
 
 		# The bench's database server is the one in its db_host, so the one the site connects to
@@ -1605,7 +1610,11 @@ class Site(Document, TagHelpers):
 			server=database_server,
 			user=database_server.ssh_user or "root",
 			port=database_server.ssh_port or 22,
-			variables={"db_user": db_user, "db_password": password},
+			variables={
+				"db_user": db_user,
+				"db_password": password,
+				"current_password_hash": mariadb_password_hash(config["db_password"]),
+			},
 		)
 		play = ansible.run()
 		if play.status != "Success":
