@@ -1,6 +1,7 @@
 # Copyright (c) 2022, Frappe and contributors
 # For license information, please see license.txt
 
+import ipaddress
 import json
 import os
 import traceback
@@ -9,6 +10,11 @@ import frappe
 
 PRESS_AUTH_KEY = "press-auth-logs"
 PRESS_AUTH_MAX_ENTRIES = 1000000
+
+# Frappe gives every website user All and Guest
+CUSTOMER_ROLES = {"Press User", "All", "Guest"}
+# The realtime server checks a user's rooms with these methods, and its calls skip the staff network
+REALTIME_PATH = "/api/method/frappe.realtime."
 
 
 ALLOWED_PATHS = [
@@ -105,7 +111,36 @@ def hook():
 	if frappe.request.method == "OPTIONS" and path in ALLOWED_OPTIONS_ENDPOINTS:
 		return
 
+	validate_staff_network(path)
 	validate_path(path)
+
+
+def validate_staff_network(path: str):
+	"""Throw if a staff account calls from outside `staff_networks`. Off until the config sets them."""
+	networks = frappe.conf.staff_networks
+	user = frappe.session.user
+	if not networks or path.startswith(REALTIME_PATH) or not is_staff_account(user):
+		return
+	if is_on_staff_network(networks):
+		return
+
+	log(path, "Staff outside the staff network")
+	frappe.throw("Connect to the staff VPN to use this account", frappe.AuthenticationError)
+
+
+def is_staff_account(user: str) -> bool:
+	"""Any user who is not a Website User, or a Website User with a role besides the customer roles."""
+	if user == "Guest":
+		return False
+	if frappe.get_cached_value("User", user, "user_type") != "Website User":
+		return True
+	return bool(set(frappe.get_roles(user)) - CUSTOMER_ROLES)
+
+
+def is_on_staff_network(networks: list[str]) -> bool:
+	"""Nginx sets X-Forwarded-For to the client address in each location, so the client cannot choose it."""
+	address = ipaddress.ip_address(frappe.local.request_ip)
+	return any(address in ipaddress.ip_network(network) for network in networks)
 
 
 def validate_path(path: str):
