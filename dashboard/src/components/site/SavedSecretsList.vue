@@ -18,7 +18,12 @@
 			<div v-for="group in groups" :key="group.key" class="px-3 py-2.5">
 				<div class="flex items-center justify-between gap-2">
 					<span class="text-base font-medium text-ink-gray-8">
-						{{ group.label }}
+						{{ group.doctype }}
+						<component
+							:is="group.key === 'two-factor' ? 'span' : 'code'"
+							class="ml-1 text-p-sm font-normal text-ink-gray-6"
+							>{{ group.field }}</component
+						>
 					</span>
 					<Badge
 						v-if="group.isLoginSecret && wasReset"
@@ -69,7 +74,7 @@ interface SavedSecret {
 interface SecretGroup {
 	key: string
 	doctype: string
-	label: string
+	field: string
 	names: string[]
 	hint?: string
 	isLoginSecret?: boolean
@@ -104,26 +109,20 @@ function newGroup(
 	doctype: string,
 	fieldname: string,
 ): SecretGroup {
-	if (key === 'User:api_secret') {
-		return {
-			key,
-			doctype,
-			label: 'Users with an API secret',
-			names: [],
-			hint: 'Open the user, click Generate Keys under API Access, and give the new secret to the app that uses it.',
-			isLoginSecret: true,
-		}
+	const group = { key, doctype, field: fieldname, names: [] }
+	if (key !== 'User:api_secret') return group
+	return {
+		...group,
+		hint: 'Other apps connect to your site with it. Open the user, click Generate Keys under API Access, and give the new secret to the app.',
+		isLoginSecret: true,
 	}
-	const field = fieldname.replaceAll('_', ' ')
-	const label = field === 'password' ? doctype : `${doctype} (${field})`
-	return { key, doctype, label, names: [] }
 }
 
 function twoFactorGroup(data: { two_factor_users: string[] }): SecretGroup {
 	return {
 		key: 'two-factor',
 		doctype: 'User',
-		label: 'Users with two-factor login',
+		field: 'two-factor login',
 		names: data.two_factor_users,
 		hint: props.wasReset
 			? 'They get an email with the steps the next time they log in.'
