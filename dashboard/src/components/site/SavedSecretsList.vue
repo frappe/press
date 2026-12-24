@@ -29,11 +29,19 @@
 							>{{ group.field }}</component
 						>
 					</span>
-					<Badge
-						v-if="wasReset && isLoginSecret(group)"
-						theme="green"
-						label="Reset"
-					/>
+					<Tooltip v-if="wasReset && isLoginSecret(group)">
+						<template #content>
+							<p class="max-w-64 text-p-sm">
+								{{ RESET_INFO[group.field].text }}
+							</p>
+						</template>
+						<Badge
+							class="cursor-help"
+							:theme="RESET_INFO[group.field].theme"
+							label="Reset"
+							tabindex="0"
+						/>
+					</Tooltip>
 					<span v-else class="text-p-sm text-ink-gray-5">
 						{{ group.count.toLocaleString() }}
 					</span>
@@ -108,12 +116,24 @@
 </template>
 
 <script setup lang="ts">
-import { Badge, createResource, ErrorMessage } from 'frappe-ui'
+import { Badge, createResource, ErrorMessage, Tooltip } from 'frappe-ui'
 import { computed, ref } from 'vue'
 import { date } from '../../utils/format'
 import type { SecretGroup } from './savedSecrets'
 
 const TWO_FACTOR_LOGIN = 'two-factor login'
+// Orange means that there is still something to do
+const RESET_INFO: Record<string, { theme: 'orange' | 'green'; text: string }> =
+	{
+		api_secret: {
+			theme: 'orange',
+			text: 'The old API secrets stop working in a few minutes. Connected apps stay disconnected until you give each one a new secret.',
+		},
+		[TWO_FACTOR_LOGIN]: {
+			theme: 'green',
+			text: "The old codes stop working in a few minutes. Each person gets an email to set it up again at their next login. You don't need to do anything.",
+		},
+	}
 
 const props = defineProps<{
 	site: string
