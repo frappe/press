@@ -2404,7 +2404,7 @@ def get_formatted_config_value(config_type: str, value: Any, key: str, name: str
 		return parse_json_config_value(key, value)
 
 	if config_type == "Password" and value == "*******":
-		return frappe.get_value("Site Config", {"key": key, "parent": name}, "value")
+		return frappe.get_value("Common Site Config", {"key": key, "parent": name}, "value")
 
 	return value
 

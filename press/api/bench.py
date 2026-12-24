@@ -366,7 +366,7 @@ def update_config(name, config):
 	rg: ReleaseGroup = frappe.get_doc("Release Group", name)
 	rg.update_config_in_release_group(sanitized_common_site_config, sanitized_bench_config)
 	rg.update_benches_config()
-	return list(filter(lambda x: not x.internal, rg.common_site_config_table))
+	return bench_config(name)
 
 
 def format_config_value(group: str, c: frappe._dict):
@@ -377,7 +377,7 @@ def format_config_value(group: str, c: frappe._dict):
 	elif c.type == "JSON":
 		c.value = parse_json_config_value(c.key, c.value)
 	elif c.type == "Password" and c.value == "*******":
-		c.value = frappe.get_value("Site Config", {"key": c.key, "parent": group}, "value")
+		c.value = frappe.get_value("Common Site Config", {"key": c.key, "parent": group}, "value")
 
 
 @frappe.whitelist()
