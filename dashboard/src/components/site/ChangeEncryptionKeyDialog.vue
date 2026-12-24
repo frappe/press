@@ -127,8 +127,8 @@
 						Change the ones below, starting with email and payments. For each
 						one, create a new password or secret with that service, save it on
 						your site, then turn off the old one. Ask everyone to change their
-						login password too. You don't have to do it all at once. You can
-						open this list again from the same place.
+						login password too. You don't have to do it all at once. Download
+						the checklist to tick them off as you go.
 					</p>
 				</div>
 				<SavedSecretsList
