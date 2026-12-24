@@ -205,7 +205,7 @@ class SiteBackup(Document):
 
 		if has_running_rotation(self.site):
 			frappe.throw(
-				"The encryption key of this site is being rotated. Please take a backup after that finishes.",
+				"The encryption key of this site is being changed. Please take a backup after that finishes.",
 				SiteUpdateInProgress,
 			)
 
