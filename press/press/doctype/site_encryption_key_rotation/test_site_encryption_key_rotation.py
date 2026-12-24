@@ -10,6 +10,7 @@ import frappe
 from cryptography.fernet import Fernet
 from frappe.tests.utils import FrappeTestCase
 
+from press.agent import Agent
 from press.exceptions import SiteUpdateInProgress
 from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.agent_job.test_agent_job import create_test_agent_job
@@ -183,3 +184,65 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		).insert()
 		with self.set_user(user.name), self.assertRaisesRegex(frappe.PermissionError, "Only team admins"):
 			self.site.rotate_encryption_key()
+
+	def test_login_secrets_are_reset_only_when_asked(self):
+		with patch.object(Agent, "run_sql_query_in_database") as run_query:
+			self.start_rotation()
+		run_query.assert_not_called()
+
+	def test_reset_deletes_only_api_secrets_and_two_factor_secrets(self):
+		with patch.object(
+			Agent, "run_sql_query_in_database", return_value={"success": True, "data": [{}, {}]}
+		) as run_query:
+			job = self.site.rotate_encryption_key(reset_login_secrets=True)
+
+		_site, query, commit = run_query.call_args.args
+		self.assertTrue(commit)
+		api_secrets, two_factor = query.split(";\n")
+		self.assertIn("doctype = 'User' AND fieldname = 'api_secret'", api_secrets)
+		self.assertIn("'_otpsecret'", two_factor)
+		self.assertIn("'_otplogin'", two_factor)
+		self.assertEqual(frappe.db.get_value("Agent Job", job, "job_type"), "Rotate Encryption Key")
+
+	def test_key_is_not_changed_when_the_reset_fails(self):
+		for response in (None, {"success": False, "data": "Lock wait timeout"}):
+			frappe.db.savepoint("before_change")
+			with (
+				self.subTest(response=response),
+				patch.object(Agent, "run_sql_query_in_database", return_value=response),
+				self.assertRaisesRegex(frappe.ValidationError, "didn't change your encryption key"),
+			):
+				self.site.rotate_encryption_key(reset_login_secrets=True)
+			frappe.db.rollback(save_point="before_change")
+			self.assertEqual(self.site.status, "Active")
+
+	def test_failed_rotation_clears_the_cache_so_a_reset_takes_effect(self):
+		rotation = self.start_rotation()
+		self.update_job(rotation, "Failure")
+		self.assertTrue(frappe.db.exists("Agent Job", {"site": self.site.name, "job_type": "Clear Cache"}))
+
+	def test_saved_secrets_are_listed_by_name(self):
+		data = [
+			{"output": {"data": [["Email Account", "Support", "password"]]}, "truncated": False},
+			{"output": {"data": [["asha@example.com"]]}, "truncated": True},
+		]
+		with patch.object(
+			Agent, "run_sql_query_in_database", return_value={"success": True, "data": data}
+		) as run_query:
+			result = self.site.get_saved_secrets()
+
+		_site, query, commit = run_query.call_args.args
+		self.assertFalse(commit)
+		self.assertNotIn("password", query)
+		self.assertEqual(
+			result["secrets"], [{"doctype": "Email Account", "name": "Support", "fieldname": "password"}]
+		)
+		self.assertEqual(result["two_factor_users"], ["asha@example.com"])
+		self.assertTrue(result["has_more"])
+
+	def test_users_outside_the_sites_team_cannot_list_secrets(self):
+		user = frappe.get_doc(
+			{"doctype": "User", "email": frappe.mock("email"), "first_name": "Outsider"}
+		).insert()
+		with self.set_user(user.name), self.assertRaisesRegex(frappe.PermissionError, "Only team admins"):
+			self.site.get_saved_secrets()
