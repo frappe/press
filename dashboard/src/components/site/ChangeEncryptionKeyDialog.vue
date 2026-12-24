@@ -19,15 +19,20 @@
 					>
 						<li>
 							Your site is in maintenance mode for a few minutes, so pick a
-							quiet time. If its background jobs don't finish in five minutes,
-							your key stays the same and you can try again.
+							quiet time.
+						</li>
+						<li>
+							We first let your site finish what it's working on, such as
+							sending emails, preparing reports or importing data. If that takes
+							more than five minutes, we stop, your key stays the same, and you
+							can try again later.
 							<template v-if="resetLoginSecrets">
 								API secrets and two-factor login are reset either way.
 							</template>
 						</li>
 						<li>
-							Connected apps may fail for up to a minute after that. They start
-							working again on their own.
+							Connected apps may fail for up to a minute after the change. They
+							start working again on their own.
 						</li>
 						<li>
 							Links in emails you already sent, such as unsubscribe and approval
@@ -62,10 +67,19 @@
 								Also reset API secrets and two-factor login
 							</span>
 							<span class="mt-1 block text-p-sm text-ink-gray-6">
-								This stops any stolen ones from working. Apps that connect with
-								an API secret stop until you give them a new one. People who log
-								in with an authenticator app get an email to set it up again, so
-								check that your site can send email first.
+								Tick this if someone may have copied them. The old ones stop
+								working.
+							</span>
+							<span class="mt-2 block text-p-sm text-ink-gray-6">
+								<b class="font-medium text-ink-gray-8">API secrets</b>
+								are the passwords other apps use to connect to your site. Those
+								apps stop until you give them a new one.
+							</span>
+							<span class="mt-2 block text-p-sm text-ink-gray-6">
+								<b class="font-medium text-ink-gray-8">Two-factor login</b>
+								is the code people enter from an authenticator app. They get an
+								email to set it up again when they next log in, so check first
+								that your site can send email.
 							</span>
 						</span>
 					</label>
