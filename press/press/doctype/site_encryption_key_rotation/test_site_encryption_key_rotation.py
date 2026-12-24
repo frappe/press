@@ -34,7 +34,7 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		self.site = create_test_site("rotateencryptionkey")
 		self.old_key, self.new_key = (Fernet.generate_key().decode() for _ in range(2))
 		self.site.set_encryption_keys({"encryption_key": self.old_key})
-		frappe.db.set_value("Agent Job", {"site": self.site.name}, "status", "Success")
+		self.finish_jobs()
 		self.server_config = {"encryption_key": self.old_key, "backup_encryption_key": self.old_key}
 		fetch_info = patch.object(Site, "fetch_info", new=lambda *_, **__: {"config": self.server_config})
 		fetch_info.start()
@@ -43,6 +43,9 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		frappe.db.rollback()
+
+	def finish_jobs(self):
+		frappe.db.set_value("Agent Job", {"site": self.site.name}, "status", "Success")
 
 	def start_rotation(self):
 		self.site.rotate_encryption_key()
@@ -136,7 +139,7 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 
 		self.server_config["encryption_key"] = self.new_key
 		self.update_job(rotation, "Success")
-		frappe.db.set_value("Agent Job", {"site": self.site.name}, "status", "Success")
+		self.finish_jobs()
 		sent = json.loads(self.site.update_site_config({"key1": "value2"}).request_data)["config"]
 		self.assertEqual(sent["encryption_key"], self.new_key)
 
@@ -200,7 +203,7 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		with patch.object(
 			Agent, "run_sql_query_in_database", return_value={"success": True, "data": [{}, {}]}
 		) as run_query:
-			job = self.site.rotate_encryption_key(reset_login_secrets=True)
+			job = self.site.rotate_encryption_key(reset_login_secrets=True)["job"]
 
 		_site, query, commit = run_query.call_args.args
 		self.assertTrue(commit)
@@ -220,16 +223,36 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 			):
 				self.site.rotate_encryption_key(reset_login_secrets=True)
 			frappe.db.rollback(save_point="before_change")
+			self.site.reload()
 			self.assertEqual(self.site.status, "Active")
 
+	def test_nothing_is_reset_when_press_cannot_save_the_change(self):
+		with (
+			patch.object(Agent, "run_sql_query_in_database") as run_query,
+			patch.object(Site, "save", side_effect=frappe.TimestampMismatchError),
+			self.assertRaises(frappe.TimestampMismatchError),
+		):
+			self.site.rotate_encryption_key(reset_login_secrets=True)
+		run_query.assert_not_called()
+
 	def test_failed_rotation_clears_the_cache_so_a_reset_takes_effect(self):
-		rotation = self.start_rotation()
-		self.update_job(rotation, "Failure")
-		self.assertTrue(frappe.db.exists("Agent Job", {"site": self.site.name, "job_type": "Clear Cache"}))
+		clear_cache = {"site": self.site.name, "job_type": "Clear Cache"}
+		# A job without an ID never reached the server
+		for status, job_id in (("Failure", 1), ("Failure", 0), ("Delivery Failure", 0)):
+			with self.subTest(status=status, job_id=job_id):
+				rotation = self.start_rotation()
+				self.update_job(rotation, status, job_id)
+				self.assertEqual(frappe.db.count("Agent Job", clear_cache), 1)
+				frappe.db.delete("Agent Job", clear_cache)
+				self.finish_jobs()
+
+	def clear_saved_secrets(self):
+		saved_secrets = SavedSecrets(self.site)
+		frappe.cache.delete_value([saved_secrets.cache_key, saved_secrets.checklist_cache_key])
 
 	def read_secrets(self, secrets, users=(), doctypes=(), lookups=None):
 		"""Read made-up secrets. `lookups` has the rows for queries that contain its keys."""
-		self.addCleanup(frappe.cache.delete_value, SavedSecrets(self.site).cache_key)
+		self.addCleanup(self.clear_saved_secrets)
 		answers = {
 			**(lookups or {}),
 			"SELECT doctype, name, fieldname FROM `__Auth`": secrets,
@@ -255,7 +278,7 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		return list(load_workbook(BytesIO(content)).active.iter_rows(min_row=2, values_only=True))
 
 	def test_saved_secrets_are_read_in_one_background_job(self):
-		self.addCleanup(frappe.cache.delete_value, SavedSecrets(self.site).cache_key)
+		self.addCleanup(self.clear_saved_secrets)
 		with patch("frappe.enqueue_doc") as enqueue:
 			self.site.read_saved_secrets()
 			self.site.read_saved_secrets()
@@ -297,7 +320,7 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		)
 
 	def test_failed_read_is_reported(self):
-		self.addCleanup(frappe.cache.delete_value, SavedSecrets(self.site).cache_key)
+		self.addCleanup(self.clear_saved_secrets)
 		with (
 			patch.object(Agent, "run_sql_query_in_database", return_value=None),
 			patch("press.press.doctype.site.saved_secrets.log_error") as log_error,
@@ -322,6 +345,38 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		file.db_set("creation", frappe.utils.add_days(None, -31))
 		delete_old_checklists()
 		self.assertIsNone(self.site.get_saved_secrets()["last_change"])
+
+	def test_checklist_survives_a_new_read_that_is_not_finished(self):
+		self.read_secrets([["User", "asha@example.com", "api_secret"]], doctypes=[("User", 0)])
+		with patch("frappe.enqueue_doc"):
+			self.site.read_saved_secrets()
+		self.assertEqual(self.site.get_saved_secrets()["status"], "Pending")
+
+		change = self.site.rotate_encryption_key()
+		self.assertTrue(change["checklist_saved"])
+		self.assertEqual(self.checklist_rows(change["job"])[0][3], "asha@example.com")
+
+	def test_list_read_after_a_change_is_not_given_as_its_checklist(self):
+		self.clear_saved_secrets()
+		change = self.site.rotate_encryption_key()
+		self.assertFalse(change["checklist_saved"])
+
+		self.read_secrets([["Email Account", "Support", "password"]], doctypes=[("Email Account", 0)])
+		self.assertEqual(self.checklist_rows()[0][3], "Support")
+		with self.assertRaisesRegex(frappe.ValidationError, "no longer available"):
+			self.site.download_saved_secrets(change["job"])
+
+	def test_last_change_says_whether_the_key_was_changed(self):
+		for status in ("Success", "Failure"):
+			with self.subTest(status=status):
+				self.read_secrets([["User", "asha@example.com", "api_secret"]], doctypes=[("User", 0)])
+				rotation = self.start_rotation()
+				self.assertEqual(self.site.get_saved_secrets()["last_change"]["status"], "Running")
+
+				self.update_job(rotation, status)
+				last_change = self.site.get_saved_secrets()["last_change"]
+				self.assertEqual((last_change["job"], last_change["status"]), (rotation.agent_job, status))
+				self.finish_jobs()
 
 	def test_formula_like_names_stay_text(self):
 		document = {"name": "=1+1", "link": "https://site.example.com/app/email-account"}
