@@ -129,11 +129,15 @@
 						your site, then turn off the old one. Ask everyone to change their
 						login password too. You don't have to do it all at once. Download
 						the checklist to tick them off as you go.
+						<template v-if="jobId && savedSecrets.data?.groups.length">
+							You can also get it later from this same window, for 30 days.
+						</template>
 					</p>
 				</div>
 				<SavedSecretsList
 					:site="props.site"
 					:resource="savedSecrets"
+					:jobId="jobId"
 					:wasReset="Boolean(jobId) && resetLoginSecrets"
 				/>
 			</div>
@@ -149,8 +153,9 @@
 						variant="solid"
 						theme="red"
 						:disabled="confirmSiteName.trim() !== props.site"
-						:loading="changeKey.loading"
-						@click="changeKey.submit()"
+						:loading="changeKey.loading || waitingForList"
+						:loadingText="waitingForList ? 'Saving your list first' : ''"
+						@click="submit"
 					>
 						Change key
 					</Button>
@@ -172,6 +177,7 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AlertBanner from '../AlertBanner.vue'
 import SavedSecretsList from './SavedSecretsList.vue'
+import { useSavedSecrets } from './savedSecrets'
 
 const props = defineProps<{ site: string }>()
 
@@ -188,17 +194,9 @@ const title = computed(() => {
 	return jobId.value ? 'What to Do Next' : 'Saved Passwords and Secrets'
 })
 
-// Read before the change, because a reset removes some of them
-const savedSecrets = createResource({
-	url: 'press.api.client.run_doc_method',
-	makeParams: () => ({
-		dt: 'Site',
-		dn: props.site,
-		method: 'get_saved_secrets',
-	}),
-	transform: (response: { message: any }) => response.message,
-	auto: true,
-})
+// Read before the change, because a reset removes some of the names
+const savedSecrets = useSavedSecrets(props.site)
+const waitingForList = ref(false)
 
 const changeKey = createResource({
 	url: 'press.api.client.run_doc_method',
@@ -213,6 +211,14 @@ const changeKey = createResource({
 		step.value = 'list'
 	},
 })
+
+async function submit() {
+	// Press keeps this list with the key change, so let it finish first
+	waitingForList.value = true
+	await savedSecrets.loaded
+	waitingForList.value = false
+	changeKey.submit()
+}
 
 function openJob() {
 	showDialog.value = false

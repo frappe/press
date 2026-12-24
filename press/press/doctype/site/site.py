@@ -1587,6 +1587,7 @@ class Site(Document, TagHelpers):
 
 		rotation = frappe.get_doc({"doctype": "Site Encryption Key Rotation", "site": self.name})
 		rotation.insert(ignore_permissions=True)
+		SavedSecrets(self).save_checklist(rotation.name)
 		reason = "Change encryption key"
 		if reset_login_secrets:
 			# The job is sent after the commit, so an error here also stops the key change
@@ -1599,9 +1600,22 @@ class Site(Document, TagHelpers):
 		return rotation.agent_job
 
 	@dashboard_whitelist()
+	def read_saved_secrets(self):
+		self.check_can_change_encryption_key()
+		SavedSecrets(self).start_reading()
+
+	def _read_saved_secrets(self):
+		SavedSecrets(self).read()
+
+	@dashboard_whitelist()
 	def get_saved_secrets(self) -> dict:
 		self.check_can_change_encryption_key()
-		return SavedSecrets(self).get_names()
+		return SavedSecrets(self).get_preview()
+
+	@dashboard_whitelist()
+	def download_saved_secrets(self, job: str | None = None) -> dict:
+		self.check_can_change_encryption_key()
+		return SavedSecrets(self).get_checklist(job)
 
 	def check_can_change_encryption_key(self):
 		if not self.can_rotate_secrets():

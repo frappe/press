@@ -3,20 +3,26 @@
 
 from __future__ import annotations
 
+import base64
 import json
+from io import BytesIO
 from unittest.mock import Mock, patch
 
 import frappe
 from cryptography.fernet import Fernet
 from frappe.tests.utils import FrappeTestCase
+from openpyxl import load_workbook
 
 from press.agent import Agent
 from press.exceptions import SiteUpdateInProgress
 from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.agent_job.test_agent_job import create_test_agent_job
+from press.press.doctype.site.saved_secrets import SavedSecrets
+from press.press.doctype.site.saved_secrets_checklist import make_checklist
 from press.press.doctype.site.site import Site
 from press.press.doctype.site.test_site import create_test_site
 from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import (
+	delete_old_checklists,
 	has_running_rotation,
 	process_rotate_encryption_key_job_update,
 )
@@ -221,32 +227,86 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		self.update_job(rotation, "Failure")
 		self.assertTrue(frappe.db.exists("Agent Job", {"site": self.site.name, "job_type": "Clear Cache"}))
 
-	def test_saved_secrets_are_listed_by_name(self):
-		data = [
-			{"output": {"data": [["Email Account", "password", 1]]}, "truncated": False},
-			{"output": {"data": [["Email Account", "Support", "password"]]}, "truncated": False},
-			{"output": {"data": [["asha@example.com"]]}, "truncated": True},
+	def read_secrets(self, *batches):
+		self.addCleanup(frappe.cache.delete_value, SavedSecrets(self.site).cache_key)
+		responses = [
+			{
+				"success": True,
+				"data": [
+					{"output": {"data": secrets}, "truncated": number < len(batches)},
+					{"output": {"data": users}, "truncated": False},
+				],
+			}
+			for number, (secrets, users) in enumerate(batches, start=1)
 		]
-		with patch.object(
-			Agent, "run_sql_query_in_database", return_value={"success": True, "data": data}
-		) as run_query:
-			result = self.site.get_saved_secrets()
+		with patch.object(Agent, "run_sql_query_in_database", side_effect=responses) as run_query:
+			self.site._read_saved_secrets()
+		return run_query
 
+	def checklist_rows(self, job: str | None = None) -> list[tuple]:
+		content = base64.b64decode(self.site.download_saved_secrets(job)["content"])
+		return list(load_workbook(BytesIO(content)).active.iter_rows(min_row=2, values_only=True))
+
+	def test_saved_secrets_are_read_in_one_background_job(self):
+		self.addCleanup(frappe.cache.delete_value, SavedSecrets(self.site).cache_key)
+		with patch("frappe.enqueue_doc") as enqueue:
+			self.site.read_saved_secrets()
+			self.site.read_saved_secrets()
+		enqueue.assert_called_once()
+		self.assertEqual(self.site.get_saved_secrets()["status"], "Pending")
+
+		names = [["Email Account", f"Store {n}", "password"] for n in range(6)]
+		run_query = self.read_secrets((names[:3], [["asha@example.com"]]), (names[3:], []))
 		_site, query, commit = run_query.call_args.args
 		self.assertFalse(commit)
 		self.assertNotIn("password", query)
-		self.assertEqual(
-			result["counts"], [{"doctype": "Email Account", "fieldname": "password", "count": 1}]
-		)
-		self.assertEqual(
-			result["secrets"], [{"doctype": "Email Account", "name": "Support", "fieldname": "password"}]
-		)
-		self.assertEqual(result["two_factor_users"], ["asha@example.com"])
-		self.assertTrue(result["has_more"])
+		self.assertEqual(query.count("LIMIT 10000, 10001"), 2)
+		result = self.site.get_saved_secrets()
+		self.assertEqual(result["status"], "Success")
+		self.assertEqual([group["count"] for group in result["groups"]], [6, 1])
+		self.assertEqual(len(result["groups"][0]["names"]), 5)
+		self.assertEqual(len(self.checklist_rows()), 7)
+
+	def test_failed_read_is_reported(self):
+		self.addCleanup(frappe.cache.delete_value, SavedSecrets(self.site).cache_key)
+		with (
+			patch.object(Agent, "run_sql_query_in_database", return_value=None),
+			patch("press.press.doctype.site.saved_secrets.log_error") as log_error,
+		):
+			self.site._read_saved_secrets()
+		log_error.assert_called_once()
+		self.assertEqual(self.site.get_saved_secrets()["status"], "Failure")
+
+	def test_checklist_of_a_change_is_kept(self):
+		self.read_secrets(([["User", "asha@example.com", "api_secret"]], []))
+		rotation = self.start_rotation()
+		file = frappe.get_last_doc("File", {"attached_to_name": rotation.name})
+		self.assertTrue(file.is_private)
+		self.assertEqual(file.owner, "Administrator")
+
+		self.read_secrets(([["Email Account", "=1+1", "password"]], []))
+		last_change = self.site.get_saved_secrets()["last_change"]
+		self.assertEqual(last_change["job"], rotation.agent_job)
+		self.assertEqual(self.checklist_rows(last_change["job"])[0][3], "asha@example.com")
+		self.assertEqual(self.checklist_rows()[0][3], "=1+1")
+
+		file.db_set("creation", frappe.utils.add_days(None, -31))
+		delete_old_checklists()
+		self.assertIsNone(self.site.get_saved_secrets()["last_change"])
+
+	def test_formula_like_names_stay_text(self):
+		groups = [{"doctype": "Email Account", "field": "password", "names": ["=1+1"], "steps": "Change it"}]
+		sheet = load_workbook(BytesIO(make_checklist("site.example.com", groups))).active
+		self.assertEqual(sheet["D2"].data_type, "s")
 
 	def test_users_outside_the_sites_team_cannot_list_secrets(self):
 		user = frappe.get_doc(
 			{"doctype": "User", "email": frappe.mock("email"), "first_name": "Outsider"}
 		).insert()
-		with self.set_user(user.name), self.assertRaisesRegex(frappe.PermissionError, "Only team admins"):
-			self.site.get_saved_secrets()
+		for method in (
+			self.site.read_saved_secrets,
+			self.site.get_saved_secrets,
+			self.site.download_saved_secrets,
+		):
+			with self.set_user(user.name), self.assertRaisesRegex(frappe.PermissionError, "Only team admins"):
+				method()
