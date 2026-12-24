@@ -223,6 +223,7 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 
 	def test_saved_secrets_are_listed_by_name(self):
 		data = [
+			{"output": {"data": [["Email Account", "password", 1]]}, "truncated": False},
 			{"output": {"data": [["Email Account", "Support", "password"]]}, "truncated": False},
 			{"output": {"data": [["asha@example.com"]]}, "truncated": True},
 		]
@@ -234,6 +235,9 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		_site, query, commit = run_query.call_args.args
 		self.assertFalse(commit)
 		self.assertNotIn("password", query)
+		self.assertEqual(
+			result["counts"], [{"doctype": "Email Account", "fieldname": "password", "count": 1}]
+		)
 		self.assertEqual(
 			result["secrets"], [{"doctype": "Email Account", "name": "Support", "fieldname": "password"}]
 		)
