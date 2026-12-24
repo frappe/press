@@ -281,6 +281,10 @@ function onRotateEncryptionKey() {
             <ul class="mt-2 list-disc space-y-1 pl-5">
                 <li>Your site is in maintenance mode for a few minutes. If background jobs don't finish in five minutes, nothing is changed and you can try again.</li>
                 <li>For up to a minute after the key changes, API keys and integrations may fail. They work again on their own.</li>
+<<<<<<< HEAD
+=======
+                <li>If the old key was leaked, also change the passwords and secrets themselves. Anyone with the old key and an old copy of your database or a backup can still read them.</li>
+>>>>>>> 775957b (fix(site): Say "Change" instead of "Rotate" in the site actions)
                 <li>Backups taken before this need the old key. Restore them with their site config file, which has that key. The old key is then in use again, so change it again after the restore.</li>
                 <li>Links in emails sent before this, such as unsubscribe and workflow approval links, stop working.</li>
                 <li>Login passwords don't change.</li>

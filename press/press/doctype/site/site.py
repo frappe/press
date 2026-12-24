@@ -4307,6 +4307,16 @@ class Site(Document, TagHelpers):
 				"group": "Dangerous Actions",
 			},
 			{
+<<<<<<< HEAD
+=======
+				"action": "Prune old files",
+				"description": "Delete old public files, private files and onsite backups to free up disk space",
+				"button_label": "Prune",
+				"doc_method": "prune_files",
+				"group": "Dangerous Actions",
+			},
+			{
+>>>>>>> 775957b (fix(site): Say "Change" instead of "Rotate" in the site actions)
 				"action": "Change database password",
 				"description": "Set a new password for your site's database user",
 				"button_label": "Change",
