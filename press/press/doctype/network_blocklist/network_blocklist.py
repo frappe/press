@@ -41,3 +41,9 @@ class NetworkBlocklist(Document):
 		networks = ip_blocklist.blockable_networks(downloaded.split())
 		self.networks = "\n".join(networks)
 		self.total = len(networks)
+
+	def after_insert(self):
+		if frappe.db.get_single_value("Press Settings", "cloudflare_ip_list_id"):
+			frappe.enqueue(
+				"press.security.cloudflare.sync_ip_blocklist", queue="short", enqueue_after_commit=True
+			)
