@@ -89,7 +89,7 @@
 				class="shrink-0"
 				iconLeft="download"
 				:loading="download.loading && !downloadingLast"
-				@click="downloadChecklist(jobId)"
+				@click="downloadChecklist(checklistSaved ? jobId : '')"
 			>
 				Download checklist
 			</Button>
@@ -100,8 +100,8 @@
 		class="mt-3 flex items-center justify-between gap-4 rounded-md bg-surface-gray-2 px-3 py-2.5"
 	>
 		<p class="text-p-sm text-ink-gray-7">
-			You changed your key on {{ date(lastChange.changed_on, 'll') }}. We keep
-			that checklist for 30 days.
+			{{ lastChangeText }}
+			We keep that checklist for 30 days.
 		</p>
 		<Button
 			class="shrink-0"
@@ -119,7 +119,7 @@
 import { Badge, createResource, ErrorMessage, Tooltip } from 'frappe-ui'
 import { computed, ref } from 'vue'
 import { date } from '../../utils/format'
-import type { SecretGroup } from './savedSecrets'
+import type { LastChange, SecretGroup } from './savedSecrets'
 
 const TWO_FACTOR_LOGIN = 'two-factor login'
 // Orange means that there is still something to do
@@ -140,13 +140,27 @@ const props = defineProps<{
 	resource: any
 	/** The job of the key change that was just started */
 	jobId: string
+	/** Whether press kept the list from before that change */
+	checklistSaved: boolean
 	wasReset: boolean
 }>()
 
 const groups = computed<SecretGroup[]>(() => props.resource.data?.groups ?? [])
-const lastChange = computed(() =>
+const lastChange = computed<LastChange | null>(() =>
 	props.jobId ? null : props.resource.data?.last_change,
 )
+
+const lastChangeText = computed(() => {
+	if (!lastChange.value) return ''
+	const day = date(lastChange.value.changed_on, 'll')
+	if (lastChange.value.status === 'Success') {
+		return `You changed your key on ${day}.`
+	}
+	if (lastChange.value.status === 'Running') {
+		return `The key change you started on ${day} is still running.`
+	}
+	return `The key change you started on ${day} didn't finish, so please change the key again.`
+})
 
 const downloadingLast = ref(false)
 const download = createResource({

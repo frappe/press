@@ -76,12 +76,12 @@ class SavedSecrets:
 		"""Runs in a background job. The dashboard polls for the result."""
 		try:
 			groups = self.get_groups()
-			content = make_checklist(groups) if groups else None
+			self._set_checklist(make_checklist(groups) if groups else None)
 			preview = [
 				{**group, "count": len(group["documents"]), "documents": group["documents"][:PREVIEW_SIZE]}
 				for group in groups
 			]
-			self._set_result({"status": "Success", "groups": preview, "content": content})
+			self._set_result({"status": "Success", "groups": preview})
 		except Exception:
 			self._set_result({"status": "Failure"})
 			log_error("Failed to read the saved secrets of a site", doc=self.site)
@@ -105,21 +105,22 @@ class SavedSecrets:
 		)
 		if not file:
 			return None
-		job = frappe.db.get_value(ROTATION, file[0].attached_to_name, "agent_job")
-		return {"job": job, "changed_on": file[0].creation}
+		# The file is saved before the job runs, so the change can still be running or have failed
+		job, status = frappe.db.get_value(ROTATION, file[0].attached_to_name, ["agent_job", "status"])
+		return {"job": job, "status": status, "changed_on": file[0].creation}
 
 	def get_checklist(self, job: str | None = None) -> dict:
-		"""The file kept from the key change that `job` made, or the one just made."""
-		content = (self._get_saved_checklist(job) if job else None) or self._get_result().get("content")
+		"""The file kept from the key change that `job` made, or the one just made if there is no job."""
+		content = self._get_saved_checklist(job) if job else self._get_checklist()
 		if not content:
 			frappe.throw("This list is no longer available. Please close this window and open it again.")
 		return {"file_name": self.file_name, "content": base64.b64encode(content or b"").decode()}
 
-	def save_checklist(self, rotation: str):
-		"""Keep the names from before a reset, which removes some of them from the site."""
-		content = self._get_result().get("content")
+	def save_checklist(self, rotation: str) -> bool:
+		"""Keep the names from before a reset, which removes some of them. False if there is no list."""
+		content = self._get_checklist()
 		if not content:
-			return
+			return False
 		file = frappe.get_doc(
 			{
 				"doctype": "File",
@@ -132,6 +133,7 @@ class SavedSecrets:
 		).insert(ignore_permissions=True)
 		# The owner of a file can always open it, even after leaving the team
 		file.db_set("owner", "Administrator")
+		return True
 
 	def get_groups(self) -> list[dict]:
 		names: dict[tuple[str, str], list[str]] = {}
@@ -185,11 +187,22 @@ class SavedSecrets:
 		# With the team, so a new owner never sees the names that the last one read
 		return f"saved_secrets:{self.site.name}:{self.site.team}"
 
+	@property
+	def checklist_cache_key(self) -> str:
+		# Apart from the result, so a new read that is running or failed doesn't lose the last list
+		return f"{self.cache_key}:checklist"
+
 	def _get_result(self) -> dict:
 		return frappe.cache.get_value(self.cache_key, expires=True) or {}
 
 	def _set_result(self, result: dict, expires_in: int = RESULT_SECONDS):
 		frappe.cache.set_value(self.cache_key, result, expires_in_sec=expires_in)
+
+	def _get_checklist(self) -> bytes | None:
+		return frappe.cache.get_value(self.checklist_cache_key, expires=True)
+
+	def _set_checklist(self, content: bytes | None):
+		frappe.cache.set_value(self.checklist_cache_key, content, expires_in_sec=RESULT_SECONDS)
 
 	def reset_login_secrets(self):
 		"""Stop every API secret and authenticator app from working, so stolen ones do too."""

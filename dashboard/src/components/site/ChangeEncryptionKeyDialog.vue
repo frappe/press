@@ -61,6 +61,7 @@
 							class="mt-0.5"
 							type="checkbox"
 							v-model="resetLoginSecrets"
+							:disabled="isChanging"
 						/>
 						<span>
 							<span class="block text-base font-medium text-ink-gray-8">
@@ -89,6 +90,7 @@
 					v-model="confirmSiteName"
 					:label="`To confirm, type your site name: ${props.site}`"
 					autocomplete="off"
+					:disabled="isChanging"
 				/>
 				<ErrorMessage :message="changeKey.error" />
 				<p class="text-p-sm text-ink-gray-5">
@@ -129,7 +131,7 @@
 						your site, then turn off the old one. Ask everyone to change their
 						login password too. You don't have to do it all at once. Download
 						the checklist to tick them off as you go.
-						<template v-if="jobId && savedSecrets.data?.groups.length">
+						<template v-if="checklistSaved">
 							You can also get it later from this same window, for 30 days.
 						</template>
 					</p>
@@ -138,6 +140,7 @@
 					:site="props.site"
 					:resource="savedSecrets"
 					:jobId="jobId"
+					:checklistSaved="checklistSaved"
 					:wasReset="Boolean(jobId) && resetLoginSecrets"
 				/>
 			</div>
@@ -153,7 +156,7 @@
 						variant="solid"
 						theme="red"
 						:disabled="confirmSiteName.trim() !== props.site"
-						:loading="changeKey.loading || waitingForList"
+						:loading="isChanging"
 						:loadingText="waitingForList ? 'Saving your list first' : ''"
 						@click="submit"
 					>
@@ -188,6 +191,7 @@ const step = ref<'change' | 'list'>('change')
 const resetLoginSecrets = ref(false)
 const confirmSiteName = ref('')
 const jobId = ref('')
+const checklistSaved = ref(false)
 
 const title = computed(() => {
 	if (step.value === 'change') return 'Change Encryption Key'
@@ -206,18 +210,23 @@ const changeKey = createResource({
 		method: 'rotate_encryption_key',
 		args: { reset_login_secrets: resetLoginSecrets.value },
 	}),
-	onSuccess(response: { message: string }) {
-		jobId.value = response.message
+	onSuccess(response: { message: { job: string; checklist_saved: boolean } }) {
+		jobId.value = response.message.job
+		checklistSaved.value = response.message.checklist_saved
 		step.value = 'list'
 	},
 })
+
+// What was confirmed must not change while it's being sent
+const isChanging = computed(() => changeKey.loading || waitingForList.value)
 
 async function submit() {
 	// Press keeps this list with the key change, so let it finish first
 	waitingForList.value = true
 	await savedSecrets.loaded
 	waitingForList.value = false
-	changeKey.submit()
+	// Closing the window during the wait cancels the change
+	if (showDialog.value) changeKey.submit()
 }
 
 function openJob() {
