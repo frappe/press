@@ -156,6 +156,8 @@ SERVER_SCRIPT_DISABLED_VERSION = (
 )
 TRANSITORY_STATES = ["Updating", "Recovering", "Pending", "Installing"]
 ENCRYPTION_KEYS = ("encryption_key", "backup_encryption_key")
+# Staff who can rotate any site's database password. Everyone else must be an admin of the site's team.
+DATABASE_PASSWORD_ROTATION_ROLES = {"System Manager", "Press Support L1", "Press Support Engineer"}
 
 # Fallback when max_statement_time isn't explicitly set on the database server.
 # Ref: press/fixtures/mariadb_variable.json
@@ -1543,9 +1545,14 @@ class Site(Document, TagHelpers):
 
 		log_site_activity(self.name, "Clear Cache", job=job.name)
 
-	@frappe.whitelist()
+	@dashboard_whitelist()
+	@site_action(["Active", "Broken", "Inactive"])
 	def rotate_database_password(self):
-		frappe.only_for(["System Manager", "Press Support L1", "Press Support Engineer"], message=True)
+		if not self.can_rotate_database_password():
+			frappe.throw(
+				"Only team admins can rotate the database password. Ask your team owner or an admin to do it.",
+				frappe.PermissionError,
+			)
 		self.validate_no_password_rotation_in_progress()
 		frappe.enqueue_doc(
 			self.doctype,
@@ -1556,6 +1563,14 @@ class Site(Document, TagHelpers):
 			job_id=f"rotate_database_password:{self.name}",
 			deduplicate=True,
 		)
+
+	def can_rotate_database_password(self) -> bool:
+		if DATABASE_PASSWORD_ROTATION_ROLES.intersection(frappe.get_roles()):
+			return True
+		# Employees can switch into any team, so the current team alone doesn't make them a member
+		if is_outside_employee(self.team) or self.team != get_current_team():
+			return False
+		return not role_guard.is_restricted()
 
 	def validate_no_password_rotation_in_progress(self):
 		# An older rotation's job delivered after a newer one would set a stale password
@@ -4238,6 +4253,16 @@ class Site(Document, TagHelpers):
 				"description": "Delete old document versions, error logs and other logs to free up database space",
 				"button_label": "Prune",
 				"doc_method": "prune_logs",
+				"group": "Dangerous Actions",
+			},
+			{
+				"action": "Rotate database password",
+				"description": "Set a new password for your site's database user",
+				"button_label": "Rotate",
+				"doc_method": "rotate_database_password",
+				"condition": self.status in ["Active", "Broken", "Inactive"]
+				and not self.hybrid_site
+				and self.can_rotate_database_password(),
 				"group": "Dangerous Actions",
 			},
 			{
