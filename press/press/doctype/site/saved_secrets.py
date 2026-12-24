@@ -204,6 +204,14 @@ class SavedSecrets:
 	def _set_checklist(self, content: bytes | None):
 		frappe.cache.set_value(self.checklist_cache_key, content, expires_in_sec=RESULT_SECONDS)
 
+	def check_list_is_ready(self):
+		"""After a reset, this list is the only place that still has the names it removed."""
+		if not self._get_checklist() and self._get_result().get("status") != "Success":
+			frappe.throw(
+				"We couldn't save the list of what this reset removes, so we didn't change anything. "
+				"Please try again, or untick the box to change only the key."
+			)
+
 	def reset_login_secrets(self):
 		"""Stop every API secret and authenticator app from working, so stolen ones do too."""
 		if not self._run(RESET_LOGIN_SECRETS_QUERY.strip(), commit=True):

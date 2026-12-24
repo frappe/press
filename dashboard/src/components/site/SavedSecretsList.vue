@@ -147,7 +147,7 @@ const props = defineProps<{
 
 const groups = computed<SecretGroup[]>(() => props.resource.data?.groups ?? [])
 const lastChange = computed<LastChange | null>(() =>
-	props.jobId ? null : props.resource.data?.last_change,
+	props.jobId ? null : props.resource.lastChange,
 )
 
 const lastChangeText = computed(() => {
