@@ -28,6 +28,9 @@ def create_user(*roles: str) -> str:
 			"send_welcome_email": 0,
 		}
 	)
+	for role in roles:
+		if not frappe.db.exists("Role", role):
+			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 0}).insert()
 	user.append_roles(*roles)
 	user.insert(ignore_permissions=True)
 	return str(user.name)
@@ -63,6 +66,12 @@ class TestAuthHookLimitsStaffToStaffNetwork(IntegrationTestCase):
 
 	def test_customer_with_only_press_user_role_passes_from_public_network(self):
 		self.run_hook_as(create_user("Press User"))
+
+	def test_partner_passes_from_public_network(self):
+		self.run_hook_as(create_user("Press User", "Partner"))
+
+	def test_customer_with_older_press_admin_role_passes_from_public_network(self):
+		self.run_hook_as(create_user("Press Admin"))
 
 	def test_guest_passes_on_public_endpoint_from_public_network(self):
 		self.run_hook_as("Guest", "/api/method/ping")
