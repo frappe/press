@@ -11,8 +11,9 @@ import frappe
 PRESS_AUTH_KEY = "press-auth-logs"
 PRESS_AUTH_MAX_ENTRIES = 1000000
 
-# Frappe gives every website user All and Guest
-CUSTOMER_ROLES = {"Press User", "All", "Guest"}
+# The v0_8_0 patch merged Press Admin and Press Member into Press User, but many accounts still have them.
+# Frappe gives every website user All and Guest.
+CUSTOMER_ROLES = {"Press User", "Press Admin", "Press Member", "Partner", "All", "Guest"}
 # The realtime server checks a user's rooms with these methods, and its calls skip the staff network
 REALTIME_PATH = "/api/method/frappe.realtime."
 
