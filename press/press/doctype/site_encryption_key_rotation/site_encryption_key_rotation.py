@@ -81,7 +81,11 @@ class SiteEncryptionKeyRotation(Document):
 		site = self.site_doc
 		# A failed job can still have changed the key. A job without an ID never reached the server.
 		if job.job_id:
-			site.set_encryption_keys(self.fetch_server_config(), save=False)
+			config = self.fetch_server_config()
+			site.set_encryption_keys(config, save=False)
+			if site.status_before_update == "Active" and config.get("maintenance_mode"):
+				# The agent keeps a site down when its key may not match its database
+				site.status_before_update = "Broken"
 		self.release_site(site)
 
 	def release_site(self, site: Site):

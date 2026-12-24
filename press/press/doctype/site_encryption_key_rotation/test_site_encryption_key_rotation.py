@@ -10,6 +10,7 @@ import frappe
 from cryptography.fernet import Fernet
 from frappe.tests.utils import FrappeTestCase
 
+from press.exceptions import SiteUpdateInProgress
 from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.agent_job.test_agent_job import create_test_agent_job
 from press.press.doctype.site.site import Site
@@ -88,6 +89,29 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		self.assertEqual(self.saved_key(), self.new_key)
 		self.assertEqual(self.site.status, "Active")
 		self.assertEqual(rotation.status, "Failure")
+
+	def test_site_that_the_agent_left_in_maintenance_mode_is_broken(self):
+		rotation = self.start_rotation()
+		self.server_config["maintenance_mode"] = 1
+		self.update_job(rotation, "Failure")
+
+		self.assertEqual(self.site.status, "Broken")
+
+	def test_deactivated_site_stays_inactive_after_a_rotation(self):
+		self.site.db_set("status", "Inactive")
+		self.server_config["maintenance_mode"] = 1
+		rotation = self.start_rotation()
+		self.update_job(rotation, "Success")
+
+		self.assertEqual(self.site.status, "Inactive")
+
+	def test_backup_is_refused_until_the_rotation_is_finished(self):
+		rotation = self.start_rotation()
+		self.assertRaisesRegex(SiteUpdateInProgress, "is being rotated", self.site.backup)
+		self.assertRaises(SiteUpdateInProgress, self.site.backup, force=True)
+
+		self.update_job(rotation, "Success")
+		self.assertTrue(self.site.backup().name)
 
 	def test_undelivered_rotation_releases_the_site_without_reading_its_config(self):
 		rotation = self.start_rotation()
