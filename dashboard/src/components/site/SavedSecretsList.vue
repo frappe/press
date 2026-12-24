@@ -42,26 +42,40 @@
 					{{ group.steps }}
 				</p>
 				<div class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-p-sm">
-					<a
-						v-for="name in group.names"
-						:key="name"
-						class="break-all text-ink-gray-7 underline hover:text-ink-gray-9"
-						:href="documentLink(group.doctype, name)"
-						target="_blank"
-						rel="noopener"
+					<template
+						v-for="document in group.documents"
+						:key="document.link ?? document.name"
 					>
-						{{ name }}
-					</a>
-					<span v-if="group.count > group.names.length" class="text-ink-gray-5">
-						and {{ (group.count - group.names.length).toLocaleString() }} more
+						<a
+							v-if="document.link"
+							class="break-all text-ink-gray-7 underline hover:text-ink-gray-9"
+							:href="document.link"
+							target="_blank"
+							rel="noopener"
+						>
+							{{ document.name }}
+						</a>
+						<span v-else class="break-all text-ink-gray-5">
+							{{ document.name }}
+							(no longer exists)
+						</span>
+					</template>
+					<span
+						v-if="group.count > group.documents.length"
+						class="text-ink-gray-5"
+					>
+						and
+						{{ (group.count - group.documents.length).toLocaleString() }}
+						more
 					</span>
 				</div>
 			</div>
 		</div>
 		<div class="mt-3 flex items-start justify-between gap-4">
 			<p class="text-p-sm text-ink-gray-5">
-				The Excel checklist has every name with a link, but no passwords.
-				Passwords you typed into Site Config or your own code aren't included.
+				The Excel checklist has every name, but no passwords. It doesn't include
+				passwords in Site Config or your own code, or ones that an app stores in
+				its own way.
 			</p>
 			<Button
 				class="shrink-0"
@@ -144,12 +158,5 @@ function isLoginSecret({ doctype, field }: SecretGroup) {
 	return (
 		doctype === 'User' && (field === 'api_secret' || field === TWO_FACTOR_LOGIN)
 	)
-}
-
-function documentLink(doctype: string, name: string) {
-	const page = doctype.toLowerCase().replaceAll(' ', '-')
-	const url = `https://${props.site}/app/${page}`
-	// A settings page has the same name as its doctype
-	return name === doctype ? url : `${url}/${encodeURIComponent(name)}`
 }
 </script>

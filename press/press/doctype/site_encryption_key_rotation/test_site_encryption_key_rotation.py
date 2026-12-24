@@ -227,21 +227,28 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		self.update_job(rotation, "Failure")
 		self.assertTrue(frappe.db.exists("Agent Job", {"site": self.site.name, "job_type": "Clear Cache"}))
 
-	def read_secrets(self, *batches):
+	def read_secrets(self, secrets, users=(), doctypes=(), lookups=None):
+		"""Read made-up secrets. `lookups` has the rows for queries that contain its keys."""
 		self.addCleanup(frappe.cache.delete_value, SavedSecrets(self.site).cache_key)
-		responses = [
-			{
-				"success": True,
-				"data": [
-					{"output": {"data": secrets}, "truncated": number < len(batches)},
-					{"output": {"data": users}, "truncated": False},
-				],
-			}
-			for number, (secrets, users) in enumerate(batches, start=1)
-		]
-		with patch.object(Agent, "run_sql_query_in_database", side_effect=responses) as run_query:
+		answers = {
+			**(lookups or {}),
+			"SELECT doctype, name, fieldname FROM `__Auth`": secrets,
+			"FROM `tabDefaultValue`": [[user] for user in users],
+			"FROM `tabDocType`": [[doctype, istable] for doctype, istable in doctypes],
+			"information_schema": [[f"tab{doctype}"] for doctype, _istable in doctypes],
+		}
+
+		def run_query(_agent, _site, query, commit, max_rows, **_):
+			self.assertFalse(commit)
+			self.assertNotIn("password", query)
+			rows = next((rows for text, rows in answers.items() if text in query), [])
+			start = int(query.rsplit("LIMIT ", 1)[1].split(",")[0])
+			batch = rows[start : start + max_rows]
+			result = {"output": {"data": batch}, "truncated": len(rows) > start + max_rows}
+			return {"success": True, "data": [result]}
+
+		with patch.object(Agent, "run_sql_query_in_database", new=run_query):
 			self.site._read_saved_secrets()
-		return run_query
 
 	def checklist_rows(self, job: str | None = None) -> list[tuple]:
 		content = base64.b64decode(self.site.download_saved_secrets(job)["content"])
@@ -256,16 +263,38 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		self.assertEqual(self.site.get_saved_secrets()["status"], "Pending")
 
 		names = [["Email Account", f"Store {n}", "password"] for n in range(6)]
-		run_query = self.read_secrets((names[:3], [["asha@example.com"]]), (names[3:], []))
-		_site, query, commit = run_query.call_args.args
-		self.assertFalse(commit)
-		self.assertNotIn("password", query)
-		self.assertEqual(query.count("LIMIT 10000, 10001"), 2)
+		with patch("press.press.doctype.site.saved_secrets.BATCH_SIZE", 4):
+			self.read_secrets(names, ["asha@example.com"], [("Email Account", 0)])
 		result = self.site.get_saved_secrets()
 		self.assertEqual(result["status"], "Success")
 		self.assertEqual([group["count"] for group in result["groups"]], [6, 1])
-		self.assertEqual(len(result["groups"][0]["names"]), 5)
+		self.assertEqual(len(result["groups"][0]["documents"]), 5)
 		self.assertEqual(len(self.checklist_rows()), 7)
+
+	def test_secrets_point_to_the_document_to_change(self):
+		self.read_secrets(
+			[
+				["Courier Account", "row1", "pin"],
+				["Email Account", "Deleted", "password"],
+				["Email Account", "Support", "password"],
+				["Removed Doctype", "Old", "token"],
+			],
+			doctypes=[("Courier Account", 1), ("Email Account", 0)],
+			lookups={
+				"FROM `tabCourier Account` child": [["row1", "Shipping Settings", "Shipping Settings", 2]],
+				"LEFT JOIN `tabEmail Account`": [["Deleted"]],
+			},
+		)
+		url = f"https://{self.site.name}/app"
+		self.assertEqual(
+			[(row[3], row[5]) for row in self.checklist_rows()],
+			[
+				("Shipping Settings, row 2", f"{url}/shipping-settings"),
+				("Deleted", None),
+				("Support", f"{url}/email-account/Support"),
+				("Old", None),
+			],
+		)
 
 	def test_failed_read_is_reported(self):
 		self.addCleanup(frappe.cache.delete_value, SavedSecrets(self.site).cache_key)
@@ -278,13 +307,13 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		self.assertEqual(self.site.get_saved_secrets()["status"], "Failure")
 
 	def test_checklist_of_a_change_is_kept(self):
-		self.read_secrets(([["User", "asha@example.com", "api_secret"]], []))
+		self.read_secrets([["User", "asha@example.com", "api_secret"]], doctypes=[("User", 0)])
 		rotation = self.start_rotation()
 		file = frappe.get_last_doc("File", {"attached_to_name": rotation.name})
 		self.assertTrue(file.is_private)
 		self.assertEqual(file.owner, "Administrator")
 
-		self.read_secrets(([["Email Account", "=1+1", "password"]], []))
+		self.read_secrets([["Email Account", "=1+1", "password"]], doctypes=[("Email Account", 0)])
 		last_change = self.site.get_saved_secrets()["last_change"]
 		self.assertEqual(last_change["job"], rotation.agent_job)
 		self.assertEqual(self.checklist_rows(last_change["job"])[0][3], "asha@example.com")
@@ -295,8 +324,9 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		self.assertIsNone(self.site.get_saved_secrets()["last_change"])
 
 	def test_formula_like_names_stay_text(self):
-		groups = [{"doctype": "Email Account", "field": "password", "names": ["=1+1"], "steps": "Change it"}]
-		sheet = load_workbook(BytesIO(make_checklist("site.example.com", groups))).active
+		document = {"name": "=1+1", "link": "https://site.example.com/app/email-account"}
+		groups = [{"doctype": "Email Account", "field": "pin", "documents": [document], "steps": "Change it"}]
+		sheet = load_workbook(BytesIO(make_checklist(groups))).active
 		self.assertEqual(sheet["D2"].data_type, "s")
 
 	def test_users_outside_the_sites_team_cannot_list_secrets(self):
