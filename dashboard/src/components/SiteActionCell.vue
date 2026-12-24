@@ -105,6 +105,7 @@ function getSiteActionHandler(action) {
 		'Transfer site': onTransferSite,
 		'Cancel transfer request': onCancelTransfer,
 		'Reset site': onSiteReset,
+		'Rotate database password': onRotateDatabasePassword,
 		'Clear cache': onClearCache,
 		'Schedule backup': onScheduleBackup,
 	}
@@ -231,6 +232,41 @@ function onSiteReset() {
 					throw new Error('Site name does not match.')
 				}
 				return site.reinstall.submit().then(hide)
+			},
+		},
+	})
+}
+
+function onRotateDatabasePassword() {
+	return confirmDialog({
+		title: 'Rotate Database Password',
+		message: `
+            This sets a new password for your site's database user. Before you continue, note what this affects:
+            <ul class="mt-2 list-disc space-y-1 pl-5">
+                <li>Your site can't reach its database until the new password is in its site config. This usually takes under two minutes.</li>
+                <li>Anything that connects with the site's own database login stops working until you update it. This includes external tools, scripts, and database access set up before database users were introduced. Users you added in <b>Manage database users</b> are not affected.</li>
+                <li>Site updates, backups, and table restores running at that time can fail. Wait for them to finish first.</li>
+                <li>If your site reads from a replica, those reads can fail until the replica catches up.</li>
+            </ul>
+        `,
+		fields: [
+			{
+				label: 'Please type the site name to confirm.',
+				fieldname: 'confirmSiteName',
+			},
+		],
+		primaryAction: {
+			label: 'Rotate',
+			variant: 'solid',
+			theme: 'red',
+			onClick: ({ hide, values }) => {
+				if (values.confirmSiteName !== site.doc.name) {
+					throw new Error('Site name does not match.')
+				}
+				return site.rotateDatabasePassword.submit().then(() => {
+					hide()
+					toast.success('Database password rotation started.')
+				})
 			},
 		},
 	})
