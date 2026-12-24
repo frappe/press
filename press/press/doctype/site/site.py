@@ -157,6 +157,7 @@ SERVER_SCRIPT_DISABLED_VERSION = (
 	15  # version from which server scripts were disabled on public benches. No longer set in site
 )
 TRANSITORY_STATES = ["Updating", "Recovering", "Pending", "Installing"]
+# A site can't read its saved passwords or encrypted backups without these, so press never removes them
 ENCRYPTION_KEYS = ("encryption_key", "backup_encryption_key")
 # Staff who can rotate any site's database password. Everyone else must be an admin of the site's team.
 DATABASE_PASSWORD_ROTATION_ROLES = {"System Manager", "Press Support L1", "Press Support Engineer"}
@@ -2889,11 +2890,16 @@ class Site(Document, TagHelpers):
 		Args:
 		config (list): List of dicts with key, value, and type
 		"""
-		blacklisted_config = [x for x in self.configuration if x.key in get_client_blacklisted_keys()]
+		sent_keys = {d["key"] for d in config if cstr(d.get("value")).strip()}
+		# Maintain keys that aren't accessible to Dashboard user, and encryption keys that weren't sent
+		kept_config = [
+			x
+			for x in self.configuration
+			if x.key in get_client_blacklisted_keys() or (x.key in ENCRYPTION_KEYS and x.key not in sent_keys)
+		]
 		self.configuration = []
 
-		# Maintain keys that aren't accessible to Dashboard user
-		for i, _config in enumerate(blacklisted_config):
+		for i, _config in enumerate(kept_config):
 			_config.idx = i + 1
 			self.configuration.append(_config)
 
@@ -2933,6 +2939,11 @@ class Site(Document, TagHelpers):
 		if save:
 			self.save()
 
+	def set_encryption_keys(self, server_config: dict, save=True):
+		"""Take the keys that are on the server. A config update with other keys would break saved passwords."""
+		keys = {key: server_config[key] for key in ENCRYPTION_KEYS if server_config.get(key)}
+		self._update_configuration(keys, save=save)
+
 	def check_server_script_enabled_on_public_bench(self, key: str):
 		if (
 			key == "server_script_enabled"
@@ -2943,15 +2954,19 @@ class Site(Document, TagHelpers):
 				f"You <a class='underline' href='https://docs.frappe.io/cloud/enable-server-script'>cannot enable server scripts</a> on public benches. Please move to a <a class='underline' href='{PRIVATE_BENCH_DOC}'>private bench</a>."
 			)
 
-	def validate_encryption_key(self, key: str, value: Any):
-		# The dashboard sends the masked value when a password key is saved unchanged
-		if key not in ENCRYPTION_KEYS or value == "*******":
+	def validate_encryption_key(self, config: dict | list[dict]):
+		"""Check encryption_key only. Frappe uses backup_encryption_key as a passphrase, so any text works."""
+		if isinstance(config, list):
+			config = {d["key"]: d.get("value") for d in config}
+		value = config.get("encryption_key")
+		# A site that already has a bad key can still save its other config
+		if not value or value == self.get_config_value_for_key("encryption_key"):
 			return
-		from cryptography.fernet import Fernet, InvalidToken
+		from cryptography.fernet import Fernet
 
 		try:
 			Fernet(value)
-		except (ValueError, InvalidToken):
+		except (ValueError, TypeError):
 			frappe.throw(
 				_(
 					"This is not a valid encryption key. Please copy it exactly. Check <a href='https://docs.frappe.io/cloud/sites/migrate-an-existing-site#encryption-key' class='underline' target='_blank'>this document</a> if you have lost the encryption key."
@@ -2981,7 +2996,6 @@ class Site(Document, TagHelpers):
 					_(f"The key <b>{key}</b> is blacklisted or internal and cannot be updated")
 				)  # nosemgrep
 			self.check_server_script_enabled_on_public_bench(key)
-			self.validate_encryption_key(key, value)
 
 			_type = self._site_config_key_type(key, value)
 
@@ -3015,6 +3029,10 @@ class Site(Document, TagHelpers):
 		"""Deletes a key from site configuration, meant for dashboard and API users"""
 		if key in get_client_blacklisted_keys():
 			return
+		if key in ENCRYPTION_KEYS:
+			frappe.throw(
+				f"You can't delete <b>{key}</b>. The site needs it to read the data it has already encrypted."
+			)
 
 		updated_config = []
 		for row in self.configuration:
@@ -3049,6 +3067,7 @@ class Site(Document, TagHelpers):
 		"""
 		if config is None:
 			config = {}
+		self.validate_encryption_key(config)
 		if isinstance(config, list):
 			self._set_configuration(config)
 		else:
@@ -5667,6 +5686,10 @@ def process_restore_job_update(job, force=False):
 					site=site
 				)  # In case the permissions are missing correct them
 			process_marketplace_hooks_for_backup_restore(set(apps_from_backup), site)
+			# The agent has put the keys of the backup's config file on the site
+			site.set_encryption_keys(
+				json.loads(job.request_data or "{}").get("sanitized_config_content") or {}
+			)
 			site.set_apps(apps_from_backup)
 			site.db_set("creation_failed", None)
 			site.db_set("fatal_site_update", None)
