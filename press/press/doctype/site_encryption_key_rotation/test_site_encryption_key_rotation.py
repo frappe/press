@@ -199,7 +199,17 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 			self.start_rotation()
 		run_query.assert_not_called()
 
+	def test_reset_needs_the_list_of_what_it_removes(self):
+		with (
+			patch.object(Agent, "run_sql_query_in_database") as run_query,
+			self.assertRaisesRegex(frappe.ValidationError, "didn't change anything"),
+		):
+			self.site.rotate_encryption_key(reset_login_secrets=True)
+		run_query.assert_not_called()
+		self.assertFalse(has_running_rotation(self.site.name))
+
 	def test_reset_deletes_only_api_secrets_and_two_factor_secrets(self):
+		self.read_secrets([])
 		with patch.object(
 			Agent, "run_sql_query_in_database", return_value={"success": True, "data": [{}, {}]}
 		) as run_query:
@@ -214,6 +224,7 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Agent Job", job, "job_type"), "Rotate Encryption Key")
 
 	def test_key_is_not_changed_when_the_reset_fails(self):
+		self.read_secrets([])
 		for response in (None, {"success": False, "data": "Lock wait timeout"}):
 			frappe.db.savepoint("before_change")
 			with (
@@ -227,6 +238,7 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 			self.assertEqual(self.site.status, "Active")
 
 	def test_nothing_is_reset_when_press_cannot_save_the_change(self):
+		self.read_secrets([])
 		with (
 			patch.object(Agent, "run_sql_query_in_database") as run_query,
 			patch.object(Site, "save", side_effect=frappe.TimestampMismatchError),
