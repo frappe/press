@@ -62,6 +62,7 @@ from press.press.doctype.server.server import (
 	is_dedicated_server,
 	notice_message_id,
 )
+from press.press.doctype.site.saved_secrets import SavedSecrets
 from press.press.doctype.site.site_plan_utils import (
 	get_available_warranty_quota_for_server,
 	get_next_allowed_dedicated_product_warranty_change_date,
@@ -1577,12 +1578,8 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@site_action(["Active", "Broken", "Inactive"])
-	def rotate_encryption_key(self):
-		if not self.can_rotate_secrets():
-			frappe.throw(
-				"Only team admins can change the encryption key. Ask your team owner or an admin to do it.",
-				frappe.PermissionError,
-			)
+	def rotate_encryption_key(self, reset_login_secrets: bool = False) -> str:
+		self.check_can_change_encryption_key()
 		# Lock the site until this request commits, so only one rotation can start
 		status = frappe.db.get_value("Site", self.name, "status", for_update=True)
 		if status not in ("Active", "Broken", "Inactive"):
@@ -1590,12 +1587,28 @@ class Site(Document, TagHelpers):
 
 		rotation = frappe.get_doc({"doctype": "Site Encryption Key Rotation", "site": self.name})
 		rotation.insert(ignore_permissions=True)
+		reason = "Change encryption key"
+		if reset_login_secrets:
+			# The job is sent after the commit, so an error here also stops the key change
+			SavedSecrets(self).reset_login_secrets()
+			reason += ", and reset API secrets and two-factor login"
 		self.status_before_update = status
 		self.status = "Pending"
 		self.save()
-		log_site_activity(
-			self.name, "Update Configuration", reason="Change encryption key", job=rotation.agent_job
-		)
+		log_site_activity(self.name, "Update Configuration", reason=reason, job=rotation.agent_job)
+		return rotation.agent_job
+
+	@dashboard_whitelist()
+	def get_saved_secrets(self) -> dict:
+		self.check_can_change_encryption_key()
+		return SavedSecrets(self).get_names()
+
+	def check_can_change_encryption_key(self):
+		if not self.can_rotate_secrets():
+			frappe.throw(
+				"Only team admins can change the encryption key. Ask your team owner or an admin to do it.",
+				frappe.PermissionError,
+			)
 
 	def validate_no_password_rotation_in_progress(self):
 		# An older rotation's job delivered after a newer one would set a stale password

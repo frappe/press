@@ -86,6 +86,9 @@ class SiteEncryptionKeyRotation(Document):
 			if site.status_before_update == "Active" and config.get("maintenance_mode"):
 				# The agent keeps a site down when its key may not match its database
 				site.status_before_update = "Broken"
+			if job.status != "Success":
+				# Login secrets that were reset stay in use until the cache is cleared
+				Agent(site.server).clear_site_cache(site)
 		self.release_site(site)
 
 	def release_site(self, site: Site):
