@@ -103,6 +103,7 @@ function getSiteActionHandler(action) {
 		'Cancel transfer request': onCancelTransfer,
 		'Reset site': onSiteReset,
 		'Rotate database password': onRotateDatabasePassword,
+		'Rotate encryption key': onRotateEncryptionKey,
 		'Clear cache': onClearCache,
 		'Schedule backup': onScheduleBackup,
 	}
@@ -264,6 +265,42 @@ function onRotateDatabasePassword() {
 				return site.rotateDatabasePassword.submit().then(() => {
 					hide()
 					toast.success('Database password rotation started.')
+				})
+			},
+		},
+	})
+}
+
+function onRotateEncryptionKey() {
+	return confirmDialog({
+		title: 'Rotate Encryption Key',
+		message: `
+            Your site uses this key to encrypt the passwords and secrets saved in it, such as email, integration, API and two-factor secrets. This sets a new key and encrypts them again. Before you continue, note what this affects:
+            <ul class="mt-2 list-disc space-y-1 pl-5">
+                <li>Your site is in maintenance mode for a few minutes. If background jobs don't finish in five minutes, nothing is changed and you can try again.</li>
+                <li>If the old key was leaked, also change the passwords and secrets themselves. Anyone with the old key and an old copy of your database or a backup can still read them.</li>
+                <li>Backups taken before this need the old key. Restore them with their site config file, which has that key. The old key is then in use again, so rotate it again after the restore.</li>
+                <li>Links in emails sent before this, such as unsubscribe and workflow approval links, stop working.</li>
+                <li>Login passwords don't change.</li>
+            </ul>
+        `,
+		fields: [
+			{
+				label: 'Please type the site name to confirm.',
+				fieldname: 'confirmSiteName',
+			},
+		],
+		primaryAction: {
+			label: 'Rotate',
+			variant: 'solid',
+			theme: 'red',
+			onClick: ({ hide, values }) => {
+				if (values.confirmSiteName !== site.doc.name) {
+					throw new Error('Site name does not match.')
+				}
+				return site.rotateEncryptionKey.submit().then(() => {
+					hide()
+					toast.success('Encryption key rotation started.')
 				})
 			},
 		},

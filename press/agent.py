@@ -512,9 +512,29 @@ class Agent:
 			site=site.name,
 		)
 
+	def rotate_encryption_key(self, site):
+		return self.create_agent_job(
+			"Rotate Encryption Key",
+			f"benches/{site.bench}/sites/{site.name}/encryption-key/rotate",
+			bench=site.bench,
+			site=site.name,
+		)
+
+	def _get_site_config(self, site) -> dict:
+		from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import (
+			has_running_rotation,
+		)
+
+		config = json.loads(site.config) if site.config else {}
+		if has_running_rotation(site.name):
+			# These would undo the rotation: its result isn't in press yet
+			for key in ("encryption_key", "backup_encryption_key", "maintenance_mode"):
+				config.pop(key, None)
+		return config
+
 	def update_site_config(self, site):
 		data = {
-			"config": json.loads(site.config) if site.config else {},
+			"config": self._get_site_config(site),
 			"remove": json.loads(site._keys_removed_in_last_update)
 			if site._keys_removed_in_last_update
 			else {},
