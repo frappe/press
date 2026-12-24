@@ -107,7 +107,7 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 
 	def test_backup_is_refused_until_the_rotation_is_finished(self):
 		rotation = self.start_rotation()
-		self.assertRaisesRegex(SiteUpdateInProgress, "is being rotated", self.site.backup)
+		self.assertRaisesRegex(SiteUpdateInProgress, "is being changed", self.site.backup)
 		self.assertRaises(SiteUpdateInProgress, self.site.backup, force=True)
 
 		self.update_job(rotation, "Success")
@@ -156,7 +156,7 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 
 	def test_rotation_is_refused_without_a_key_or_on_another_database(self):
 		self.server_config = {"db_type": "postgres", "encryption_key": self.old_key}
-		with self.assertRaisesRegex(frappe.ValidationError, "only be rotated on sites that use MariaDB"):
+		with self.assertRaisesRegex(frappe.ValidationError, "only be changed on sites that use MariaDB"):
 			self.site.rotate_encryption_key()
 		self.server_config = {}
 		with self.assertRaisesRegex(frappe.ValidationError, "no encryption key yet"):
@@ -169,8 +169,8 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		self.update_job(rotation, "Success")
 
 		for name, message in (
-			(config_job.name, "was rotated after this job"),
-			(rotation.agent_job, "Start a new rotation"),
+			(config_job.name, "was changed after this job"),
+			(rotation.agent_job, "Change the key again"),
 		):
 			job = frappe.get_doc("Agent Job", name)
 			for retry in (job.retry, job.retry_in_place):

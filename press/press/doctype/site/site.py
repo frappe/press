@@ -1553,7 +1553,7 @@ class Site(Document, TagHelpers):
 	def rotate_database_password(self):
 		if not self.can_rotate_secrets():
 			frappe.throw(
-				"Only team admins can rotate the database password. Ask your team owner or an admin to do it.",
+				"Only team admins can change the database password. Ask your team owner or an admin to do it.",
 				frappe.PermissionError,
 			)
 		self.validate_no_password_rotation_in_progress()
@@ -1580,13 +1580,13 @@ class Site(Document, TagHelpers):
 	def rotate_encryption_key(self):
 		if not self.can_rotate_secrets():
 			frappe.throw(
-				"Only team admins can rotate the encryption key. Ask your team owner or an admin to do it.",
+				"Only team admins can change the encryption key. Ask your team owner or an admin to do it.",
 				frappe.PermissionError,
 			)
 		# Lock the site until this request commits, so only one rotation can start
 		status = frappe.db.get_value("Site", self.name, "status", for_update=True)
 		if status not in ("Active", "Broken", "Inactive"):
-			frappe.throw(f"The encryption key can't be rotated while the site is {status.lower()}.")
+			frappe.throw(f"The encryption key can't be changed while the site is {status.lower()}.")
 
 		rotation = frappe.get_doc({"doctype": "Site Encryption Key Rotation", "site": self.name})
 		rotation.insert(ignore_permissions=True)
@@ -1594,7 +1594,7 @@ class Site(Document, TagHelpers):
 		self.status = "Pending"
 		self.save()
 		log_site_activity(
-			self.name, "Update Configuration", reason="Rotate encryption key", job=rotation.agent_job
+			self.name, "Update Configuration", reason="Change encryption key", job=rotation.agent_job
 		)
 
 	def validate_no_password_rotation_in_progress(self):
@@ -1609,7 +1609,7 @@ class Site(Document, TagHelpers):
 			},
 		):
 			frappe.throw(
-				"A database password rotation is still running for this site. Please try again after it finishes."
+				"A database password change is still running for this site. Please try again after it finishes."
 			)
 
 	def _rotate_database_password(self):
@@ -1644,7 +1644,7 @@ class Site(Document, TagHelpers):
 			frappe.throw(f"Couldn't change the database password. See Ansible Play {play.name}")
 
 		job = self.update_site_config_without_deduplication({"db_password": password})
-		log_site_activity(self.name, "Update Configuration", reason="Rotate database password", job=job.name)
+		log_site_activity(self.name, "Update Configuration", reason="Change database password", job=job.name)
 
 	def update_site_config_without_deduplication(self, config: dict) -> AgentJob:
 		# Reusing a pending config job would drop a rotated secret
@@ -4307,9 +4307,20 @@ class Site(Document, TagHelpers):
 				"group": "Dangerous Actions",
 			},
 			{
+<<<<<<< HEAD
 				"action": "Rotate database password",
+=======
+				"action": "Prune old files",
+				"description": "Delete old public files, private files and onsite backups to free up disk space",
+				"button_label": "Prune",
+				"doc_method": "prune_files",
+				"group": "Dangerous Actions",
+			},
+			{
+				"action": "Change database password",
+>>>>>>> 775957b (fix(site): Say "Change" instead of "Rotate" in the site actions)
 				"description": "Set a new password for your site's database user",
-				"button_label": "Rotate",
+				"button_label": "Change",
 				"doc_method": "rotate_database_password",
 				"condition": self.status in ["Active", "Broken", "Inactive"]
 				and not self.hybrid_site
@@ -4317,9 +4328,9 @@ class Site(Document, TagHelpers):
 				"group": "Dangerous Actions",
 			},
 			{
-				"action": "Rotate encryption key",
+				"action": "Change encryption key",
 				"description": "Set a new key for the passwords and secrets saved in your site",
-				"button_label": "Rotate",
+				"button_label": "Change",
 				"doc_method": "rotate_encryption_key",
 				"condition": self.status in ["Active", "Broken", "Inactive"]
 				and not self.hybrid_site
