@@ -15,9 +15,15 @@ export interface SecretGroup {
 	documents: { name: string; link: string | null }[]
 }
 
+export interface LastChange {
+	job: string
+	status: 'Running' | 'Success' | 'Failure'
+	changed_on: string
+}
+
 export interface SavedSecrets {
 	groups: SecretGroup[]
-	last_change: { job: string; changed_on: string } | null
+	last_change: LastChange | null
 }
 
 /** A background job reads the names, because a big site can take longer than a request. */

@@ -1578,7 +1578,7 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@site_action(["Active", "Broken", "Inactive"])
-	def rotate_encryption_key(self, reset_login_secrets: bool = False) -> str:
+	def rotate_encryption_key(self, reset_login_secrets: bool = False) -> dict:
 		self.check_can_change_encryption_key()
 		# Lock the site until this request commits, so only one rotation can start
 		status = frappe.db.get_value("Site", self.name, "status", for_update=True)
@@ -1587,17 +1587,19 @@ class Site(Document, TagHelpers):
 
 		rotation = frappe.get_doc({"doctype": "Site Encryption Key Rotation", "site": self.name})
 		rotation.insert(ignore_permissions=True)
-		SavedSecrets(self).save_checklist(rotation.name)
+		checklist_saved = SavedSecrets(self).save_checklist(rotation.name)
 		reason = "Change encryption key"
 		if reset_login_secrets:
-			# The job is sent after the commit, so an error here also stops the key change
-			SavedSecrets(self).reset_login_secrets()
 			reason += ", and reset API secrets and two-factor login"
 		self.status_before_update = status
 		self.status = "Pending"
 		self.save()
 		log_site_activity(self.name, "Update Configuration", reason=reason, job=rotation.agent_job)
-		return rotation.agent_job
+		if reset_login_secrets:
+			# Last, because press can't undo it if a later step fails. The job is sent after the commit,
+			# so an error here also stops the key change.
+			SavedSecrets(self).reset_login_secrets()
+		return {"job": rotation.agent_job, "checklist_saved": checklist_saved}
 
 	@dashboard_whitelist()
 	def read_saved_secrets(self):
