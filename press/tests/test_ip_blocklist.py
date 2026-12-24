@@ -1,6 +1,7 @@
 import json
 import runpy
 from pathlib import Path
+from subprocess import CalledProcessError, CompletedProcess
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -352,10 +353,45 @@ class TestIPBlocklist(FrappeTestCase):
 
 
 class TestIPBlocklistServerScript(FrappeTestCase):
-	@patch("subprocess.run")
-	def test_script_loads_ipv4_and_ipv6_networks_into_their_own_sets(self, run: Mock):
+	def setUp(self):
+		patcher = patch("subprocess.run", return_value=self.nft_result())
+		self.run_nft = patcher.start()
+		self.addCleanup(patcher.stop)
+
+	def nft_result(self, error=""):
+		return CompletedProcess(["nft", "-f", "-"], returncode=1 if error else 0, stderr=error)
+
+	def rulesets(self):
+		return [call.kwargs["input"] for call in self.run_nft.call_args_list]
+
+	def test_script_loads_ipv4_and_ipv6_networks_into_their_own_sets(self):
 		load_server_script().apply(["1.10.16.0/20", "198.51.100.7/32", "2a06:e480::/29"])
 
-		ruleset = run.call_args.kwargs["input"]
+		(ruleset,) = self.rulesets()
 		self.assertIn("networks4 { 1.10.16.0/20, 198.51.100.7/32 }", ruleset)
 		self.assertIn("networks6 { 2a06:e480::/29 }", ruleset)
+
+	def test_script_deletes_the_sets_and_loads_again_when_a_network_overlaps_a_loaded_one(self):
+		overlap = self.nft_result("/dev/stdin:25:42-56: Error: interval overlaps with an existing one")
+		self.run_nft.side_effect = [overlap, self.nft_result(), self.nft_result()]
+		script = load_server_script()
+
+		script.apply(["198.51.100.6/32"])
+
+		first, delete, second = self.rulesets()
+		self.assertEqual(delete, script.DELETE_SETS)
+		self.assertIn("networks4 { 198.51.100.6/32 }", second)
+		self.assertEqual(first, second)
+
+	def test_script_fails_and_keeps_the_loaded_networks_on_another_nft_error(self):
+		self.run_nft.return_value = self.nft_result("Error: Could not process rule: Operation not permitted")
+
+		self.assertRaises(CalledProcessError, load_server_script().apply, ["198.51.100.6/32"])
+
+		self.assertEqual(self.run_nft.call_count, 1)
+
+	def test_script_fails_when_the_networks_still_overlap_without_the_old_sets(self):
+		overlap = self.nft_result("Error: interval overlaps with an existing one")
+		self.run_nft.side_effect = [overlap, self.nft_result(), overlap]
+
+		self.assertRaises(CalledProcessError, load_server_script().apply, ["198.51.100.6/32"])
