@@ -105,8 +105,8 @@ function getSiteActionHandler(action) {
 		'Transfer site': onTransferSite,
 		'Cancel transfer request': onCancelTransfer,
 		'Reset site': onSiteReset,
-		'Rotate database password': onRotateDatabasePassword,
-		'Rotate encryption key': onRotateEncryptionKey,
+		'Change database password': onRotateDatabasePassword,
+		'Change encryption key': onRotateEncryptionKey,
 		'Clear cache': onClearCache,
 		'Schedule backup': onScheduleBackup,
 	}
@@ -240,7 +240,7 @@ function onSiteReset() {
 
 function onRotateDatabasePassword() {
 	return confirmDialog({
-		title: 'Rotate Database Password',
+		title: 'Change Database Password',
 		message: `
             This sets a new password for your site's database user. Before you continue, note what this affects:
             <ul class="mt-2 list-disc space-y-1 pl-5">
@@ -258,7 +258,7 @@ function onRotateDatabasePassword() {
 			},
 		],
 		primaryAction: {
-			label: 'Rotate',
+			label: 'Change',
 			variant: 'solid',
 			theme: 'red',
 			onClick: ({ hide, values }) => {
@@ -267,7 +267,7 @@ function onRotateDatabasePassword() {
 				}
 				return site.rotateDatabasePassword.submit().then(() => {
 					hide()
-					toast.success('Database password rotation started.')
+					toast.success('Database password change started.')
 				})
 			},
 		},
@@ -276,14 +276,15 @@ function onRotateDatabasePassword() {
 
 function onRotateEncryptionKey() {
 	return confirmDialog({
-		title: 'Rotate Encryption Key',
+		title: 'Change Encryption Key',
 		message: `
-            Your site uses this key to encrypt the passwords and secrets saved in it, such as email, integration, API and two-factor secrets. This sets a new key and encrypts them again. Before you continue, note what this affects:
+            This is the Frappe Framework encryption key (<code>encryption_key</code> in your site config). Your site uses it to encrypt the passwords and secrets saved in it, such as email, integration, API and two-factor secrets. This sets a new key and encrypts them again. It doesn't change the passwords and secrets themselves.
+            <p class="mt-2"><b>If your site's data or this key was leaked, you must also change those passwords and secrets.</b> Anyone with the old key and an old copy of your database or a backup can still read them.</p>
+            <p class="mt-2">Before you continue, note what this affects:</p>
             <ul class="mt-2 list-disc space-y-1 pl-5">
                 <li>Your site is in maintenance mode for a few minutes. If background jobs don't finish in five minutes, nothing is changed and you can try again.</li>
                 <li>For up to a minute after the key changes, API keys and integrations may fail. They work again on their own.</li>
-                <li>If the old key was leaked, also change the passwords and secrets themselves. Anyone with the old key and an old copy of your database or a backup can still read them.</li>
-                <li>Backups taken before this need the old key. Restore them with their site config file, which has that key. The old key is then in use again, so rotate it again after the restore.</li>
+                <li>Backups taken before this need the old key. Restore them with their site config file, which has that key. The old key is then in use again, so change it again after the restore.</li>
                 <li>Links in emails sent before this, such as unsubscribe and workflow approval links, stop working.</li>
                 <li>Login passwords don't change.</li>
             </ul>
@@ -295,7 +296,7 @@ function onRotateEncryptionKey() {
 			},
 		],
 		primaryAction: {
-			label: 'Rotate',
+			label: 'Change',
 			variant: 'solid',
 			theme: 'red',
 			onClick: ({ hide, values }) => {
@@ -304,7 +305,7 @@ function onRotateEncryptionKey() {
 				}
 				return site.rotateEncryptionKey.submit().then(() => {
 					hide()
-					toast.success('Encryption key rotation started.')
+					toast.success('Encryption key change started.')
 				})
 			},
 		},
