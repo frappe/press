@@ -61,10 +61,10 @@ class SiteEncryptionKeyRotation(Document):
 	def save_old_keys(self):
 		config = self.fetch_server_config()
 		if config.get("db_type", "mariadb") != "mariadb":
-			frappe.throw("The encryption key can only be rotated on sites that use MariaDB.")
+			frappe.throw("The encryption key can only be changed on sites that use MariaDB.")
 		if not config.get("encryption_key"):
 			frappe.throw(
-				"This site has no encryption key yet, so there is nothing to rotate. "
+				"This site has no encryption key yet, so there is nothing to change. "
 				"The site creates one when you first save a password in it."
 			)
 		self.old_encryption_key = config["encryption_key"]
@@ -106,13 +106,13 @@ def has_running_rotation(site: str) -> bool:
 def validate_retry(job: AgentJob):
 	"""Refuse to send a job again if that would put an old encryption key back on the site."""
 	if job.job_type == ROTATE_ENCRYPTION_KEY_JOB_TYPE and job.status in FINISHED_JOB_STATUSES:
-		frappe.throw("This job can't be retried. Start a new rotation from the site's actions instead.")
+		frappe.throw("This job can't be retried. Change the key again from the site's actions instead.")
 	if job.job_type != "Update Site Configuration" or '"encryption_key"' not in (job.request_data or ""):
 		return
 	# A failed rotation counts too, because it can fail after the key has changed
 	if frappe.db.exists("Site Encryption Key Rotation", {"site": job.site, "creation": (">", job.creation)}):
 		frappe.throw(
-			"The site's encryption key was rotated after this job. Save the site config again instead."
+			"The site's encryption key was changed after this job. Save the site config again instead."
 		)
 
 

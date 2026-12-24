@@ -2073,7 +2073,7 @@ class TestRotateDatabasePassword(FrappeTestCase):
 		# Patched after the job is created; inserting an Agent Job enqueues its request too
 		with patch("press.press.doctype.site.site.frappe.enqueue_doc") as enqueue_doc:
 			for rotate in (self.site.rotate_database_password, self.site._rotate_database_password):
-				with self.assertRaisesRegex(frappe.ValidationError, "password rotation is still running"):
+				with self.assertRaisesRegex(frappe.ValidationError, "password change is still running"):
 					rotate()
 
 		enqueue_doc.assert_not_called()
@@ -2150,7 +2150,7 @@ class TestRotateDatabasePasswordFromDashboard(FrappeTestCase):
 
 	def test_restricted_member_cannot_rotate_or_see_the_action(self):
 		with self.as_member():
-			self.assertNotIn("Rotate database password", self.site_action_names())
+			self.assertNotIn("Change database password", self.site_action_names())
 			with self.assertRaisesRegex(frappe.PermissionError, "Only team admins"):
 				frappe.get_doc("Site", self.site.name).rotate_database_password()
 
@@ -2158,7 +2158,7 @@ class TestRotateDatabasePasswordFromDashboard(FrappeTestCase):
 		self.role.db_set("admin_access", 1)
 
 		with self.as_member(), patch("press.press.doctype.site.site.frappe.enqueue_doc") as enqueue_doc:
-			self.assertIn("Rotate database password", self.site_action_names())
+			self.assertIn("Change database password", self.site_action_names())
 			frappe.get_doc("Site", self.site.name).rotate_database_password()
 
 		self.assertEqual(enqueue_doc.call_args.args[2], "_rotate_database_password")
@@ -2168,7 +2168,7 @@ class TestRotateDatabasePasswordFromDashboard(FrappeTestCase):
 
 		with self.as_member(user_type="System User"):
 			self.assertEqual(get_current_team(), self.team.name)
-			self.assertNotIn("Rotate database password", self.site_action_names())
+			self.assertNotIn("Change database password", self.site_action_names())
 			with self.assertRaisesRegex(frappe.PermissionError, "Only team admins"):
 				frappe.get_doc("Site", self.site.name).rotate_database_password()
 
