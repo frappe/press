@@ -22,6 +22,54 @@
 		"docstatus": 0,
 		"doctype": "Agent Job Type",
 		"max_retry_count": 3,
+		"modified": "2026-12-24 18:00:00.000000",
+		"name": "Rotate Encryption Key",
+		"request_method": "POST",
+		"request_path": "benches/{bench}/sites/{site}/encryption-key/rotate",
+		"steps": [
+			{
+				"parent": "Rotate Encryption Key",
+				"parentfield": "steps",
+				"parenttype": "Agent Job Type",
+				"step_name": "Enable Maintenance Mode"
+			},
+			{
+				"parent": "Rotate Encryption Key",
+				"parentfield": "steps",
+				"parenttype": "Agent Job Type",
+				"step_name": "Wait for Config Cache"
+			},
+			{
+				"parent": "Rotate Encryption Key",
+				"parentfield": "steps",
+				"parenttype": "Agent Job Type",
+				"step_name": "Wait for Enqueued Jobs"
+			},
+			{
+				"parent": "Rotate Encryption Key",
+				"parentfield": "steps",
+				"parenttype": "Agent Job Type",
+				"step_name": "Rotate Encryption Key"
+			},
+			{
+				"parent": "Rotate Encryption Key",
+				"parentfield": "steps",
+				"parenttype": "Agent Job Type",
+				"step_name": "Clear Cache"
+			},
+			{
+				"parent": "Rotate Encryption Key",
+				"parentfield": "steps",
+				"parenttype": "Agent Job Type",
+				"step_name": "Disable Maintenance Mode"
+			}
+		]
+	},
+	{
+		"disabled_auto_retry": 0,
+		"docstatus": 0,
+		"doctype": "Agent Job Type",
+		"max_retry_count": 3,
 		"modified": "2026-12-07 12:00:00.000000",
 		"name": "Prune Logs",
 		"request_method": "POST",

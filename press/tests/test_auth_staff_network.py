@@ -68,6 +68,9 @@ class TestAuthHookLimitsStaffToStaffNetwork(IntegrationTestCase):
 		self.run_hook_as(create_user("Press User"))
 
 	def test_partner_passes_from_public_network(self):
+		# A new site gives this role desk access, because it comes from a DocType's permissions and no fixture
+		if frappe.db.exists("Role", "Partner"):
+			frappe.db.set_value("Role", "Partner", "desk_access", 0)
 		self.run_hook_as(create_user("Press User", "Partner"))
 
 	def test_customer_with_older_press_admin_role_passes_from_public_network(self):

@@ -43,6 +43,7 @@ SYSTEM_MANAGER_ONLY = {
 	"Press Settings",
 	"Saas Remote Login",
 	"Site Access Token",
+	"Site Encryption Key Rotation",
 	"SSH Certificate Authority",
 	"Troubleshoot Settings",
 }

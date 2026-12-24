@@ -1,0 +1,81 @@
+{
+	"actions": [],
+	"creation": "2026-12-24 18:00:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"site",
+		"status",
+		"agent_job",
+		"section_break_keys",
+		"old_encryption_key",
+		"old_backup_encryption_key"
+	],
+	"fields": [
+		{
+			"fieldname": "site",
+			"fieldtype": "Link",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Site",
+			"options": "Site",
+			"read_only": 1,
+			"reqd": 1,
+			"search_index": 1
+		},
+		{
+			"default": "Running",
+			"fieldname": "status",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Status",
+			"options": "Running\nSuccess\nFailure",
+			"read_only": 1
+		},
+		{
+			"fieldname": "agent_job",
+			"fieldtype": "Link",
+			"label": "Agent Job",
+			"options": "Agent Job",
+			"read_only": 1,
+			"search_index": 1
+		},
+		{
+			"description": "Backups taken before this rotation can only be read with these keys.",
+			"fieldname": "section_break_keys",
+			"fieldtype": "Section Break",
+			"label": "Old Keys"
+		},
+		{
+			"fieldname": "old_encryption_key",
+			"fieldtype": "Password",
+			"label": "Old Encryption Key",
+			"read_only": 1
+		},
+		{
+			"fieldname": "old_backup_encryption_key",
+			"fieldtype": "Password",
+			"label": "Old Backup Encryption Key",
+			"read_only": 1
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-12-24 18:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Press",
+	"name": "Site Encryption Key Rotation",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"read": 1,
+			"report": 1,
+			"role": "System Manager"
+		}
+	],
+	"row_format": "Dynamic",
+	"sort_field": "creation",
+	"sort_order": "DESC",
+	"states": []
+}
