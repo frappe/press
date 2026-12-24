@@ -257,6 +257,11 @@
 		"general_section",
 		"production_server_ip",
 		"blocked_ips",
+		"cloudflare_section",
+		"cloudflare_account_id",
+		"cloudflare_ip_list_id",
+		"column_break_cloudflare",
+		"cloudflare_api_token",
 		"agent_section",
 		"agent_repository_owner",
 		"agent_sentry_dsn",
@@ -1907,6 +1912,34 @@
 			"label": "Blocked IPs"
 		},
 		{
+			"fieldname": "cloudflare_section",
+			"fieldtype": "Section Break",
+			"label": "Cloudflare"
+		},
+		{
+			"fieldname": "cloudflare_account_id",
+			"fieldtype": "Data",
+			"label": "Cloudflare Account ID",
+			"mandatory_depends_on": "eval:doc.cloudflare_ip_list_id"
+		},
+		{
+			"description": "ID of a Cloudflare IP list. Each new Network Blocklist replaces its items. Leave it empty to turn this off.",
+			"fieldname": "cloudflare_ip_list_id",
+			"fieldtype": "Data",
+			"label": "Cloudflare IP List ID"
+		},
+		{
+			"fieldname": "column_break_cloudflare",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "Needs only the permission to edit the lists of the account.",
+			"fieldname": "cloudflare_api_token",
+			"fieldtype": "Password",
+			"label": "Cloudflare API Token",
+			"mandatory_depends_on": "eval:doc.cloudflare_ip_list_id"
+		},
+		{
 			"default": "30",
 			"fieldname": "new_bench_concurrency_limit",
 			"fieldtype": "Int",
@@ -2142,7 +2175,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-24 05:00:00.000000",
+	"modified": "2026-12-24 14:39:09.854638",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",

@@ -125,6 +125,9 @@ class PressSettings(Document):
 		clone_directory: DF.Data | None
 		cloud_v2_auth_token: DF.Password | None
 		cloud_v2_base_url: DF.Data | None
+		cloudflare_account_id: DF.Data | None
+		cloudflare_api_token: DF.Password | None
+		cloudflare_ip_list_id: DF.Data | None
 		cluster: DF.Link | None
 		code_server: DF.Data | None
 		code_server_password: DF.Data | None

@@ -14,9 +14,9 @@ from press.auth import validate_path
 from press.press.doctype.network_blocklist.network_blocklist import NetworkBlocklist
 from press.press.doctype.press_settings.test_press_settings import create_test_press_settings
 from press.press.doctype.proxy_server.test_proxy_server import create_test_proxy_server
-from press.security import ip_blocklist
+from press.security import cloudflare, ip_blocklist
 from press.tests.test_staff_role_scopes import create_staff_user
-from press.utils.test import foreground_enqueue_doc
+from press.utils.test import foreground_enqueue, foreground_enqueue_doc
 
 
 def load_server_script():
@@ -302,6 +302,42 @@ class TestIPBlocklist(FrappeTestCase):
 			with self.assertRaises(frappe.ValidationError) as context:
 				self.settings.save()
 			self.assertIn(message, str(context.exception))
+
+	def use_cloudflare_list(self):
+		self.settings.cloudflare_account_id = "account"
+		self.settings.cloudflare_ip_list_id = "list"
+		self.settings.cloudflare_api_token = "token"
+		self.settings.save()
+		return f"{cloudflare.API_URL}/accounts/account/rules/lists/list/items"
+
+	@patch("frappe.enqueue", new=foreground_enqueue)
+	def test_each_new_list_replaces_the_items_of_the_cloudflare_list(self):
+		url = self.use_cloudflare_list()
+
+		with responses.RequestsMock() as api:
+			api.put(url, json={"success": True})
+			ip_blocklist.create("1.10.16.0/20\n10.0.0.0/24", "8.134.154.188/32")
+			request = api.calls[0].request
+
+		self.assertEqual(json.loads(request.body), [{"ip": "1.10.16.0/20"}, {"ip": "8.134.154.188/32"}])
+		self.assertEqual(request.headers["Authorization"], "Bearer token")
+
+	@patch("frappe.enqueue", new=foreground_enqueue)
+	def test_new_list_does_not_call_cloudflare_without_a_cloudflare_list_in_press_settings(self):
+		self.settings.db_set("cloudflare_ip_list_id", "")
+
+		with responses.RequestsMock():
+			ip_blocklist.create("1.10.16.0/20", "")
+
+		self.assertEqual(self.get_new_list(), ["1.10.16.0/20"])
+
+	def test_cloudflare_sync_raises_when_cloudflare_rejects_the_list(self):
+		url = self.use_cloudflare_list()
+		ip_blocklist.create("1.10.16.0/20", "")
+
+		with responses.RequestsMock() as api:
+			api.put(url, status=403, json={"success": False})
+			self.assertRaisesRegex(requests.HTTPError, "403", cloudflare.sync_ip_blocklist)
 
 	@patch("frappe.enqueue_doc", new=foreground_enqueue_doc)
 	@patch("press.press.doctype.server.server.Ansible")
