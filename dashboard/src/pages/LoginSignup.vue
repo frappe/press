@@ -508,6 +508,7 @@ export default {
 			resetPasswordEmailSent: false,
 			agreedToTerms: false,
 			on2FARecovery: false,
+			accessError: null,
 			showReactivateAccountDialog: Boolean(window.account_disabled),
 			deletionDate: window.account_deletion_date
 				? dayjsLocal(window.account_deletion_date).format('D MMMM YYYY')
@@ -654,6 +655,9 @@ export default {
 				},
 				onSuccess(res) {
 					this.afterLogin(res)
+				},
+				onError() {
+					this.returnToLoginForm()
 				},
 			}
 		},
@@ -860,19 +864,26 @@ export default {
 					onSuccess: (res) => {
 						this.afterLogin(res)
 					},
-					onError: (err) => {
-						if (this.$route.name === 'Login' && this.$route.query.two_factor) {
-							this.$router.push({
-								name: 'Login',
-								query: {
-									two_factor: undefined,
-								},
-							})
-							this.twoFactorCode = ''
-						}
-					},
+					onError: () => this.returnToLoginForm(),
 				},
 			)
+		},
+		// The 2FA form shows only 2FA errors, so other login errors need the login form
+		returnToLoginForm(accessError = null) {
+			this.accessError = accessError
+			this.twoFactorCode = ''
+			this.$router.push({
+				name: 'Login',
+				query: { ...this.$route.query, two_factor: undefined },
+			})
+		},
+		// The server can refuse a new session, for example a staff account outside the VPN
+		async getAccessError() {
+			try {
+				await call('ping')
+			} catch (error) {
+				if (error.exc_type === 'AuthenticationError') return error
+			}
 		},
 		cancelReactivation() {
 			this.showReactivateAccountDialog = false
@@ -880,6 +891,12 @@ export default {
 		},
 		async afterLogin() {
 			localStorage.setItem('login_email', this.email)
+
+			const accessError = await this.getAccessError()
+			if (accessError) {
+				this.returnToLoginForm(accessError)
+				return
+			}
 
 			// Restrict redirect to relative paths.
 			const redirect = this.$route.query.redirect
@@ -903,6 +920,10 @@ export default {
 	},
 	computed: {
 		error() {
+			if (this.accessError) {
+				return this.accessError
+			}
+
 			if (this.$resources.signup.error) {
 				return this.$resources.signup.error
 			}
