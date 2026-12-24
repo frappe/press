@@ -1,5 +1,16 @@
 ---
 # Logs in as root through /root/.my.cnf. Privileges are left as they are.
+# db_user comes from the site's own config, so the site must have that user's current password.
+- name: Check Site's Database Login
+  mysql_query:
+    query: SELECT 1 FROM mysql.user WHERE User = %s AND Password = %s
+    positional_args:
+      - '{{ db_user }}'
+      - '{{ current_password_hash }}'
+  register: site_login
+  failed_when: site_login.rowcount[0] == 0
+  no_log: true
+
 - name: Change Site Database User Password
   mysql_user:
     name: '{{ db_user }}'
@@ -8,3 +19,12 @@
     update_password: always # pragma: allowlist secret
     state: present
   no_log: true
+
+# Connections that are already open stay logged in after a password change.
+# SOFT lets a table repair or index build finish first, so it can't corrupt the table.
+- name: Close Open Connections
+  mysql_query:
+    query: KILL SOFT CONNECTION USER %s
+    positional_args:
+      - '{{ db_user }}'
+  ignore_errors: yes

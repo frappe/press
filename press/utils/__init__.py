@@ -11,6 +11,7 @@ import ssl
 import time
 from datetime import datetime, timedelta, timezone
 from functools import wraps
+from hashlib import sha1
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypedDict, TypeVar, overload
 from urllib.parse import urljoin
@@ -513,6 +514,11 @@ def get_client_blacklisted_keys() -> list:
 			]
 		)
 	)
+
+
+def mariadb_password_hash(password: str) -> str:
+	"""The value MariaDB stores for a password (mysql_native_password)."""
+	return "*" + sha1(sha1(password.encode()).digest()).hexdigest().upper()
 
 
 def sanitize_config(config: dict) -> dict:

@@ -1806,6 +1806,7 @@ class TestNotifyTeamsNearingStorageLimits(FrappeTestCase):
 class TestRotateDatabasePassword(FrappeTestCase):
 	def setUp(self):
 		self.site = create_test_site("rotatedbpassword")
+		self.site_config = {"db_name": "_db1", "db_password": "password"}  # pragma: allowlist secret
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -1825,11 +1826,14 @@ class TestRotateDatabasePassword(FrappeTestCase):
 	def test_rotate_changes_password_on_database_then_in_site_config(self, ansible, agent, log_activity):
 		ansible.return_value.run.return_value = Mock(status="Success")
 
-		with patch.object(Site, "fetch_info", return_value={"config": {"db_name": "_db1"}}):
+		with patch.object(Site, "fetch_info", return_value={"config": self.site_config}):
 			self.site._rotate_database_password()
 
 		variables = ansible.call_args.kwargs["variables"]
 		self.assertEqual(variables["db_user"], "_db1")
+		# PASSWORD('password') in MariaDB, so the playbook can compare it with the user's current one
+		expected_hash = "*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19"  # pragma: allowlist secret
+		self.assertEqual(variables["current_password_hash"], expected_hash)
 		self.assertEqual(ansible.call_args.kwargs["playbook"], "mariadb_change_site_password.yml")
 		create_agent_job = agent.return_value.create_agent_job
 		_, path, data = create_agent_job.call_args.args
@@ -1847,7 +1851,7 @@ class TestRotateDatabasePassword(FrappeTestCase):
 		frappe.db.set_value("Bench", self.site.bench, "database_server", benchs_database_server.name)
 		ansible.return_value.run.return_value = Mock(status="Success")
 
-		with patch.object(Site, "fetch_info", return_value={"config": {"db_name": "_db1"}}):
+		with patch.object(Site, "fetch_info", return_value={"config": self.site_config}):
 			self.site._rotate_database_password()
 
 		self.assertEqual(ansible.call_args.kwargs["server"].name, benchs_database_server.name)
@@ -1859,12 +1863,26 @@ class TestRotateDatabasePassword(FrappeTestCase):
 		ansible.return_value.run.return_value.name = "play-1"
 
 		with (
-			patch.object(Site, "fetch_info", return_value={"config": {"db_name": "_db1"}}),
+			patch.object(Site, "fetch_info", return_value={"config": self.site_config}),
 			self.assertRaisesRegex(frappe.ValidationError, "Couldn't change the database password.*play-1"),
 		):
 			self.site._rotate_database_password()
 
 		agent.return_value.create_agent_job.assert_not_called()
+
+	@patch("press.press.doctype.site.site.Ansible")
+	def test_rotate_accepts_only_a_plain_database_user(self, ansible):
+		for db_user in ("_db1 _db2", "_db1'", "{{ _db1 }}", "_db1\n"):
+			with (
+				self.subTest(db_user=db_user),
+				patch.object(
+					Site, "fetch_info", return_value={"config": self.site_config | {"db_user": db_user}}
+				),
+				self.assertRaisesRegex(frappe.ValidationError, "database user in the site config"),
+			):
+				self.site._rotate_database_password()
+
+		ansible.assert_not_called()
 
 	@patch("press.press.doctype.site.site.Ansible")
 	def test_rotate_refuses_while_a_previous_rotation_is_pending(self, ansible):
