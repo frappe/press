@@ -38,6 +38,12 @@ add rule inet ip_blocklist forwarded ip6 daddr @networks6 jump reject_outgoing
 add rule inet ip_blocklist reject_outgoing limit rate 10/minute log prefix "ip-blocklist-out: "
 add rule inet ip_blocklist reject_outgoing counter name rejected_outgoing reject
 """
+DELETE_SETS = """
+flush table inet ip_blocklist
+delete set inet ip_blocklist networks4
+delete set inet ip_blocklist networks6
+"""
+OVERLAP_ERROR = "interval overlaps with an existing one"
 
 
 def main(url):
@@ -56,7 +62,18 @@ def apply(networks):
     ipv4 = [network for network in networks if ":" not in network]
     ipv6 = [network for network in networks if ":" in network]
     ruleset = RULESET + add_elements("networks4", ipv4) + add_elements("networks6", ipv6)
-    subprocess.run(["nft", "-f", "-"], input=ruleset, encoding="utf-8", check=True)
+    result = load(ruleset)
+    # nft 0.9.3 compares the new networks with the loaded ones, also when the same ruleset deletes them.
+    # Delete the sets first, only on this error: after other errors, the server keeps its last list.
+    if OVERLAP_ERROR in result.stderr:
+        load(DELETE_SETS).check_returncode()
+        result = load(ruleset)
+    sys.stderr.write(result.stderr)
+    result.check_returncode()
+
+
+def load(ruleset):
+    return subprocess.run(["nft", "-f", "-"], input=ruleset, encoding="utf-8", stderr=subprocess.PIPE)
 
 
 def add_elements(name, networks):
