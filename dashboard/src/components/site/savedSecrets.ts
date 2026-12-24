@@ -11,7 +11,8 @@ export interface SecretGroup {
 	field: string
 	steps: string
 	count: number
-	names: string[]
+	/** The link is null if the document no longer exists */
+	documents: { name: string; link: string | null }[]
 }
 
 export interface SavedSecrets {

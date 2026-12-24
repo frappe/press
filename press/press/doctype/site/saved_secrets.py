@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import frappe
 
 from press.agent import Agent, AgentRequestSkippedException
+from press.press.doctype.site.saved_secret_documents import SecretDocuments
 from press.press.doctype.site.saved_secrets_checklist import make_checklist
 from press.utils import log_error
 
@@ -39,7 +40,8 @@ DELETE FROM `tabDefaultValue` WHERE RIGHT(defkey, 10) = '_otpsecret' OR RIGHT(de
 
 TWO_FACTOR_LOGIN = "two-factor login"
 DEFAULT_STEPS = (
-	"Create a new password or secret with that service, save it on your site, then turn off the old one."
+	"Change this password with the service or app that uses it, then save the new one on your site. "
+	"If you don't know what it's for, ask whoever set up your site or the app."
 )
 STEPS = {
 	(
@@ -74,9 +76,9 @@ class SavedSecrets:
 		"""Runs in a background job. The dashboard polls for the result."""
 		try:
 			groups = self.get_groups()
-			content = make_checklist(self.site.name, groups) if groups else None
+			content = make_checklist(groups) if groups else None
 			preview = [
-				{**group, "count": len(group["names"]), "names": group["names"][:PREVIEW_SIZE]}
+				{**group, "count": len(group["documents"]), "documents": group["documents"][:PREVIEW_SIZE]}
 				for group in groups
 			]
 			self._set_result({"status": "Success", "groups": preview, "content": content})
@@ -133,29 +135,36 @@ class SavedSecrets:
 
 	def get_groups(self) -> list[dict]:
 		names: dict[tuple[str, str], list[str]] = {}
-		start, has_more = 0, True
-		while has_more:
-			secrets, two_factor_users = self._read_batch(start)
-			for doctype, name, fieldname in secrets["output"]["data"]:
-				names.setdefault((doctype, fieldname), []).append(name)
-			for (user,) in two_factor_users["output"]["data"]:
-				names.setdefault(("User", TWO_FACTOR_LOGIN), []).append(user)
-			has_more = secrets["truncated"] or two_factor_users["truncated"]
-			start += BATCH_SIZE
+		for doctype, name, fieldname in self._read_all(SECRET_NAMES_QUERY):
+			names.setdefault((doctype, fieldname), []).append(name)
+		for (user,) in self._read_all(TWO_FACTOR_USERS_QUERY):
+			names.setdefault(("User", TWO_FACTOR_LOGIN), []).append(user)
+		if not names:
+			return []
+		documents = SecretDocuments(self.site.name, self._read_all)
 		return [
-			{"doctype": key[0], "field": key[1], "names": names[key], "steps": STEPS.get(key, DEFAULT_STEPS)}
+			{
+				"doctype": key[0],
+				"field": key[1],
+				"steps": STEPS.get(key, DEFAULT_STEPS),
+				"documents": documents.locate(key[0], names[key]),
+			}
 			for key in sorted(names)
 		]
 
-	def _read_batch(self, start: int) -> list[dict]:
-		# One row more than the batch, so the Agent can tell that there are more
-		limit = f"LIMIT {start}, {BATCH_SIZE + 1}"
-		results = self._run(
-			f"{SECRET_NAMES_QUERY.strip()} {limit};\n{TWO_FACTOR_USERS_QUERY.strip()} {limit}"
-		)
-		if not results:
-			frappe.throw("Could not read the names from the site's database")
-		return results or []
+	def _read_all(self, query: str) -> list:
+		"""All rows of an ordered query, read in batches."""
+		rows: list = []
+		start, truncated = 0, True
+		while truncated:
+			# One row more than the batch, so the Agent can tell that there are more
+			results = self._run(f"{query.strip()} LIMIT {start}, {BATCH_SIZE + 1}") or []
+			if not results:
+				frappe.throw("Could not read the names from the site's database")
+			rows += results[0]["output"]["data"]
+			truncated = results[0]["truncated"]
+			start += BATCH_SIZE
+		return rows
 
 	def _get_saved_checklist(self, job: str) -> bytes | None:
 		rotation = frappe.db.get_value(ROTATION, {"site": self.site.name, "agent_job": job})
