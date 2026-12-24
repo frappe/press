@@ -4,13 +4,35 @@
 	"description": "The networks that servers block. The last document is the current list.",
 	"doctype": "DocType",
 	"engine": "InnoDB",
-	"field_order": ["total", "networks", "spamhaus_networks", "artex_networks"],
+	"field_order": [
+		"total",
+		"updated_servers",
+		"failed_servers",
+		"networks",
+		"spamhaus_networks",
+		"artex_networks"
+	],
 	"fields": [
 		{
 			"fieldname": "total",
 			"fieldtype": "Int",
 			"in_list_view": 1,
 			"label": "Total",
+			"read_only": 1
+		},
+		{
+			"description": "Servers that loaded the list when Press pushed it. Press pushes only a list that changed.",
+			"fieldname": "updated_servers",
+			"fieldtype": "Int",
+			"in_list_view": 1,
+			"label": "Updated Servers",
+			"read_only": 1
+		},
+		{
+			"description": "Servers that the push did not update, with the reason. Their own timer still updates them, if they have the IP blocklist and can reach Press.",
+			"fieldname": "failed_servers",
+			"fieldtype": "Code",
+			"label": "Failed Servers",
 			"read_only": 1
 		},
 		{
@@ -38,7 +60,7 @@
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-24 05:00:00.000000",
+	"modified": "2026-12-24 19:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Network Blocklist",

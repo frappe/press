@@ -15,7 +15,7 @@ from press.auth import validate_path
 from press.press.doctype.network_blocklist.network_blocklist import NetworkBlocklist
 from press.press.doctype.press_settings.test_press_settings import create_test_press_settings
 from press.press.doctype.proxy_server.test_proxy_server import create_test_proxy_server
-from press.security import cloudflare, ip_blocklist
+from press.security import cloudflare, ip_blocklist, ip_blocklist_push
 from press.tests.test_staff_role_scopes import create_staff_user
 from press.utils.test import foreground_enqueue, foreground_enqueue_doc
 
@@ -49,6 +49,9 @@ class TestIPBlocklist(FrappeTestCase):
 		patcher = patch.object(ip_blocklist, "press_host_ips", return_value={"192.0.2.2"})
 		self.press_host_ips = patcher.start()
 		self.addCleanup(patcher.stop)
+		push = patch.object(ip_blocklist_push, "push")
+		self.push = push.start()
+		self.addCleanup(push.stop)
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -331,6 +334,18 @@ class TestIPBlocklist(FrappeTestCase):
 			ip_blocklist.create("1.10.16.0/20", "")
 
 		self.assertEqual(self.get_new_list(), ["1.10.16.0/20"])
+
+	@patch("frappe.enqueue", new=foreground_enqueue)
+	@patch("frappe.db.after_commit", new=Mock(add=lambda callback: callback()))
+	def test_only_a_list_with_other_networks_than_the_last_one_is_pushed_to_the_servers(self):
+		ip_blocklist.create("1.10.16.0/20", "")
+		self.assertEqual(self.push.call_count, 1)
+
+		ip_blocklist.create("1.10.16.0/20", "")
+		self.assertEqual(self.push.call_count, 1)
+
+		self.except_network("1.10.16.0/21")
+		self.assertEqual(self.push.call_count, 2)
 
 	def test_cloudflare_sync_raises_when_cloudflare_rejects_the_list(self):
 		url = self.use_cloudflare_list()
