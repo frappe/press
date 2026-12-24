@@ -280,6 +280,14 @@ class AgentJob(Document):
 			)
 			doc.insert(ignore_permissions=True)
 
+	def validate_retry(self):
+		from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import (
+			validate_retry,
+		)
+
+		self.validate_not_a_superseded_password_rotation()
+		validate_retry(self)
+
 	def validate_not_a_superseded_password_rotation(self):
 		# Resending an older rotation's db_password after a newer rotation would break the site
 		if self.job_type != "Update Site Configuration" or '"db_password"' not in (self.request_data or ""):
@@ -297,7 +305,7 @@ class AgentJob(Document):
 
 	@frappe.whitelist()
 	def retry(self):
-		self.validate_not_a_superseded_password_rotation()
+		self.validate_retry()
 		return frappe.get_doc(
 			{
 				"doctype": "Agent Job",
@@ -318,7 +326,7 @@ class AgentJob(Document):
 
 	@frappe.whitelist()
 	def retry_in_place(self):
-		self.validate_not_a_superseded_password_rotation()
+		self.validate_retry()
 		self.enqueue_http_request()
 		frappe.db.commit()
 
@@ -1244,6 +1252,12 @@ def process_job_updates(job_name: str, response_data: dict | None = None):  # no
 			from press.press.doctype.site.file_pruning import process_prune_files_job_update
 
 			process_prune_files_job_update(job)
+		elif job.job_type == "Rotate Encryption Key":
+			from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import (
+				process_rotate_encryption_key_job_update,
+			)
+
+			process_rotate_encryption_key_job_update(job)
 		elif job.job_type == "Fetch Backup Jobs":
 			from press.press.doctype.site_backup.backup_history import (
 				process_fetch_backup_jobs_update,
