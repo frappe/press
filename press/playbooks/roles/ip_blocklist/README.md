@@ -28,6 +28,7 @@ Press validates the list, and the servers load it without a check. Press leaves 
 - Incoming packets are dropped before Docker redirects them, so published ports are covered.
 - Outgoing connections are rejected, from the server and from its containers. The kernel log shows them as `ip-blocklist-out:`.
 - When an update fails, the server keeps the last list. The blocks expire 24 hours after the last successful update.
+- nft 0.9.3 (Ubuntu 20.04) refuses a list in which a loaded network changed its size, for example from `/31` to `/32`. The script then deletes the sets and loads the list again. For that moment, the server blocks nothing.
 
 The endpoint needs no login, so anyone can read the list, also the **Blocked IPs**.
 
@@ -47,7 +48,7 @@ Each new **Network Blocklist** replaces the items of the Cloudflare IP list in *
 Use **Setup IP Blocklist** and **Remove IP Blocklist** on the server form. The setup playbooks of the servers do not include this role.
 
 ```bash
-systemctl status ip-blocklist.service               # last update
+systemctl status ip-blocklist.service               # last update. The timer stays active when updates fail
 nft list counters table inet ip_blocklist           # blocked packets
 nft get element inet ip_blocklist networks4 '{ 203.0.113.7 }'
 nft delete table inet ip_blocklist                  # unblock all until the next update
