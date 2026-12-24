@@ -107,7 +107,9 @@ OCI_ENDPOINT = "https://namespace.compat.objectstorage.me-jeddah-1.oraclecloud.c
 def set_oci_keys():
 	frappe.db.set_single_value("Press Settings", "oci_offsite_backups_access_key_id", "oci-access-key")
 	settings = frappe.get_single("Press Settings")
-	settings.oci_offsite_backups_secret_access_key = "oci-secret-key"
+	settings.oci_offsite_backups_secret_access_key = "oci-secret-key"  # pragma: allowlist secret
+	# Other mandatory settings are only there if an earlier test saved them
+	settings.flags.ignore_mandatory = True
 	settings.save(ignore_permissions=True)
 
 
