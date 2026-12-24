@@ -92,6 +92,13 @@ frappe.ui.form.on('Proxy Server', {
 				__('Setup'),
 			],
 			[
+				__('Renew SSH Host Certificate'),
+				'renew_ssh_host_certificate',
+				true,
+				frm.doc.ssh_certificate_authority && frm.doc.is_ssh_proxy_setup,
+				__('Setup'),
+			],
+			[
 				__('Setup ProxySQL'),
 				'setup_proxysql',
 				true,
@@ -171,6 +178,20 @@ frappe.ui.form.on('Proxy Server', {
 			[
 				__('Remove Fail2ban'),
 				'remove_fail2ban',
+				true,
+				frm.doc.is_server_setup,
+				__('Setup'),
+			],
+			[
+				__('Setup IP Blocklist'),
+				'setup_ip_blocklist',
+				true,
+				frm.doc.is_server_setup,
+				__('Setup'),
+			],
+			[
+				__('Remove IP Blocklist'),
+				'remove_ip_blocklist',
 				true,
 				frm.doc.is_server_setup,
 				__('Setup'),

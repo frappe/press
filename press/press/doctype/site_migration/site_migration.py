@@ -780,6 +780,8 @@ class SiteMigration(Document):
 	def reset_site_status_on_destination(self):
 		"""Reset site status on destination"""
 		site: Site = frappe.get_doc("Site", self.site)
+		if site.unsuspend_after_update:
+			site.db_set("status_before_update", "Active")
 		if site.status_before_update in ["Inactive", "Suspended"]:
 			self.update_next_step_status("Skipped")
 			job = None

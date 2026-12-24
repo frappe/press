@@ -1,0 +1,191 @@
+{
+	"actions": [],
+	"autoname": "ADR-.#####",
+	"creation": "2026-12-21 12:00:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"email",
+		"verification",
+		"column_break_main",
+		"status",
+		"delete_after",
+		"disabled_teams",
+		"verified_by",
+		"verified_on",
+		"deleted_with",
+		"progress_section",
+		"failures",
+		"teams",
+		"members",
+		"steps"
+	],
+	"fields": [
+		{
+			"description": "The email address of the account to delete",
+			"fieldname": "email",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Email",
+			"reqd": 1
+		},
+		{
+			"description": "How you verified that the owner of the account made the request, for example the support ticket. The dashboard fills it in when the owner asks there.",
+			"fieldname": "verification",
+			"fieldtype": "Small Text",
+			"label": "Verification",
+			"reqd": 1
+		},
+		{
+			"fieldname": "column_break_main",
+			"fieldtype": "Column Break"
+		},
+		{
+			"default": "Pending",
+			"fieldname": "status",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Status",
+			"options": "Pending\nScheduled\nConfirmed\nDeleted\nFailed",
+			"read_only": 1
+		},
+		{
+			"fieldname": "verified_by",
+			"fieldtype": "Link",
+			"label": "Verified By",
+			"options": "User",
+			"read_only": 1
+		},
+		{
+			"fieldname": "verified_on",
+			"fieldtype": "Datetime",
+			"label": "Verified On",
+			"read_only": 1
+		},
+		{
+			"collapsible": 1,
+			"fieldname": "progress_section",
+			"fieldtype": "Section Break",
+			"label": "Progress"
+		},
+		{
+			"default": "0",
+			"fieldname": "failures",
+			"fieldtype": "Int",
+			"label": "Failures",
+			"read_only": 1
+		},
+		{
+			"description": "The teams of the user when the deletion started. A retry needs them after the user left the teams.",
+			"fieldname": "teams",
+			"fieldtype": "Small Text",
+			"label": "Teams",
+			"read_only": 1
+		},
+		{
+			"fieldname": "steps",
+			"fieldtype": "Table",
+			"label": "Steps",
+			"options": "Account Deletion Step",
+			"read_only": 1
+		},
+		{
+			"description": "The request of the owner of a team, when this account was deleted with the team",
+			"fieldname": "deleted_with",
+			"fieldtype": "Link",
+			"label": "Deleted With",
+			"options": "Account Deletion Request",
+			"read_only": 1
+		},
+		{
+			"description": "The members of the teams that the user owns, as team and email. Those in no other team are deleted after the teams.",
+			"fieldname": "members",
+			"fieldtype": "Small Text",
+			"label": "Members",
+			"read_only": 1
+		},
+		{
+			"description": "The owner asked in the dashboard, and can restore the account until this time. The deletion then starts by itself.",
+			"fieldname": "delete_after",
+			"fieldtype": "Datetime",
+			"label": "Delete After",
+			"read_only": 1
+		},
+		{
+			"depends_on": "eval:doc.status==\"Scheduled\"",
+			"description": "The teams that the scheduled deletion disabled. A restore enables only these.",
+			"fieldname": "disabled_teams",
+			"fieldtype": "Small Text",
+			"label": "Disabled Teams",
+			"read_only": 1
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-12-22 10:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Press",
+	"name": "Account Deletion Request",
+	"naming_rule": "Expression (old style)",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Support Engineer",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Support L1"
+		}
+	],
+	"sort_field": "creation",
+	"sort_order": "DESC",
+	"states": [
+		{
+			"color": "Orange",
+			"title": "Pending"
+		},
+		{
+			"color": "Yellow",
+			"title": "Scheduled"
+		},
+		{
+			"color": "Blue",
+			"title": "Confirmed"
+		},
+		{
+			"color": "Green",
+			"title": "Deleted"
+		},
+		{
+			"color": "Red",
+			"title": "Failed"
+		}
+	],
+	"title_field": "email"
+}

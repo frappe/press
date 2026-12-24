@@ -7,3 +7,4 @@
 
   roles:
     - docker_system_prune
+    - prune_build_clones

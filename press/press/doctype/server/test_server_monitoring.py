@@ -449,7 +449,9 @@ class TestFailedPublicGroupBuilds(FrappeTestCase):
 		alert_on_failed_public_group_builds()
 
 		send_raven_message.assert_called_once()
-		line = next(line for line in send_raven_message.call_args[0][0].splitlines() if build in line)
+		message, channel = send_raven_message.call_args[0]
+		self.assertEqual(channel, "frappe-cloud-deploy-alerts")
+		line = next(line for line in message.splitlines() if build in line)
 		self.assertIn(f"[Group {group}]", line)
 		self.assertIn("| incompatible app version found | - |", line)
 
@@ -605,12 +607,46 @@ class TestPublicServerPoolHealthAlert(FrappeTestCase):
 		in_pool = create_test_server(public=True)
 
 		_send_public_server_pool_health_alert(
-			{excluded.name: ["Disk utilization: 95.00%"], in_pool.name: ["RAM utilization: 91.00%"]}
+			{
+				excluded.name: ["Disk utilization: 95.00%"],
+				in_pool.name: ["RAM utilization: 91.00%", "CPU utilization: 55.00%"],
+			}
 		)
 
 		message = send_raven_message.call_args[0][0]
-		self.assertIn(f"| {excluded.name} | Disk utilization: 95.00% | Yes |", message)
-		self.assertIn(f"| {in_pool.name} | RAM utilization: 91.00% | No |", message)
+		self.assertIn(f"| {excluded.name} | - | - | 95.00% | - | Yes |", message)
+		self.assertIn(f"| {in_pool.name} | 91.00% | 55.00% | - | - | No |", message)
+
+	def test_alert_groups_rows_by_metric_highest_first(self, send_raven_message):
+		_send_public_server_pool_health_alert(
+			{
+				"disk-low.fc.dev": ["Disk utilization: 91.00%"],
+				"disk-high.fc.dev": ["Disk utilization: 97.00%"],
+				"cpu.fc.dev": ["CPU utilization: 60.00%", "Disk utilization: 99.00%"],
+				"ram.fc.dev": ["RAM utilization: 92.00%"],
+			}
+		)
+
+		rows = [line for line in send_raven_message.call_args[0][0].splitlines() if ".fc.dev" in line]
+		self.assertEqual(
+			[row.split(" | ")[0].lstrip("| ") for row in rows],
+			["ram.fc.dev", "cpu.fc.dev", "disk-high.fc.dev", "disk-low.fc.dev"],
+		)
+
+	def test_alert_lists_excluded_servers_first_within_a_group(self, send_raven_message):
+		excluded = create_test_server(public=True)
+		frappe.db.set_value("Server", excluded.name, "exclude_for_scheduling", 1)
+		in_pool = create_test_server(public=True)
+
+		_send_public_server_pool_health_alert(
+			{
+				in_pool.name: ["Disk utilization: 97.00%"],
+				excluded.name: ["Disk utilization: 91.00%"],
+			}
+		)
+
+		message = send_raven_message.call_args[0][0]
+		self.assertLess(message.index(f"| {excluded.name} |"), message.index(f"| {in_pool.name} |"))
 
 
 class TestDeployFailureRates(FrappeTestCase):

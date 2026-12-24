@@ -1,5 +1,5 @@
 ---
-- name: Block metadata server from docker containers (AWS)
+- name: Remove metadata server rule from FORWARD chain
   iptables:
     chain: FORWARD
     in_interface: docker0
@@ -7,17 +7,61 @@
     destination: 169.254.169.254
     destination_port: '80, 443'
     match: multiport
+    jump: DROP
+    state: absent
+
+- name: Check if DOCKER-USER chain exists
+  command: iptables -L DOCKER-USER -n
+  register: docker_user_chain
+  failed_when: false
+  changed_when: false
+
+- name: Create DOCKER-USER chain
+  command: iptables -N DOCKER-USER
+  when: docker_user_chain.rc != 0
+
+- name: Block metadata server from docker containers
+  iptables:
+    chain: DOCKER-USER
+    destination: 169.254.169.254
     action: insert
     rule_num: 1
     jump: DROP
 
-- name: Block metadata server from the host itself
+# OCI serves DNS on the metadata address. Runs after the DROP task to land above it.
+- name: Allow DNS to metadata server address from docker containers
+  iptables:
+    chain: DOCKER-USER
+    protocol: "{{ item }}"
+    destination: 169.254.169.254
+    destination_port: '53'
+    action: insert
+    rule_num: 1
+    jump: RETURN
+  loop:
+    - udp
+    - tcp
+
+- name: Remove metadata server rule that also blocks root
   iptables:
     chain: OUTPUT
     protocol: tcp
     destination: 169.254.169.254
     destination_port: '80, 443'
     match: multiport
+    jump: REJECT
+    reject_with: icmp-port-unreachable
+    state: absent
+
+# cloud-init runs as root and reads the metadata at each boot.
+- name: Block metadata server from all host users except root
+  iptables:
+    chain: OUTPUT
+    protocol: tcp
+    destination: 169.254.169.254
+    destination_port: '80, 443'
+    match: multiport
+    uid_owner: '!0'
     action: insert
     rule_num: 1
     jump: REJECT

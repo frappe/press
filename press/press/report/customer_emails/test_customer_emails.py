@@ -99,9 +99,8 @@ class TestCustomerEmails(FrappeTestCase):
 		team = create_test_team()
 		signup = frappe.get_last_doc("Account Request", {"email": team.user})
 		team.db_set("account_request", signup.name)
-		request = frappe.get_doc({"doctype": "Team Deletion Request", "team": team.name, "status": "Deleted"})
-		request.name = "deleted-team-test@deleted.com"
-		request.db_insert()
+		# The erasure gives the team to the placeholder and redacts the signup, but an older one kept it
+		team.db_set("user", "deleted-user-1@frappe.cloud")
 
 		self.assertNotIn(team.user, get_emails("All customers"))
 

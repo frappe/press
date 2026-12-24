@@ -33,7 +33,6 @@ from press.press.doctype.site_migration.site_migration import (
 	get_ongoing_migration,
 	process_site_migration_job_update,
 )
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.utils import log_error, timer
 from press.utils.redact import redact_secrets
 from press.utils.user import as_administrator
@@ -281,6 +280,14 @@ class AgentJob(Document):
 			)
 			doc.insert(ignore_permissions=True)
 
+	def validate_retry(self):
+		from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import (
+			validate_retry,
+		)
+
+		self.validate_not_a_superseded_password_rotation()
+		validate_retry(self)
+
 	def validate_not_a_superseded_password_rotation(self):
 		# Resending an older rotation's db_password after a newer rotation would break the site
 		if self.job_type != "Update Site Configuration" or '"db_password"' not in (self.request_data or ""):
@@ -298,7 +305,7 @@ class AgentJob(Document):
 
 	@frappe.whitelist()
 	def retry(self):
-		self.validate_not_a_superseded_password_rotation()
+		self.validate_retry()
 		return frappe.get_doc(
 			{
 				"doctype": "Agent Job",
@@ -319,7 +326,7 @@ class AgentJob(Document):
 
 	@frappe.whitelist()
 	def retry_in_place(self):
-		self.validate_not_a_superseded_password_rotation()
+		self.validate_retry()
 		self.enqueue_http_request()
 		frappe.db.commit()
 
@@ -992,6 +999,8 @@ def get_undelivered_jobs_for_server(server, job_types):
 			"server_type": server.server_type,
 			"retry_count": (">", 0),
 			"job_type": ("in", job_types),
+			# fail_old_jobs gives up on these; a late retry would run a stale request
+			"creation": (">", add_days(None, -STUCK_JOB_DAYS)),
 		},
 		["name", "job_type"],
 		ignore_ifnull=True,  # job type is mandatory and next_retry_at has to be set for retry
@@ -1239,6 +1248,16 @@ def process_job_updates(job_name: str, response_data: dict | None = None):  # no
 			from press.press.doctype.site.log_pruning import process_prune_logs_job_update
 
 			process_prune_logs_job_update(job)
+		elif job.job_type == "Prune Files":
+			from press.press.doctype.site.file_pruning import process_prune_files_job_update
+
+			process_prune_files_job_update(job)
+		elif job.job_type == "Rotate Encryption Key":
+			from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import (
+				process_rotate_encryption_key_job_update,
+			)
+
+			process_rotate_encryption_key_job_update(job)
 		elif job.job_type == "Fetch Backup Jobs":
 			from press.press.doctype.site_backup.backup_history import (
 				process_fetch_backup_jobs_update,
@@ -1414,59 +1433,6 @@ def update_query_result_status_timestamps(results):
 
 		if result.end:
 			result.end = convert_utc_to_system_timezone(result.end).replace(tzinfo=None)
-
-
-def agent_poll_count_stats(from_datetime, to_datetime, min_count, duration):
-	rows = frappe.get_all(
-		"Scheduled Job Log",
-		filters=[
-			["creation", ">=", from_datetime],
-			["creation", "<", to_datetime],
-			["scheduled_job_type", "=", "agent_job.poll_pending_jobs"],
-		],
-		fields=["DATE_FORMAT(creation, '%Y-%m-%d %H:%i:00') as timestamp", "count(*) as count"],
-		order_by="timestamp ASC",
-		group_by="timestamp",
-	)
-	found = {frappe.utils.get_datetime(row["timestamp"]): row["count"] for row in rows}
-	total_count = sum(found.values())
-	average_count = total_count / len(found)
-	filtered_data = {key: value for key, value in found.items() if value < 10}
-	sorted_dict = dict(sorted(filtered_data.items(), key=lambda item: item[1]))
-	top_min_count = dict(list(sorted_dict.items())[:min_count])
-
-	telegram_message = f"""Agent Polling Count {duration} Report
-
-	Average Count: {average_count:.2f}
-
-	Top {min_count} Minimum Values (≤10):
-	"""
-
-	if top_min_count:
-		for i, item in enumerate(top_min_count, 1):
-			timestamp_str = frappe.utils.format_datetime(item, "dd MMM yyyy, HH:mm")
-			telegram_message = telegram_message + f"\n{i}. 🕒 {timestamp_str} → Count: {top_min_count[item]}"
-	else:
-		telegram_message = telegram_message + "\nNo entries found with count ≤ 10"
-
-	telegram_message = telegram_message + f"\n\nFound {len(filtered_data)} entries with count ≤ 10"
-	TelegramMessage.enqueue(message=telegram_message, topic="Signups")
-
-
-def agent_poll_count_stats_hourly():
-	min_count = 3
-	duration = "Hourly"
-	start_time = frappe.utils.add_to_date(None, hours=-1)
-	end_time = frappe.utils.add_to_date(None, minutes=-1)
-	agent_poll_count_stats(start_time, end_time, min_count, duration)
-
-
-def agent_poll_count_stats_daily():
-	min_count = 12
-	duration = "Daily"
-	start_time = frappe.utils.add_to_date(None, hours=-24)
-	end_time = frappe.utils.add_to_date(None, minutes=-1)
-	agent_poll_count_stats(start_time, end_time, min_count, duration)
 
 
 @frappe.whitelist()

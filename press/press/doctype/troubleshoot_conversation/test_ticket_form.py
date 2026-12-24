@@ -119,7 +119,7 @@ def fake_helpdesk() -> MagicMock:
 	desk.template_rows.return_value = ROWS
 	desk.names.return_value = ["Question", "Bug"]
 	desk.file_ticket.side_effect = (
-		lambda ticket: f"https://support.example.com/helpdesk/my-tickets/{next(tickets)}"
+		lambda ticket, conversation: f"https://support.example.com/helpdesk/my-tickets/{next(tickets)}"
 	)
 	return desk
 
@@ -299,9 +299,11 @@ class TestDraftFromPickedResource(TicketFormTestCase):
 
 		self.assertIn(f'custom_site_name = "{self.site}"', ticket_form.draft_hint())
 
-	def test_the_description_ends_with_the_picked_resources_dashboard_and_desk_pages(self):
+	def test_the_description_starts_with_the_picked_resources_dashboard_and_desk_pages(self):
 		line = ticket_form.resource_line("Site", self.site)
 
-		self.assertTrue(line.startswith(f"\n\nSite: {self.site} ([dashboard]("))
+		self.assertTrue(line.startswith(f"Site: {self.site} ([dashboard]("))
 		self.assertIn(f"/dashboard/sites/{self.site})) ([desk](", line)
+		# The blank line keeps the user's text out of the links' paragraph
+		self.assertTrue(line.endswith("))\n\n"))
 		self.assertEqual(ticket_form.resource_line(None, None), "")

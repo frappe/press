@@ -50,7 +50,7 @@
 			v-if="$site?.doc?.status === 'Active' && $site?.doc?.site_usage_exceeded"
 			class="col-span-1 lg:col-span-2"
 			type="warning"
-			title="Database or Disk usage limits exceeded. Upgrade plan or reduce usage to avoid suspension."
+			:title="usageExceededBannerTitle"
 		>
 			<Button
 				class="ml-auto min-w-[7rem]"
@@ -707,6 +707,14 @@ export default {
 				? ` Old logs, such as document versions and error logs, take up ${this.$format.bytes(logsSize)} of it.`
 				: ''
 			return `Database usage is at ${this.databaseUsagePercent}% of this plan's limit.${logs} Prune old logs or upgrade the plan to stay within the limit.`
+		},
+		usageExceededBannerTitle() {
+			const title =
+				'Database or disk usage exceeds the plan limits. Upgrade the plan or reduce usage to avoid suspension.'
+			const daysLeft = this.$site?.doc?.usage_suspension_days_left
+			if (daysLeft == null) return title
+			if (daysLeft <= 1) return `${title} The site will be suspended within one day.`
+			return `${title} The site will be suspended in ${daysLeft} days.`
 		},
 		pruneLogsRoute() {
 			return {

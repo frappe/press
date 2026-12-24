@@ -291,6 +291,15 @@ class Agent:
 			site=site.name,
 		)
 
+	def prune_files(self, site, file_types: list[str], older_than_days: int):
+		return self.create_agent_job(
+			"Prune Files",
+			f"benches/{site.bench}/sites/{site.name}/files/prune",
+			data={"file_types": file_types, "older_than_days": older_than_days},
+			bench=site.bench,
+			site=site.name,
+		)
+
 	def rename_upstream_site(self, server: str, site, new_name: str, domains: list[str]):
 		_server = frappe.get_doc("Server", server)
 		ip = _server.ip if _server.is_self_hosted else _server.private_ip
@@ -512,9 +521,29 @@ class Agent:
 			site=site.name,
 		)
 
+	def rotate_encryption_key(self, site):
+		return self.create_agent_job(
+			"Rotate Encryption Key",
+			f"benches/{site.bench}/sites/{site.name}/encryption-key/rotate",
+			bench=site.bench,
+			site=site.name,
+		)
+
+	def _get_site_config(self, site) -> dict:
+		from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import (
+			has_running_rotation,
+		)
+
+		config = json.loads(site.config) if site.config else {}
+		if has_running_rotation(site.name):
+			# These would undo the rotation: its result isn't in press yet
+			for key in ("encryption_key", "backup_encryption_key", "maintenance_mode"):
+				config.pop(key, None)
+		return config
+
 	def update_site_config(self, site):
 		data = {
-			"config": json.loads(site.config) if site.config else {},
+			"config": self._get_site_config(site),
 			"remove": json.loads(site._keys_removed_in_last_update)
 			if site._keys_removed_in_last_update
 			else {},
@@ -1059,6 +1088,9 @@ class Agent:
 			raise AgentRequestSkippedException(f"Previous {failures} requests have failed. Try again later.")
 
 	def log_request_failure(self, exc):
+		if frappe.flags.get("troubleshoot_conversation"):
+			# A slow Troubleshoot read would pause every request to this server, jobs included
+			return
 		filters = {
 			"server": self.server,
 		}
@@ -1296,15 +1328,6 @@ Response: {reason or getattr(result, "text", "Unknown")}
 
 	def get_sites_info(self, bench, since):
 		return self.post(f"benches/{bench.name}/info", data={"since": since})
-
-	def get_site_analytics(self, site):
-		result = self.get(f"benches/{site.bench}/sites/{site.name}/analytics")
-		if result:
-			return result["data"]
-		return None
-
-	def get_sites_analytics(self, bench):
-		return self.get(f"benches/{bench.name}/analytics")
 
 	def describe_database_table(self, site, doctype, columns):
 		data = {"doctype": doctype, "columns": list(columns)}

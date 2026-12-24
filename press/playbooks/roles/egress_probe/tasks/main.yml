@@ -1,0 +1,18 @@
+---
+- name: Create Egress Probe Systemd Units
+  template:
+    src: '{{ item }}'
+    dest: '/etc/systemd/system/{{ item }}'
+    owner: root
+    group: root
+    mode: 0644
+  loop:
+    - egress_probe.service
+    - egress_probe.timer
+
+- name: Start Egress Probe Timer
+  systemd:
+    daemon_reload: true
+    name: egress_probe.timer
+    enabled: yes
+    state: started

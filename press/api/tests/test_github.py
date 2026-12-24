@@ -109,6 +109,7 @@ class TestGitHubAuthorization(FrappeTestCase):
 	def test_options_does_not_mint_state(self):
 		from press.api.github import options
 
+		frappe.db.set_value("Team", self.team.name, "github_installations_enabled", 0)
 		with patch("press.api.github.get_current_team", return_value=self.team.name):
 			data = options()
 
@@ -172,6 +173,27 @@ class TestGitHubAuthorization(FrappeTestCase):
 		log_error.assert_called_once()
 		self.assertNotIn("code", log_error.call_args.kwargs)
 		self.assertEqual(frappe.flags.redirect_location, frappe.utils.get_url("/dashboard"))
+
+	def test_get_context_saves_token_for_team_owner_without_member_row(self):
+		self._remove_team_member(self.team, self.team.user)
+		state = self._encode_github_oauth_state(self.team.name, "/dashboard/sites")
+		self._set_form_dict(code="oauth-code", state=state)
+
+		with (
+			self.assertRaises(frappe.Redirect),
+			patch(
+				"press.www.github.authorize.obtain_access_token", return_value="token"
+			) as obtain_access_token,
+			patch("press.www.github.authorize.save_access_token") as save_access_token,
+			patch("press.www.github.authorize.log_error") as log_error,
+			patch("press.www.github.authorize.frappe.db.commit", new=Mock()),
+		):
+			self._get_context()(None)
+
+		obtain_access_token.assert_called_once()
+		save_access_token.assert_called_once_with(self.team.name, "token")
+		log_error.assert_not_called()
+		self.assertEqual(frappe.flags.redirect_location, frappe.utils.get_url("/dashboard/sites"))
 
 	def test_get_context_starts_user_authorization_when_install_callback_has_no_code(self):
 		from press.api.github import GITHUB_OAUTH_AUTHORIZE_URL

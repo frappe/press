@@ -1,7 +1,7 @@
+from typing import TypeGuard
+
 import frappe
 from frappe.utils.password import set_encrypted_password
-
-from press.patches.v0_8_0.encrypt_telegram_bot_tokens import is_plain, mask
 
 
 def execute():
@@ -10,3 +10,11 @@ def execute():
 	if is_plain(key):
 		set_encrypted_password("Press Settings", "Press Settings", key, "mailgun_api_key")
 		frappe.db.set_single_value("Press Settings", "mailgun_api_key", mask(key))
+
+
+def is_plain(value: object) -> TypeGuard[str]:
+	return isinstance(value, str) and value != "" and set(value) != {"*"}
+
+
+def mask(value: str) -> str:
+	return "*" * len(value)

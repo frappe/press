@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import re
 from collections import defaultdict
 from contextlib import suppress
 from datetime import datetime, timedelta
@@ -20,7 +21,7 @@ import requests
 import rq
 from frappe import _, has_permission
 from frappe.core.utils import find
-from frappe.frappeclient import FrappeClient, FrappeException
+from frappe.frappeclient import FrappeClient
 from frappe.model.document import Document
 from frappe.model.naming import append_number_if_name_exists
 from frappe.utils import (
@@ -92,7 +93,6 @@ from press.press.doctype.marketplace_app.marketplace_app import (
 )
 from press.press.doctype.resource_tag.tag_helpers import TagHelpers
 from press.press.doctype.site_activity.site_activity import log_site_activity
-from press.press.doctype.site_analytics.site_analytics import create_site_analytics
 from press.press.doctype.site_config.site_config import (
 	decode_json_config_value,
 	decode_number_config_value,
@@ -113,6 +113,7 @@ from press.utils import (
 	human_readable,
 	is_list,
 	log_error,
+	mariadb_password_hash,
 	unique,
 	validate_subdomain,
 )
@@ -141,6 +142,12 @@ DOCTYPE_SERVER_TYPE_MAP = {
 }
 
 ARCHIVE_AFTER_SUSPEND_DAYS = 21
+# Disk and database usage are percentages of the plan limit. A site above this value exceeds its plan.
+SITE_USAGE_LIMIT_PERCENT = 100
+SUSPEND_AFTER_USAGE_EXCEEDED_DAYS = 5
+# Sites at or above this percentage of a plan limit get an early warning before they exceed it
+STORAGE_LIMIT_EARLY_WARNING_PERCENT = 80
+STORAGE_LIMIT_EARLY_WARNING_REPEAT_DAYS = 7
 # A move between shared servers costs the site downtime, so it is rationed
 SHARED_SERVER_MOVE_COOLDOWN_DAYS = 60
 NOTIFY_BEFORE_ARCHIVAL_DAYS = 2
@@ -150,7 +157,10 @@ SERVER_SCRIPT_DISABLED_VERSION = (
 	15  # version from which server scripts were disabled on public benches. No longer set in site
 )
 TRANSITORY_STATES = ["Updating", "Recovering", "Pending", "Installing"]
+# A site can't read its saved passwords or encrypted backups without these, so press never removes them
 ENCRYPTION_KEYS = ("encryption_key", "backup_encryption_key")
+# Staff who can rotate any site's database password or encryption key. Everyone else must be an admin of the site's team.
+SECRET_ROTATION_ROLES = {"System Manager", "Press Support L1", "Press Support Engineer"}
 
 # Fallback when max_statement_time isn't explicitly set on the database server.
 # Ref: press/fixtures/mariadb_variable.json
@@ -458,6 +468,12 @@ class Site(Document, TagHelpers):
 			else None
 		)
 		doc.actions = self.get_actions()
+		doc.usage_suspension_days_left = (
+			get_days_left_before_usage_suspension(self.site_usage_exceeded_on)
+			if self.site_usage_exceeded
+			and frappe.db.get_single_value("Press Settings", "enforce_storage_limits")
+			else None
+		)
 		server = frappe.get_value(
 			"Server",
 			self.server,
@@ -1157,6 +1173,10 @@ class Site(Document, TagHelpers):
 		if find(self.apps, lambda x: x.app == app):
 			return None
 
+		bench_apps = frappe.get_doc("Bench", self.bench).apps
+		if not find(bench_apps, lambda x: x.app == app):
+			frappe.throw(_("App {0} is not available on the bench of this site").format(app))
+
 		agent = Agent(self.server)
 		job = agent.install_app_site(self, app)
 		log_site_activity(self.name, "Install App", app, job.name)
@@ -1173,6 +1193,9 @@ class Site(Document, TagHelpers):
 		from press.marketplace.doctype.marketplace_app_feedback.marketplace_app_feedback import (
 			collect_app_uninstall_feedback,
 		)
+
+		if not find(self.apps, lambda x: x.app == app):
+			frappe.throw(_("App {0} is not installed on this site").format(app))
 
 		collect_app_uninstall_feedback(app, feedback, self.name)
 		agent = Agent(self.server)
@@ -1540,14 +1563,19 @@ class Site(Document, TagHelpers):
 		database_server = frappe.get_doc("Database Server", self.database_server_name)
 		if not database_server.is_mariadb_up():
 			frappe.throw("The database server is not up. Wait for it to come back, then try again.")
-		# A site that answers is out of maintenance mode. Someone activated it by hand,
-		# and a restore now would overwrite the data they have entered since.
-		if self.is_responsive():
+		# Out of maintenance mode means someone activated the site by hand, and it may
+		# hold data that a restore would overwrite.
+		if not self.is_in_maintenance_mode():
 			frappe.throw(
-				"This site responds to requests, so it may already be active. A table "
+				"This site is out of maintenance mode, so it may already be active. A table "
 				"restore would overwrite its current data. If the site is still broken, "
 				"contact support."
 			)
+
+	def is_in_maintenance_mode(self) -> bool:
+		"""Read the live site config. A ping cannot tell: read-only maintenance answers it."""
+		config = Agent(self.server).get_site_info(self)["config"]
+		return bool(config.get("maintenance_mode"))
 
 	@property
 	def database_size(self) -> int:
@@ -1588,9 +1616,14 @@ class Site(Document, TagHelpers):
 
 		log_site_activity(self.name, "Clear Cache", job=job.name)
 
-	@frappe.whitelist()
+	@dashboard_whitelist()
+	@site_action(["Active", "Broken", "Inactive"])
 	def rotate_database_password(self):
-		frappe.only_for(["System Manager", "Press Support L1", "Press Support Engineer"], message=True)
+		if not self.can_rotate_secrets():
+			frappe.throw(
+				"Only team admins can rotate the database password. Ask your team owner or an admin to do it.",
+				frappe.PermissionError,
+			)
 		self.validate_no_password_rotation_in_progress()
 		frappe.enqueue_doc(
 			self.doctype,
@@ -1600,6 +1633,36 @@ class Site(Document, TagHelpers):
 			timeout=1200,
 			job_id=f"rotate_database_password:{self.name}",
 			deduplicate=True,
+		)
+
+	def can_rotate_secrets(self) -> bool:
+		if SECRET_ROTATION_ROLES.intersection(frappe.get_roles()):
+			return True
+		# Employees can switch into any team, so the current team alone doesn't make them a member
+		if is_outside_employee(self.team) or self.team != get_current_team():
+			return False
+		return not role_guard.is_restricted()
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Broken", "Inactive"])
+	def rotate_encryption_key(self):
+		if not self.can_rotate_secrets():
+			frappe.throw(
+				"Only team admins can rotate the encryption key. Ask your team owner or an admin to do it.",
+				frappe.PermissionError,
+			)
+		# Lock the site until this request commits, so only one rotation can start
+		status = frappe.db.get_value("Site", self.name, "status", for_update=True)
+		if status not in ("Active", "Broken", "Inactive"):
+			frappe.throw(f"The encryption key can't be rotated while the site is {status.lower()}.")
+
+		rotation = frappe.get_doc({"doctype": "Site Encryption Key Rotation", "site": self.name})
+		rotation.insert(ignore_permissions=True)
+		self.status_before_update = status
+		self.status = "Pending"
+		self.save()
+		log_site_activity(
+			self.name, "Update Configuration", reason="Rotate encryption key", job=rotation.agent_job
 		)
 
 	def validate_no_password_rotation_in_progress(self):
@@ -1621,6 +1684,9 @@ class Site(Document, TagHelpers):
 		self.validate_no_password_rotation_in_progress()
 		config = self.fetch_info()["config"]
 		db_user = config.get("db_user") or config["db_name"]
+		# It comes from the site's own config, so allow only a plain name
+		if not re.fullmatch(r"[A-Za-z0-9_.-]+", db_user):
+			frappe.throw("The database user in the site config isn't valid.")
 		password = frappe.generate_hash(length=32)
 
 		# The bench's database server is the one in its db_host, so the one the site connects to
@@ -1635,7 +1701,11 @@ class Site(Document, TagHelpers):
 			server=database_server,
 			user=database_server.ssh_user or "root",
 			port=database_server.ssh_port or 22,
-			variables={"db_user": db_user, "db_password": password},
+			variables={
+				"db_user": db_user,
+				"db_password": password,
+				"current_password_hash": mariadb_password_hash(config["db_password"]),
+			},
 		)
 		play = ansible.run()
 		if play.status != "Success":
@@ -1668,11 +1738,6 @@ class Site(Document, TagHelpers):
 		log_site_activity(
 			self.name, "Update Configuration", reason="Rotate communication secret", job=job.name
 		)
-		if frappe.db.exists("Product Trial Request", {"site": self.name, "status": "Site Created"}):
-			# After commit, so that a failed call to the site can't undo the rotation
-			frappe.enqueue_doc(
-				"Site", self.name, "create_sync_user_webhook", queue="short", enqueue_after_commit=True
-			)
 
 	def validate_communication_secret_can_rotate(self):
 		if self.status not in ("Active", "Inactive", "Broken", "Suspended"):
@@ -2168,8 +2233,17 @@ class Site(Document, TagHelpers):
 		"""A broken site still serves requests, so an update must not leave it in maintenance mode."""
 		return self.status_before_update in ("Active", "Broken")
 
+	@property
+	def unsuspend_after_update(self) -> bool:
+		"""The suspension was lifted while an update or a move was running on the site."""
+		return self.status_before_update == "Suspended" and not self.suspended_at
+
 	def reset_previous_status(self, fix_broken=False):
 		if self.status == "Archived":
+			return
+		if self.unsuspend_after_update:
+			self.status_before_update = None
+			self.lift_suspension("Suspension lifted during a site update")
 			return
 		self.status = self.status_before_update
 		self.status_before_update = None
@@ -2645,12 +2719,6 @@ class Site(Document, TagHelpers):
 		agent = Agent(self.server)
 		return agent.get_site_info(self, database_only=database_only)
 
-	def fetch_analytics(self):
-		agent = Agent(self.server)
-		if agent.should_skip_requests():
-			return None
-		return agent.get_site_analytics(self)
-
 	def get_disk_usages(self):
 		try:
 			last_usage = frappe.get_last_doc("Site Usage", {"site": self.name})
@@ -2802,70 +2870,6 @@ class Site(Document, TagHelpers):
 		if to_save:
 			self.save()
 
-	def sync_analytics(self, analytics=None):
-		if not analytics:
-			analytics = self.fetch_analytics()
-		if analytics:
-			create_site_analytics(self.name, analytics)
-
-	def create_sync_user_webhook(self):
-		"""
-		Create or update 3 webhook records in the site to sync the user with press
-		- One for user record creation
-		- One for user record update
-		- One for user record deletion
-		"""
-		conn = self.get_connection_as_admin()
-		doctype_data = {
-			"doctype": "Webhook",
-			"webhook_doctype": "User",
-			"enabled": 1,
-			"request_url": "https://frappecloud.com/api/method/press.api.site_login.sync_product_site_user",
-			"request_method": "POST",
-			"request_structure": "JSON",
-			"webhook_json": """{ "user_info": { "email": "{{doc.email}}", "enabled": "{{doc.enabled}}" } }""",
-			"webhook_headers": [
-				{"key": "x-site", "value": self.name},
-				{"key": "Content-Type", "value": "application/json"},
-				{"key": "x-site-token", "value": self.saas_communication_secret},
-			],
-		}
-
-		webhook_data = [
-			{
-				"name": "Sync User records with Frappe Cloud on create",
-				"webhook_docevent": "after_insert",
-			},
-			{
-				"name": "Sync User records with Frappe Cloud on update",
-				"webhook_docevent": "on_update",
-				"condition": """doc.has_value_changed("enabled")""",
-			},
-			{
-				"name": "Sync User records with Frappe Cloud on delete",
-				"webhook_docevent": "on_trash",
-			},
-		]
-
-		for webhook in webhook_data:
-			try:
-				conn.insert({**doctype_data, **webhook})
-			except FrappeException as ex:
-				if "frappe.exceptions.DuplicateEntryError" not in str(ex):
-					raise ex
-				# Puts the current communication secret in the existing webhook
-				conn.update({**doctype_data, **webhook})
-
-	def sync_users_to_product_site(self, analytics=None):
-		from press.press.doctype.site_user.site_user import create_user_for_product_site
-
-		if self.is_standby:
-			return
-		if not analytics:
-			analytics = self.fetch_analytics()
-		if analytics:
-			create_user_for_product_site(self.name, analytics)
-
 	def prefill_setup_wizard(self, system_settings_payload: dict, user_payload: dict):
 		"""Prefill setup wizard with the given payload.
 
@@ -2976,11 +2980,16 @@ class Site(Document, TagHelpers):
 		Args:
 		config (list): List of dicts with key, value, and type
 		"""
-		blacklisted_config = [x for x in self.configuration if x.key in get_client_blacklisted_keys()]
+		sent_keys = {d["key"] for d in config if cstr(d.get("value")).strip()}
+		# Maintain keys that aren't accessible to Dashboard user, and encryption keys that weren't sent
+		kept_config = [
+			x
+			for x in self.configuration
+			if x.key in get_client_blacklisted_keys() or (x.key in ENCRYPTION_KEYS and x.key not in sent_keys)
+		]
 		self.configuration = []
 
-		# Maintain keys that aren't accessible to Dashboard user
-		for i, _config in enumerate(blacklisted_config):
+		for i, _config in enumerate(kept_config):
 			_config.idx = i + 1
 			self.configuration.append(_config)
 
@@ -3020,6 +3029,11 @@ class Site(Document, TagHelpers):
 		if save:
 			self.save()
 
+	def set_encryption_keys(self, server_config: dict, save=True):
+		"""Take the keys that are on the server. A config update with other keys would break saved passwords."""
+		keys = {key: server_config[key] for key in ENCRYPTION_KEYS if server_config.get(key)}
+		self._update_configuration(keys, save=save)
+
 	def check_server_script_enabled_on_public_bench(self, key: str):
 		if (
 			key == "server_script_enabled"
@@ -3030,15 +3044,19 @@ class Site(Document, TagHelpers):
 				f"You <a class='underline' href='https://docs.frappe.io/cloud/enable-server-script'>cannot enable server scripts</a> on public benches. Please move to a <a class='underline' href='{PRIVATE_BENCH_DOC}'>private bench</a>."
 			)
 
-	def validate_encryption_key(self, key: str, value: Any):
-		# The dashboard sends the masked value when a password key is saved unchanged
-		if key not in ENCRYPTION_KEYS or value == "*******":
+	def validate_encryption_key(self, config: dict | list[dict]):
+		"""Check encryption_key only. Frappe uses backup_encryption_key as a passphrase, so any text works."""
+		if isinstance(config, list):
+			config = {d["key"]: d.get("value") for d in config}
+		value = config.get("encryption_key")
+		# A site that already has a bad key can still save its other config
+		if not value or value == self.get_config_value_for_key("encryption_key"):
 			return
-		from cryptography.fernet import Fernet, InvalidToken
+		from cryptography.fernet import Fernet
 
 		try:
 			Fernet(value)
-		except (ValueError, InvalidToken):
+		except (ValueError, TypeError):
 			frappe.throw(
 				_(
 					"This is not a valid encryption key. Please copy it exactly. Check <a href='https://docs.frappe.io/cloud/sites/migrate-an-existing-site#encryption-key' class='underline' target='_blank'>this document</a> if you have lost the encryption key."
@@ -3068,7 +3086,6 @@ class Site(Document, TagHelpers):
 					_(f"The key <b>{key}</b> is blacklisted or internal and cannot be updated")
 				)  # nosemgrep
 			self.check_server_script_enabled_on_public_bench(key)
-			self.validate_encryption_key(key, value)
 
 			_type = self._site_config_key_type(key, value)
 
@@ -3101,14 +3118,19 @@ class Site(Document, TagHelpers):
 	def delete_config(self, key):
 		"""Deletes a key from site configuration, meant for dashboard and API users"""
 		if key in get_client_blacklisted_keys():
-			return None
+			return
+		if key in ENCRYPTION_KEYS:
+			frappe.throw(
+				f"You can't delete <b>{key}</b>. The site needs it to read the data it has already encrypted."
+			)
 
 		updated_config = []
 		for row in self.configuration:
 			if row.key != key and not row.internal:
 				updated_config.append({"key": row.key, "value": row.value, "type": row.type})
 
-		return self.update_site_config(updated_config)
+		# Do not return the agent job: it is internal
+		self.update_site_config(updated_config)
 
 	def delete_multiple_config(self, keys: list[str]):
 		# relies on self._keys_removed_in_last_update in self.validate
@@ -3135,6 +3157,7 @@ class Site(Document, TagHelpers):
 		"""
 		if config is None:
 			config = {}
+		self.validate_encryption_key(config)
 		if isinstance(config, list):
 			self._set_configuration(config)
 		else:
@@ -3325,7 +3348,11 @@ class Site(Document, TagHelpers):
 			return
 
 		trial_plans = frappe.get_all("Site Plan", {"is_trial_plan": 1, "enabled": 1}, pluck="name")
-		has_valid_payment = team.default_payment_method or team.get_balance()
+		has_valid_payment = (
+			team.default_payment_method
+			or team.get_balance()
+			or (team.payment_mode == "UPI Autopay" and team.has_active_upi_mandate())
+		)
 
 		if (not has_valid_payment and self.plan in trial_plans) or not team.payment_mode:
 			frappe.throw(
@@ -3507,6 +3534,8 @@ class Site(Document, TagHelpers):
 				template="site_suspend_due_to_exceeding_disk_usage",
 				args={
 					"subject": f"Site {self.host_name} has been suspended",
+					"suspend_after_days": SUSPEND_AFTER_USAGE_EXCEEDED_DAYS,
+					**get_usage_limit_email_links(self.name, self.team),
 				},
 			)
 
@@ -3527,6 +3556,9 @@ class Site(Document, TagHelpers):
 	@frappe.whitelist()
 	@site_action(["Suspended"], disallowed_message="You can unsuspend only suspended site.")
 	def unsuspend(self, reason=None):
+		self.lift_suspension(reason)
+
+	def lift_suspension(self, reason=None):
 		log_site_activity(self.name, "Unsuspend Site", reason)
 		self.status = "Active"
 		self.suspended_at = None
@@ -3871,6 +3903,7 @@ class Site(Document, TagHelpers):
 		)
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def optimize_tables(self, ignore_checks: bool = True, tables: list[str] | None = None):
 		if not ignore_checks and (job := self.fetch_running_optimize_tables_job()):
 			# check for running `Optimize Tables` agent job
@@ -3890,6 +3923,7 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@safe_for_readers
+	@action_guard(SiteActions.DevTools)
 	def get_prunable_logs(self, reload: bool = False):
 		from press.press.doctype.site.log_pruning import get_prunable_logs
 
@@ -3897,6 +3931,7 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@site_action(["Active", "Inactive", "Suspended", "Broken"])
+	@action_guard(SiteActions.DevTools)
 	def prune_logs(self, doctypes: list[str], older_than_days: int):
 		from press.press.doctype.site.log_pruning import prune_logs
 
@@ -3904,6 +3939,23 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@safe_for_readers
+	@action_guard(SiteActions.DevTools)
+	def get_prunable_files(self):
+		from press.press.doctype.site.file_pruning import get_prunable_files
+
+		return get_prunable_files(self)
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Inactive", "Suspended", "Broken"])
+	@action_guard(SiteActions.DevTools)
+	def prune_files(self, file_types: list[str], older_than_days: int):
+		from press.press.doctype.site.file_pruning import prune_files
+
+		return prune_files(self, file_types, older_than_days)
+
+	@dashboard_whitelist()
+	@safe_for_readers
+	@action_guard(SiteActions.DevTools)
 	def get_database_performance_report(self):
 		from press.press.report.mariadb_slow_queries.mariadb_slow_queries import get_data as get_slow_queries
 
@@ -3974,7 +4026,10 @@ class Site(Document, TagHelpers):
 			return
 
 		# Check if disk usage exceeded
-		disk_usage_exceeded = self.current_database_usage > 120 or self.current_disk_usage > 120
+		disk_usage_exceeded = (
+			self.current_database_usage > SITE_USAGE_LIMIT_PERCENT
+			or self.current_disk_usage > SITE_USAGE_LIMIT_PERCENT
+		)
 		# If disk usage not exceeded, and site
 		if not disk_usage_exceeded and self.site_usage_exceeded:
 			# Reset site usage exceeded flags
@@ -4005,7 +4060,8 @@ class Site(Document, TagHelpers):
 		if self.status == "Suspended":
 			self.unsuspend(reason="Disk usage issue resolved")
 		elif self.status_before_update == "Suspended":
-			self.status_before_update = "Active"
+			# Unsuspending now could let users in mid-migration. It happens when the update ends.
+			self.suspended_at = None
 
 		if save:
 			self.save()
@@ -4353,6 +4409,33 @@ class Site(Document, TagHelpers):
 				"group": "Dangerous Actions",
 			},
 			{
+				"action": "Prune old files",
+				"description": "Delete old public files, private files and onsite backups to free up disk space",
+				"button_label": "Prune",
+				"doc_method": "prune_files",
+				"group": "Dangerous Actions",
+			},
+			{
+				"action": "Rotate database password",
+				"description": "Set a new password for your site's database user",
+				"button_label": "Rotate",
+				"doc_method": "rotate_database_password",
+				"condition": self.status in ["Active", "Broken", "Inactive"]
+				and not self.hybrid_site
+				and self.can_rotate_secrets(),
+				"group": "Dangerous Actions",
+			},
+			{
+				"action": "Rotate encryption key",
+				"description": "Set a new key for the passwords and secrets saved in your site",
+				"button_label": "Rotate",
+				"doc_method": "rotate_encryption_key",
+				"condition": self.status in ["Active", "Broken", "Inactive"]
+				and not self.hybrid_site
+				and self.can_rotate_secrets(),
+				"group": "Dangerous Actions",
+			},
+			{
 				"action": "Reset site",
 				"description": "Reset your site database to a clean state",
 				"button_label": "Reset",
@@ -4427,6 +4510,7 @@ class Site(Document, TagHelpers):
 		return response
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def fetch_database_table_schema(self, reload=False):
 		"""
 		Store dump in redis cache
@@ -4476,6 +4560,7 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@safe_for_readers
+	@action_guard(SiteActions.DevTools)
 	def fetch_database_processes(self):
 		agent = Agent(self.server)
 		if agent.should_skip_requests():
@@ -4483,6 +4568,7 @@ class Site(Document, TagHelpers):
 		return agent.fetch_database_processes(self)
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def fetch_database_locks(self):
 		agent = Agent(self.database_server_name, "Database Server")
 		# if agent.should_skip_requests():
@@ -4531,6 +4617,7 @@ class Site(Document, TagHelpers):
 		return filtered_results
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def kill_database_process(self, id):
 		agent = Agent(self.server)
 		if agent.should_skip_requests():
@@ -4548,6 +4635,7 @@ class Site(Document, TagHelpers):
 		return agent.kill_database_process(self, id)
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def run_sql_query_in_database(self, query: str, commit: bool):
 		if not query:
 			return {"success": False, "output": "SQL Query cannot be empty"}
@@ -4566,6 +4654,7 @@ class Site(Document, TagHelpers):
 		return response
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def suggest_database_indexes(self):
 		from press.press.report.mariadb_slow_queries.mariadb_slow_queries import get_data as get_slow_queries
 
@@ -4623,6 +4712,7 @@ class Site(Document, TagHelpers):
 		}
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def add_database_index(self, table, column):
 		record = frappe.db.exists(
 			"Agent Job",
@@ -4738,6 +4828,7 @@ class Site(Document, TagHelpers):
 		return data
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def fetch_binlog_timeline(  # noqa: C901
 		self,
 		start: int,
@@ -4818,6 +4909,7 @@ class Site(Document, TagHelpers):
 		}
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def search_binlogs(
 		self,
 		start: int,
@@ -4854,6 +4946,7 @@ class Site(Document, TagHelpers):
 		)
 
 	@dashboard_whitelist()
+	@action_guard(SiteActions.DevTools)
 	def fetch_queries_from_binlog(self, row_ids: dict[str, list[int]]):
 		# Don't allow to fetch more than 100 rows at a time
 		total_row_ids = sum(len(v) for v in row_ids.values())
@@ -5275,8 +5368,9 @@ def check_allowed_actions(creation_failed, function_name, action_name_refined):
 
 
 def site_cleanup_after_archive(site):
-	delete_site_domains(site)
+	# DNS removal reads the Site Domain rows, so it must run before they are deleted
 	delete_site_subdomain(site)
+	delete_site_domains(site)
 	release_name(site)
 
 
@@ -5727,6 +5821,10 @@ def process_restore_job_update(job, force=False):
 					site=site
 				)  # In case the permissions are missing correct them
 			process_marketplace_hooks_for_backup_restore(set(apps_from_backup), site)
+			# The agent has put the keys of the backup's config file on the site
+			site.set_encryption_keys(
+				json.loads(job.request_data or "{}").get("sanitized_config_content") or {}
+			)
 			site.set_apps(apps_from_backup)
 			site.db_set("creation_failed", None)
 			site.db_set("fatal_site_update", None)
@@ -6136,12 +6234,14 @@ def get_suspended_time(site: str):
 
 
 def archive_suspended_sites():
+	from press.account_deletion.schedule import get_teams_scheduled_for_deletion
+
 	archive_at_once = 6
 	archive_threshold = frappe.utils.add_to_date(frappe.utils.now(), days=-ARCHIVE_AFTER_SUSPEND_DAYS)
 
 	SiteTable = frappe.qb.DocType("Site")
 
-	sites_to_drop = (
+	query = (
 		frappe.qb.from_(SiteTable)
 		.where(
 			(SiteTable.status == "Suspended")
@@ -6150,8 +6250,11 @@ def archive_suspended_sites():
 		)
 		.select(SiteTable.name, SiteTable.bench)
 		.limit(archive_at_once)
-		.run(as_dict=True)
 	)
+	# The account deletion archives these itself, without an offsite backup
+	if teams := get_teams_scheduled_for_deletion():
+		query = query.where(SiteTable.team.notin(teams))
+	sites_to_drop = query.run(as_dict=True)
 
 	for site_dict in sites_to_drop:
 		try:
@@ -6226,6 +6329,85 @@ def notify_site_scheduled_for_archival(site: frappe._dict):
 		frappe.log_error(title="Site Archive Notification Error")
 
 
+def get_days_left_before_usage_suspension(site_usage_exceeded_on) -> int:
+	"""Days until suspend_sites_exceeding_disk_usage suspends a site that stays above its plan limits."""
+	days_exceeded = frappe.utils.date_diff(frappe.utils.nowdate(), site_usage_exceeded_on) or 0
+	return max(SUSPEND_AFTER_USAGE_EXCEEDED_DAYS - days_exceeded, 0)
+
+
+def get_usage_limit_email_links(site: str, team: str) -> dict:
+	"""Dashboard links for the storage limit emails. Troubleshoot shows only for teams that can open it."""
+	dashboard = f"{frappe.utils.get_url()}/dashboard"
+	can_use_troubleshoot = frappe.get_cached_doc("Team", team).can_use_troubleshoot() if team else False
+	return {
+		"plan_link": f"{dashboard}/sites/{site}",
+		"prune_logs_link": f"{dashboard}/sites/{site}/actions?action=Prune%20old%20logs",
+		"troubleshoot_link": f"{dashboard}/troubleshoot" if can_use_troubleshoot else None,
+	}
+
+
+def send_storage_limit_early_warning():
+	"""Warn sites on shared servers that use STORAGE_LIMIT_EARLY_WARNING_PERCENT or more of a plan limit.
+
+	A site gets this email at most once in STORAGE_LIMIT_EARLY_WARNING_REPEAT_DAYS. A site above the limit
+	gets the daily warning from send_warning_mail_regarding_sites_exceeding_disk_usage instead.
+	"""
+	if not frappe.db.get_single_value("Press Settings", "enforce_storage_limits"):
+		return
+
+	free_teams = frappe.get_all("Team", filters={"free_account": True, "enabled": True}, pluck="name")
+	public_servers = frappe.get_all("Server", filters={"public": 1}, pluck="name")
+	sites = frappe.get_all(
+		"Site",
+		filters={
+			"status": "Active",
+			"free": False,
+			"team": ("not in", free_teams),
+			"server": ("in", public_servers),
+			"site_usage_exceeded": 0,
+			"disable_site_usage_exceed_check": 0,
+		},
+		or_filters={
+			"current_disk_usage": (">=", STORAGE_LIMIT_EARLY_WARNING_PERCENT),
+			"current_database_usage": (">=", STORAGE_LIMIT_EARLY_WARNING_PERCENT),
+		},
+		fields=["name", "team", "current_disk_usage", "current_database_usage"],
+	)
+
+	for site in sites:
+		if has_job_timeout_exceeded():
+			break
+		if max(site.current_disk_usage or 0, site.current_database_usage or 0) > SITE_USAGE_LIMIT_PERCENT:
+			# check_if_disk_usage_exceeded flags this site on the next usage sync
+			continue
+		message_id = notice_message_id("storage-limit-early-warning", site.team, {"site": site.name})
+		if find_recent_notice_dispatch(message_id, STORAGE_LIMIT_EARLY_WARNING_REPEAT_DAYS):
+			continue
+		try:
+			frappe.sendmail(
+				recipients=get_communication_info("Email", "Site Activity", "Site", site.name),
+				subject=f"Site {site.name} is close to its plan limits",
+				template="site_nearing_disk_usage_limit",
+				args={
+					"site": site.name,
+					"current_disk_usage": site.current_disk_usage or 0,
+					"current_database_usage": site.current_database_usage or 0,
+					"threshold": STORAGE_LIMIT_EARLY_WARNING_PERCENT,
+					"suspend_after_days": SUSPEND_AFTER_USAGE_EXCEEDED_DAYS,
+					**get_usage_limit_email_links(site.name, site.team),
+				},
+				reference_doctype="Site",
+				reference_name=site.name,
+				message_id=message_id,
+			)
+			frappe.db.commit()
+		except Exception:
+			frappe.db.rollback()
+			frappe.log_error(
+				title="Storage Limit Early Warning Error", reference_doctype="Site", reference_name=site.name
+			)
+
+
 def send_warning_mail_regarding_sites_exceeding_disk_usage():
 	if not frappe.db.get_single_value("Press Settings", "enforce_storage_limits"):
 		return
@@ -6264,10 +6446,13 @@ def send_warning_mail_regarding_sites_exceeding_disk_usage():
 			site_info = frappe.get_value(
 				"Site",
 				site,
-				["current_disk_usage", "current_database_usage", "site_usage_exceeded_on"],
+				["team", "current_disk_usage", "current_database_usage", "site_usage_exceeded_on"],
 				as_dict=True,
 			)
-			if site_info.current_disk_usage < 120 and site_info.current_database_usage < 120:
+			if (
+				site_info.current_disk_usage <= SITE_USAGE_LIMIT_PERCENT
+				and site_info.current_database_usage <= SITE_USAGE_LIMIT_PERCENT
+			):
 				# Final check if site is still exceeding limits
 				continue
 			frappe.sendmail(
@@ -6278,8 +6463,11 @@ def send_warning_mail_regarding_sites_exceeding_disk_usage():
 					"site": site,
 					"current_disk_usage": site_info.current_disk_usage,
 					"current_database_usage": site_info.current_database_usage,
-					"no_of_days_left_to_suspend": 14
-					- (frappe.utils.date_diff(frappe.utils.nowdate(), site_info.site_usage_exceeded_on) or 0),
+					"no_of_days_left_to_suspend": get_days_left_before_usage_suspension(
+						site_info.site_usage_exceeded_on
+					),
+					"suspend_after_days": SUSPEND_AFTER_USAGE_EXCEEDED_DAYS,
+					**get_usage_limit_email_links(site, site_info.team),
 				},
 			)
 			frappe.db.set_value("Site", site, "last_site_usage_warning_mail_sent_on", frappe.utils.now())
@@ -6292,8 +6480,8 @@ def send_warning_mail_regarding_sites_exceeding_disk_usage():
 			frappe.db.rollback()
 
 
-def suspend_sites_exceeding_disk_usage_for_last_14_days():
-	"""Suspend sites if they have exceeded database or disk usage limits for the last 14 days."""
+def suspend_sites_exceeding_disk_usage():
+	"""Suspend sites that stay above their database or disk usage limits for SUSPEND_AFTER_USAGE_EXCEEDED_DAYS."""
 
 	if not frappe.db.get_single_value("Press Settings", "enforce_storage_limits"):
 		return
@@ -6306,13 +6494,19 @@ def suspend_sites_exceeding_disk_usage_for_last_14_days():
 			"free": False,
 			"team": ("not in", free_teams),
 			"site_usage_exceeded": 1,
-			"site_usage_exceeded_on": ("<", frappe.utils.add_to_date(frappe.utils.now(), days=-14)),
+			"site_usage_exceeded_on": (
+				"<",
+				frappe.utils.add_to_date(frappe.utils.now(), days=-SUSPEND_AFTER_USAGE_EXCEEDED_DAYS),
+			),
 		},
 		fields=["name", "team", "current_database_usage", "current_disk_usage"],
 	)
 
 	for site in active_sites:
-		if site.current_database_usage > 120 or site.current_disk_usage > 120:
+		if (
+			site.current_database_usage > SITE_USAGE_LIMIT_PERCENT
+			or site.current_disk_usage > SITE_USAGE_LIMIT_PERCENT
+		):
 			# Check once again and suspend if still exceeds limits
 			site: Site = frappe.get_doc("Site", site.name)
 			site.suspend(reason="Site Usage Exceeds Plan limits", skip_reload=True)

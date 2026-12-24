@@ -2,10 +2,9 @@
 # For license information, please see license.txt
 from __future__ import annotations
 
-import hmac
 import json
 import re
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import frappe
 import frappe.utils
@@ -16,19 +15,25 @@ from frappe.core.utils import find
 from frappe.exceptions import DoesNotExistError
 from frappe.query_builder.custom import ConstantColumn
 from frappe.rate_limiter import rate_limit
-from frappe.sessions import get_csrf_token
 from frappe.utils import cint, get_url
 from frappe.utils.data import sha256_hash
 from frappe.utils.oauth import get_oauth2_authorize_url, get_oauth_keys
 from frappe.utils.password import get_decrypted_password
-from frappe.utils.verified_command import get_signed_params
 from frappe.website.utils import build_response
-from markupsafe import Markup, escape  # type: ignore[import-not-found]
 
+from press.account_deletion.schedule import (
+	GRACE_PERIOD_DAYS,
+	cancel_scheduled_deletion,
+	get_deletion_requirements,
+	get_scheduled_request,
+	get_teams_to_restore,
+	schedule_deletion,
+)
 from press.guards import mfa
 from press.guards.role_guard import roles_enabled, skip_roles
 from press.overrides import login_after_signup
 from press.press.doctype.account_request.account_request import filter_ad_click_url_args
+from press.press.doctype.signup_consent.signup_consent import record_signup_consent
 from press.press.doctype.team.team import (
 	Team,
 	get_child_team_members,
@@ -38,7 +43,6 @@ from press.utils import (
 	docs,
 	get_country_info,
 	get_current_team,
-	get_disabled_team_of_user,
 	is_user_part_of_team,
 	log_error,
 )
@@ -48,10 +52,7 @@ from press.utils.central import Central
 from press.utils.otp import OneTimePassword
 
 if TYPE_CHECKING:
-	from datetime import datetime
-
 	from press.press.doctype.account_request.account_request import AccountRequest
-	from press.press.doctype.team_deletion_request.team_deletion_request import TeamDeletionRequest
 	from press.press.doctype.user_2fa_recovery_code import User2FARecoveryCode
 
 # Product trials whose India signups go to Cloud v2.
@@ -66,7 +67,11 @@ def signup(
 	referrer: str | None = None,
 	aid: str | None = None,
 	url_args: str | None = None,
+	agreed_to_terms: bool = False,
 ) -> str:
+	if not agreed_to_terms:
+		frappe.throw(_("Please agree to the Terms & Policies to sign up"))
+
 	frappe.utils.validate_email_address(email, True)
 
 	email = email.strip().lower()
@@ -110,6 +115,7 @@ def signup(
 		# so a returning visitor's pre-signup browsing still stitches.
 		frappe.db.set_value("Account Request", account_request, "pulse_anonymous_id", aid)
 
+	record_signup_consent(email, account_request)
 	return account_request
 
 
@@ -456,9 +462,33 @@ def active_servers():
 
 @frappe.whitelist()
 def disable_account(totp_code: str | None):
-	user = frappe.session.user
 	team = get_current_team(get_doc=True)
+	validate_account_owner(team, totp_code, _("disable"))
+	team.disable_account()
 
+
+@frappe.whitelist()
+def schedule_account_deletion(totp_code: str | None = None):
+	"""The owner can restore the account at login until the date that this returns."""
+	team = get_current_team(get_doc=True)
+	validate_account_owner(team, totp_code, _("delete"))
+	return schedule_deletion(frappe.session.user).delete_after
+
+
+@frappe.whitelist()
+def account_deletion_requirements():
+	from press.press.doctype.site.site import ARCHIVE_AFTER_SUSPEND_DAYS
+
+	return {
+		"grace_period_days": GRACE_PERIOD_DAYS,
+		"archive_after_suspend_days": ARCHIVE_AFTER_SUSPEND_DAYS,
+		**get_deletion_requirements(frappe.session.user),
+	}
+
+
+def validate_account_owner(team: Team, totp_code: str | None, action: str):
+	"""Disable and delete need the owner, and their 2FA code when they use 2FA."""
+	user = frappe.session.user
 	if is_2fa_enabled(user):
 		if not totp_code:
 			frappe.throw("Please enter the code from your authenticator app to continue.")
@@ -469,10 +499,8 @@ def disable_account(totp_code: str | None):
 
 	if user != team.user:
 		frappe.throw(
-			f"Only the team owner can disable this account. Please ask the team owner to do this. {docs.doc_link(docs.DISABLE_ACCOUNT)}."
+			f"You can only {action} your account from a team you own. Switch to your own team. {docs.doc_link(docs.DISABLE_ACCOUNT)}."
 		)
-
-	team.disable_account()
 
 
 @frappe.whitelist()
@@ -493,118 +521,21 @@ def enable_account():
 @frappe.whitelist()
 def reactivate_account():
 	"""Enable the account of the logged in user, on their way in from the login page"""
-	team_name = get_disabled_team_of_user(frappe.session.user)
-	if not team_name:
+	user = frappe.session.user
+	teams = get_teams_to_restore(user)
+	if not teams and not get_scheduled_request(user):
 		frappe.throw(
 			"You don't have a disabled account to reactivate. Please log in with the account you disabled."
 		)
 
 	# The team is disabled, so every permission check on it fails for this session.
 	with user_utils.as_administrator():
-		Team("Team", team_name).enable_account()
+		for team in teams:
+			Team("Team", team).enable_account()
+		# When no team was left to enable, the restore still cancels the deletion
+		cancel_scheduled_deletion(user)
 
-	return team_name
-
-
-@frappe.whitelist()
-def request_team_deletion():
-	team = get_current_team(get_doc=True)
-	doc = frappe.get_doc({"doctype": "Team Deletion Request", "team": team.name}).insert()
-	return doc.name
-
-
-# Guest: the signed link is the only credential. This page writes nothing.
-@frappe.whitelist(allow_guest=True, methods=["GET"])  # nosemgrep: guest-whitelisted-method
-def delete_team(team: str):
-	from frappe.utils.verified_command import verify_request
-
-	if not verify_request():
-		return None
-
-	action = "/api/method/press.api.account.confirm_team_deletion?" + frappe.safe_decode(
-		frappe.request.query_string
-	)
-	form = Markup(
-		'<p>{message}</p><form method="post" action="{action}">'
-		'<input type="hidden" name="csrf_token" value="{csrf}">'
-		'<button type="submit" class="btn btn-primary btn-sm btn-block">{button}</button></form>'
-	).format(
-		message=_("Confirm that you want to delete this team. This cannot be undone."),
-		action=action,
-		csrf=get_csrf_token(),
-		button=_("Confirm deletion"),
-	)
-	return frappe.respond_as_web_page(_("Confirm team deletion"), form, primary_action="")
-
-
-# Guest: the owner may be logged out. The signed query string is checked before any change.
-@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep: guest-whitelisted-method
-def confirm_team_deletion(team: str):
-	query = frappe.safe_decode(frappe.request.query_string)
-	if not hmac.compare_digest(query.encode(), get_signed_params({"team": team}).encode()):
-		return respond_to_team_deletion("invalid", team)
-
-	caller = frappe.session.user
-	with user_utils.as_administrator():
-		return confirm_team_deletion_as_administrator(team, caller)
-
-
-def confirm_team_deletion_as_administrator(team: str, caller: str | None):
-	requests = cast(
-		"list[tuple[str, datetime]]",
-		frappe.db.get_values(
-			"Team Deletion Request", {"team": team}, ["name", "creation"], order_by="", for_update=True
-		),
-	)
-	if not requests:
-		return respond_to_team_deletion("invalid", team)
-	name = max(requests, key=lambda request: request[1])[0]
-	doc = cast("TeamDeletionRequest", frappe.get_doc("Team Deletion Request", name, for_update=True))
-
-	if doc.status != "Pending Verification":
-		return respond_to_team_deletion("expired", team)
-
-	try:
-		doc.confirm_deletion()
-	except frappe.ValidationError as error:
-		frappe.db.rollback()
-		return frappe.respond_as_web_page(
-			_("Could not delete team"), escape(str(error)), http_status_code=417
-		)
-	# Commit the access lock before queueing or ending sessions, which also commits.
-	frappe.db.commit()  # nosemgrep
-	# The scheduler recovers at its next run if the queue is unavailable.
-	for action in (doc.enqueue_deletion, doc.clear_user_sessions):
-		try:
-			action()
-		except Exception:
-			frappe.log_error(title="Team deletion confirmation", message=frappe.get_traceback())
-			frappe.db.commit()  # nosemgrep
-
-	if caller in doc.pending_users:
-		# Do not let Frappe's after-response hook restore a deleted session from memory.
-		frappe.local.session_obj = None
-		if login_manager := getattr(frappe.local, "login_manager", None):
-			login_manager.clear_cookies()
-	return respond_to_team_deletion("confirmed", team)
-
-
-def respond_to_team_deletion(key: str, team: str):
-	responses = {
-		"invalid": [("Link Invalid", "This link is invalid or expired."), {"indicator_color": "red"}],
-		"confirmed": [
-			(
-				"Confirmed",
-				f"The process for deletion of your team {team} has been initiated. Sorry to see you go :(",
-			),
-			{"indicator_color": "green"},
-		],
-		"expired": [
-			("Link Expired", "This link has already been activated for verification."),
-			{"indicator_color": "red"},
-		],
-	}
-	frappe.respond_as_web_page(*responses[key][0], **responses[key][1])
+	return teams[0] if teams else None
 
 
 @frappe.whitelist(allow_guest=True)

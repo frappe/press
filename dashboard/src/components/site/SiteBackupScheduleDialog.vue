@@ -47,7 +47,7 @@
 						:description="
 							custom
 								? 'Backups run once a day, at the hour below'
-								: 'Backups run every 6 hours, whenever that falls'
+								: 'Backups run once a day, at an hour we pick'
 						"
 					/>
 

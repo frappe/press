@@ -69,18 +69,6 @@ class StripePaymentMethod(Document):
 
 	@dashboard_whitelist()
 	def delete(self):
-		if webhook_logs := frappe.get_all(
-			"Stripe Webhook Log",
-			filters={"stripe_payment_method": self.name},
-			pluck="name",
-		):
-			frappe.db.set_value(
-				"Stripe Webhook Log",
-				{"name": ("in", webhook_logs)},
-				"stripe_payment_method",
-				None,
-			)
-
 		super().delete()
 
 	@dashboard_whitelist()
@@ -112,6 +100,7 @@ class StripePaymentMethod(Document):
 	def on_trash(self):
 		self.remove_address_links()
 		self.remove_micro_charge_links()
+		self.remove_webhook_log_links()
 
 		if self.is_default:
 			team = frappe.get_doc("Team", self.team)
@@ -124,7 +113,7 @@ class StripePaymentMethod(Document):
 		self.detach_from_stripe()
 
 	def detach_from_stripe(self):
-		if not self.stripe_payment_method_id:
+		if not self.stripe_payment_method_id or self.flags.detached_from_stripe:
 			return
 
 		stripe = get_stripe()
@@ -133,6 +122,12 @@ class StripePaymentMethod(Document):
 		except Exception as e:
 			log_error("Failed to detach payment method from stripe", doc=self, data=e)
 			frappe.throw("Could not remove this card. Please try again or contact support.")
+
+	def remove_webhook_log_links(self):
+		# In on_trash, so that every way of deleting a card passes the link check
+		frappe.db.set_value(
+			"Stripe Webhook Log", {"stripe_payment_method": self.name}, "stripe_payment_method", None
+		)
 
 	def remove_address_links(self):
 		address_links = frappe.db.get_all(

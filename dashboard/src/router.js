@@ -47,12 +47,6 @@ let router = createRouter({
 			meta: { isLoginPage: true, title: 'Sign Up' },
 		},
 		{
-			path: '/site-login',
-			name: 'Site Login',
-			component: () => import('./pages/SiteLogin.vue'),
-			meta: { hideSidebar: true, title: 'Site Login' },
-		},
-		{
 			path: '/setup-account/:requestKey/:joinRequest?',
 			name: 'Setup Account',
 			component: () => import('./pages/SetupAccount.vue'),
@@ -249,6 +243,19 @@ let router = createRouter({
 					meta: { title: 'UPI Autopay' },
 				},
 			],
+		},
+		{
+			name: 'Enterprise Application Support',
+			path: '/enterprise-support',
+			component: () => import('./pages/EnterpriseContract.vue'),
+			meta: { title: 'Enterprise Application Support' },
+		},
+		{
+			name: 'Contract',
+			path: '/enterprise-support/:name',
+			component: () => import('./pages/EnterpriseContractDetail.vue'),
+			props: true,
+			meta: { title: 'Contract' },
 		},
 		{
 			path: '/settings',
@@ -749,9 +756,7 @@ router.beforeEach(async (to, from, next) => {
 		if (goingToLoginPage) {
 			next()
 		} else {
-			if (to.name == 'Site Login') {
-				next()
-			} else if (!hasTeamPrivileges) {
+			if (!hasTeamPrivileges) {
 				logoutWithTeamError()
 			} else {
 				next({ name: 'Login', query: { redirect: to.href } })

@@ -27,6 +27,7 @@
 		"invoicing_section",
 		"invoicing_column",
 		"gst_percentage",
+		"gst_home_state",
 		"npo_discount",
 		"autoscale_discount",
 		"column_break_qfwx",
@@ -52,6 +53,13 @@
 		"column_break_123",
 		"razorpay_key_secret",
 		"razorpay_max_order_amount_inr",
+		"bank_transfer_section",
+		"bank_account_name",
+		"bank_name",
+		"bank_branch",
+		"column_break_bank_transfer",
+		"bank_account_number",
+		"bank_ifsc_code",
 		"erpnext_authentication",
 		"erpnext_url",
 		"erpnext_api_key",
@@ -117,6 +125,9 @@
 		"build_cpu_threshold",
 		"build_memory_threshold",
 		"build_ramp_window",
+		"build_speed_window",
+		"build_ramp_cost",
+		"build_affinity_window",
 		"minimum_rebuild_memory",
 		"new_bench_concurrency_limit",
 		"column_break_66",
@@ -159,12 +170,6 @@
 		"standby_queue_size",
 		"cleanup_standby_site_pool",
 		"integrations_tab",
-		"telegram_section",
-		"telegram_chat_id",
-		"column_break_65",
-		"telegram_bot_token",
-		"telegram_webhook_secret",
-		"set_telegram_webhook",
 		"mailgun_settings_section",
 		"mailgun_api_key",
 		"mailgun_webhook_signing_key",
@@ -251,6 +256,12 @@
 		"infrastructure_tab",
 		"general_section",
 		"production_server_ip",
+		"blocked_ips",
+		"cloudflare_section",
+		"cloudflare_account_id",
+		"cloudflare_ip_list_id",
+		"column_break_cloudflare",
+		"cloudflare_api_token",
 		"agent_section",
 		"agent_repository_owner",
 		"agent_sentry_dsn",
@@ -274,12 +285,9 @@
 		"monitor_server",
 		"monitor_token",
 		"press_monitoring_password",
-		"send_telegram_notifications",
 		"column_break_jlzi",
 		"log_server",
 		"anthropic_api_key",
-		"telegram_alert_chat_id",
-		"telegram_alerts_chat_group",
 		"send_email_notifications",
 		"email_recipients",
 		"section_break_nloq",
@@ -478,6 +486,41 @@
 			"fieldname": "razorpay_max_order_amount_inr",
 			"fieldtype": "Currency",
 			"label": "Razorpay Max Order Amount (INR)"
+		},
+		{
+			"description": "Shown to INR customers who pay an Enterprise contract by NEFT/RTGS",
+			"fieldname": "bank_transfer_section",
+			"fieldtype": "Section Break",
+			"label": "Bank Transfer"
+		},
+		{
+			"fieldname": "bank_account_name",
+			"fieldtype": "Data",
+			"label": "Account Name"
+		},
+		{
+			"fieldname": "bank_name",
+			"fieldtype": "Data",
+			"label": "Bank Name"
+		},
+		{
+			"fieldname": "bank_branch",
+			"fieldtype": "Data",
+			"label": "Branch"
+		},
+		{
+			"fieldname": "column_break_bank_transfer",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "bank_account_number",
+			"fieldtype": "Data",
+			"label": "Account Number"
+		},
+		{
+			"fieldname": "bank_ifsc_code",
+			"fieldtype": "Data",
+			"label": "IFSC Code"
 		},
 		{
 			"collapsible": 1,
@@ -871,36 +914,6 @@
 			"label": "Integrations"
 		},
 		{
-			"fieldname": "telegram_section",
-			"fieldtype": "Section Break",
-			"label": "Telegram"
-		},
-		{
-			"fieldname": "telegram_chat_id",
-			"fieldtype": "Data",
-			"label": "Telegram Chat ID"
-		},
-		{
-			"fieldname": "column_break_65",
-			"fieldtype": "Column Break"
-		},
-		{
-			"fieldname": "telegram_bot_token",
-			"fieldtype": "Password",
-			"label": "Telegram Bot Token"
-		},
-		{
-			"fieldname": "telegram_webhook_secret",
-			"fieldtype": "Password",
-			"label": "Telegram Webhook Secret",
-			"read_only": 1
-		},
-		{
-			"fieldname": "set_telegram_webhook",
-			"fieldtype": "Button",
-			"label": "Set Telegram Webhook"
-		},
-		{
 			"fieldname": "mailgun_settings_section",
 			"fieldtype": "Section Break",
 			"label": "Mailgun"
@@ -1108,11 +1121,6 @@
 			"label": "Monitoring"
 		},
 		{
-			"fieldname": "telegram_alert_chat_id",
-			"fieldtype": "Data",
-			"label": "Telegram Alert Chat ID"
-		},
-		{
 			"fieldname": "monitor_server",
 			"fieldtype": "Link",
 			"label": "Monitor Server",
@@ -1171,12 +1179,6 @@
 			"fieldname": "app_include_script",
 			"fieldtype": "Data",
 			"label": "App Include Script"
-		},
-		{
-			"fieldname": "telegram_alerts_chat_group",
-			"fieldtype": "Link",
-			"label": "Telegram Alerts Chat Group",
-			"options": "Telegram Group"
 		},
 		{
 			"default": "0",
@@ -1276,6 +1278,12 @@
 			"fieldname": "gst_percentage",
 			"fieldtype": "Float",
 			"label": "GST Percentage"
+		},
+		{
+			"description": "The state of our GST registration. Use the full state name, as listed in the billing form. Customers in this state see CGST and SGST, others see IGST. Leave empty to show plain GST.",
+			"fieldname": "gst_home_state",
+			"fieldtype": "Data",
+			"label": "GST Home State"
 		},
 		{
 			"fieldname": "column_break_tcmy",
@@ -1413,6 +1421,27 @@
 			"fieldname": "build_ramp_window",
 			"fieldtype": "Int",
 			"label": "Build Ramp Window (Minutes)"
+		},
+		{
+			"default": "24",
+			"description": "How many hours of successful builds say how fast a build server is. Faster servers get more builds. 0 weighs all servers the same.",
+			"fieldname": "build_speed_window",
+			"fieldtype": "Int",
+			"label": "Build Speed Window (Hours)"
+		},
+		{
+			"default": "0.15",
+			"description": "How much of a server's room one build that just started is expected to take, before its load shows. Each such build lowers its server's room by this much.",
+			"fieldname": "build_ramp_cost",
+			"fieldtype": "Float",
+			"label": "Build Ramp Cost"
+		},
+		{
+			"default": "6",
+			"description": "A build goes back to the server that ran its group's last build, to reuse its cache, only if that build started within this many hours. Past about 6 hours the cache saves little. 0 turns this off.",
+			"fieldname": "build_affinity_window",
+			"fieldtype": "Int",
+			"label": "Build Affinity Window (Hours)"
 		},
 		{
 			"default": "10",
@@ -1572,12 +1601,6 @@
 			"fieldname": "max_concurrent_physical_restorations",
 			"fieldtype": "Int",
 			"label": "Max Concurrent Physical Restorations"
-		},
-		{
-			"default": "1",
-			"fieldname": "send_telegram_notifications",
-			"fieldtype": "Check",
-			"label": "Send Telegram Notifications"
 		},
 		{
 			"fieldname": "column_break_jlzi",
@@ -1883,6 +1906,40 @@
 			"label": "Production Server IPs"
 		},
 		{
+			"description": "IPs or networks that every server with the IP blocklist blocks, one per line. The Spamhaus DROP and ThreatBook ARTEX lists are added automatically. This list is public.",
+			"fieldname": "blocked_ips",
+			"fieldtype": "Small Text",
+			"label": "Blocked IPs"
+		},
+		{
+			"fieldname": "cloudflare_section",
+			"fieldtype": "Section Break",
+			"label": "Cloudflare"
+		},
+		{
+			"fieldname": "cloudflare_account_id",
+			"fieldtype": "Data",
+			"label": "Cloudflare Account ID",
+			"mandatory_depends_on": "eval:doc.cloudflare_ip_list_id"
+		},
+		{
+			"description": "ID of a Cloudflare IP list. Each new Network Blocklist replaces its items. Leave it empty to turn this off.",
+			"fieldname": "cloudflare_ip_list_id",
+			"fieldtype": "Data",
+			"label": "Cloudflare IP List ID"
+		},
+		{
+			"fieldname": "column_break_cloudflare",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "Needs only the permission to edit the lists of the account.",
+			"fieldname": "cloudflare_api_token",
+			"fieldtype": "Password",
+			"label": "Cloudflare API Token",
+			"mandatory_depends_on": "eval:doc.cloudflare_ip_list_id"
+		},
+		{
 			"default": "30",
 			"fieldname": "new_bench_concurrency_limit",
 			"fieldtype": "Int",
@@ -2118,7 +2175,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-11 12:00:00.000000",
+	"modified": "2026-12-24 14:39:09.854638",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",

@@ -17,6 +17,9 @@
 				View ticket
 			</Button>
 		</div>
+		<p v-else-if="readOnly" class="text-p-sm text-ink-gray-6">
+			Drafted by Troubleshoot. The user hasn't filed it.
+		</p>
 		<div v-else class="flex items-center justify-between gap-3">
 			<p class="text-p-sm text-ink-gray-6">
 				Troubleshoot drafted this. Review it, change anything, then file it.
@@ -40,6 +43,9 @@
 						label="Description"
 						:rows="10"
 					/>
+					<p class="text-p-sm text-ink-gray-6">
+						A line after it links to this chat, so support can read it.
+					</p>
 					<p v-if="form.error" class="text-p-sm text-ink-red-4">
 						{{ form.error }}
 					</p>
@@ -104,7 +110,12 @@ import {
 	type TicketForm,
 } from './ticketForm'
 
-const props = defineProps<{ conversation: string; ticket: Ticket }>()
+const props = defineProps<{
+	conversation: string
+	ticket: Ticket
+	// Staff reading the chat see the draft, and only its owner can file it
+	readOnly?: boolean
+}>()
 
 const subject = ref(props.ticket.subject)
 const description = ref(props.ticket.description)

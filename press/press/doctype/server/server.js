@@ -355,6 +355,13 @@ frappe.ui.form.on('Server', {
 				__('Setup'),
 			],
 			[
+				__('Install Build Server Egress Probe'),
+				'install_build_server_egress_probe',
+				true,
+				frm.doc.is_server_setup,
+				__('Setup'),
+			],
+			[
 				__('Uninstall Wazuh Agent'),
 				'uninstall_wazuh_agent',
 				true,
@@ -371,6 +378,20 @@ frappe.ui.form.on('Server', {
 			[
 				__('Remove Fail2ban'),
 				'remove_fail2ban',
+				true,
+				frm.doc.is_server_setup,
+				__('Setup'),
+			],
+			[
+				__('Setup IP Blocklist'),
+				'setup_ip_blocklist',
+				true,
+				frm.doc.is_server_setup,
+				__('Setup'),
+			],
+			[
+				__('Remove IP Blocklist'),
+				'remove_ip_blocklist',
 				true,
 				frm.doc.is_server_setup,
 				__('Setup'),

@@ -167,3 +167,33 @@ class TestPressNotificationReference(FrappeTestCase):
 		self.assertEqual(
 			(notification.reference_doctype, notification.reference_name), ("Server", site.server)
 		)
+
+
+class TestResourceAccessEmail(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_admin_login_is_logged_when_the_alert_email_fails(self):
+		from unittest.mock import patch
+
+		from press.press.doctype.site_activity.site_activity import log_site_activity
+
+		site = create_test_site(team=create_test_team().name)
+		module = "press.press.doctype.press_notification.press_notification"
+		with (
+			patch.object(frappe.local, "dev_server", False),
+			patch(
+				f"{module}.frappe.sendmail", side_effect=frappe.OutgoingEmailError("SMTP is down")
+			) as sendmail,
+			patch(f"{module}.log_error") as log_error,
+		):
+			activity = log_site_activity(site.name, "Login as Administrator")  # no raise
+
+		sendmail.assert_called_once()
+		log_error.assert_called_once()
+		self.assertTrue(
+			frappe.db.exists(
+				"Press Notification",
+				{"document_name": activity.name, "type": "Resource Access"},
+			)
+		)

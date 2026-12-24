@@ -22,6 +22,7 @@ from press.press.doctype.agent_job.agent_job import (
 	AgentJob,
 	cancel_job_from_dashboard,
 	fail_old_jobs,
+	get_undelivered_jobs_for_server,
 	lock_doc_updated_by_job,
 	update_job,
 	update_step,
@@ -345,6 +346,18 @@ class TestAgentJob(FrappeTestCase):
 
 		self.assertEqual(frappe.db.get_value("Agent Job", failed.name, "status"), "Failure")
 		self.assertEqual(frappe.db.get_value("Agent Job", succeeded.name, "status"), "Success")
+
+	def test_retry_skips_undelivered_jobs_that_fail_old_jobs_gives_up_on(self):
+		recent = create_test_agent_job()
+		old = create_test_agent_job(server=recent.server)
+		for job in (recent, old):
+			frappe.db.set_value("Agent Job", job.name, "retry_count", 1, update_modified=False)
+		self._make_old(old.name)
+		server = frappe._dict(server=recent.server, server_type="Server")
+
+		jobs = get_undelivered_jobs_for_server(server, [recent.job_type])
+
+		self.assertEqual(jobs[(recent.server, "Server")], [recent.name])
 
 	def test_no_duplicate_undelivered_job(self):
 		site = create_test_site()
@@ -917,6 +930,24 @@ class TestAgentJobNotifications(FrappeTestCase):
 			'  File "/home/frappe/frappe-bench/apps/frappe/frappe/migrate.py", line 120, in run\n'
 			'  File "/home/frappe/frappe-bench/apps/frappe/frappe/database/database.py", line 230, in sql\n'
 			"pymysql.err.OperationalError: (2013, 'Lost connection')",
+		)
+
+		details = get_details(job, "", "")
+
+		self.assertFalse(details["is_actionable"])
+		self.assertEqual(details["title"], "Site Migrate")
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_timed_out_update_does_not_blame_an_app_that_printed_a_warning(self):
+		site, bench = self.site_with_app("dummy_app")
+		job = self.update_job(
+			site,
+			bench,
+			"rq.timeouts.JobTimeoutException: Task exceeded maximum timeout value (14400 seconds)",
+		)
+		job.output = (
+			"/home/frappe/frappe-bench/apps/dummy_app/dummy_app/hooks.py:3: DeprecationWarning: old\n"
+			"Executing dummy_app.patches.fix_rates"
 		)
 
 		details = get_details(job, "", "")

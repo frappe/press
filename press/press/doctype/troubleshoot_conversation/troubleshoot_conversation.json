@@ -16,10 +16,13 @@
 		"resource_type",
 		"resource",
 		"allow_database_queries",
+		"allow_bench_access",
+		"access_grants",
 		"time_zone",
 		"section_break_error",
 		"error",
 		"browser_fetches",
+		"access_request",
 		"section_break_feedback",
 		"rating",
 		"column_break_feedback",
@@ -111,6 +114,20 @@
 			"label": "Allow Database Queries"
 		},
 		{
+			"default": "1",
+			"description": "Troubleshoot may read bench code, logs and processes through the server's Agent",
+			"fieldname": "allow_bench_access",
+			"fieldtype": "Check",
+			"label": "Allow Bench Access"
+		},
+		{
+			"description": "Sites and bench groups besides the picked one that the user let Troubleshoot read in this chat",
+			"fieldname": "access_grants",
+			"fieldtype": "Table",
+			"label": "Access Grants",
+			"options": "Troubleshoot Access Grant"
+		},
+		{
 			"description": "The user's time zone, from their browser, so the model reads times such as \"since 11am\" in it",
 			"fieldname": "time_zone",
 			"fieldtype": "Data",
@@ -135,6 +152,14 @@
 			"fieldname": "browser_fetches",
 			"fieldtype": "Code",
 			"label": "Browser Fetches",
+			"options": "JSON",
+			"read_only": 1
+		},
+		{
+			"description": "The access Troubleshoot asked for and waits on the user's answer to",
+			"fieldname": "access_request",
+			"fieldtype": "Code",
+			"label": "Access Request",
 			"options": "JSON",
 			"read_only": 1
 		},
@@ -177,7 +202,7 @@
 			"link_fieldname": "conversation"
 		}
 	],
-	"modified": "2026-12-10 20:10:52.808411",
+	"modified": "2026-12-15 16:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Troubleshoot Conversation",

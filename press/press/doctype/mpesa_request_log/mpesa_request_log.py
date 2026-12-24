@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import frappe
 from frappe.model.document import Document
+from frappe.query_builder import Interval
+from frappe.query_builder.functions import Now
 
 
 class MpesaRequestLog(Document):
@@ -26,6 +28,13 @@ class MpesaRequestLog(Document):
 		status: DF.Literal["", "Queued", "Authorized", "Completed", "Cancelled", "Failed"]
 		url: DF.SmallText | None
 	# end: auto-generated types
+
+	@staticmethod
+	def clear_old_logs(days: int = 365):
+		"""The requests hold the phone number and name of the payer. A queued request still waits for M-Pesa."""
+		logs = frappe.qb.DocType("Mpesa Request Log")
+		expired = (logs.creation < Now() - Interval(days=days)) & (logs.status != "Queued")
+		frappe.db.delete(logs, filters=expired)
 
 	def before_insert(self):
 		self.validate_duplicate_request_id()

@@ -655,11 +655,12 @@ def update_with_no_python_dependency_file_error(
 	details: "Details", dc: "DeployCandidate", dcb: "DeployCandidateBuild", exc: BaseException
 ):
 	"No python dependency file found"
-	app_name = exc.args[-1]
+	if not (app_name := get_app_without_dependency_file(dcb, exc)):
+		return False
 
 	details["title"] = "Validation Failed: No python dependency file found"
 	message = f"""
-	<p><b>{app_name}</b> does not have a python dependency file.
+	<p><b>{escape_html(app_name)}</b> does not have a python dependency file.
 
 	Please add a <code>pyproject.toml</code> file.</p>
 
@@ -670,6 +671,19 @@ def update_with_no_python_dependency_file_error(
 
 	details["traceback"] = None
 	return True
+
+
+def get_app_without_dependency_file(dcb: "DeployCandidateBuild", exc: BaseException) -> str | None:
+	"""The exception names the app when the build raised it. A failure read
+	from build output gets a placeholder exception, so use the failed step."""
+	app_name = exc.args[-1] if exc.args else None
+	if isinstance(app_name, str) and app_name and app_name != "PLACEHOLDER_EXCEPTION":
+		return app_name
+
+	failed_step = get_failed_step(dcb)
+	if failed_step.stage_slug == "apps":
+		return failed_step.step
+	return None
 
 
 def update_with_invalid_pyproject_error(

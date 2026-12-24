@@ -178,6 +178,7 @@ class SiteBackup(Document):
 				"This site is being updated. Please take a backup after the update finishes.",
 				SiteUpdateInProgress,
 			)
+		self.validate_no_encryption_key_rotation()
 
 		if getattr(self, "force", False):
 			if self.physical:
@@ -199,6 +200,18 @@ class SiteBackup(Document):
 			frappe.throw("Too many pending backups", SiteTooManyPendingBackups)
 
 		self.validate_and_setup_physical_backup()
+
+	def validate_no_encryption_key_rotation(self):
+		"""The backup could get the new key in its config, and passwords saved with the old one."""
+		from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import (
+			has_running_rotation,
+		)
+
+		if has_running_rotation(self.site):
+			frappe.throw(
+				"The encryption key of this site is being rotated. Please take a backup after that finishes.",
+				SiteUpdateInProgress,
+			)
 
 	def after_insert(self):
 		# Skip backup creation if this record was created from 'Archive Site' or 'Unistall App From Site' jobs (backup already performed, just recording it)

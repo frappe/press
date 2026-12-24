@@ -9,8 +9,8 @@ Manager only to the few admins who need shells and secrets.
 
 | Role | Scope |
 |------|-------|
-| Press Support L1 | First-line support (L1) that finds issues. Reads everything that Press Support Engineer reads, except the bench shell and its logs, and changes nothing. Presses only buttons marked `@safe_for_readers`. Can also run the MariaDB and customer email reports, request team deletion, transfer resources between teams and rotate site passwords |
-| Press Support Engineer | Engineering support (L2). Full access to teams, sites, backups, updates, domains, webhooks, apps, release groups, benches and deploys. Read, write and every button on servers, database servers, proxy servers and virtual machines, but not create or delete. Create and write on virtual disk resizes, but not delete. Create on TLS certificates, server activities and Press notifications, which buttons make as a side effect. Read only on agent jobs, Press jobs, incidents, restorations, TLS certificates, billing, Marketplace, Product and Partner records |
+| Press Support L1 | First-line support (L1) that finds issues. Reads everything that Press Support Engineer reads, except the bench shell and its logs, and changes nothing. Presses only buttons marked `@safe_for_readers`. Can also run the MariaDB and customer email reports, transfer resources between teams and rotate site passwords |
+| Press Support Engineer | Engineering support (L2). Full access to teams, sites, backups, updates, domains, webhooks, apps, release groups, benches and deploys. Read, write and every button on servers, database servers, proxy servers and virtual machines, but not create or delete. Create and write on virtual disk resizes, but not delete. Create on TLS certificates, server activities and Press notifications, which buttons make as a side effect. Create, write and delete on account deletion requests, and their Start Deletion button. Press Support L1 reads them. Read only on agent jobs, Press jobs, incidents, restorations, TLS certificates, billing, Marketplace, Product and Partner records |
 | Press Infrastructure Manager | Servers, virtual machines, clusters, agent jobs, Press jobs, monitoring, incidents, cloud cost |
 | Press Infrastructure Reader | Reads every DocType that Press Infrastructure Manager reads, and changes nothing. Gets no console, shell, SSH key or report. Both support profiles include it |
 | Press Release Manager | Apps, app sources, app releases, release groups, benches, deploy candidates, builds, deploys |
@@ -123,6 +123,31 @@ shell. Press Infrastructure Manager and Press Hybrid Server Manager can add and
 read their own User SSH Keys. Server SSH consent counts only for the person who
 requested it.
 
+## Dev tools
+
+The dev tools read customer data, so employees outside the team need an
+accepted Support Access of the document. Any accepted Support Access opens
+them: they have no permission of their own to tick. As with the other
+permissions, the grant counts for every employee until it expires. System
+Managers and members of the team need no consent. The consent covers:
+
+- SQL Playground, Database Analyzer and Binlog Browser: the `Site` methods with
+  `@action_guard(SiteActions.DevTools)`.
+- The Performance reports in `press/api/analytics.py`: request logs, binary
+  logs, process list, slow queries, deadlocks and suggested indexes, and the
+  slow query charts of Analytics.
+- The SQL Playground history in SQL Playground Log, which holds each query.
+- Site and bench logs, in Log Browser and in the Insights tab. A bench log needs
+  a Support Access of its release group.
+- The NGINX access log and log pruning of a site.
+- The slow queries of a server, which hold the queries of every site on it. A
+  database server takes the consent of its app servers.
+- The tools of Troubleshoot, also when an employee acts in the team's context.
+
+`GRANT_RULES` in `press/access/support_access.py` lists these rules. Functions
+that take a document name call `check_action` from
+`press/access/decorators.py` instead of the decorator.
+
 ### Incidents
 
 During an incident nobody from the team is there to accept a Support Access
@@ -142,6 +167,7 @@ consent:
 - It opens the sites, benches and agent jobs on these servers. It opens a
   release group only when all its active benches are on these servers,
   because bench SSH covers the whole group.
+- It opens the dev tools of these sites and release groups.
 - Login as Administrator still needs consent, and so do benches of public
   release groups in Bench Shell.
 - Role checks still apply. Press Support Engineer gets Bench Shell and bench
@@ -169,7 +195,7 @@ An SSH certificate gives shell access to servers, so Press SSH Manager is a
 role of its own, in its own Role Profile. No other profile includes it. The
 SSH Certificate Authority, which holds the signing key, stays System Manager
 only.
-- Press Settings, Payment Gateway, Mpesa Setup, Mail Setup, Telegram Group
+- Press Settings, Payment Gateway, Mpesa Setup, Mail Setup
 - Saas Remote Login, Site Access Token
 
 Press Infrastructure Manager only reads these DocTypes:

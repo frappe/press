@@ -1,6 +1,6 @@
 <template>
 	<aside
-		class="sticky top-0 hidden h-screen w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r bg-surface-white p-2 md:flex"
+		class="sticky top-0 hidden h-screen w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r bg-surface-white px-2 pt-2 md:flex"
 	>
 		<Button variant="ghost" class="w-full !justify-start" @click="$emit('new')">
 			<template #prefix><LucideSquarePen class="size-4" /></template>

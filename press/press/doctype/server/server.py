@@ -56,7 +56,6 @@ from press.press.doctype.server_activity.server_activity import log_server_activ
 from press.press.doctype.static_ip_log.static_ip_log import create_static_ip_log
 from press.press.doctype.team_change.pending_request import cancel_transfer_requests, transfer_action
 from press.press.doctype.team_change.team_change import request_transfer
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.runner import Ansible
 from press.security import fail2ban
 from press.utils import docs, fmt_timedelta, log_error
@@ -1089,8 +1088,11 @@ class BaseServer(Document, TagHelpers):
 	def restore_truncated_configs_ansible(self):
 		frappe.enqueue_doc(self.doctype, self.name, "restore_truncated_configs", queue="long", timeout=1200)
 
-	def restore_truncated_configs(self, wait_for_reboot: bool = False) -> AnsiblePlay:
+	def restore_truncated_configs(self, wait_for_reboot: bool = False) -> AnsiblePlay | None:
 		"""Restore the config files that a truncated write left unreadable."""
+		# Public servers never fill up, and the per-file check on their many sites outlasts the job timeout
+		if self.public:
+			return None
 		ansible = Ansible(
 			playbook="restore_truncated_configs.yml",
 			server=self,
@@ -1715,7 +1717,11 @@ class BaseServer(Document, TagHelpers):
 				"Cannot change plan: please add a card or prepaid credits to your billing account on Frappe Cloud."
 			)
 
-		if is_limits_exceeded(new_plan.price_usd):
+		# The current plan is already in the team's subscribed amount, so only the increase counts
+		price_increase = new_plan.price_usd - (
+			frappe.db.get_value("Server Plan", self.plan, "price_usd") or 0
+		)
+		if is_limits_exceeded(price_increase):
 			frappe.throw(
 				f"Changing to this plan would push your subscriptions over your team's spending limit. Please raise your spending limit in billing, or choose a cheaper plan. {docs.doc_link(docs.SERVER_PLAN)}."
 			)
@@ -2012,6 +2018,17 @@ class BaseServer(Document, TagHelpers):
 			port=self._ssh_port(),
 		).run()
 
+	def block_tls(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_block_tls")
+
+	def _block_tls(self):
+		Ansible(
+			playbook="block_tls.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+		).run()
+
 	@frappe.whitelist()
 	def update_tls_certificate(self, throw_on_failure: bool = False):
 		from press.press.doctype.tls_certificate.tls_certificate import (
@@ -2174,6 +2191,33 @@ class BaseServer(Document, TagHelpers):
 	def _remove_fail2ban(self):
 		Ansible(
 			playbook="fail2ban_remove.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+		).run()
+
+	@frappe.whitelist()
+	def setup_ip_blocklist(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_setup_ip_blocklist", queue="long", timeout=1200)
+
+	def _setup_ip_blocklist(self):
+		Ansible(
+			playbook="ip_blocklist.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+			variables={
+				"ip_blocklist_url": frappe.utils.get_url("/api/method/press.security.ip_blocklist.get")
+			},
+		).run()
+
+	@frappe.whitelist()
+	def remove_ip_blocklist(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_remove_ip_blocklist", queue="long", timeout=1200)
+
+	def _remove_ip_blocklist(self):
+		Ansible(
+			playbook="ip_blocklist_remove.yml",
 			server=self,
 			user=self._ssh_user(),
 			port=self._ssh_port(),
@@ -2742,11 +2786,6 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 	def is_docker_volume(self, mountpoint: str | None) -> bool:
 		return bool(getattr(self, "has_docker_volume", False)) and mountpoint == DOCKER_DATA_MNT_POINT
 
-	def disk_increase_skip_reason(self) -> str:
-		if self.provider not in DISK_RESIZE_PROVIDERS:
-			return f"Press can't resize disks on provider {self.provider}"
-		return "auto disk increase disabled by user"
-
 	def calculated_increase_disk_size(
 		self,
 		mountpoint: str,
@@ -2772,12 +2811,6 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		current_disk_usage = round((disk_capacity - self.free_space(mountpoint)) / 1024 / 1024 / 1024, 2)
 
 		if not server.can_auto_increase_storage(mountpoint):
-			TelegramMessage.enqueue(
-				f"Not increasing disk (mount point {mountpoint}) on "
-				f"[{self.name}]({frappe.utils.get_url_to_form(self.doctype, self.name)}) "
-				f"by {buffer + additional}G as {server.disk_increase_skip_reason()}",
-				"Information",
-			)
 			insert_addon_storage_log(
 				adding_storage=additional + buffer,
 				available_disk_space=round((self.disk_capacity(mountpoint) / 1024 / 1024 / 1024), 2),
@@ -2789,18 +2822,11 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				mountpoint=mountpoint or self.guess_data_disk_mountpoint(),
 				is_auto_triggered=True,
 				is_warning=True,
-				database_server=server.name if server.name[0] == "m" else None,
-				server=server.name if server.name[0] == "f" else None,
+				database_server=server.name if server.doctype == "Database Server" else None,
+				server=server.name if server.doctype == "Server" else None,
 			)
 
 			return False
-
-		TelegramMessage.enqueue(
-			f"Increasing disk (mount point {mountpoint}) on "
-			f"[{self.name}]({frappe.utils.get_url_to_form(self.doctype, self.name)}) "
-			f"by {buffer + additional}G",
-			"Information",
-		)
 
 		self.increase_disk_size_for_server(
 			self.name,
@@ -2971,6 +2997,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		# Common config for both Server and Database Server
 		self.set_swappiness()
 		self.block_sctp()
+		self.block_tls()
 		self.add_glass_file()
 		self.install_filebeat()
 
@@ -3019,6 +3046,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 
 		self.set_swappiness()
 		self.block_sctp()
+		self.block_tls()
 		self.add_glass_file()
 		self.install_filebeat()
 		self.install_wazuh_agent_if_configured()
@@ -4019,6 +4047,24 @@ class Server(BaseServer):
 			self.status = "Broken"
 			log_error("Server Setup Exception", server=self.as_dict())
 		self.save()
+
+	@frappe.whitelist()
+	def install_build_server_egress_probe(self):
+		frappe.enqueue_doc(
+			self.doctype, self.name, "_install_build_server_egress_probe", queue="long", timeout=1200
+		)
+
+	def _install_build_server_egress_probe(self):
+		"""Time requests to GitHub, PyPI and npm from this server, for the alert on bad routes."""
+		try:
+			Ansible(
+				playbook="build_server_egress_probe.yml",
+				server=self,
+				user=self._ssh_user(),
+				port=self._ssh_port(),
+			).run()
+		except Exception:
+			log_error("Build Server Egress Probe Install Exception", doc=self)
 
 	def get_proxy_ip(self):
 		# In case of standalone setup, proxy is not required.

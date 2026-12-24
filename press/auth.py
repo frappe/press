@@ -1,6 +1,7 @@
 # Copyright (c) 2022, Frappe and contributors
 # For license information, please see license.txt
 
+import ipaddress
 import json
 import os
 import traceback
@@ -9,6 +10,12 @@ import frappe
 
 PRESS_AUTH_KEY = "press-auth-logs"
 PRESS_AUTH_MAX_ENTRIES = 1000000
+
+# The v0_8_0 patch merged Press Admin and Press Member into Press User, but many accounts still have them.
+# Frappe gives every website user All and Guest.
+CUSTOMER_ROLES = {"Press User", "Press Admin", "Press Member", "Partner", "All", "Guest"}
+# The realtime server checks a user's rooms with these methods, and its calls skip the staff network
+REALTIME_PATH = "/api/method/frappe.realtime."
 
 
 ALLOWED_PATHS = [
@@ -55,14 +62,11 @@ ALLOWED_PATHS = [
 	"/api/method/press.partner.doctype.partner_onboarding.partner_onboarding.submit_for_approval",
 	"/api/method/press.partner.doctype.partner_onboarding.partner_onboarding.unregister",
 	"/api/method/frappe.website.doctype.web_form.web_form.accept",
-	# The signed link and the button of an account deletion request. Both check the signature.
-	# The link keeps Frappe's path, and override_whitelisted_methods sends it to Press.
-	"/api/method/frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request.confirm_deletion",
-	"/api/method/press.press.doctype.team_deletion_request.personal_data_erasure.delete_account",
 	"/api/method/frappe.core.doctype.user.user.test_password_strength",
 	"/api/method/frappe.core.doctype.user.user.update_password",
 	"/api/method/get_central_migration_data",
 	"/api/method/press.mcp.handler",
+	"/api/method/press.security.ip_blocklist.get",
 ]
 
 ALLOWED_WILDCARD_PATHS = [
@@ -82,14 +86,20 @@ DENIED_PATHS = [
 
 DENIED_WILDCARD_PATHS = [
 	"/api/",
+	# Frappe's account deletion form. Support staff create Account Deletion Requests instead.
+	"/request-to-delete-data",
 ]
+
+WEB_FORM_ACCEPT = "/api/method/frappe.website.doctype.web_form.web_form.accept"
+# Frappe saves a web form that is not published also, so the path alone does not stop it
+DENIED_WEB_FORM_DOCTYPES = ("Personal Data Deletion Request",)
 
 ALLOWED_OPTIONS_ENDPOINTS = [
 	"/api/method/press.mcp.handler",
 ]
 
 
-def hook():  # noqa: C901
+def hook():
 	reject_disabled_user()
 
 	if frappe.form_dict.cmd:
@@ -102,13 +112,47 @@ def hook():  # noqa: C901
 	if frappe.request.method == "OPTIONS" and path in ALLOWED_OPTIONS_ENDPOINTS:
 		return
 
+	validate_staff_network(path)
+	validate_path(path)
+
+
+def validate_staff_network(path: str):
+	"""Throw if a staff account calls from outside `staff_networks`. Off until the config sets them."""
+	networks = frappe.conf.staff_networks
+	user = frappe.session.user
+	if not networks or path.startswith(REALTIME_PATH) or not is_staff_account(user):
+		return
+	if is_on_staff_network(networks):
+		return
+
+	log(path, "Staff outside the staff network")
+	frappe.throw("Connect to the staff VPN to use this account", frappe.AuthenticationError)
+
+
+def is_staff_account(user: str) -> bool:
+	"""Any user who is not a Website User, or a Website User with a role besides the customer roles."""
+	if user == "Guest":
+		return False
+	if frappe.get_cached_value("User", user, "user_type") != "Website User":
+		return True
+	return bool(set(frappe.get_roles(user)) - CUSTOMER_ROLES)
+
+
+def is_on_staff_network(networks: list[str]) -> bool:
+	"""Nginx sets X-Forwarded-For to the client address in each location, so the client cannot choose it."""
+	address = ipaddress.ip_address(frappe.local.request_ip)
+	return any(address in ipaddress.ip_network(network) for network in networks)
+
+
+def validate_path(path: str):
+	"""Throw if the session user may not call `path`."""
 	user_type = frappe.get_cached_value("User", frappe.session.user, "user_type")
 
 	# Allow unchecked access to System Users
 	if user_type == "System User":
 		return
 
-	if path in DENIED_PATHS:
+	if path in DENIED_PATHS or (path == WEB_FORM_ACCEPT and is_denied_web_form(frappe.form_dict.web_form)):
 		log(path, user_type)
 		frappe.throw("Access not allowed for this URL", frappe.AuthenticationError)
 
@@ -124,6 +168,13 @@ def hook():  # noqa: C901
 			frappe.throw("Access not allowed for this URL", frappe.AuthenticationError)
 
 	return
+
+
+def is_denied_web_form(web_form) -> bool:
+	"""By the DocType, because the database finds a web form by its name in any case."""
+	if not isinstance(web_form, str):
+		return True
+	return frappe.db.get_value("Web Form", web_form, "doc_type") in DENIED_WEB_FORM_DOCTYPES
 
 
 def reject_disabled_user():

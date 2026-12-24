@@ -1,0 +1,53 @@
+---
+- name: Install nftables
+  apt:
+    pkg: nftables
+    state: present
+    update_cache: yes
+  register: result
+  until: result is succeeded
+  retries: 10
+  delay: 30
+
+# Its default configuration flushes all rules, also those of Docker
+- name: Disable nftables Service
+  service:
+    name: nftables
+    enabled: no
+
+- name: Install IP Blocklist
+  copy:
+    src: ip-blocklist
+    dest: /usr/local/sbin/ip-blocklist
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Setup IP Blocklist Service
+  template:
+    src: ip-blocklist.service
+    dest: /etc/systemd/system/ip-blocklist.service
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Setup IP Blocklist Timer
+  copy:
+    src: ip-blocklist.timer
+    dest: /etc/systemd/system/ip-blocklist.timer
+    owner: root
+    group: root
+    mode: '0644'
+
+# Runs once here, so that the play fails when the server cannot load the list
+- name: Block Listed Networks
+  systemd:
+    name: ip-blocklist.service
+    state: started
+    daemon_reload: yes
+
+- name: Enable IP Blocklist Timer
+  systemd:
+    name: ip-blocklist.timer
+    state: restarted
+    enabled: yes

@@ -93,11 +93,18 @@
 				</template>
 			</ListItem>
 			<ListItem
+				v-if="!ownsCurrentTeam"
+				class="border-t"
+				title="Disable Account"
+				:subtitle="notOwnerText"
+			/>
+			<ListItem
+				v-else
 				class="border-t"
 				:title="teamEnabled ? 'Disable Account' : 'Enable Account'"
 				:subtitle="
 					teamEnabled
-						? 'Disable your account and stop billing'
+						? 'Disable or delete your account, and stop billing'
 						: 'Enable your account and resume billing'
 				"
 			>
@@ -106,9 +113,9 @@
 						@click="
 							() => {
 								if (teamEnabled) {
-									showDisableAccountDialog = true;
+									showDisableAccountDialog = true
 								} else {
-									showEnableAccountDialog = true;
+									showEnableAccountDialog = true
 								}
 							}
 						"
@@ -142,48 +149,15 @@
 			</template>
 		</Dialog>
 
-		<Dialog
-			:options="{
-				title: 'Disable Account',
-				actions: [
-					{
-						label: 'Disable Account',
-						variant: 'solid',
-						theme: 'red',
-						loading: $resources.disableAccount.loading,
-						onClick: () => deactivateAccount(disableAccount2FACode),
-					},
-				],
-			}"
+		<DisableAccountDialog
+			v-if="showDisableAccountDialog"
 			v-model="showDisableAccountDialog"
-		>
-			<template v-slot:body-content>
-				<div class="prose text-base">
-					By confirming this action:
-					<ul>
-						<li>Your account will be disabled</li>
-						<li>
-							Your active sites will be suspended immediately and will be
-							deleted after a week.
-						</li>
-						<li>Your account billing will be stopped</li>
-					</ul>
-					You can log in later to enable your account. Do you want to continue?
-				</div>
-				<DisableAccountChecklist
-					:unpaid-invoices="unpaidInvoices || []"
-					:draft-invoice="draftInvoice"
-					@navigate="showDisableAccountDialog = false"
-				/>
-				<FormControl
-					v-if="user.is_2fa_enabled"
-					class="mt-4"
-					label="Enter your 2FA code to confirm"
-					v-model="disableAccount2FACode"
-				/>
-				<ErrorMessage class="mt-2" :message="$resources.disableAccount.error" />
-			</template>
-		</Dialog>
+			:unpaid-invoices="unpaidInvoices || []"
+			:draft-invoice="draftInvoice"
+			:disabling="$resources.disableAccount.loading"
+			:disable-error="$resources.disableAccount.error"
+			@disable="deactivateAccount"
+		/>
 
 		<Dialog
 			:options="{
@@ -242,7 +216,7 @@ import { confirmDialog, renderDialog } from '../../../utils/components'
 import { openInvoicePaymentPage } from '../../../utils/invoice'
 import AddPrepaidCreditsDialog from '../../billing/AddPrepaidCreditsDialog.vue'
 import CommunicationInfoDialog from '../../CommunicationInfoDialog.vue'
-import DisableAccountChecklist from './DisableAccountChecklist.vue'
+import DisableAccountDialog from './DisableAccountDialog.vue'
 import TFADialog from './TFADialog.vue'
 import TFARecoveryCodesDialog from './TFARecoveryCodesDialog.vue'
 
@@ -253,14 +227,13 @@ export default {
 		TFARecoveryCodesDialog,
 		FileUploader,
 		AddPrepaidCreditsDialog,
-		DisableAccountChecklist,
+		DisableAccountDialog,
 		Switch,
 	},
 	data() {
 		return {
 			show2FADialog: false,
 			show2FARecoveryCodesDialog: false,
-			disableAccount2FACode: '',
 			showProfileEditDialog: false,
 			showEnableAccountDialog: false,
 			showDisableAccountDialog: false,
@@ -274,13 +247,24 @@ export default {
 	},
 	mounted() {
 		// Billing and search open this dialog with ?disable=1
-		if (this.$route.query.disable && this.teamEnabled) {
+		if (this.$route.query.disable && this.ownsCurrentTeam && this.teamEnabled) {
 			this.showDisableAccountDialog = true
 		}
 	},
 	computed: {
 		teamEnabled() {
 			return this.$team.doc.enabled
+		},
+		ownsCurrentTeam() {
+			return this.$team.doc.user === this.$session.user
+		},
+		notOwnerText() {
+			// The Switch Team dialog offers these teams
+			const ownsATeam = this.$team.doc.valid_teams?.some(
+				(team) => team.user === this.$session.user,
+			)
+			const nextStep = ownsATeam ? 'switch to your own team' : 'contact support'
+			return `You don't own this team. To disable or delete your account, ${nextStep}.`
 		},
 		user() {
 			return this.$team?.doc?.user_info
@@ -385,7 +369,7 @@ export default {
 		notifySuccess() {
 			toast.success('Your profile was updated successfully')
 		},
-		deactivateAccount(disableAccount2FACode) {
+		deactivateAccount(totpCode) {
 			const currency = this.$team.doc.currency
 			const minAmount = currency === 'INR' ? 410 : 5
 			if (this.draftInvoice && this.draftInvoice.amount_due > minAmount) {
@@ -457,7 +441,7 @@ export default {
 				return
 			}
 			this.$resources.disableAccount.submit({
-				totp_code: disableAccount2FACode,
+				totp_code: totpCode,
 			})
 		},
 		confirmPublisherAccount() {

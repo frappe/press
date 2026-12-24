@@ -15,6 +15,7 @@ class ActionStep(Document):
 		from frappe.types import DF
 
 		attempt: DF.Int
+		finished_at: DF.Datetime | None
 		is_waiting: DF.Check
 		job: DF.DynamicLink | None
 		job_type: DF.Link | None

@@ -24,7 +24,6 @@ from press.press.doctype.incident.incident import (
 	MIN_FIRING_INSTANCES_FRACTION,
 	Incident,
 )
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
 from press.utils import log_error
 from press.utils.raven import send_raven_message
 
@@ -38,7 +37,7 @@ RAVEN_ALERTS_CHANNEL = "Frappe Cloud-alerts"
 # alert we haven't heard about in this long has either resolved or stopped being reported.
 DISK_FULL_ALERT_WINDOW_HOURS = 6
 
-TELEGRAM_NOTIFICATION_TEMPLATE = """
+NOTIFICATION_TEMPLATE = """
 *{{ status }}* - *{{ severity }}*: {{ rule.name }} on {{ combined_alerts }} instances
 
 {{ rule.description }}
@@ -123,10 +122,6 @@ class AlertmanagerWebhookLog(Document):
 				enqueue_after_commit=True,
 			)
 		if not frappe.get_cached_value("Prometheus Alert Rule", self.alert, "silent"):
-			send_telegram_notifs = frappe.db.get_single_value("Press Settings", "send_telegram_notifications")
-			if send_telegram_notifs:
-				enqueue_doc(self.doctype, self.name, "send_telegram_notification", enqueue_after_commit=True)
-
 			send_email_notifs = frappe.db.get_single_value("Press Settings", "send_email_notifications")
 			if send_email_notifs:
 				enqueue_doc(self.doctype, self.name, "send_email_notification", enqueue_after_commit=True)
@@ -242,7 +237,7 @@ class AlertmanagerWebhookLog(Document):
 		hours = repeat_interval.split("h")[0]  # only handles hours
 		return int(hours)
 
-	def generate_telegram_message(self):
+	def generate_message(self):
 		context = self.as_dict()
 		rule = frappe.get_doc("Prometheus Alert Rule", self.alert)
 
@@ -263,7 +258,7 @@ class AlertmanagerWebhookLog(Document):
 				instance["link"] = get_url_to_form(instance["doctype"], instance["name"])
 
 		context.update({"instances": self.instances, "labels": labels, "rule": rule})
-		return frappe.render_template(TELEGRAM_NOTIFICATION_TEMPLATE, context)
+		return frappe.render_template(NOTIFICATION_TEMPLATE, context)
 
 	def guess_doctype(self, name):
 		doctypes = [
@@ -285,15 +280,11 @@ class AlertmanagerWebhookLog(Document):
 				return doctype
 		return None
 
-	def send_telegram_notification(self):
-		message = self.generate_telegram_message()
-		TelegramMessage.enqueue(message=message, topic=self.severity)
-
 	def send_raven_notification(self):
-		send_raven_message(self.generate_telegram_message(), RAVEN_ALERTS_CHANNEL)
+		send_raven_message(self.generate_message(), RAVEN_ALERTS_CHANNEL)
 
 	def send_email_notification(self):
-		message = self.generate_telegram_message()
+		message = self.generate_message()
 		recipient_emails = frappe.db.get_single_value("Press Settings", "email_recipients")
 		email_list = [email.strip() for email in recipient_emails.split(",")]
 		frappe.sendmail(

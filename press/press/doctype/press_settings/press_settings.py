@@ -3,20 +3,16 @@
 from __future__ import annotations
 
 import ipaddress
-import secrets
 
 import boto3
 import frappe
 from boto3.session import Session
 from frappe.model.document import Document
 from frappe.utils import get_url, validate_email_address
-from frappe.utils.password import set_encrypted_password
 from twilio.rest import Client
 
 from press.api.billing import get_stripe
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
-from press.security import fail2ban
-from press.telegram_utils import Telegram
+from press.security import fail2ban, ip_blocklist
 
 
 class PressSettings(Document):
@@ -52,14 +48,23 @@ class PressSettings(Document):
 		backup_limit: DF.Int
 		backup_offset: DF.Int
 		backup_region: DF.Data | None
+		bank_account_name: DF.Data | None
+		bank_account_number: DF.Data | None
+		bank_branch: DF.Data | None
+		bank_ifsc_code: DF.Data | None
+		bank_name: DF.Data | None
 		backup_rotation_scheme: DF.Literal["FIFO", "Grandfather-father-son"]
 		bench_configuration: DF.Code
+		blocked_ips: DF.SmallText | None
 		branch: DF.Data | None
+		build_affinity_window: DF.Int
 		build_cpu_threshold: DF.Float
 		build_directory: DF.Data | None
 		build_io_threshold: DF.Float
 		build_memory_threshold: DF.Float
+		build_ramp_cost: DF.Float
 		build_ramp_window: DF.Int
+		build_speed_window: DF.Int
 		build_server: DF.Link | None
 		central_migration_server: DF.Link | None
 		certbot_directory: DF.Data
@@ -120,6 +125,9 @@ class PressSettings(Document):
 		clone_directory: DF.Data | None
 		cloud_v2_auth_token: DF.Password | None
 		cloud_v2_base_url: DF.Data | None
+		cloudflare_account_id: DF.Data | None
+		cloudflare_api_token: DF.Password | None
+		cloudflare_ip_list_id: DF.Data | None
 		cluster: DF.Link | None
 		code_server: DF.Data | None
 		code_server_password: DF.Data | None
@@ -184,6 +192,7 @@ class PressSettings(Document):
 		github_app_public_link: DF.Data | None
 		github_pat_token: DF.Data | None
 		github_webhook_secret: DF.Data | None
+		gst_home_state: DF.Data | None
 		gst_percentage: DF.Float
 		helpdesk_api_key: DF.Data | None
 		helpdesk_api_secret: DF.Password | None
@@ -248,7 +257,6 @@ class PressSettings(Document):
 		school_api_secret: DF.Password | None
 		school_url: DF.Data | None
 		send_email_notifications: DF.Check
-		send_telegram_notifications: DF.Check
 		servers_using_alternative_http_port_for_communication: DF.SmallText | None
 		set_redis_password: DF.Check
 		shared_directory: DF.Data | None
@@ -268,11 +276,6 @@ class PressSettings(Document):
 		stripe_webhook_endpoint_id: DF.Data | None
 		stripe_webhook_secret: DF.Data | None
 		suspend_builds: DF.Check
-		telegram_alert_chat_id: DF.Data | None
-		telegram_alerts_chat_group: DF.Link | None
-		telegram_bot_token: DF.Password | None
-		telegram_chat_id: DF.Data | None
-		telegram_webhook_secret: DF.Password | None
 		threshold: DF.Float
 		tls_renewal_queue_size: DF.Int
 		trial_sites_count: DF.Int
@@ -314,6 +317,8 @@ class PressSettings(Document):
 	def validate(self):
 		fail2ban.validate_ips(self.fail2ban_ignore_ips)
 		self.validate_production_server_ips()
+		if self.blocked_ips and self.has_value_changed("blocked_ips"):
+			ip_blocklist.validate_ips(self.blocked_ips)
 
 		if self.max_concurrent_physical_restorations > 5:
 			frappe.throw("Please set Max Concurrent Physical Restorations to less than 5.")
@@ -334,7 +339,7 @@ class PressSettings(Document):
 		self.validate_build_scheduler_settings()
 
 	def validate_build_scheduler_settings(self):
-		"""The scheduler divides by each threshold"""
+		"""The scheduler divides by each threshold. A ramp cost of 0 would send every build to one server."""
 		if not self.use_live_load_build_scheduler:
 			return
 
@@ -342,6 +347,7 @@ class PressSettings(Document):
 			"build_io_threshold",
 			"build_cpu_threshold",
 			"build_memory_threshold",
+			"build_ramp_cost",
 		)
 		for field in fields:
 			if (self.get(field) or 0) <= 0:
@@ -359,6 +365,8 @@ class PressSettings(Document):
 
 	def on_update(self):
 		self.sync_firewalls_on_production_ip_change()
+		if self.has_value_changed("blocked_ips"):
+			ip_blocklist.rebuild()
 
 	def sync_firewalls_on_production_ip_change(self):
 		"""Server firewalls allow the production IPs. Without a sync, they keep the old ones."""
@@ -399,14 +407,6 @@ class PressSettings(Document):
 		self.stripe_webhook_secret = webhook["secret"]
 		self.flags.ignore_mandatory = True
 		self.save()
-
-	@frappe.whitelist()
-	def set_telegram_webhook(self):
-		# Store first, so that a failed registration rolls the secret back with the request
-		secret = secrets.token_urlsafe(32)
-		set_encrypted_password(self.doctype, self.name, secret, "telegram_webhook_secret")
-		frappe.db.set_single_value(self.doctype, "telegram_webhook_secret", "*" * len(secret))
-		Telegram().set_webhook(secret)
 
 	@frappe.whitelist()
 	def get_github_app_manifest(self):
@@ -461,14 +461,6 @@ class PressSettings(Document):
 				["aws_s3_bucket", "offsite_backups_access_key_id"],
 			)
 		)
-
-	@property
-	def telegram(self):
-		return Telegram
-
-	@property
-	def telegram_message(self):
-		return TelegramMessage
 
 	@property
 	def twilio_client(self) -> Client:

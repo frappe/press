@@ -13,6 +13,7 @@ from frappe.utils import convert_utc_to_timezone, flt
 from frappe.utils.caching import redis_cache
 from frappe.utils.password import get_decrypted_password
 
+from press.access.dev_tools import check_server_dev_tools
 from press.api.account import is_limits_exceeded
 from press.api.analytics import (
 	auto_timespan_timegrain,
@@ -466,18 +467,23 @@ def calculate_swap(name):
 @mcp_whitelist()
 @frappe.whitelist()
 @protected(["Server", "Database Server"])
-@redis_cache(ttl=10 * 60)
 def analytics(name, query, timezone, start, end, server_type=None):
 	"""Server: one Prometheus metric of an application or database server.
 
 	Args:
 		name: The server's name, from list_documents on "Server" or "Database Server".
-		query: "cpu", "network", "iops", "space", "loadavg", "memory" or "oom_kills". A database server also has "database_uptime", "database_commands_count", "database_connections", "innodb_bp_size", "innodb_bp_size_of_total_ram", "innodb_bp_miss_percent" and "innodb_avg_row_lock_time".
+		query: "cpu", "network", "iops", "space", "loadavg", "memory" or "oom_kills". A database server also has "database_uptime", "database_commands_count", "database_connections", "database_connections_refused", "innodb_bp_size", "innodb_bp_size_of_total_ram", "innodb_bp_miss_percent" and "innodb_avg_row_lock_time".
 		timezone: An IANA time zone for the returned dates, such as "Asia/Kolkata".
 		start: Start of the window, ISO 8601, such as "2026-12-07T05:00:00Z".
 		end: End of the window, ISO 8601.
 		server_type: "Application Server", "Database Server" or "Replication Server". Leave it empty to guess from the name.
 	"""
+	return server_metrics(name, query, timezone, start, end, server_type)
+
+
+@redis_cache(ttl=10 * 60)
+def server_metrics(name, query, timezone, start, end, server_type=None):
+	"""One Prometheus metric of a server, without the team check: callers check access first."""
 	# If the server type is of unified server, then just show server's metrics as application server
 	server_type = "Application Server" if server_type == "Unified Server" else server_type
 	mount_point = get_mount_point(name, server_type)
@@ -531,6 +537,12 @@ def analytics(name, query, timezone, start, end, server_type=None):
 			# peak over the bucket, else a burst that hits max_connections between steps is invisible
 			f"""label_replace(max_over_time(mysql_global_status_threads_connected{{instance="{name}",job="mariadb"}}[{rate_interval}s]), "metric", "Connected Clients", "", "") or label_replace(mysql_global_variables_max_connections{{instance="{name}",job="mariadb"}}, "metric", "Max Connections", "", "")""",
 			lambda x: x["metric"],
+		),
+		"database_connections_refused": (
+			# value now minus one step ago, so each refusal lands in exactly one step;
+			# clamp_min drops the negative jump when a restart resets the counter
+			f"""clamp_min(mysql_global_status_connection_errors_total{{instance="{name}",job="mariadb",error="max_connections"}} - mysql_global_status_connection_errors_total{{instance="{name}",job="mariadb",error="max_connections"}} offset {timegrain}s, 0)""",
+			lambda x: "Refused Connections",
 		),
 		"innodb_bp_size": (
 			f"""mysql_global_variables_innodb_buffer_pool_size{{instance='{name}'}}""",
@@ -630,9 +642,15 @@ def get_slow_logs_by_site(name, query, timezone, start, end):
 
 @frappe.whitelist()
 @protected(["Server", "Database Server"])
-@redis_cache(ttl=10 * 60)
 def get_slow_logs_by_query(name, query, timezone, start, end):
 	"""Slow queries of one host. A replica gets its own slow log, so pick the host to compare primary and replica."""
+	# Before the cache, which does not know the user
+	check_server_dev_tools(name)
+	return slow_logs_by_query(name, query, timezone, start, end)
+
+
+@redis_cache(ttl=10 * 60)
+def slow_logs_by_query(name, query, timezone, start, end):
 	from press.api.analytics import MAX_QUERIES, ResourceType, get_slow_logs
 
 	start = datetime.fromisoformat(start.replace("Z", "+00:00"))

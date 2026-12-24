@@ -355,6 +355,26 @@
 
 			<AnalyticsCard
 				docs="https://docs.frappe.io/cloud/faq/mariadb-slow-queries-in-your-site"
+				title="DB Connections Refused"
+				v-if="isDatabaseServer()"
+			>
+				<LineChart
+					type="time"
+					title="DB Connections Refused"
+					:key="databaseConnectionsRefusedData"
+					:data="databaseConnectionsRefusedData"
+					unit="refused"
+					:chartTheme="[$theme.colors.red[500]]"
+					:loading="$resources.databaseConnectionsRefused.loading"
+					:error="$resources.databaseConnectionsRefused.error"
+					:showCard="false"
+					class="h-[15.55rem] p-2 pb-3"
+					@datazoom="handleDataZoom"
+				/>
+			</AnalyticsCard>
+
+			<AnalyticsCard
+				docs="https://docs.frappe.io/cloud/faq/mariadb-slow-queries-in-your-site"
 				title="Average Row Lock Time"
 				v-if="isDatabaseServer()"
 			>
@@ -883,6 +903,22 @@ export default {
 				auto: this.showAdvancedAnalytics && this.isDatabaseServer(),
 			}
 		},
+		databaseConnectionsRefused() {
+			return {
+				url: 'press.api.server.analytics',
+				params: {
+					name: this.chosenServer,
+					timezone: this.localTimezone,
+					query: 'database_connections_refused',
+					start: this.startTime,
+					end: this.endTime,
+					server_type: this.serverOptions.find(
+						(s) => s.value === this.chosenServer,
+					)?.label,
+				},
+				auto: this.showAdvancedAnalytics && this.isDatabaseServer(),
+			}
+		},
 		innodbBufferPoolSize() {
 			return {
 				url: 'press.api.server.analytics',
@@ -1128,6 +1164,12 @@ export default {
 			if (!connections) return
 
 			return this.transformMultiLineChartData(connections, null, false)
+		},
+		databaseConnectionsRefusedData() {
+			const refused = this.$resources.databaseConnectionsRefused.data
+			if (!refused) return
+
+			return this.transformSingleLineChartData(refused)
 		},
 		innodbBufferPoolSizeData() {
 			let innodbBufferPoolSize = this.$resources.innodbBufferPoolSize.data

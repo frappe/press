@@ -1,7 +1,7 @@
 # Copyright (c) 2025, Frappe and Contributors
 # See license.txt
 
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -10,6 +10,7 @@ from press.press.doctype.add_on_storage_log.add_on_storage_log import (
 	disk_space_actions,
 	monthly_storage_cost,
 )
+from press.press.doctype.server.server import BaseServer
 from press.press.doctype.server.test_server import create_test_server
 
 
@@ -80,3 +81,16 @@ class TestAddOnStorageLog(FrappeTestCase):
 		self.assertEqual(email["template"], "enabled_auto_disk_expansion")
 		self.assertEqual(email["args"]["monthly_cost"], frappe.utils.fmt_money(2, currency="USD"))
 		self.assertIn("Cleanup Server", [link["label"] for link in email["args"]["actions"]])
+
+	@patch("press.press.doctype.add_on_storage_log.add_on_storage_log.frappe.sendmail")
+	@patch.object(BaseServer, "size_to_increase_by_for_20_percent_available", new=Mock(return_value=50))
+	@patch.object(BaseServer, "disk_capacity", new=Mock(return_value=100 * 1024**3))
+	@patch.object(BaseServer, "free_space", new=Mock(return_value=5 * 1024**3))
+	def test_unified_server_without_auto_increase_gets_disk_warning_email(self, sendmail):
+		with patch("press.press.doctype.server.test_server.make_autoname", return_value="u1-warning"):
+			server = create_test_server(auto_increase_storage=False)
+
+		self.assertFalse(server.calculated_increase_disk_size(mountpoint="/"))
+
+		self.assertTrue(frappe.db.exists("Add On Storage Log", {"server": server.name, "is_warning": 1}))
+		self.assertEqual(sendmail.call_args.kwargs["template"], "disabled_auto_disk_expansion")

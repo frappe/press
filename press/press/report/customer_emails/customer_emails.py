@@ -5,6 +5,8 @@ from datetime import datetime
 
 import frappe
 
+from press.utils.deleted_user import DELETED_USERS
+
 # fmt: off
 EU_COUNTRIES = [
 	# ── Western Europe ──────────────────────
@@ -192,9 +194,8 @@ def get_teams(signup_countries: dict[str, str]) -> tuple[dict[str, frappe._dict]
 
 
 def get_deleted_teams() -> set[str]:
-	"""Teams anonymized by a Team Deletion Request, under their old and new name"""
-	requests = frappe.get_all("Team Deletion Request", filters={"status": "Deleted"}, fields=["name", "team"])
-	return {request.team for request in requests} | {request.name for request in requests}
+	"""Teams whose owner deleted their account"""
+	return set(frappe.get_all("Team", filters={"user": ("like", DELETED_USERS)}, pluck="name"))
 
 
 def get_team_emails() -> list[tuple[str, str]]:

@@ -26,6 +26,14 @@ ACTION_DF_MAP = {
 }
 
 
+# Rules that any accepted Support Access of the document opens. They have no permission of their own:
+# the dev tools read customer data, so staff need the consent of the team, but not a separate tick.
+GRANT_RULES = {
+	SiteActions.DevTools.value,
+	ReleaseGroupActions.DevTools.value,
+	ServerActions.DevTools.value,
+}
+
 # Rules that an open incident does not open. They still need the consent of the team.
 CONSENT_ONLY_RULES = {SiteActions.LoginAsAdmin.value}
 
@@ -74,7 +82,7 @@ def is_insider(team: str | None) -> bool:
 	A member employee (by membership, as desk sends no team), or a customer
 	acting for `team`. System Managers, Administrator among them, always count.
 	"""
-	if press_utils._system_user():
+	if access_utils.is_staff():
 		return not access_utils.is_outside_employee(team)
 	return bool(team) and team == press_utils.get_current_team()
 
@@ -87,9 +95,14 @@ def can_perform(doctype: str, docname: str, team: str | None, action: str) -> bo
 	return outsider_can_access(doctype, docname, action, allowed)
 
 
+def needs_grant(doctype: str, rule: str) -> bool:
+	"""Whether staff outside the team need an accepted Support Access for `rule`."""
+	return bool(get_extra_field(doctype, rule)) or rule in GRANT_RULES
+
+
 def outsider_can_access(doctype: str, docname: str, rule: str, allowed: bool) -> bool:
 	"""Whether a support agent or an employee may use the action or tab `rule`."""
-	if get_extra_field(doctype, rule):
+	if needs_grant(doctype, rule):
 		return allowed or has_grant(doctype, docname, rule)
 	# Employees need consent only for the rules a grant names.
 	return allowed or press_utils._system_user()
@@ -102,9 +115,14 @@ def has_support_access(doctype: str, docname: str) -> bool:
 	return press_utils._system_user() or has_grant(doctype, docname, None)
 
 
+def can_hold_grants() -> bool:
+	"""Only staff use the access that a team grants."""
+	return access_utils.is_staff() or press_utils.has_role("Press Employee")
+
+
 def has_grant(doctype: str, docname: str, rule: str | None) -> bool:
 	"""Whether an accepted Support Access lets an employee or support agent use `rule`."""
-	if not (press_utils._system_user() or press_utils.has_role("Press Employee")):
+	if not can_hold_grants():
 		return False
 
 	covering = resources_covering(doctype, docname)

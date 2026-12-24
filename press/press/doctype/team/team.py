@@ -14,7 +14,7 @@ from frappe.core.utils import find
 from frappe.model.document import Document
 from frappe.query_builder.functions import Count, GroupConcat, Sum
 from frappe.rate_limiter import rate_limit
-from frappe.utils import add_to_date, get_fullname, get_last_day, get_url_to_form, getdate, random_string
+from frappe.utils import add_to_date, get_fullname, get_last_day, getdate, random_string
 
 from press.access.staff_roles import safe_for_readers
 from press.access.utils import is_outside_employee
@@ -25,7 +25,8 @@ from press.guards.team_guard import only_admin
 from press.partner.doctype.partner_onboarding.partner_onboarding import has_partner_onboarding
 from press.press.doctype.account_request.account_request import AccountRequest
 from press.press.doctype.communication_info.communication_info import get_communication_info
-from press.press.doctype.telegram_message.telegram_message import TelegramMessage
+from press.press.doctype.enterprise_contract.card_payment import PAYMENT_FOR as ENTERPRISE_CONTRACT_PAYMENT
+from press.press.doctype.enterprise_contract.card_payment import record_webhook_payment
 from press.utils import get_valid_teams_for_user, has_role, log_error
 from press.utils import is_admin_user as check_is_admin_user
 from press.utils import is_team_owner as check_is_team_owner
@@ -351,6 +352,8 @@ class Team(Document):
 		self.reject_reenabling_team_for_banned_team()
 		if self.enabled and self.has_value_changed("enabled"):
 			self.validate_not_being_deleted()
+			if not self.is_new():
+				self.cancel_scheduled_deletion()
 
 	def before_insert(self):
 		self.currency = "INR" if self.country == "India" else "USD"
@@ -394,33 +397,48 @@ class Team(Document):
 		if self.has_value_changed("enabled") and self.enabled == 1 and self.banned:
 			frappe.throw(f"{self.user} is banned. Please signup with a different email or contact support.")
 
-	def delete(self, force=False, workflow=False):
-		if not (force or workflow):
+	def delete(self, force=False):
+		if not force:
 			frappe.throw(
-				f"You are only deleting the Team Document for {self.name}. To continue to"
-				" do so, pass force=True with this call. Else, pass workflow=True to raise"
-				" a Team Deletion Request to trigger complete team deletion process."
+				f"You are only deleting the Team Document for {self.name}. To continue to do so, pass"
+				" force=True with this call. To delete the team and its personal data, create an Account"
+				" Deletion Request for the owner."
 			)
+		return super().delete()
 
-		if force:
-			return super().delete()
-
-		if workflow:
-			return frappe.get_doc({"doctype": "Team Deletion Request", "team": self.name}).insert()
-
-		frappe.throw(
-			f"You are only deleting the Team Document for {self.name}. To continue to"
-			" do so, pass force=True with this call. Else, pass workflow=True to raise"
-			" a Team Deletion Request to trigger complete team deletion process."
-		)
-		return None
-
-	def disable_account(self):
+	def disable_account(self, keep_cards: bool = False):
 		self.suspend_sites("Account disabled")
-		self.cancel_razorpay_mandates()
 		self.enabled = False
 		self.save()
+		# After the save: cancelling the default mandate writes to the team, and the save then fails
+		self.cancel_razorpay_mandates()
+		if not keep_cards:
+			# After the save: deleting a card saves the team too
+			self.remove_cards()
 		self.add_comment("Info", "disabled account")
+
+	def remove_cards(self):
+		"""A disabled team is not billed. Blank and detach its cards on Stripe, then delete them here."""
+		from press.account_deletion.payment_erasure import StripeErasure
+
+		self.db_set("default_payment_method", None)
+		erasure = StripeErasure(self)
+		cards = frappe.get_all(
+			"Stripe Payment Method", {"team": self.name}, ["name", "stripe_payment_method_id"]
+		)
+		for card in cards:
+			if card.stripe_payment_method_id:
+				erasure.clear_payment_method(card.stripe_payment_method_id)
+			detached = frappe._dict(detached_from_stripe=True)
+			frappe.delete_doc("Stripe Payment Method", card.name, ignore_permissions=True, flags=detached)
+
+	def has_active_upi_mandate(self) -> bool:
+		return bool(
+			frappe.db.exists(
+				"Razorpay Mandate",
+				{"team": self.name, "status": "Active", "is_default": 1},
+			)
+		)
 
 	def cancel_razorpay_mandates(self):
 		mandates = frappe.get_all(
@@ -433,14 +451,20 @@ class Team(Document):
 			mandate.cancel("Team account disabled")
 
 	def validate_not_being_deleted(self):
-		from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+		from press.account_deletion.access import is_team_marked_for_deletion
 
 		if is_team_marked_for_deletion(str(self.name)):
 			frappe.throw(_("Cannot enable a team marked for deletion"))
 
+	def cancel_scheduled_deletion(self):
+		"""The restore dialog and Desk both enable the team this way."""
+		from press.account_deletion.schedule import cancel_scheduled_deletion
+
+		cancel_scheduled_deletion(self.user)
+
 	def validate_accepts_new_members(self):
 		"""An invitation sent before the deletion was confirmed must not add a member after it."""
-		from press.press.doctype.team_deletion_request.access import is_team_marked_for_deletion
+		from press.account_deletion.access import is_team_marked_for_deletion
 
 		if is_team_marked_for_deletion(str(self.name)):
 			frappe.throw(_("Cannot add members to a team marked for deletion"))
@@ -745,8 +769,8 @@ class Team(Document):
 				"reason": reason,
 			}
 		)
-		impersonation.save()
-		frappe.local.login_manager.login_as(user)
+		impersonation.insert()
+		frappe.local.login_manager.impersonate(user)
 
 	@frappe.whitelist()
 	def ban(self):
@@ -1398,10 +1422,7 @@ class Team(Document):
 			why = "Cannot create site without adding a card"
 
 		if self.payment_mode == "UPI Autopay":
-			if frappe.db.exists(
-				"Razorpay Mandate",
-				{"team": self.name, "status": "Active", "is_default": 1},
-			):
+			if self.has_active_upi_mandate():
 				return allow
 			why = "Cannot create site without an active UPI Autopay mandate"
 
@@ -1449,8 +1470,8 @@ class Team(Document):
 		)
 
 	def can_use_troubleshoot(self) -> bool:
-		"""The assistant spends LLM credits, so it's for flagged teams that pay for a site or server."""
-		return bool(self.troubleshoot_enabled) and self.has_paid_subscription()
+		"""The team's switch is on. Troubleshoot Settings cap what each team spends on the model."""
+		return bool(self.troubleshoot_enabled)
 
 	def has_paid_subscription(self):
 		paid_plan_filters = {
@@ -1722,13 +1743,6 @@ class Team(Document):
 				)
 			return invoice
 
-	@frappe.whitelist()
-	def send_telegram_alert_for_failed_payment(self, invoice):
-		team_url = get_url_to_form("Team", self.name)
-		invoice_url = get_url_to_form("Invoice", invoice)
-		message = f"Failed Invoice Payment [{invoice}]({invoice_url}) of Partner: [{self.name}]({team_url})"
-		TelegramMessage.enqueue(message=message)
-
 	def send_email_for_failed_upi_payment(self, invoice=None, error_reason=None, upi_vpa=None):
 		if isinstance(invoice, str):
 			invoice = frappe.get_doc("Invoice", invoice)
@@ -1903,6 +1917,11 @@ def process_stripe_webhook(doc, method):
 
 	if payment_for and payment_for == "micro_debit_test_charge":
 		process_micro_debit_test_charge(event)
+		return
+
+	if payment_for == ENTERPRISE_CONTRACT_PAYMENT:
+		# Paid on the contract itself, not added to team credits.
+		record_webhook_payment(payment_intent)
 		return
 
 	handle_payment_intent_succeeded(payment_intent)

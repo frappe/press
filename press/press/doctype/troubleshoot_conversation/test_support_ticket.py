@@ -91,11 +91,12 @@ class TestSupportTicket(TicketFormTestCase):
 		self.helpdesk.file_ticket.assert_called_once_with(
 			{
 				"subject": "Site is slow since 11am",
-				"description": "Edited by the user." + ticket_form.resource_line("Site", self.site),
+				"description": ticket_form.resource_line("Site", self.site) + "Edited by the user.",
 				"custom_app": "Frappe Cloud",
 				"custom_reference_module": "Custom",
 				"ticket_type": "Bug",
-			}
+			},
+			self.conversation.name,
 		)
 		self.assertEqual(self.conversation.chat_view()[-1]["ticket"]["filed"], url)
 
@@ -141,7 +142,7 @@ class TestHelpdeskFiling(FrappeTestCase):
 		response = MagicMock(ok=True, json=MagicMock(return_value={"data": {"name": "81234"}}))
 		ticket = {"subject": "Slow", "description": "**Checked**", "custom_app": "Frappe Cloud"}
 		with patch(f"{helpdesk.__name__}.requests.request", return_value=response) as request:
-			url = helpdesk.Helpdesk().file_ticket(ticket)
+			url = helpdesk.Helpdesk().file_ticket(ticket, "abc123")
 
 		method, endpoint = request.call_args.args
 		doc = request.call_args.kwargs["json"]
@@ -150,6 +151,7 @@ class TestHelpdeskFiling(FrappeTestCase):
 			(doc["raised_by"], doc["source"], doc["custom_app"]), (self.team.user, "Portal", "Frappe Cloud")
 		)
 		self.assertIn("<strong>Checked</strong>", doc["description"])
+		self.assertIn(f'<a href="{helpdesk.chat_link("abc123")}">Troubleshoot</a>', doc["description"])
 		self.assertEqual(url, "https://support.frappe.io/helpdesk/my-tickets/81234")
 
 	def test_a_refusal_names_helpdesks_reason(self):
@@ -161,12 +163,12 @@ class TestHelpdeskFiling(FrappeTestCase):
 			patch(f"{helpdesk.__name__}.requests.request", return_value=response),
 			self.assertRaisesRegex(frappe.ValidationError, "returned 403 for /api/resource/HD Ticket: User"),
 		):
-			helpdesk.Helpdesk().file_ticket(ticket)
+			helpdesk.Helpdesk().file_ticket(ticket, "abc123")
 
 
 @unittest.skipUnless(frappe_mcp, "the tool registry needs frappe-mcp")
 class TestToolAnnotations(unittest.TestCase):
-	def test_draft_support_ticket_is_the_only_tool_not_marked_read_only(self):
+	def test_the_draft_tools_are_the_only_ones_not_marked_read_only(self):
 		from press.mcp import runner
 
 		writers = [
@@ -175,4 +177,4 @@ class TestToolAnnotations(unittest.TestCase):
 			if not (tool.get("annotations") or {}).get("readOnlyHint")
 		]
 
-		self.assertEqual(writers, ["draft_support_ticket"])
+		self.assertCountEqual(writers, ["draft_support_ticket", "draft_ticket_reply"])
