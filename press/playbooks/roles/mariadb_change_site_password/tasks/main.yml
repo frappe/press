@@ -19,3 +19,12 @@
     update_password: always # pragma: allowlist secret
     state: present
   no_log: true
+
+# Connections that are already open stay logged in after a password change.
+# SOFT lets a table repair or index build finish first, so it can't corrupt the table.
+- name: Close Open Connections
+  mysql_query:
+    query: KILL SOFT CONNECTION USER %s
+    positional_args:
+      - '{{ db_user }}'
+  ignore_errors: yes
