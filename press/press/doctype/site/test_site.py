@@ -44,6 +44,7 @@ from press.press.doctype.site.site import (
 	process_archive_site_job_update,
 	process_new_site_job_update,
 	process_rename_site_job_update,
+	process_restore_job_update,
 	send_storage_limit_early_warning,
 	send_warning_mail_regarding_sites_exceeding_disk_usage,
 	suspend_sites_exceeding_disk_usage,
@@ -1556,17 +1557,78 @@ class TestSiteConfigValidation(FrappeTestCase):
 		self.site.reload()
 		self.site.save()
 
+	def set_key(self, **extra) -> str:
+		key = Fernet.generate_key().decode()
+		self.site.update_config({"encryption_key": key, "backup_encryption_key": "passphrase", **extra})
+		return key
+
+	def last_config_request(self) -> dict:
+		filters = {"job_type": "Update Site Configuration", "site": self.site.name}
+		return json.loads(frappe.get_last_doc("Agent Job", filters).request_data)
+
 	def test_encryption_key_that_is_not_a_fernet_key_is_rejected(self):
-		for key in ENCRYPTION_KEYS:
-			with self.subTest(key=key):
-				self.assertRaisesRegex(
-					frappe.ValidationError,
-					"not a valid encryption key",
-					self.site.update_config,
-					{key: "not-a-fernet-key"},
-				)
+		rows = [{"key": "encryption_key", "value": "not-a-fernet-key", "type": "Password"}]
+		for update, config in (
+			(self.site.update_config, {"encryption_key": "not-a-fernet-key"}),
+			(self.site.update_site_config, rows),
+		):
+			with self.subTest(update=update.__name__):
+				self.assertRaisesRegex(frappe.ValidationError, "not a valid encryption key", update, config)
 				self.site.reload()
-				self.assertNotIn(key, json.loads(self.site.config))
+				self.assertNotIn("encryption_key", json.loads(self.site.config))
+
+	def test_backup_encryption_key_can_be_any_passphrase(self):
+		self.set_key()
+		self.assertEqual(json.loads(self.site.config)["backup_encryption_key"], "passphrase")
+
+	def test_full_config_write_keeps_encryption_keys_that_were_not_sent(self):
+		key = self.set_key()
+		for rows in (
+			[{"key": "key1", "value": "value1", "type": "String"}],
+			[{"key": "encryption_key", "value": None, "type": "Password"}],
+		):
+			with self.subTest(rows=rows):
+				self.site.update_site_config(rows)
+				config = json.loads(self.site.config)
+				self.assertEqual(config["encryption_key"], key)
+				self.assertEqual(config["backup_encryption_key"], "passphrase")
+
+	def test_full_config_write_replaces_an_encryption_key_that_was_sent(self):
+		self.set_key()
+		new_key = Fernet.generate_key().decode()
+		self.site.update_site_config([{"key": "encryption_key", "value": new_key, "type": "Password"}])
+		self.assertEqual(json.loads(self.site.config)["encryption_key"], new_key)
+
+	def test_agent_is_never_told_to_remove_an_encryption_key(self):
+		self.set_key(key1="value1")
+		with patch.object(Agent, "get_similar_in_execution_job", return_value=None):
+			self.site.delete_multiple_config(["key1", *ENCRYPTION_KEYS])
+		self.assertEqual(self.last_config_request()["remove"], ["key1"])
+
+	def test_encryption_keys_cannot_be_deleted(self):
+		key = self.set_key()
+		for name in ENCRYPTION_KEYS:
+			with self.subTest(key=name):
+				self.assertRaisesRegex(
+					frappe.ValidationError, f"can't delete <b>{name}</b>", self.site.delete_config, name
+				)
+		self.assertEqual(json.loads(self.site.config)["encryption_key"], key)
+
+	def test_restore_saves_the_encryption_key_of_the_backup(self):
+		from press.press.doctype.agent_job.test_agent_job import create_test_agent_job
+
+		self.set_key()
+		old_key = Fernet.generate_key().decode()
+		job = create_test_agent_job("Restore Site", server=self.site.server, status="Success")
+		job.update({"site": self.site.name, "output": "frappe 15.0.0"})
+		job.request_data = json.dumps({"sanitized_config_content": {"encryption_key": old_key}})
+		self.site.db_set("status", "Installing")
+
+		process_restore_job_update(job)
+
+		config = json.loads(frappe.db.get_value("Site", self.site.name, "config"))
+		self.assertEqual(config["encryption_key"], old_key)
+		self.assertEqual(config["backup_encryption_key"], "passphrase")
 
 	def test_fernet_encryption_key_is_saved(self):
 		value = Fernet.generate_key().decode()
