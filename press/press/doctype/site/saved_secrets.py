@@ -12,10 +12,14 @@ from press.agent import Agent, AgentRequestSkippedException
 if TYPE_CHECKING:
 	from press.press.doctype.site.site import Site
 
-MAX_SECRETS = 1000
+MAX_SECRETS = 10_000
 # Under the Agent's 30s gunicorn timeout
 MAX_STATEMENT_TIME_SECONDS = 20
 
+# Counts stay right when there are more secrets than MAX_SECRETS
+SECRET_COUNTS_QUERY = """
+SELECT doctype, fieldname, COUNT(*) FROM `__Auth` WHERE encrypted = 1 GROUP BY doctype, fieldname ORDER BY doctype, fieldname
+"""
 SECRET_NAMES_QUERY = """
 SELECT doctype, name, fieldname FROM `__Auth` WHERE encrypted = 1 ORDER BY doctype, fieldname, name
 """
@@ -37,11 +41,16 @@ class SavedSecrets:
 		self.site = site
 
 	def get_names(self) -> dict:
-		results = self._run(f"{SECRET_NAMES_QUERY.strip()};\n{TWO_FACTOR_USERS_QUERY.strip()}") or []
+		queries = (SECRET_COUNTS_QUERY, SECRET_NAMES_QUERY, TWO_FACTOR_USERS_QUERY)
+		results = self._run(";\n".join(query.strip() for query in queries)) or []
 		if not results:
 			frappe.throw("We couldn't read the list from your site. Please try again in a few minutes.")
-		secrets, two_factor_users = results
+		counts, secrets, two_factor_users = results
 		return {
+			"counts": [
+				{"doctype": doctype, "fieldname": fieldname, "count": count}
+				for doctype, fieldname, count in counts["output"]["data"]
+			],
 			"secrets": [
 				{"doctype": doctype, "name": name, "fieldname": fieldname}
 				for doctype, name, fieldname in secrets["output"]["data"]
