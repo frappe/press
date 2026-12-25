@@ -17,6 +17,7 @@ from press.api.github import get_app_info as get_repo_app_info
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.app.app import parse_frappe_version
 from press.utils import get_current_team, log_error
+from press.utils.user import is_desk_user
 
 REQUIRED_APPS_PATTERN = re.compile(r"^\s*(?!#)\s*required_apps\s*=\s*\[(.*?)\]", re.DOTALL | re.MULTILINE)
 
@@ -317,6 +318,32 @@ class AppSource(Document):
 			raise GithubFetchError("App installation token could not be fetched", self.app)
 
 		return f"https://x-access-token:{token}@github.com/{self.repository_owner}/{self.repository}"
+
+
+def validate_team_can_use_sources(team: str, sources: list[str]):
+	if is_desk_user(frappe.session.user):
+		return
+
+	teams = [team, frappe.db.get_value("Team", team, "parent_team")]
+	groups = frappe.get_all("Release Group", {"team": team}, pluck="name")
+	usable = {
+		*frappe.get_all("App Source", {"name": ("in", sources), "public": 1}, pluck="name"),
+		*frappe.get_all("App Source", {"name": ("in", sources), "team": ("in", teams)}, pluck="name"),
+		*get_published_sources(sources),
+		# A transferred bench keeps the sources of its old team
+		*frappe.get_all(
+			"Release Group App", {"source": ("in", sources), "parent": ("in", groups)}, pluck="source"
+		),
+	}
+	if set(sources) - usable:
+		frappe.throw("You can only add public apps and apps of your team", frappe.PermissionError)
+
+
+def get_published_sources(sources: list[str]) -> list[str]:
+	apps = frappe.get_all("Marketplace App", {"status": "Published"}, pluck="name")
+	return frappe.get_all(
+		"Marketplace App Version", {"source": ("in", sources), "parent": ("in", apps)}, pluck="source"
+	)
 
 
 def create_app_source(
