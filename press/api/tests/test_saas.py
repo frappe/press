@@ -14,6 +14,7 @@ class TestAPISaas(FrappeTestCase):
 		super().setUp()
 		self.site = create_test_site()
 		self.account_request = create_test_account_request(subdomain=self.site.subdomain)
+		self.site.db_set("account_request", self.account_request.name)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")

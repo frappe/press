@@ -8,6 +8,8 @@ from frappe.utils import get_url
 
 from press.access.staff_roles import needs_staff_role
 from press.api.client import dashboard_whitelist
+from press.utils import get_current_team
+from press.utils.user import is_desk_user
 
 
 class PartnerApprovalRequest(Document):
@@ -61,6 +63,9 @@ class PartnerApprovalRequest(Document):
 	@dashboard_whitelist()
 	@needs_staff_role("Partner Manager")
 	def approve_partner_request(self):
+		if not is_desk_user(frappe.session.user) and self.partner != get_current_team():
+			frappe.throw("Only the partner can approve this request", frappe.PermissionError)
+
 		if self.status == "Pending":
 			self.approved_by_partner = True
 			self.save(ignore_permissions=True)

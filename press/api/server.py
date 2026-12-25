@@ -1131,6 +1131,9 @@ def rename(name, title):
 	doc.save()
 
 
+MAX_TOKEN_ROUNDS = 100_000
+
+
 @frappe.whitelist(allow_guest=True)
 def benches_are_idle(server: str, access_token: str) -> None:
 	"""Shut down the secondary server if all benches are idle.
@@ -1143,6 +1146,9 @@ def benches_are_idle(server: str, access_token: str) -> None:
 	server_doc = frappe.get_cached_doc("Server", server)
 	agent_password = server_doc.get_password("agent_password")
 	current_user = frappe.session.user
+
+	if not pbkdf2.identify(access_token) or pbkdf2.from_string(access_token).rounds > MAX_TOKEN_ROUNDS:
+		return
 
 	if not pbkdf2.verify(agent_password, access_token):
 		return

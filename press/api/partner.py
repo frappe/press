@@ -63,6 +63,11 @@ def update_website_info(website_info: dict[str, Any]) -> None:
 		return
 
 	client = get_frappe_io_connection()
+	partner_email = get_current_team(get_doc=True).partner_email
+	partner = client.get_value("Partner", "name", {"email": partner_email}) if partner_email else None
+	if not partner or partner["name"] != website_info.get("name"):
+		frappe.throw("You can only update the details of your own partner profile", frappe.PermissionError)
+
 	try:
 		website_info["doctype"] = "Partner"
 		client.update(website_info)
@@ -177,6 +182,12 @@ def transfer_credits(amount: float, customer: str) -> float | None:
 		)
 
 	amt = frappe.utils.flt(amount)
+	if amt <= 0:
+		frappe.throw("Please enter an amount greater than zero")
+
+	if customer not in [team.name for team in get_partner_customers()]:
+		frappe.throw("You can only transfer credits to your own customers", frappe.PermissionError)
+
 	partner_doc = frappe.get_doc("Team", partner)
 	credits_available = partner_doc.get_balance()
 	partner_level = partner_doc.get_partner_level()
@@ -511,9 +522,9 @@ def get_partner_invoices(due_date: str | None = None, status: str | None = None)
 @role_guard.api("partner")
 def get_invoice_items(invoice: str) -> list[dict] | None:
 	team = get_current_team(get_doc=True)
-	if team.name != frappe.db.get_value(
-		"Invoice", invoice, "team"
-	) and team.partner_email != frappe.db.get_value("Invoice", invoice, "partner_email"):
+	owner = frappe.db.get_value("Invoice", invoice, ["team", "partner_email"], as_dict=True)
+	is_own_customer = owner and team.partner_email and team.partner_email == owner.partner_email
+	if not owner or (team.name != owner.team and not is_own_customer):
 		return None
 	data = frappe.get_all(
 		"Invoice Item",
