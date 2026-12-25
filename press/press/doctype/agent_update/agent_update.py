@@ -706,7 +706,7 @@ class AgentUpdate(Document):
 
 	@property
 	def github_access_token_header(self):
-		github_access_token = frappe.get_cached_value("Press Settings", None, "github_access_token")
+		github_access_token = frappe.db.get_single_value("Press Settings", "agent_github_access_token")
 		if not github_access_token:
 			return {}
 

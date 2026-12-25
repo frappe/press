@@ -95,3 +95,19 @@ class TestAgentUpdateKillRunningJobs(FrappeTestCase):
 
 		batches = frappe.get_all("Agent Update", {"commit_hash": "abc"}, pluck="kill_running_jobs")
 		self.assertEqual(batches, [1, 1])
+
+
+class TestAgentUpdateCommitInfo(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_reads_the_commit_with_the_token_of_the_agent_repository(self):
+		frappe.db.set_single_value("Press Settings", "github_access_token", "other-token")
+		frappe.db.set_single_value("Press Settings", "agent_github_access_token", "agent-token")
+		doc = create_agent_update("Pending", 1)
+
+		with patch("press.press.doctype.agent_update.agent_update.requests.get") as get:
+			get.return_value.json.return_value = {"sha": "abc"}
+			self.assertEqual(doc.fetch_commit_hash("master"), "abc")
+
+		self.assertEqual(get.call_args.kwargs["headers"], {"Authorization": "Bearer agent-token"})

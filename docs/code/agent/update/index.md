@@ -51,8 +51,8 @@ The top section shows overall status, start time, and end time.
 | `commit_hash` | Specific commit to deploy. Auto-populated from the branch HEAD on save if left empty. |
 
 The servers pull the repository without a token when it is public. For a private
-repository, set **Agent GitHub Access Token** in `Press Settings`. The server does not
-save the token.
+repository, set **Agent GitHub Access Token** in `Press Settings`. Press
+reads the commit with the same token. The server does not save the token.
 
 ### Server Types
 
