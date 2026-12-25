@@ -64,6 +64,7 @@ from press.utils import (
 	unique,
 )
 from press.utils.dns import check_dns_cname_a
+from press.utils.user import is_desk_user
 
 if TYPE_CHECKING:
 	from press.press.doctype.bench.bench import Bench
@@ -423,6 +424,31 @@ def validate_plan(server: str, site: str, new_plan: str, is_new: bool = False) -
 	frappe.throw("You are not allowed to use this plan")  # nosemgrep
 
 
+def validate_own_server(server: str):
+	if is_desk_user(frappe.session.user):
+		return
+
+	if frappe.db.get_value("Server", server, "team") != get_current_team():
+		# Keep this message generic
+		frappe.throw("You can only create benches on your servers", frappe.PermissionError)
+
+
+def validate_group_for_new_site(group: str):
+	"""A site goes on a public bench or a bench of its team."""
+	if is_desk_user(frappe.session.user):
+		return
+
+	team = get_current_team(get_doc=True)
+	owner = frappe.db.get_value("Release Group", group, ["public", "team"], as_dict=True)
+	if owner and (owner.public or owner.team in (team.name, team.parent_team)):
+		return
+
+	if group not in get_restricted_release_group_names():
+		frappe.throw(
+			"You can only create sites on public benches and your own benches", frappe.PermissionError
+		)
+
+
 @frappe.whitelist()
 def new(site):
 	"""
@@ -443,6 +469,7 @@ def new(site):
 	apps = [app for app in apps if app]
 
 	if selected_dedicated_server:
+		validate_own_server(selected_dedicated_server)
 		if localisation_country := site.get("localisation_country"):
 			localisation_app = frappe.db.get_value(
 				"Marketplace Localisation App",
@@ -512,6 +539,8 @@ def new(site):
 			localisation_country=site.get("localisation_country"),
 		)
 
+	if group := site.get("group"):
+		validate_group_for_new_site(group)
 	return _new(site)
 
 
@@ -2570,11 +2599,26 @@ def get_auto_update_info(name):
 	return frappe.get_doc("Site", name).get_auto_update_info()
 
 
+AUTO_UPDATE_SETTINGS = {
+	"skip_auto_updates",
+	"auto_updates_scheduled",
+	"update_trigger_frequency",
+	"update_trigger_time",
+	"update_on_weekday",
+	"update_end_of_month",
+	"update_on_day_of_month",
+}
+
+
 @frappe.whitelist()
 @protected("Site")
 def update_auto_update_info(name, info=None):
+	info = info or {}
+	if set(info) - AUTO_UPDATE_SETTINGS:
+		frappe.throw("Only the auto update settings can be changed here", frappe.PermissionError)
+
 	site_doc = frappe.get_doc("Site", name, for_update=True)
-	site_doc.update(info or {})
+	site_doc.update(info)
 	site_doc.save()
 
 
@@ -2597,8 +2641,10 @@ def confirm_site_transfer(key: str):
 @frappe.whitelist()
 @protected("Site")
 def add_server_to_release_group(name, group_name, server=None):
-	if not server:
-		server = frappe.db.get_value("Site", name, "server")
+	site_server = frappe.db.get_value("Site", name, "server")
+	if server and server != site_server:
+		validate_own_server(server)
+	server = server or site_server
 
 	rg: ReleaseGroup = frappe.get_doc("Release Group", group_name)
 
@@ -2710,6 +2756,8 @@ def version_upgrade(
 			frappe.throw(
 				f"There are no public benches with the version {frappe.bold(next_version)}. Please try with another public bench or reach out to us at<a href='https://support.frappe.io'> support.frappe.io </a>."
 			)  # nosemgrep
+	else:
+		validate_group_for_new_site(destination_group)
 
 	version_upgrade = frappe.get_doc(
 		{
