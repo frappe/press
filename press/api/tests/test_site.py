@@ -98,7 +98,7 @@ class TestAPISite(FrappeTestCase):
 		app = create_test_app()
 		cluster = create_test_cluster("Default", public=True)
 		server = create_test_server(cluster=cluster.name, public=True)
-		group = create_test_release_group([app], servers=[server.name])
+		group = create_test_release_group([app], public=True, servers=[server.name])
 		bench = create_test_bench(group=group, server=server.name)
 		plan = create_test_plan("Site")
 
