@@ -203,13 +203,15 @@ class AnsibleCallback(CallbackBase):
 
 
 class Ansible:
-	def __init__(self, server, playbook, user="root", variables=None, port=22):
+	def __init__(self, server, playbook, user="root", variables=None, port=22, secrets=None):
+		"""`secrets` are variables that the Ansible Play record does not show"""
 		self.server = server
 		self.playbook = playbook
 		self.playbook_path = frappe.get_app_path("press", "playbooks", self.playbook)
 		self.host = server.ip if server.ip else server.private_ip
 		# Every playbook gets the provider, so templates don't depend on the caller passing it
 		self.variables = {"cloud_provider": server.get("provider") or ""} | (variables or {})
+		extra_vars = self.variables | (secrets or {})
 
 		constants.HOST_KEY_CHECKING = False
 		context.CLIARGS = ImmutableDict(
@@ -217,7 +219,7 @@ class Ansible:
 			check=False,
 			connection="ssh",
 			# This is the only way to pass variables that preserves newlines
-			extra_vars=[f"{cstr(key)}='{cstr(value)}'" for key, value in self.variables.items()],
+			extra_vars=[f"{cstr(key)}='{cstr(value)}'" for key, value in extra_vars.items()],
 			remote_user=user,
 			start_at_task=None,
 			syntax=False,

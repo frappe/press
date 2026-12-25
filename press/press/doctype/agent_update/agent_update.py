@@ -659,6 +659,11 @@ class AgentUpdate(Document):
 			server=server_doc,
 			user=server_doc._ssh_user(),
 			port=server_doc._ssh_port(),
+			secrets={
+				"agent_github_access_token": frappe.db.get_single_value(
+					"Press Settings", "agent_github_access_token"
+				)
+			},
 		)
 
 		play_field = "rollback_ansible_play" if is_rollback else "update_ansible_play"

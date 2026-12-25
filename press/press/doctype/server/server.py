@@ -1119,6 +1119,11 @@ class BaseServer(Document, TagHelpers):
 				server=self,
 				user=self._ssh_user(),
 				port=self._ssh_port(),
+				secrets={
+					"agent_github_access_token": frappe.db.get_single_value(
+						"Press Settings", "agent_github_access_token"
+					)
+				},
 			)
 			play = ansible.run()
 			if throw_on_failure and play.status != "Success":
