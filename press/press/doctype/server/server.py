@@ -383,6 +383,7 @@ class BaseServer(Document, TagHelpers):
 			)
 		else:
 			server_doc: DatabaseServer = frappe.get_doc("Database Server", server)
+			server_doc.check_permission("write")
 			mountpoint = (
 				mountpoint or server_doc.guess_data_disk_mountpoint()
 			)  # Name will now be changed to m*
