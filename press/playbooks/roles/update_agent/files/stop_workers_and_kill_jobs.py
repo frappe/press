@@ -8,8 +8,8 @@ import contextlib
 import subprocess
 import time
 
-from agent.job import Job, connection
-from agent.utils import get_supervisor_processes_status
+from agent.job import Job, connection  # type: ignore[import-not-found]
+from agent.utils import get_supervisor_processes_status  # type: ignore[import-not-found]
 from rq import Worker
 from rq.exceptions import InvalidJobOperation, NoSuchJobError
 
