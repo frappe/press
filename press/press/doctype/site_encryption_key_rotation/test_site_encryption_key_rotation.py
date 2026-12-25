@@ -159,6 +159,12 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 			self.site.rotate_encryption_key()
 		self.assertFalse(has_running_rotation(self.site.name))
 
+	def test_rotation_is_allowed_while_the_table_schema_is_fetched(self):
+		job = create_test_agent_job("Fetch Database Table Schema", server=self.site.server, status="Running")
+		job.db_set("site", self.site.name)
+
+		self.assertEqual(self.start_rotation().status, "Running")
+
 	def test_second_rotation_is_refused_while_one_is_running(self):
 		self.start_rotation()
 		with self.assertRaisesRegex(frappe.ValidationError, "while the site is pending"):
