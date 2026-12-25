@@ -52,7 +52,14 @@ class SiteEncryptionKeyRotation(Document):
 	def validate_no_running_job(self):
 		"""A backup taken halfway would have the wrong key, and a queued config update has the old one."""
 		job_type = frappe.db.get_value(
-			"Agent Job", {"site": self.site, "status": ("not in", FINISHED_JOB_STATUSES)}, "job_type"
+			"Agent Job",
+			{
+				"site": self.site,
+				"status": ("not in", FINISHED_JOB_STATUSES),
+				# It only reads the table structure, so it can run during a rotation
+				"job_type": ("!=", "Fetch Database Table Schema"),
+			},
+			"job_type",
 		)
 		if job_type:
 			frappe.throw(
