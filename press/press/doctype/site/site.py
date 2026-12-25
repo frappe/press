@@ -601,6 +601,12 @@ class Site(Document, TagHelpers):
 		self.validate_site_plan()
 		self.validate_backup_times()
 
+	def validate_dashboard_insert(self):
+		from press.api.site import validate_group_for_new_site
+
+		if self.group:
+			validate_group_for_new_site(self.group)
+
 	def before_insert(self):
 		self.validate_remote_files_downloadable()
 		if not self.bench and self.group:
@@ -2079,6 +2085,14 @@ class Site(Document, TagHelpers):
 		doc.status = "Cancelled"
 		doc.save()
 
+	def validate_move_destination(self, group: str | None, server: str | None):
+		from press.api.site import validate_group_for_new_site, validate_own_server
+
+		if group and group != self.group:
+			validate_group_for_new_site(group)
+		if server and server != self.server and not frappe.db.get_value("Server", server, "public"):
+			validate_own_server(server)
+
 	@dashboard_whitelist()
 	def create_migration_plan(  # noqa: C901
 		self,
@@ -2111,6 +2125,8 @@ class Site(Document, TagHelpers):
 				frappe.throw(
 					"Please provide either of group or new group name. Move site would not work if both of them are provided."
 				)
+
+			self.validate_move_destination(group, server)
 
 			if not server:
 				# Server choice might not be provided in case
