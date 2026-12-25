@@ -13,6 +13,7 @@ from frappe.utils import add_days
 
 from press.press.doctype.database_server.database_server import DatabaseServer
 from press.utils.jobs import has_job_timeout_exceeded
+from press.utils.resource_deletion import skip_if_resource_deletion_blocked
 
 if TYPE_CHECKING:
 	from press.press.doctype.agent_job.agent_job import AgentJob
@@ -98,6 +99,7 @@ def create_audit_log(database_server: str, bucket: str, file_name: str, data: di
 	).insert(ignore_permissions=True)
 
 
+@skip_if_resource_deletion_blocked
 def delete_expired_audit_logs():
 	"""Drop audit logs past their server's retention window, and the S3 objects with them."""
 	servers = frappe.get_all(

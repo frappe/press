@@ -34,6 +34,7 @@ from press.security import fail2ban
 from press.utils import get_press_base_url, log_error
 from press.utils.database import find_db_disk_info, parse_du_output_of_mysql_directory
 from press.utils.jobs import has_job_timeout_exceeded
+from press.utils.resource_deletion import skip_if_resource_deletion_blocked
 
 if TYPE_CHECKING:
 	from press.press.doctype.agent_job.agent_job import AgentJob
@@ -2799,6 +2800,7 @@ Latest binlog : {latest_binlog.get("name", "")} - {last_binlog_size_mb} MB {last
 
 		self.purge_binlogs(to_binlog=to_binlog)
 
+	@skip_if_resource_deletion_blocked
 	def remove_uploaded_binlogs_from_s3(self):
 		# Remove only those binlogs in S3
 		binlogs = frappe.get_all(
@@ -3125,6 +3127,7 @@ def upload_audit_logs_to_s3():
 			continue
 
 
+@skip_if_resource_deletion_blocked
 def delete_mariadb_binlog_for_archived_servers():
 	if frappe.db.get_single_value("Press Settings", "disable_binlog_indexer_service"):
 		return

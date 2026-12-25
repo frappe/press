@@ -21,6 +21,11 @@ from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.ansible_console.ansible_console import AnsibleAdHoc
 from press.press.doctype.communication_info.communication_info import get_communication_info
 from press.utils import docs
+<<<<<<< HEAD
+=======
+from press.utils.raven import send_raven_message
+from press.utils.resource_deletion import skip_if_resource_deletion_blocked
+>>>>>>> 7fc7dc3 (feat(press-settings): Add a setting to block resource deletion)
 
 if TYPE_CHECKING:
 	from datetime import date
@@ -899,6 +904,7 @@ def delete_site_activity_records_for_archived_sites():
 		frappe.db.commit()
 
 
+@skip_if_resource_deletion_blocked
 def delete_backups_for_archived_sites_after_retention():
 	"""
 	Delete all backups of archived sites if 6 months have passed since archival.

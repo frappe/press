@@ -7,6 +7,7 @@ import math
 import boto3
 import frappe
 import pydo
+from frappe import _
 from frappe.core.utils import find
 from frappe.model.document import Document
 from hcloud import APIException, Client
@@ -21,6 +22,7 @@ from tenacity import retry, stop_after_attempt, wait_fixed
 from tenacity.retry import retry_if_result
 
 from press.frappe_compute_client.client import Client as FrappeComputeClient
+from press.utils.resource_deletion import ensure_resource_deletion_allowed
 
 
 class VirtualMachineImage(Document):
@@ -299,6 +301,8 @@ class VirtualMachineImage(Document):
 
 	@frappe.whitelist()
 	def delete_image(self):
+		ensure_resource_deletion_allowed(_("Machine images"))
+
 		cluster = frappe.get_doc("Cluster", self.cluster)
 		if cluster.cloud_provider == "AWS EC2":
 			self.client.deregister_image(ImageId=self.image_id)
