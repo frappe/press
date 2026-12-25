@@ -45,6 +45,7 @@ class AgentUpdate(Document):
 		default_rollback_commit: DF.Data | None
 		end: DF.Datetime | None
 		exclude_self_hosted_servers: DF.Check
+		kill_running_jobs: DF.Check
 		no_of_servers_to_update_initially: DF.Int
 		paused_due_to_test_mode: DF.Check
 		proxy_server: DF.Check
@@ -273,6 +274,7 @@ class AgentUpdate(Document):
 					"default_rollback_commit": self.default_rollback_commit,
 					"end": self.end,
 					"exclude_self_hosted_servers": self.exclude_self_hosted_servers,
+					"kill_running_jobs": self.kill_running_jobs,
 					"no_of_servers_to_update_initially": 0,
 					"proxy_server": self.proxy_server,
 					"repo": self.repo,
@@ -655,6 +657,7 @@ class AgentUpdate(Document):
 				"agent_repository_url": self.agent_repository_url,
 				"agent_repository_branch_or_commit_ref": commit,
 				"agent_update_args": self.agent_update_args,
+				"kill_running_jobs": bool_to_str(self.restart_rq_workers and self.kill_running_jobs),
 			},
 			server=server_doc,
 			user=server_doc._ssh_user(),
