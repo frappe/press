@@ -572,6 +572,7 @@ __persistent_cache_keys = [
 	"rl:*",
 	"press_otp:*",
 	"press_otp_sent:*",
+	"saved_secrets:*",
 	"v1_migration_request||*",
 ]
 

@@ -111,14 +111,13 @@ class SavedSecrets:
 
 	def get_checklist(self, job: str | None = None) -> dict:
 		"""The file kept from the key change that `job` made, or the one just made if there is no job."""
-		content = self._get_saved_checklist(job) if job else self._get_checklist()
+		content = self._get_saved_checklist(job) if job else self.get_cached_checklist()
 		if not content:
 			frappe.throw("This list is no longer available. Please close this window and open it again.")
 		return {"file_name": self.file_name, "content": base64.b64encode(content or b"").decode()}
 
-	def save_checklist(self, rotation: str) -> bool:
+	def save_checklist(self, rotation: str, content: bytes | None) -> bool:
 		"""Keep the names from before a reset, which removes some of them. False if there is no list."""
-		content = self._get_checklist()
 		if not content:
 			return False
 		file = frappe.get_doc(
@@ -198,15 +197,17 @@ class SavedSecrets:
 	def _set_result(self, result: dict, expires_in: int = RESULT_SECONDS):
 		frappe.cache.set_value(self.cache_key, result, expires_in_sec=expires_in)
 
-	def _get_checklist(self) -> bytes | None:
+	def get_cached_checklist(self) -> bytes | None:
 		return frappe.cache.get_value(self.checklist_cache_key, expires=True)
 
 	def _set_checklist(self, content: bytes | None):
 		frappe.cache.set_value(self.checklist_cache_key, content, expires_in_sec=RESULT_SECONDS)
 
-	def check_list_is_ready(self):
+	def check_list_is_ready(self, checklist: bytes | None):
 		"""After a reset, this list is the only place that still has the names it removed."""
-		if not self._get_checklist() and self._get_result().get("status") != "Success":
+		result = self._get_result()
+		nothing_saved = result.get("status") == "Success" and not result.get("groups")
+		if not checklist and not nothing_saved:
 			frappe.throw(
 				"We couldn't save the list of what this reset removes, so we didn't change anything. "
 				"Please try again, or untick the box to change only the key."

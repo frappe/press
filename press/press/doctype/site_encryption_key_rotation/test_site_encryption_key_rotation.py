@@ -208,6 +208,16 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		run_query.assert_not_called()
 		self.assertFalse(has_running_rotation(self.site.name))
 
+	def test_reset_is_refused_when_the_list_of_what_it_removes_is_lost(self):
+		self.read_secrets([["User", "asha@example.com", "api_secret"]], doctypes=[("User", 0)])
+		frappe.cache.delete_value(SavedSecrets(self.site).checklist_cache_key)
+		with (
+			patch.object(Agent, "run_sql_query_in_database") as run_query,
+			self.assertRaisesRegex(frappe.ValidationError, "didn't change anything"),
+		):
+			self.site.rotate_encryption_key(reset_login_secrets=True)
+		run_query.assert_not_called()
+
 	def test_reset_deletes_only_api_secrets_and_two_factor_secrets(self):
 		self.read_secrets([])
 		with patch.object(
@@ -367,6 +377,37 @@ class TestSiteEncryptionKeyRotation(FrappeTestCase):
 		change = self.site.rotate_encryption_key()
 		self.assertTrue(change["checklist_saved"])
 		self.assertEqual(self.checklist_rows(change["job"])[0][3], "asha@example.com")
+
+	def test_checklist_survives_a_cache_clear_before_and_during_the_change(self):
+		self.read_secrets([["User", "asha@example.com", "api_secret"]], doctypes=[("User", 0)])
+		frappe.clear_cache()
+		self.assertEqual(self.site.get_saved_secrets()["status"], "Success")
+
+		send_job = Agent.rotate_encryption_key
+
+		def lose_the_list(*args):
+			self.clear_saved_secrets()
+			return send_job(*args)
+
+		with patch.object(Agent, "rotate_encryption_key", new=lose_the_list):
+			change = self.site.rotate_encryption_key()
+		self.assertTrue(change["checklist_saved"])
+		self.assertEqual(self.checklist_rows(change["job"])[0][3], "asha@example.com")
+
+	def test_change_follows_its_site_when_the_site_is_renamed(self):
+		rotation = self.start_rotation()
+		self.update_job(rotation, "Success")
+		self.finish_jobs()
+		new_name = f"{self.site.name}.archived"
+		frappe.rename_doc("Site", self.site.name, new_name)
+		rotation.reload()
+		self.assertEqual(rotation.site, new_name)
+
+	def test_renaming_a_site_does_not_lock_the_changes_of_other_sites(self):
+		# Frappe updates every Link field on a rename, which locks a table with few rows
+		self.assertNotEqual(
+			frappe.get_meta("Site Encryption Key Rotation").get_field("site").fieldtype, "Link"
+		)
 
 	def test_list_read_after_a_change_is_not_given_as_its_checklist(self):
 		self.clear_saved_secrets()
