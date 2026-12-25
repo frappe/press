@@ -158,10 +158,7 @@ def validate_path(path: str):
 
 	for denied in DENIED_WILDCARD_PATHS:
 		if path.startswith(denied):
-			for allowed in ALLOWED_WILDCARD_PATHS:
-				if path.startswith(allowed):
-					return
-			if path in ALLOWED_PATHS:
+			if path in ALLOWED_PATHS or is_defined_in_allowed_module(path):
 				return
 
 			log(path, user_type)
@@ -175,6 +172,20 @@ def is_denied_web_form(web_form) -> bool:
 	if not isinstance(web_form, str):
 		return True
 	return frappe.db.get_value("Web Form", web_form, "doc_type") in DENIED_WEB_FORM_DOCTYPES
+
+
+def is_defined_in_allowed_module(path: str) -> bool:
+	"""Match a method by the module that defines it."""
+	allowed = tuple(ALLOWED_WILDCARD_PATHS)
+	if not path.startswith(allowed):
+		return False
+
+	try:
+		method = frappe.get_attr(path.removeprefix("/api/method/").split("/")[0])
+	except Exception:
+		return False
+
+	return f"/api/method/{method.__module__}.".startswith(allowed)
 
 
 def reject_disabled_user():

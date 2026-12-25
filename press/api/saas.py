@@ -339,7 +339,10 @@ def get_site_url_and_sid(key, app=None):
 
 	domain = get_saas_domain(app) if app else get_erpnext_domain()
 
-	name = frappe.db.get_value("Site", {"subdomain": account_request.subdomain, "domain": domain})
+	name = frappe.db.get_value(
+		"Site",
+		{"subdomain": account_request.subdomain, "domain": domain, "account_request": account_request.name},
+	)
 	site: "Site" = frappe.get_doc("Site", name)
 
 	# The key mints a login session, so spend it; lock the row so a replay can't race the first use.
