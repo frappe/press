@@ -50,6 +50,10 @@ The top section shows overall status, start time, and end time.
 | `branch` | Branch to update from. Defaults to the `branch` field in `Press Settings`. |
 | `commit_hash` | Specific commit to deploy. Auto-populated from the branch HEAD on save if left empty. |
 
+The servers pull the repository without a token when it is public. For a private
+repository, set **Agent GitHub Access Token** in `Press Settings`. The server does not
+save the token.
+
 ### Server Types
 
 Select one or more server types to include in the update:
