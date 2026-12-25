@@ -836,6 +836,8 @@
 		"recognised",
 		"nocase",
 		"ossec",
+		"otplogin",
+		"untick",
 		"otpsecret",
 		"popen",
 		"syscheck",

@@ -76,6 +76,9 @@ function getSiteActionHandler(action) {
 		'Prune old logs': defineAsyncComponent(
 			() => import('./site/PruneLogsDialog.vue'),
 		),
+		'Change encryption key': defineAsyncComponent(
+			() => import('./site/ChangeEncryptionKeyDialog.vue'),
+		),
 	}
 	const planActions = [
 		'Manage Product Warranty',
@@ -103,7 +106,6 @@ function getSiteActionHandler(action) {
 		'Cancel transfer request': onCancelTransfer,
 		'Reset site': onSiteReset,
 		'Change database password': onRotateDatabasePassword,
-		'Change encryption key': onRotateEncryptionKey,
 		'Clear cache': onClearCache,
 		'Schedule backup': onScheduleBackup,
 	}
@@ -241,7 +243,7 @@ function onRotateDatabasePassword() {
 		message: `
             This sets a new password for your site's database user. Before you continue, note what this affects:
             <ul class="mt-2 list-disc space-y-1 pl-5">
-                <li>Your site can't reach its database until the new password is in its site config. This usually takes under two minutes. Background jobs running at that time can fail.</li>
+                <li>Your site can't reach its database until the new password is in its site config. This usually takes under two minutes. Anything your site is working on at that time, such as sending emails or importing data, can fail.</li>
                 <li>Anything that connects with the site's own database login is disconnected, and stops working until you update it. This includes external tools, scripts, and database access set up before database users were introduced. Users you added in <b>Manage database users</b> are not affected.</li>
                 <li>Site updates, backups, and table restores running at that time can fail. Wait for them to finish first.</li>
                 <li>You can still restore backups taken before this. Your site keeps the new password after a restore.</li>
@@ -265,44 +267,6 @@ function onRotateDatabasePassword() {
 				return site.rotateDatabasePassword.submit().then(() => {
 					hide()
 					toast.success('Database password change started.')
-				})
-			},
-		},
-	})
-}
-
-function onRotateEncryptionKey() {
-	return confirmDialog({
-		title: 'Change Encryption Key',
-		message: `
-            This is the Frappe Framework encryption key (<code>encryption_key</code> in your site config). Your site uses it to encrypt the passwords and secrets saved in it, such as email, integration, API and two-factor secrets. This sets a new key and encrypts them again. It doesn't change the passwords and secrets themselves.
-            <p class="mt-2"><b>If your site's data or this key was leaked, you must also change those passwords and secrets.</b> Anyone with the old key and an old copy of your database or a backup can still read them.</p>
-            <p class="mt-2">Before you continue, note what this affects:</p>
-            <ul class="mt-2 list-disc space-y-1 pl-5">
-                <li>Your site is in maintenance mode for a few minutes. If background jobs don't finish in five minutes, nothing is changed and you can try again.</li>
-                <li>For up to a minute after the key changes, API keys and integrations may fail. They work again on their own.</li>
-                <li>Backups taken before this need the old key. Restore them with their site config file, which has that key. The old key is then in use again, so change it again after the restore.</li>
-                <li>Links in emails sent before this, such as unsubscribe and workflow approval links, stop working.</li>
-                <li>Login passwords don't change.</li>
-            </ul>
-        `,
-		fields: [
-			{
-				label: 'Please type the site name to confirm.',
-				fieldname: 'confirmSiteName',
-			},
-		],
-		primaryAction: {
-			label: 'Change',
-			variant: 'solid',
-			theme: 'red',
-			onClick: ({ hide, values }) => {
-				if (values.confirmSiteName !== site.doc.name) {
-					throw new Error('Site name does not match.')
-				}
-				return site.rotateEncryptionKey.submit().then(() => {
-					hide()
-					toast.success('Encryption key change started.')
 				})
 			},
 		},
