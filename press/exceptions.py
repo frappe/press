@@ -115,3 +115,7 @@ class SiteBackupInProgress(ValidationError):
 
 class SiteUpdateInProgress(ValidationError):
 	pass
+
+
+class ResourceDeletionBlocked(ValidationError):
+	pass

@@ -18,6 +18,10 @@ from press.access.utils import is_outside_employee, refuse_backup_download
 from press.press.doctype.backup_bucket.backup_bucket import get_bucket_credentials
 from press.press.doctype.site_activity.site_activity import log_site_activity
 from press.utils import ssrf
+from press.utils.resource_deletion import (
+	ensure_resource_deletion_allowed,
+	skip_if_resource_deletion_blocked,
+)
 
 if TYPE_CHECKING:
 	from collections.abc import Iterable
@@ -158,11 +162,15 @@ def poll_file_statuses_from_bucket(bucket):
 	for files in chunk(set_to_available, 1000):
 		frappe.db.set_value(doctype, {"name": ("in", files)}, "status", "Available")
 
-	# Delete s3 files that are not tracked with Remote Files
 	remote_file_paths = set(file["file_path"] for file in remote_files)
-	file_only_on_s3 = available_files - remote_file_paths
-	delete_s3_files({bucket["name"]: list(file_only_on_s3)})
+	delete_untracked_s3_files(bucket["name"], available_files - remote_file_paths)
 	frappe.db.commit()
+
+
+@skip_if_resource_deletion_blocked
+def delete_untracked_s3_files(bucket_name: str, file_paths: set[str]):
+	"""Delete s3 files that are not tracked with Remote Files"""
+	delete_s3_files({bucket_name: list(file_paths)})
 
 
 def delete_remote_backup_objects(remote_files):
@@ -329,6 +337,8 @@ class RemoteFile(Document):
 
 	@frappe.whitelist()
 	def delete_remote_object(self):
+		ensure_resource_deletion_allowed(_("Backups"))
+
 		self.db_set("status", "Unavailable")
 		return self.s3_client.delete_object(
 			Bucket=self.bucket or frappe.db.get_single_value("Press Settings", "remote_uploads_bucket"),
@@ -412,6 +422,8 @@ def delete_s3_files(buckets):
 	from boto3 import resource
 
 	from press.utils import chunk
+
+	ensure_resource_deletion_allowed(_("Backups"))
 
 	for bucket_name in buckets:
 		row = (

@@ -13,6 +13,7 @@ import botocore
 import frappe
 import pydo
 import rq
+from frappe import _
 from frappe.core.utils import find
 from frappe.desk.utils import slug
 from frappe.model.document import Document
@@ -50,6 +51,7 @@ from press.press.doctype.server_activity.server_activity import log_server_activ
 from press.runner import Ansible
 from press.utils import log_error
 from press.utils.jobs import has_job_timeout_exceeded
+from press.utils.resource_deletion import ensure_resource_deletion_allowed
 
 if typing.TYPE_CHECKING:
 	from press.infrastructure.doctype.virtual_machine_migration.virtual_machine_migration import (
@@ -2247,6 +2249,9 @@ class VirtualMachine(Document):
 	def force_terminate(self):
 		if not frappe.conf.developer_mode:
 			return
+
+		ensure_resource_deletion_allowed(_("Servers"))
+
 		if self.cloud_provider == "AWS EC2":
 			self.client().modify_instance_attribute(
 				InstanceId=self.instance_id, DisableApiTermination={"Value": False}
@@ -2255,6 +2260,8 @@ class VirtualMachine(Document):
 
 	@frappe.whitelist()
 	def terminate(self, reason=None):  # noqa: C901
+		ensure_resource_deletion_allowed(_("Servers"))
+
 		if self.cloud_provider == "AWS EC2":
 			self.client().terminate_instances(InstanceIds=[self.instance_id])
 
