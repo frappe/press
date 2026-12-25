@@ -10,6 +10,7 @@ from frappe import _
 from frappe.core.utils import find
 
 from press.api.bench import options
+from press.api.client import is_owned_by_team, raise_not_permitted
 from press.api.site import (
 	is_marketplace_app_source,
 	is_prepaid_marketplace_app,
@@ -597,6 +598,7 @@ def releases(
 	limit_page_length: int | None = None,
 ) -> list[dict]:
 	"""Return list of App Releases for this `app` and `source` in order of creation time"""
+	check_app_source_access((filters or {}).get("source"))
 
 	app_releases = frappe.get_all(
 		"App Release",
@@ -622,7 +624,16 @@ def releases(
 	return app_releases
 
 
+def check_app_source_access(source: str | None):
+	if is_desk_user(frappe.session.user):
+		return
+
+	if not isinstance(source, str) or not is_owned_by_team("App Source", source):
+		raise_not_permitted()
+
+
 @frappe.whitelist()
+@protected("App Source")
 def get_app_source(name: str) -> AppSource:
 	"""Return `App Source` document having `name`"""
 	return frappe.get_doc("App Source", name)
@@ -631,6 +642,7 @@ def get_app_source(name: str) -> AppSource:
 @frappe.whitelist()
 def latest_approved_release(source: str | None) -> AppRelease | None:
 	"""Return the latest app release with `approved` status"""
+	check_app_source_access(source)
 	return get_last_doc("App Release", {"source": source, "status": "Approved"})
 
 
@@ -642,12 +654,14 @@ def create_approval_request(name: str, app_release: str):
 
 
 @frappe.whitelist()
+@protected("App Release")
 def cancel_approval_request(app_release: str):
 	"""Cancel Approval Request for given `app_release`"""
 	get_latest_approval_request(app_release).cancel()
 
 
 @frappe.whitelist()
+@protected("App Release")
 def reason_for_rejection(app_release: str) -> str:
 	"""Return feedback given on a `Rejected` approval request"""
 	approval_request = get_latest_approval_request(app_release)
@@ -847,6 +861,7 @@ def get_promotional_banners() -> list:
 
 
 @frappe.whitelist()
+@protected("Site")
 def get_marketplace_subscriptions_for_site(site: str):
 	subscriptions = frappe.db.get_all(
 		"Subscription",
@@ -1002,6 +1017,7 @@ def submit_developer_reply(review: str, reply: str):
 
 
 @frappe.whitelist()
+@protected("Marketplace App")
 def get_subscriptions_list(marketplace_app: str) -> list:
 	app_sub = frappe.qb.DocType("Subscription")
 	app_plan = frappe.qb.DocType("Marketplace App Plan")
