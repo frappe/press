@@ -49,6 +49,15 @@
   args:
     chdir: /home/frappe/agent
 
+- name: Stop Agent Workers and Kill Running Jobs
+  become: yes
+  become_user: frappe
+  script:
+    cmd: stop_workers_and_kill_jobs.py
+    chdir: /home/frappe/agent
+    executable: /home/frappe/agent/env/bin/python
+  when: kill_running_jobs | default(false) | bool
+
 - name: Update Agent
   become: yes
   become_user: frappe

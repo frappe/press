@@ -68,12 +68,14 @@ Choose which processes to restart during the update:
 |--------|-------------|
 | **Restart Web Workers** | Always required at minimum. |
 | **Restart RQ Workers** | Graceful restart — waits for running tasks to finish before stopping the worker. |
+| **Kill Running Jobs** | Shown with **Restart RQ Workers**. Kills the running jobs instead of waiting for them. The killed jobs fail, and queued jobs run after the restart. |
 | **Restart Redis** | Requires both RQ and web worker restarts to be enabled. |
 
 ::: tip
 Most updates only need a web worker restart. Avoid restarting RQ workers
 unless the change requires it — a graceful RQ restart waits for in-flight
-tasks, which can delay the update.
+tasks, which can delay the update by up to 25 minutes for each worker. Enable
+**Kill Running Jobs** when speed matters more than those jobs.
 :::
 
 ### Rollback Settings
