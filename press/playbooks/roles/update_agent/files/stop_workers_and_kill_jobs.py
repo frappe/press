@@ -4,6 +4,8 @@ Runs on the server with the Python of the agent. The killed jobs get the status 
 so Press does not wait for them. `agent update` starts the workers again.
 """
 
+from __future__ import annotations  # The agent can run on Python 3.8
+
 import contextlib
 import subprocess
 import time
