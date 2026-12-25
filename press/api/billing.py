@@ -19,6 +19,7 @@ from press.api.regional_payments.mpesa.utils import (
 	get_details_from_request_log,
 	get_mpesa_connector,
 	get_mpesa_setup_for_team,
+	get_payment_amounts,
 	get_payment_gateway,
 	sanitize_mobile_number,
 	stk_push_payment_state,
@@ -979,6 +980,9 @@ def handle_razorpay_payment_success(response):
 		{"order_id": response.get("razorpay_order_id")},
 		for_update=True,
 	)
+	if payment_record.status == "Captured":
+		return
+
 	payment_record.update(
 		{
 			"payment_id": response.get("razorpay_payment_id"),
@@ -997,6 +1001,8 @@ def handle_razorpay_payment_failed(response):
 		{"order_id": response["error"]["metadata"].get("order_id")},
 		for_update=True,
 	)
+	if payment_record.status == "Captured":
+		return
 
 	payment_record.payment_id = response["error"]["metadata"].get("payment_id")
 	payment_record.status = "Failed"
@@ -1191,12 +1197,10 @@ def request_for_payment(**kwargs):
 	"""request for payments"""
 	team = get_current_team()
 
-	kwargs.setdefault("team", team)
-	args = frappe._dict(kwargs)
+	args = frappe._dict(kwargs, team=team)
+	args.update(get_payment_amounts(args.request_amount, args.partner))
 	update_tax_id_or_phone_no(team, args.tax_id, args.phone_number)
 
-	amount = args.request_amount
-	args.request_amount = frappe.utils.rounded(amount, 2)
 	response = frappe._dict(generate_stk_push(**args))
 	handle_api_mpesa_response("CheckoutRequestID", args, response)
 
