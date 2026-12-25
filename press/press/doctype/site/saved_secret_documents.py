@@ -15,6 +15,11 @@ if TYPE_CHECKING:
 # The name goes into queries, so skip the lookup for anything that Frappe wouldn't accept as a doctype
 VALID_DOCTYPE = re.compile(r"[\w -]+")
 
+TABLE_NAMES_QUERY = """
+	SELECT table_name FROM information_schema.tables
+	WHERE table_schema = DATABASE() ORDER BY table_name
+"""
+
 
 class SecretDocuments:
 	"""Finds the document on which to change a saved secret."""
@@ -23,13 +28,7 @@ class SecretDocuments:
 		self.site = site
 		self.read_all = read_all
 		self.child_tables = dict(read_all("SELECT name, istable FROM `tabDocType` ORDER BY name"))
-		self.tables = {
-			table
-			for (table,) in read_all(
-				"SELECT table_name FROM information_schema.tables "
-				"WHERE table_schema = DATABASE() ORDER BY table_name"
-			)
-		}
+		self.tables = {table for (table,) in read_all(TABLE_NAMES_QUERY)}
 
 	def locate(self, doctype: str, names: list[str]) -> list[dict]:
 		"""The label and link of each document. The link is None if the document no longer exists."""

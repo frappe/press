@@ -162,7 +162,7 @@ class SavedSecrets:
 			# One row more than the batch, so the Agent can tell that there are more
 			results = self._run(f"{query.strip()} LIMIT {start}, {BATCH_SIZE + 1}") or []
 			if not results:
-				frappe.throw("Could not read the names from the site's database")
+				frappe.throw("Could not read the names from the site's database. Please try again.")
 			rows += results[0]["output"]["data"]
 			truncated = results[0]["truncated"]
 			start += BATCH_SIZE
