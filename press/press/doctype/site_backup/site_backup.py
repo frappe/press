@@ -23,6 +23,7 @@ from press.press.doctype.communication_info.communication_info import get_commun
 from press.press.doctype.server.server_monitoring import RAVEN_SERVER_ALERTS_CHANNEL
 from press.utils import docs
 from press.utils.raven import send_raven_message
+from press.utils.resource_deletion import skip_if_resource_deletion_blocked
 
 if TYPE_CHECKING:
 	from datetime import date
@@ -903,6 +904,7 @@ def delete_site_activity_records_for_archived_sites():
 		frappe.db.commit()
 
 
+@skip_if_resource_deletion_blocked
 def delete_backups_for_archived_sites_after_retention():
 	"""
 	Delete all backups of archived sites if 6 months have passed since archival.

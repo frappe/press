@@ -7,11 +7,16 @@ import typing
 from typing import TYPE_CHECKING, Literal
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 
 from press.api.client import dashboard_whitelist
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.utils.jobs import has_job_timeout_exceeded
+from press.utils.resource_deletion import (
+	ensure_resource_deletion_allowed,
+	skip_if_resource_deletion_blocked,
+)
 
 if TYPE_CHECKING:
 	from press.press.doctype.cluster.cluster import Cluster
@@ -401,6 +406,8 @@ class ServerSnapshot(Document):
 			# If snapshot is already marked as failure or unavailable, no need to delete
 			return
 
+		ensure_resource_deletion_allowed(_("Snapshots"))
+
 		if self.locked:
 			frappe.throw("Snapshot is locked. Unlock the snapshot before deleting.")
 
@@ -677,6 +684,7 @@ def move_pending_snapshots_to_processing():
 				frappe.db.commit()
 
 
+@skip_if_resource_deletion_blocked
 def expire_snapshots():
 	Snapshot = frappe.qb.DocType("Server Snapshot")
 	records = (
@@ -731,6 +739,7 @@ def sync_ongoing_server_snapshots():
 			frappe.db.commit()
 
 
+@skip_if_resource_deletion_blocked
 def delete_dedicated_snapshots_with_failure_status():
 	Snapshot = frappe.qb.DocType("Server Snapshot")
 	VirtualDiskSnapshot = frappe.qb.DocType("Virtual Disk Snapshot")
