@@ -28,6 +28,7 @@ from press.press.doctype.physical_backup_restoration.physical_backup_restoration
 	get_physical_backup_restoration_steps,
 )
 from press.utils import log_error
+from press.utils.resource_deletion import is_resource_deletion_blocked
 
 if TYPE_CHECKING:
 	from press.press.doctype.agent_job.agent_job import AgentJob
@@ -755,6 +756,11 @@ class SiteUpdate(Document):
 		if self.site_backup:
 			snapshot = frappe.get_value("Site Backup", self.site_backup, "database_snapshot")
 			if snapshot:
+				if is_resource_deletion_blocked():
+					# delete_expired_snapshots deletes it after the block ends
+					frappe.db.set_value("Virtual Disk Snapshot", snapshot, "expired", True)
+					return
+
 				frappe.get_doc("Virtual Disk Snapshot", snapshot).delete_snapshot()
 
 	@dashboard_whitelist()

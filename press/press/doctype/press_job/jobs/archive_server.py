@@ -1,8 +1,10 @@
 from contextlib import suppress
 
 import frappe
+from frappe import _
 
 from press.press.doctype.press_job.press_job import PressJob
+from press.utils.resource_deletion import ensure_resource_deletion_allowed
 from press.workflow_engine.doctype.press_workflow.decorators import flow, task
 
 
@@ -15,6 +17,8 @@ class ArchiveServerJob(PressJob):
 
 	@task
 	def disable_termination_protection(self):
+		ensure_resource_deletion_allowed(_("Servers"))
+
 		if not self.virtual_machine_doc.instance_id:
 			return
 

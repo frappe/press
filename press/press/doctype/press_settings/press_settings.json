@@ -298,6 +298,7 @@
 		"disallow_disposable_emails",
 		"enable_email_pre_verification",
 		"execute_incident_action",
+		"block_resource_deletion",
 		"enable_server_snapshot_recovery",
 		"use_new_deploy_flow",
 		"auto_upgrade_dependencies",
@@ -1155,6 +1156,13 @@
 			"fieldname": "plausible_site_id",
 			"fieldtype": "Data",
 			"label": "Plausible site id"
+		},
+		{
+			"default": "0",
+			"description": "Stops the deletion of servers, snapshots and backups, by users and by scheduled cleanups",
+			"fieldname": "block_resource_deletion",
+			"fieldtype": "Check",
+			"label": "Block Resource Deletion"
 		},
 		{
 			"default": "0",
@@ -2119,7 +2127,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-24 14:39:09.854638",
+	"modified": "2026-12-25 16:10:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",

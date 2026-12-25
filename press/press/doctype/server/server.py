@@ -60,6 +60,10 @@ from press.runner import Ansible
 from press.security import fail2ban
 from press.utils import docs, fmt_timedelta, log_error
 from press.utils.raven import send_raven_message
+from press.utils.resource_deletion import (
+	ensure_resource_deletion_allowed,
+	skip_if_resource_deletion_blocked,
+)
 from press.utils.user import is_desk_user
 from press.wazuh import WazuhManager
 
@@ -1560,6 +1564,8 @@ class BaseServer(Document, TagHelpers):
 				self.save()
 				self.disable_subscription()
 				return
+
+		ensure_resource_deletion_allowed(_("Servers"))
 
 		if frappe.db.exists(
 			"Press Job",
@@ -5225,6 +5231,7 @@ def get_teams_with_unpaid_invoices_over_threshold():
 	return {d.team for d in teams}
 
 
+@skip_if_resource_deletion_blocked
 def archive_servers_with_unpaid_invoices():  # noqa: C901
 	def _archive_server(server):
 		try:

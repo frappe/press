@@ -50,6 +50,7 @@ class PressSettings(Document):
 		backup_region: DF.Data | None
 		backup_rotation_scheme: DF.Literal["FIFO", "Grandfather-father-son"]
 		bench_configuration: DF.Code
+		block_resource_deletion: DF.Check
 		blocked_ips: DF.SmallText | None
 		branch: DF.Data | None
 		build_affinity_window: DF.Int

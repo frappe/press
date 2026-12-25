@@ -71,6 +71,7 @@ from press.press.doctype.team_change.pending_request import cancel_transfer_requ
 from press.press.doctype.team_change.team_change import request_transfer
 from press.saas.doctype.product_trial.product_trial import create_free_app_subscription
 from press.utils.jobs import has_job_timeout_exceeded
+from press.utils.resource_deletion import is_resource_deletion_blocked
 from press.utils.webhook import create_webhook_event
 
 try:
@@ -2484,6 +2485,11 @@ class Site(Document, TagHelpers):
 		)
 
 		for snapshot in site_db_snapshots:
+			if is_resource_deletion_blocked():
+				# delete_expired_snapshots deletes it after the block ends
+				frappe.db.set_value("Virtual Disk Snapshot", snapshot, "expired", True)
+				continue
+
 			# Take lock on the row, because in case of Pending snapshot
 			# the background sync job might cause timestamp mismatch error or version error
 			frappe.get_doc("Virtual Disk Snapshot", snapshot, for_update=True).delete_snapshot()
@@ -2521,6 +2527,9 @@ class Site(Document, TagHelpers):
 			delete_remote_backup_objects,
 		)
 		from press.press.doctype.site_backup.site_backup import REMOTE_FILE_FIELDS
+
+		if is_resource_deletion_blocked():
+			return None
 
 		log_site_activity(self.name, "Drop Offsite Backups")
 		self.unavail_bahrain_backups()  # TODO remove this after bahrain issue is resolved at aws
