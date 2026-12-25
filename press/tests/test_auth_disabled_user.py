@@ -101,6 +101,11 @@ class TestAuthHookRejectsDisabledUsers(IntegrationTestCase):
 	def test_guest_passes_on_allowed_public_endpoint(self):
 		self.run_hook_as("Guest", "/api/method/ping")
 
+	def test_guest_can_reach_only_the_endpoint_of_bridge(self):
+		self.run_hook_as("Guest", "/api/method/bridge.api.receive")
+		with self.assertRaises(frappe.AuthenticationError):
+			self.run_hook_as("Guest", "/api/method/bridge.api.other")
+
 	def test_guest_is_still_rejected_on_denied_api_path(self):
 		with self.assertRaises(frappe.AuthenticationError) as context:
 			self.run_hook_as("Guest", DENIED_API_PATH)
