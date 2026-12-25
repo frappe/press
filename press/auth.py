@@ -19,6 +19,7 @@ REALTIME_PATH = "/api/method/frappe.realtime."
 
 
 ALLOWED_PATHS = [
+	"/api/method/bridge.api.receive",
 	"/api/method/create-site-migration",
 	"/api/method/create-version-upgrade",
 	"/api/method/migrate-to-private-bench",
