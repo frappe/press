@@ -33,7 +33,7 @@ class SiteEncryptionKeyRotation(Document):
 		agent_job: DF.Link | None
 		old_backup_encryption_key: DF.Password | None
 		old_encryption_key: DF.Password | None
-		site: DF.Link
+		site: DF.Data
 		status: DF.Literal["Running", "Success", "Failure"]
 	# end: auto-generated types
 
@@ -101,6 +101,12 @@ class SiteEncryptionKeyRotation(Document):
 		if site.status == "Suspended":
 			# The job turned maintenance mode off when it ended
 			site.update_site_config({"maintenance_mode": 1})
+
+
+def rename_site(old: str, new: str):
+	"""Reads first: Frappe's own update of a Link field locks other sites' rotations until the rename ends."""
+	for name in frappe.get_all("Site Encryption Key Rotation", {"site": old}, pluck="name"):
+		frappe.db.set_value("Site Encryption Key Rotation", name, "site", new, update_modified=False)
 
 
 def has_running_rotation(site: str) -> bool:

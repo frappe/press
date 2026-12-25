@@ -1586,8 +1586,11 @@ class Site(Document, TagHelpers):
 	@site_action(["Active", "Broken", "Inactive"])
 	def rotate_encryption_key(self, reset_login_secrets: bool = False) -> dict:
 		self.check_can_change_encryption_key()
+		saved_secrets = SavedSecrets(self)
+		# Read once, before anything can wait for a lock, so the list can't expire or change on the way
+		checklist = saved_secrets.get_cached_checklist()
 		if reset_login_secrets:
-			SavedSecrets(self).check_list_is_ready()
+			saved_secrets.check_list_is_ready(checklist)
 		# Lock the site until this request commits, so only one rotation can start
 		status = frappe.db.get_value("Site", self.name, "status", for_update=True)
 		if status not in ("Active", "Broken", "Inactive"):
@@ -1595,7 +1598,7 @@ class Site(Document, TagHelpers):
 
 		rotation = frappe.get_doc({"doctype": "Site Encryption Key Rotation", "site": self.name})
 		rotation.insert(ignore_permissions=True)
-		checklist_saved = SavedSecrets(self).save_checklist(rotation.name)
+		checklist_saved = saved_secrets.save_checklist(rotation.name, checklist)
 		reason = "Change encryption key"
 		if reset_login_secrets:
 			reason += ", and reset API secrets and two-factor login"
@@ -1606,7 +1609,7 @@ class Site(Document, TagHelpers):
 		if reset_login_secrets:
 			# Last, because press can't undo it if a later step fails. The job is sent after the commit,
 			# so an error here also stops the key change.
-			SavedSecrets(self).reset_login_secrets()
+			saved_secrets.reset_login_secrets()
 		return {"job": rotation.agent_job, "checklist_saved": checklist_saved}
 
 	@dashboard_whitelist()
@@ -1626,6 +1629,11 @@ class Site(Document, TagHelpers):
 	def download_saved_secrets(self, job: str | None = None) -> dict:
 		self.check_can_change_encryption_key()
 		return SavedSecrets(self).get_checklist(job)
+
+	def after_rename(self, old: str, new: str, merge: bool = False):
+		from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import rename_site
+
+		rename_site(old, new)
 
 	def check_can_change_encryption_key(self):
 		if not self.can_rotate_secrets():
