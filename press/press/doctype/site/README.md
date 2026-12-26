@@ -40,3 +40,4 @@ The `site/` folder contains several focused modules:
 - `site_usages.py` — CPU/disk usage tracking
 - `sync.py` — setup wizard status sync
 - `saas_pool.py` / `saas_site.py` — SaaS trial pool management
+- `expired_trials.py` — hourly job that suspends sites whose trial ended without a paid plan
