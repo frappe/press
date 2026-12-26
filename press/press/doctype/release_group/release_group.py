@@ -521,7 +521,17 @@ class ReleaseGroup(Document, TagHelpers):
 			frappe.delete_doc("Deploy Candidate", candidate.name)
 
 	def before_save(self):
+		self.set_pulse_api_key()
 		self.update_common_site_config_preview()
+
+	def set_pulse_api_key(self):
+		"""Sites send telemetry to Pulse only when their bench has this key."""
+		if not self.is_this_version_or_above(15):
+			return
+		if any(row.key == "pulse_api_key" for row in self.common_site_config_table):
+			return
+		if key := frappe.db.get_single_value("Press Settings", "pulse_api_key"):
+			self.append("common_site_config_table", {"key": "pulse_api_key", "value": key, "type": "String"})
 
 	def update_common_site_config_preview(self):
 		"""Regenerates rg.common_site_config on each rg.before_save
