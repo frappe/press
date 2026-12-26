@@ -24,13 +24,13 @@ class TestSecurityIncident(FrappeTestCase):
 		self.assertTrue(doc.site_database_scanned)
 		self.assertTrue(doc.api_key_created)
 		self.assertFalse(doc.database_dumped)
-		self.assertEqual(doc.status, "Frappe to Notify")
+		self.assertEqual(doc.status, "Uncommunicated")
 		self.assertTrue(doc.status_changed_on)
 		self.assertFalse(doc.notified_on)
 
-	def test_notified_on_is_set_when_status_leaves_frappe_to_notify(self):
+	def test_notified_on_is_set_when_status_leaves_uncommunicated(self):
 		doc = create_incident(create_test_site().name)
-		doc.status = "Customer to Reply"
+		doc.status = "Awaiting Customer Acknowledgement"
 		doc.save()
 
 		self.assertEqual(str(doc.notified_on), frappe.utils.today())
@@ -44,7 +44,7 @@ class TestSecurityIncident(FrappeTestCase):
 		doc.save()
 		self.assertEqual(str(doc.status_changed_on), "2026-12-24 10:00:00")
 
-		doc.status = "Frappe to Act"
+		doc.status = "Awaiting Our Acknowledgement"
 		doc.save()
 		self.assertGreater(doc.status_changed_on, frappe.utils.get_datetime("2026-12-24 10:00:00"))
 
