@@ -132,6 +132,7 @@ class SiteSecurityIncident(Document):
 				"incident_page": INCIDENT_PAGE,
 				"customer_name": self.get_customer_name(recipients),
 				"sender_name": frappe.utils.get_fullname(),
+				"sender_email": frappe.db.get_value("User", frappe.session.user, "email"),
 			},
 		)
 		return {

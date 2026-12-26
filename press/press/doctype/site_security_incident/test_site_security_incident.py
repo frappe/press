@@ -113,6 +113,7 @@ class TestSiteSecurityIncident(FrappeTestCase):
 
 		self.assertIn("Hi Asha &lt;b&gt;Rao&lt;/b&gt;,", message)
 		self.assertIn(frappe.utils.get_fullname(), message)
+		self.assertIn(frappe.db.get_value("User", frappe.session.user, "email"), message)
 
 	def test_email_draft_without_breaches_does_not_claim_access(self):
 		message = create_incident(create_test_site().name).get_email_draft()["message"]
