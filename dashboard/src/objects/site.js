@@ -102,6 +102,7 @@ export default {
 		isSetupWizardComplete: 'is_setup_wizard_complete',
 		reinstall: 'reinstall',
 		rotateDatabasePassword: 'rotate_database_password', // pragma: allowlist secret
+		resetUserPasswords: 'reset_user_passwords', // pragma: allowlist secret
 		restoreTables: 'restore_tables',
 		removeDomain: 'remove_domain',
 		redirectToPrimary: 'set_redirect',
