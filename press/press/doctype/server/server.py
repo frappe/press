@@ -3076,7 +3076,6 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			if domain.domain == self.domain and self.doctype == "Proxy Server":
 				# self.domain certs are symlinks
 				continue
-<<<<<<< HEAD
 			certificate_name = frappe.db.get_value(
 				"TLS Certificate", {"wildcard": True, "domain": domain.domain}, "name"
 			)
@@ -3085,9 +3084,6 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			if not (certificate.private_key and certificate.full_chain and certificate.intermediate_chain):
 				continue
 
-=======
-			certificate = frappe.get_doc("TLS Certificate", {"wildcard": True, "domain": domain.domain})
->>>>>>> e23d889 (fix(agent-job): Refer to certificates by name)
 			wildcard_domains.append(
 				{
 					"domain": domain.domain,
