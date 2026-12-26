@@ -1,0 +1,281 @@
+{
+ "actions": [],
+ "autoname": "field:site",
+ "creation": "2026-12-26 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "site",
+  "team",
+  "column_break_site",
+  "status",
+  "status_changed_on",
+  "notified_on",
+  "first_seen",
+  "last_seen",
+  "confidence",
+  "incident_section",
+  "breaches",
+  "frappe_remediation_section",
+  "sessions_revoked",
+  "scripts_disabled",
+  "api_keys_revoked",
+  "admin_password_reset",
+  "column_break_frappe_remediation",
+  "admin_api_keys_reset",
+  "database_users_removed",
+  "direct_db_access_revoked",
+  "bench_ssh_disabled",
+  "customer_remediation_section",
+  "third_party_credentials_revoked",
+  "third_party_usage_reviewed",
+  "encryption_key_rotated",
+  "column_break_customer_remediation",
+  "site_credentials_updated",
+  "user_passwords_changed",
+  "site_reviewed",
+  "notes_section",
+  "evidence",
+  "notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "site",
+   "fieldtype": "Link",
+   "label": "Site",
+   "options": "Site",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "team",
+   "fieldtype": "Link",
+   "label": "Team",
+   "options": "Team",
+   "fetch_from": "site.team",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_site",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Uncommunicated\nAwaiting Customer Acknowledgement\nAwaiting Our Acknowledgement\nClosed",
+   "default": "Uncommunicated",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Goes back and forth between Awaiting Customer Acknowledgement and Awaiting Our Acknowledgement until Closed."
+  },
+  {
+   "fieldname": "status_changed_on",
+   "fieldtype": "Datetime",
+   "label": "Status Changed On",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "notified_on",
+   "fieldtype": "Date",
+   "label": "Notified On",
+   "depends_on": "eval:doc.status != \"Uncommunicated\"",
+   "description": "Filled with today's date when the status leaves Uncommunicated."
+  },
+  {
+   "fieldname": "first_seen",
+   "fieldtype": "Datetime",
+   "label": "First Seen"
+  },
+  {
+   "fieldname": "last_seen",
+   "fieldtype": "Datetime",
+   "label": "Last Seen"
+  },
+  {
+   "fieldname": "confidence",
+   "fieldtype": "Select",
+   "label": "Confidence",
+   "options": "Confirmed\nProbable\nInference",
+   "default": "Confirmed",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "incident_section",
+   "fieldtype": "Section Break",
+   "label": "Breaches"
+  },
+  {
+   "fieldname": "breaches",
+   "fieldtype": "Table",
+   "label": "Breaches",
+   "options": "Site Security Incident Breach",
+   "description": "One row for each event, in the order it happened."
+  },
+  {
+   "fieldname": "frappe_remediation_section",
+   "fieldtype": "Section Break",
+   "label": "Remediation by Frappe"
+  },
+  {
+   "fieldname": "sessions_revoked",
+   "fieldtype": "Check",
+   "label": "Sessions Revoked",
+   "default": "0"
+  },
+  {
+   "fieldname": "scripts_disabled",
+   "fieldtype": "Check",
+   "label": "Attacker Scripts Disabled",
+   "default": "0"
+  },
+  {
+   "fieldname": "api_keys_revoked",
+   "fieldtype": "Check",
+   "label": "Attacker API Keys Revoked",
+   "default": "0"
+  },
+  {
+   "fieldname": "admin_password_reset",
+   "fieldtype": "Check",
+   "label": "Administrator Password Reset",
+   "default": "0"
+  },
+  {
+   "fieldname": "column_break_frappe_remediation",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "admin_api_keys_reset",
+   "fieldtype": "Check",
+   "label": "Administrator API Keys Reset",
+   "default": "0"
+  },
+  {
+   "fieldname": "database_users_removed",
+   "fieldtype": "Check",
+   "label": "Database Users Removed",
+   "default": "0"
+  },
+  {
+   "fieldname": "direct_db_access_revoked",
+   "fieldtype": "Check",
+   "label": "Direct Database Connections Revoked",
+   "default": "0"
+  },
+  {
+   "fieldname": "bench_ssh_disabled",
+   "fieldtype": "Check",
+   "label": "Bench SSH Access Disabled",
+   "default": "0"
+  },
+  {
+   "fieldname": "customer_remediation_section",
+   "fieldtype": "Section Break",
+   "label": "Remediation by Customer",
+   "description": "Steps from the incident page. The email lists only the steps not ticked here."
+  },
+  {
+   "fieldname": "third_party_credentials_revoked",
+   "fieldtype": "Check",
+   "label": "Third-Party Credentials Revoked",
+   "default": "0"
+  },
+  {
+   "fieldname": "third_party_usage_reviewed",
+   "fieldtype": "Check",
+   "label": "Third-Party Usage and Billing Reviewed",
+   "default": "0"
+  },
+  {
+   "fieldname": "encryption_key_rotated",
+   "fieldtype": "Check",
+   "label": "Encryption Key Rotated",
+   "default": "0"
+  },
+  {
+   "fieldname": "column_break_customer_remediation",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "site_credentials_updated",
+   "fieldtype": "Check",
+   "label": "Site Credentials Updated",
+   "default": "0"
+  },
+  {
+   "fieldname": "user_passwords_changed",
+   "fieldtype": "Check",
+   "label": "User Passwords Changed",
+   "default": "0"
+  },
+  {
+   "fieldname": "site_reviewed",
+   "fieldtype": "Check",
+   "label": "Site Reviewed for Unauthorised Changes",
+   "default": "0"
+  },
+  {
+   "fieldname": "notes_section",
+   "fieldtype": "Section Break",
+   "label": "Evidence and Notes"
+  },
+  {
+   "fieldname": "evidence",
+   "fieldtype": "Small Text",
+   "label": "Evidence",
+   "description": "Where the proof is, for example a findings entry or Agent Job. No secrets, tokens or raw log records."
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Text Editor",
+   "label": "Notes"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-27 00:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Press",
+ "name": "Site Security Incident",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Press Security Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "site",
+ "track_changes": 1,
+ "naming_rule": "By fieldname"
+}
