@@ -106,7 +106,9 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		self.assertIn('href="https://support.frappe.io"', message)
 		self.assertIn('href="mailto:security@frappe.io"', message)
 		self.assertIn('<p style="margin: 0 0 16px 0">', message)
-		self.assertIn("<b>Please reply to confirm:</b>", message)
+		self.assertIn(
+			'<p style="margin: 24px 0 8px 0"><strong>Please reply to confirm:</strong></p>', message
+		)
 		self.assertIn(frappe.db.get_value("Team", site.team, "user"), draft["recipients"])
 
 	def test_email_draft_greets_team_owner_and_is_signed_by_sender(self):
@@ -177,3 +179,31 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		self.assertEqual(breaches[0]["seen_at"], "23 Dec, 10:10 and 10:20; 24 Dec, 00:05")
 		self.assertEqual(breaches[1]["seen_at"], "23 Dec, 10:15")
 		self.assertEqual(doc.get_email_draft()["message"].count("generated API keys"), 1)
+
+	def test_text_draft_is_markdown_for_review(self):
+		doc = create_incident(
+			create_test_site().name,
+			breaches=[{"breach_type": "Site Config Read", "seen_at": "2026-12-23 18:00:00"}],
+			sessions_revoked="Completed",
+		)
+
+		draft = doc.get_text_draft()
+		message = draft["message"]
+
+		self.assertEqual(draft["recipients"], doc.get_email_draft()["recipients"])
+		self.assertNotIn("<p", message)
+		self.assertNotIn("\n\n\n", message)
+		self.assertIn("- **23 Dec, 18:00:** The attacker read your site config", message)
+		self.assertIn("- We logged out all sessions on your site.", message)
+		self.assertIn("1. Change the login passwords of all users", message)
+		self.assertIn("[security@frappe.io](mailto:security@frappe.io)", message)
+
+	def test_edited_text_draft_renders_into_email_layout(self):
+		doc = create_incident(create_test_site().name)
+
+		html = doc.render_email_html("Hi Asha,\n\n**What we have done**\n\n- Reset the encryption_key\n")
+
+		self.assertIn('<p style="margin: 0 0 16px 0">Hi Asha,</p>', html)
+		self.assertIn('<p style="margin: 24px 0 8px 0"><strong>What we have done</strong></p>', html)
+		self.assertIn("<li>Reset the encryption_key</li>", html)
+		self.assertIn("from-markdown", html)
