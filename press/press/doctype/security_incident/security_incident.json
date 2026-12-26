@@ -9,6 +9,7 @@
   "team",
   "column_break_site",
   "status",
+  "status_changed_on",
   "first_seen",
   "last_seen",
   "confidence",
@@ -71,11 +72,19 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "Uncommunicated\nAwaiting Acknowledgement\nAcknowledged\nClosed",
-   "default": "Uncommunicated",
+   "options": "Frappe to Notify\nCustomer to Reply\nFrappe to Act\nClosed",
+   "default": "Frappe to Notify",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "description": "Whose move it is. Goes back and forth between Customer to Reply and Frappe to Act until Closed."
+  },
+  {
+   "fieldname": "status_changed_on",
+   "fieldtype": "Datetime",
+   "label": "Status Changed On",
+   "read_only": 1,
+   "in_list_view": 1
   },
   {
    "fieldname": "first_seen",
@@ -256,8 +265,8 @@
    "fieldname": "notified_on",
    "fieldtype": "Date",
    "label": "Notified On",
-   "depends_on": "eval:doc.status != \"Uncommunicated\"",
-   "description": "Filled with today's date when the status leaves Uncommunicated."
+   "depends_on": "eval:doc.status != \"Frappe to Notify\"",
+   "description": "Filled with today's date when the status leaves Frappe to Notify."
   },
   {
    "fieldname": "notes_section",
@@ -278,7 +287,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-26 20:00:00.000000",
+ "modified": "2026-12-26 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Press",
  "name": "Security Incident",
