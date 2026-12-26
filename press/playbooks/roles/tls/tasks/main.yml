@@ -1,25 +1,37 @@
 ---
-- name: Setup Agent TLS (Private Key)
+- name: Create Agent TLS Work Directories
+  file:
+    path: "/home/frappe/agent/tls/{{ item }}"
+    state: directory
+    owner: frappe
+    group: frappe
+    mode: 0700
+  loop:
+    - new
+    - old
+
+- name: Copy New Agent TLS (Private Key)
   become: yes
   become_user: frappe
   copy:
     content: "{{ certificate_private_key }}"
-    dest: /home/frappe/agent/tls/privkey.pem
+    dest: /home/frappe/agent/tls/new/privkey.pem
 
-- name: Setup Agent TLS (Full Chain)
+- name: Copy New Agent TLS (Full Chain)
   become: yes
   become_user: frappe
   copy:
     content: "{{ certificate_full_chain }}"
-    dest: /home/frappe/agent/tls/fullchain.pem
+    dest: /home/frappe/agent/tls/new/fullchain.pem
 
-- name: Setup Agent TLS (Intermediate Chain)
+- name: Copy New Agent TLS (Intermediate Chain)
   become: yes
   become_user: frappe
   copy:
     content: "{{ certificate_intermediate_chain }}"
-    dest: /home/frappe/agent/tls/chain.pem
+    dest: /home/frappe/agent/tls/new/chain.pem
 
+<<<<<<< HEAD
 - name: Reload NGINX
   command: nginx -s reload
   ignore_errors: yes
@@ -30,6 +42,34 @@
     name: nginx
     state: restarted
   when: nginx_reload is failed
+=======
+- name: Back Up Agent TLS
+  become: yes
+  become_user: frappe
+  command: cp privkey.pem fullchain.pem chain.pem old/
+  args:
+    chdir: /home/frappe/agent/tls
+
+# One command, so that a lost connection cannot leave a key without its certificate
+- name: Install Agent TLS
+  shell: cp new/*.pem . && nginx -t || { cp old/*.pem .; exit 1; }
+  args:
+    chdir: /home/frappe/agent/tls
+
+# Starts NGINX if it is down. Do not restart it: if the start fails, all sites go down
+- name: Reload NGINX
+  service:
+    name: nginx
+    state: reloaded
+
+- name: Remove Agent TLS Work Directories
+  file:
+    path: "/home/frappe/agent/tls/{{ item }}"
+    state: absent
+  loop:
+    - new
+    - old
+>>>>>>> 1294f8b (fix(tls): Keep nginx up when a certificate push fails)
 
 - name: Copy ProxySQL TLS (Private Key)
   copy:
