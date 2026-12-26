@@ -20,7 +20,7 @@ RESPONSE_ACTIONS = {
 	"bench_ssh_disabled": "We turned off SSH access to your bench for now.",
 }
 
-# Customer steps in the order to do them. Ticked steps are left out of the email.
+# Customer steps in the order to do them. Only Pending steps go in the email.
 CUSTOMER_STEPS = {
 	"user_passwords_changed": "Change the login passwords of all users, starting with Administrator and System Manager users. Use long, unique passwords. Then log out all users from all sessions, so that a stolen session stops working.",  # pragma: allowlist secret
 	"third_party_credentials_revoked": "Revoke all saved credentials at each provider, then create new ones. Start with AI providers and payment gateways, then chat, email, cloud storage, GitHub and other integrations. Deleting a key only from your site does not cancel it.",
@@ -54,33 +54,33 @@ class SiteSecurityIncident(Document):
 			SiteSecurityIncidentBreach,
 		)
 
-		admin_api_keys_reset: DF.Check
-		admin_password_reset: DF.Check
-		api_keys_revoked: DF.Check
-		bench_ssh_disabled: DF.Check
+		admin_api_keys_reset: DF.Literal["Pending", "Completed", "Not Required"]
+		admin_password_reset: DF.Literal["Pending", "Completed", "Not Required"]
+		api_keys_revoked: DF.Literal["Pending", "Completed", "Not Required"]
+		bench_ssh_disabled: DF.Literal["Pending", "Completed", "Not Required"]
 		breaches: DF.Table[SiteSecurityIncidentBreach]
 		confidence: DF.Literal["Confirmed", "Probable", "Inference"]
-		database_users_removed: DF.Check
-		direct_db_access_revoked: DF.Check
-		encryption_key_rotated: DF.Check
+		database_users_removed: DF.Literal["Pending", "Completed", "Not Required"]
+		direct_db_access_revoked: DF.Literal["Pending", "Completed", "Not Required"]
+		encryption_key_rotated: DF.Literal["Pending", "Completed", "Not Required"]
 		evidence: DF.SmallText | None
 		first_seen: DF.Datetime | None
 		last_seen: DF.Datetime | None
 		notes: DF.TextEditor | None
 		notified_on: DF.Date | None
-		scripts_disabled: DF.Check
-		sessions_revoked: DF.Check
+		scripts_disabled: DF.Literal["Pending", "Completed", "Not Required"]
+		sessions_revoked: DF.Literal["Pending", "Completed", "Not Required"]
 		site: DF.Link
-		site_credentials_updated: DF.Check
-		site_reviewed: DF.Check
+		site_credentials_updated: DF.Literal["Pending", "Completed", "Not Required"]
+		site_reviewed: DF.Literal["Pending", "Completed", "Not Required"]
 		status: DF.Literal[
 			"Uncommunicated", "Awaiting Customer Acknowledgement", "Awaiting Our Acknowledgement", "Closed"
 		]
 		status_changed_on: DF.Datetime | None
 		team: DF.Link | None
-		third_party_credentials_revoked: DF.Check
-		third_party_usage_reviewed: DF.Check
-		user_passwords_changed: DF.Check
+		third_party_credentials_revoked: DF.Literal["Pending", "Completed", "Not Required"]
+		third_party_usage_reviewed: DF.Literal["Pending", "Completed", "Not Required"]
+		user_passwords_changed: DF.Literal["Pending", "Completed", "Not Required"]
 	# end: auto-generated types
 
 	def validate(self):
@@ -127,8 +127,14 @@ class SiteSecurityIncident(Document):
 				"last_seen": self.last_seen
 				and frappe.utils.format_datetime(self.last_seen, EMAIL_TIME_FORMAT),
 				"timezone": "IST" if timezone == "Asia/Kolkata" else timezone,
-				"actions": [_(text) for field, text in RESPONSE_ACTIONS.items() if self.get(field)],
-				"steps": [_(text) for field, text in CUSTOMER_STEPS.items() if not self.get(field)],
+				"actions": [
+					_(text) for field, text in RESPONSE_ACTIONS.items() if self.get(field) == "Completed"
+				],
+				"steps": [
+					_(text)
+					for field, text in CUSTOMER_STEPS.items()
+					if self.get(field) not in ("Completed", "Not Required")
+				],
 				"incident_page": INCIDENT_PAGE,
 				"customer_name": self.get_customer_name(recipients),
 				"sender_name": frappe.utils.get_fullname(),
