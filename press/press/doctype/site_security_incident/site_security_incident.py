@@ -7,6 +7,7 @@ import re
 
 import frappe
 from frappe import _
+from frappe.email.email_body import get_formatted_html
 from frappe.model.document import Document
 
 INCIDENT_PAGE = "https://docs.frappe.io/cloud/security-incident-2026-12-23"
@@ -131,6 +132,11 @@ class SiteSecurityIncident(Document):
 		"""The email HTML for a Markdown message, such as an edited get_text_draft message."""
 		self.check_permission("email")
 		return markdown_to_email_html(message)
+
+	@frappe.whitelist()
+	def preview_email(self, message: str) -> str:
+		"""The email as the customer gets it. Frappe adds the styles from email.css only on send."""
+		return get_formatted_html(self.name, self.render_email_html(message))
 
 	@frappe.whitelist()
 	def get_email_draft(self) -> dict:
