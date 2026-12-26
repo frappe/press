@@ -114,7 +114,8 @@ export function getPatchesTab(forBench: boolean) {
 					{
 						label: 'Delete',
 						condition: () =>
-							canManageApps(doc.doc) && row.status === 'Not Applied',
+							canManageApps(doc.doc) &&
+							['Not Applied', 'Failed'].includes(row.status),
 						onClick: () => {
 							confirmDialog({
 								title: 'Delete Patch',
