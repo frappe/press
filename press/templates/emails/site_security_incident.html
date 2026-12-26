@@ -1,76 +1,89 @@
-<p>Hi,</p>
+{% extends "templates/emails/base.html" %} {% import
+"templates/emails/macros.html" as utils %} {% block content %}
 
-<p>
-	We are writing about the security incident on Frappe Cloud on 23 and 24 December 2026, and
-	what we found on your site <b>{{ site }}</b>.
-</p>
+<td class="text-base leading-6 text-gray-900">
+	<div class="p-8 bg-white from-markdown">
+		<p class="mb-4">Hi{% if customer_name %} {{ customer_name | e }}{% endif %},</p>
 
-<p><b>What happened</b></p>
-<p>
-	On 23 December, an attacker used security flaws in our software to get into our internal
-	systems, and from there into Frappe Cloud servers and customer sites. The activity was highly
-	automated. The main goal appears to have been stealing secrets, especially API keys for AI
-	providers. We have found no sign of ransomware or deleted databases.
-</p>
+		<p class="mb-4">
+			{% if breaches %}
+			An attacker {{ "reached" if confirmed else "may have accessed" }} your site <b>{{ site }}</b> on
+			{{ incident_date }}{% if secrets_read %} and read passwords and API secrets saved in it{% endif %}.
+			{% else %}
+			An attacker got into Frappe Cloud on {{ incident_date }}. We found no activity aimed at your site
+			<b>{{ site }}</b> in particular, but the attacker scanned site databases across our regions.
+			{% endif %}
+			{% if steps %}Please follow the steps below as soon as possible.{% endif %}
+		</p>
 
-<p><b>What we found on your site</b></p>
-{% if breaches %}
-<p>In the order it happened:</p>
-{% if not confirmed %}
-<p>Our logs suggest the following. We cannot confirm every item.</p>
-{% endif %}
-<ol>
-	{% for breach in breaches %}
-	<li>
-		<b>{{ breach.label }}</b>{% if breach.seen_at %} ({{ breach.seen_at }}){% endif %}:
-		{{ breach.explanation }}
-	</li>
-	{% endfor %}
-</ol>
-{% else %}
-<p>
-	We found no activity aimed at your site in particular. The attacker scanned site databases
-	across our regions, so please still treat your site as affected.
-</p>
-{% endif %}
-{% if first_seen and last_seen %}
-<p>We saw this activity from {{ first_seen }} to {{ last_seen }} ({{ timezone }}).</p>
-{% elif first_seen %}
-<p>We first saw this activity at {{ first_seen }} ({{ timezone }}).</p>
-{% endif %}
+		{% if breaches %}
+		<p class="mt-6 mb-2"><b>What happened (times in {{ timezone }})</b></p>
+		<ul class="mb-4">
+			{% for breach in breaches %}
+			<li>{% if breach.seen_at %}<b>{{ breach.seen_at }}:</b> {% endif %}{{ breach.explanation }}</li>
+			{% endfor %}
+		</ul>
+		{% if last_seen %}
+		<p class="mb-4">The last activity we saw from the attacker on your site was on {{ last_seen }}.</p>
+		{% endif %}
+		{% if not confirmed %}
+		<p class="mb-4">This is what our logs suggest. We cannot confirm every item.</p>
+		{% endif %}
+		{% endif %}
+		<p class="mb-4">
+			{% if breaches %}
+			Our logs do not show the content of requests, so we cannot tell you exactly which secrets the
+			attacker read.
+			{% endif %}
+			Please treat every password and secret saved in your site as stolen.
+		</p>
 
-{% if actions %}
-<p><b>What we have done</b></p>
-<ul>
-	{% for action in actions %}
-	<li>{{ action }}</li>
-	{% endfor %}
-</ul>
-{% endif %}
+		{% if actions %}
+		<p class="mt-6 mb-2"><b>What we have done</b></p>
+		<ul class="mb-4">
+			{% for action in actions %}
+			<li>{{ action }}</li>
+			{% endfor %}
+		</ul>
+		{% endif %}
 
-{% if steps %}
-<p><b>What you need to do</b></p>
-<p>Containment does not cancel secrets that were already copied. In order of priority, please:</p>
-<ol>
-	{% for step in steps %}
-	<li>{{ step }}</li>
-	{% endfor %}
-</ol>
-{% else %}
-<p>Thank you for completing every step on our incident page.</p>
-{% endif %}
-<p>
-	Please do not change <code>db_password</code>, as this can break your site. The steps are
-	explained in detail on our incident page:
-	<a href="{{ incident_page }}">{{ incident_page }}</a>.
-</p>
+		{% if steps %}
+		<p class="mt-6 mb-2"><b>What you need to do</b></p>
+		<ol class="mb-4">
+			{% for step in steps %}
+			<li>{{ step }}</li>
+			{% endfor %}
+		</ol>
+		<p class="mb-4">
+			Detailed steps are on our incident page:
+			<a class="link" href="{{ incident_page }}">{{ incident_page }}</a>
+		</p>
+		{% else %}
+		<p class="mb-4">
+			Thank you for completing every step on our incident page:
+			<a class="link" href="{{ incident_page }}">{{ incident_page }}</a>
+		</p>
+		{% endif %}
 
-<p>
-	Please reply to this email to confirm that you have received it, or to ask us for help with
-	any of these steps.
-</p>
+		<p class="mb-2">Please reply to confirm:</p>
+		<ul class="mb-4">
+			<li>that you received this email{% if steps %}, and when you have completed these steps{% endif %}</li>
+			<li>if you noticed anything unusual on your site or with your providers since 23 December</li>
+		</ul>
 
-<p>
-	We sincerely apologise for the concern and extra work this causes.<br />
-	Frappe Cloud Security
-</p>
+		<p class="mb-4">
+			If you need help with any step, reply here or write to
+			<a class="link" href="mailto:security@frappe.io">security@frappe.io</a>. We are sorry for the
+			concern and extra work this causes.
+		</p>
+		{{ utils.separator() }}
+		<p class="mb-4">Regards,</p>
+		<p class="m-0">
+			<b>{{ sender_name | e }}</b><br />
+			<a class="text-sm text-gray-600" href="mailto:{{ sender_email | e }}">{{ sender_email | e }}</a><br />
+			<span class="text-sm text-gray-600">Frappe</span>
+		</p>
+	</div>
+</td>
+
+{% endblock %}
