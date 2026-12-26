@@ -200,6 +200,7 @@ class AgentJob(Document):
 				return
 
 			data = json.loads(self.request_data)
+			add_certificate_files(data)
 			files = json.loads(self.request_files)
 
 			self.job_id = agent.request(self.request_method, self.request_path, data, files, agent_job=self)[
@@ -460,6 +461,14 @@ class AgentJob(Document):
 	@property
 	def on_public_server(self):
 		return bool(frappe.db.get_value(self.server_type, self.server, "public"))
+
+
+def add_certificate_files(data: dict | list[dict]):
+	"""Request data stores only the certificate name, so that no private key stays in the job."""
+	for host in data if isinstance(data, list) else [data]:
+		if isinstance(host, dict) and "tls_certificate" in host:
+			certificate = frappe.get_doc("TLS Certificate", host.pop("tls_certificate"))
+			host["certificate"] = certificate.get_agent_files()
 
 
 def job_detail(job):

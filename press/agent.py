@@ -698,15 +698,10 @@ class Agent:
 		)
 
 	def new_host(self, domain):
-		certificate = frappe.get_doc("TLS Certificate", domain.tls_certificate)
 		data = {
 			"name": domain.domain,
 			"target": domain.site,
-			"certificate": {
-				"privkey.pem": certificate.get_private_key(),
-				"fullchain.pem": certificate.full_chain,
-				"chain.pem": certificate.intermediate_chain,
-			},
+			"tls_certificate": domain.tls_certificate,
 		}
 		return self.create_agent_job(
 			"Add Host to Proxy", "proxy/hosts", data, host=domain.domain, site=domain.site

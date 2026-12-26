@@ -26,6 +26,7 @@ from frappe.utils import cstr
 from frappe.utils import now_datetime as now
 
 from press.press.doctype.ansible_play.ansible_play import AnsiblePlay
+from press.utils.redact import REDACTED
 
 if typing.TYPE_CHECKING:
 	from press.press.doctype.agent_job.agent_job import AgentJob
@@ -287,7 +288,7 @@ class Ansible:
 				"doctype": "Ansible Play",
 				"server_type": self.server.doctype,
 				"server": self.server.name,
-				"variables": json.dumps(self.variables, indent=4),
+				"variables": json.dumps(mask_private_keys(self.variables), indent=4),
 				"playbook": self.playbook,
 				"play": play.get_name(),
 			}
@@ -307,6 +308,13 @@ class Ansible:
 				).insert(ignore_permissions=True)
 				self.tasks.setdefault(role.get_name(), {})[task.name] = task_doc.name
 				self.task_list.append(task_doc.name)
+
+
+def mask_private_keys(variables: dict) -> dict:
+	return {
+		name: REDACTED if value and name.endswith("private_key") else value
+		for name, value in variables.items()
+	}
 
 
 def tasks_of(blocks: list[Block]) -> typing.Iterator[Task]:
