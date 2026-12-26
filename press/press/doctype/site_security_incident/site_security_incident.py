@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
+# cspell:ignore Uncommunicated
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
@@ -10,23 +12,33 @@ INCIDENT_PAGE = "https://docs.frappe.io/cloud/security-incident-2026-12-23"
 RESPONSE_ACTIONS = {
 	"sessions_revoked": "We logged out all sessions on your site.",
 	"scripts_disabled": "We disabled the Server Scripts that the attacker added.",
-	"api_keys_revoked": "We revoked the API keys that the attacker created.",
-	"admin_password_reset": "We reset the Administrator password. Use Login as Administrator from the dashboard to get in.",
-	"admin_api_keys_reset": "We reset the Administrator API keys. Integrations that used them need new keys.",
+	"api_keys_revoked": "We revoked the API keys that the attacker created.",  # pragma: allowlist secret
+	"admin_password_reset": "We reset the Administrator password. To get in, use Login as Administrator from the dashboard.",  # pragma: allowlist secret
+	"admin_api_keys_reset": "We reset the Administrator API keys. Integrations that used them need new keys.",  # pragma: allowlist secret
 	"database_users_removed": "We removed all database users. Create a new one in the dashboard if you need database access.",
 	"direct_db_access_revoked": "We revoked direct database connections and CDC.",
 	"bench_ssh_disabled": "We turned off SSH access to your bench for now.",
 }
 
-# Customer steps from the incident page, in its order of priority. Ticked steps are left out of the email.
+# Customer steps in the order to do them. Ticked steps are left out of the email.
 CUSTOMER_STEPS = {
-	"third_party_credentials_revoked": "Revoke third-party credentials at the provider, then create new ones. Start with AI providers, then payment gateways, email, cloud storage and GitHub. Removing a key only from your site does not cancel it.",
-	"third_party_usage_reviewed": "Check usage and billing on connected services since 23 December, especially AI providers, for activity you do not recognise.",
-	"encryption_key_rotated": "Change your site's encryption key with the Change encryption key action in the Frappe Cloud dashboard.",
-	"site_credentials_updated": "Enter the new credentials in Site Config, bench environment variables, Email Accounts, payment and integration settings, Flow Providers and other password fields.",
-	"user_passwords_changed": "Change the login passwords of all users, starting with Administrator and System Manager accounts, and turn on two-factor authentication.",
-	"site_reviewed": "Review your site since 23 December, for example in the Activity Log, for unknown users, new administrator roles, unfamiliar API keys and Server Scripts you did not create.",
+	"user_passwords_changed": "Change the login passwords of all users, starting with Administrator and System Manager users. Use long, unique passwords. Then log out all users from all sessions, so that a stolen session stops working.",  # pragma: allowlist secret
+	"third_party_credentials_revoked": "Revoke all saved credentials at each provider, then create new ones. Start with AI providers and payment gateways, then chat, email, cloud storage, GitHub and other integrations. Deleting a key only from your site does not cancel it.",
+	"third_party_usage_reviewed": "Check provider usage, billing and payment activity since 23 December for anything you do not recognise.",
+	"encryption_key_rotated": "Change your site's encryption key with the Change encryption key action in the Frappe Cloud dashboard, before you enter the new credentials in your site. Select the option to reset API secrets and two-factor login too.",
+	"site_credentials_updated": "Enter the new credentials in Site Config, bench environment variables, Email Accounts, payment and integration settings, Flow Providers and other password fields. Do not change db_password, as this can break your site.",
+	"site_reviewed": "Review Users, roles, API keys, Connected Apps and Server Scripts, and remove anything you do not recognise. Then turn on two-factor login, at least for System Manager users.",
 }
+
+# Breach types that mean the attacker read secrets saved in the site
+SECRET_BREACH_TYPES = {
+	"Site Database Scanned",
+	"Site Config Read",
+	"Stored Passwords and Secrets Read",
+	"Full Database Dump",
+}
+
+EMAIL_TIME_FORMAT = "d MMM, HH:mm"
 
 
 class SiteSecurityIncident(Document):
@@ -95,28 +107,48 @@ class SiteSecurityIncident(Document):
 		self.check_permission("email")
 		breaches = [
 			{
-				"label": _(row.breach_type),
 				"explanation": _(frappe.db.get_value("Security Breach Type", row.breach_type, "definition")),
-				"seen_at": row.seen_at and frappe.utils.format_datetime(row.seen_at),
+				"seen_at": row.seen_at and frappe.utils.format_datetime(row.seen_at, EMAIL_TIME_FORMAT),
 			}
 			for row in self.breaches
 		]
+		recipients = get_communication_info("Email", "Incident", "Site", self.site)
+		timezone = frappe.utils.get_system_timezone()
 		message = frappe.render_template(
 			"templates/emails/site_security_incident.html",
 			{
-				"site": self.site,
+				"site": self.get_site_label(),
+				"incident_date": frappe.utils.format_date(self.first_seen, "d MMMM yyyy")
+				if self.first_seen
+				else "23 December 2026",
 				"breaches": breaches,
+				"secrets_read": any(row.breach_type in SECRET_BREACH_TYPES for row in self.breaches),
 				"confirmed": self.confidence == "Confirmed",
-				"first_seen": self.first_seen and frappe.utils.format_datetime(self.first_seen),
-				"last_seen": self.last_seen and frappe.utils.format_datetime(self.last_seen),
-				"timezone": frappe.utils.get_system_timezone(),
+				"last_seen": self.last_seen
+				and frappe.utils.format_datetime(self.last_seen, EMAIL_TIME_FORMAT),
+				"timezone": "IST" if timezone == "Asia/Kolkata" else timezone,
 				"actions": [_(text) for field, text in RESPONSE_ACTIONS.items() if self.get(field)],
 				"steps": [_(text) for field, text in CUSTOMER_STEPS.items() if not self.get(field)],
 				"incident_page": INCIDENT_PAGE,
+				"customer_name": self.get_customer_name(recipients),
+				"sender_name": frappe.utils.get_fullname(),
+				"sender_email": frappe.db.get_value("User", frappe.session.user, "email"),
 			},
 		)
 		return {
-			"recipients": get_communication_info("Email", "Incident", "Site", self.site),
+			"recipients": recipients,
 			"subject": _("Security incident of 23-24 December 2026: what we found on {0}").format(self.site),
 			"message": message,
 		}
+
+	def get_customer_name(self, recipients: list[str]) -> str:
+		"""Name of the team's owner, or empty if the email doesn't go to them."""
+		owner = frappe.db.get_value("Team", self.team, "user")
+		if not owner or owner not in recipients:
+			return ""
+		names = frappe.db.get_value("User", owner, ["first_name", "last_name"]) or ()
+		return " ".join(name.strip() for name in names if name)
+
+	def get_site_label(self) -> str:
+		host_name = frappe.db.get_value("Site", self.site, "host_name")
+		return f"{host_name} ({self.site})" if host_name and host_name != self.site else self.site
