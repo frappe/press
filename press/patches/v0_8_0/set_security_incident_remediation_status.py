@@ -8,12 +8,12 @@ from press.press.doctype.site_security_incident.site_security_incident import (
 	RESPONSE_ACTIONS,
 )
 
+DOCTYPE = "Site Security Incident"
+
 
 def execute():
 	# Migrate turns the old checkbox values into the text "1" and "0".
 	for field in [*RESPONSE_ACTIONS, *CUSTOMER_STEPS]:
-		frappe.db.sql(
-			f"""update `tabSite Security Incident`
-			set `{field}` = if(`{field}` = '1', 'Completed', 'Pending')
-			where `{field}` in ('0', '1') or `{field}` is null"""
-		)
+		frappe.db.set_value(DOCTYPE, {field: "1"}, field, "Completed", update_modified=False)
+		frappe.db.set_value(DOCTYPE, {field: ("in", ["0", ""])}, field, "Pending", update_modified=False)
+		frappe.db.set_value(DOCTYPE, {field: ("is", "not set")}, field, "Pending", update_modified=False)
