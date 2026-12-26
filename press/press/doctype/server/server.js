@@ -249,6 +249,12 @@ frappe.ui.form.on('Server', {
 				true,
 				frm.doc.status == 'Active' && frm.doc.is_server_setup,
 			],
+			[
+				__('Force Cleanup Unused Files'),
+				'force_cleanup_unused_files',
+				true,
+				frm.doc.status == 'Active' && frm.doc.is_server_setup,
+			],
 			[__('Create Image'), 'create_image', true, frm.doc.status == 'Active'],
 			[__('Archive'), 'archive', true, frm.doc.status !== 'Archived'],
 			[
