@@ -12,8 +12,6 @@
   "last_seen",
   "confidence",
   "incident_section",
-  "all_breaches",
-  "breaches_section",
   "access_column",
   "admin_login_from_press",
   "stolen_login_used",
@@ -92,18 +90,6 @@
    "fieldname": "incident_section",
    "fieldtype": "Section Break",
    "label": "23–24 December 2026 Incident"
-  },
-  {
-   "fieldname": "all_breaches",
-   "fieldtype": "Check",
-   "label": "All Breaches of the 23–24 December 2026 Incident",
-   "default": "0",
-   "description": "Ticks every breach below. Unticking a breach unticks this."
-  },
-  {
-   "fieldname": "breaches_section",
-   "fieldtype": "Section Break",
-   "hide_border": 1
   },
   {
    "fieldname": "access_column",
