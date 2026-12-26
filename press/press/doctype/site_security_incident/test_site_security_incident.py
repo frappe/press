@@ -8,10 +8,10 @@ from press.press.doctype.site.test_site import create_test_site
 
 
 def create_incident(site, **kwargs):
-	return frappe.get_doc({"doctype": "Security Incident", "site": site, **kwargs}).insert()
+	return frappe.get_doc({"doctype": "Site Security Incident", "site": site, **kwargs}).insert()
 
 
-class TestSecurityIncident(FrappeTestCase):
+class TestSiteSecurityIncident(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 
@@ -62,3 +62,16 @@ class TestSecurityIncident(FrappeTestCase):
 				first_seen="2026-12-23 22:00:00",
 				last_seen="2026-12-23 18:00:00",
 			)
+
+	def test_email_draft_explains_only_ticked_breaches(self):
+		site = create_test_site()
+		doc = create_incident(site.name, site_config_read=1, confidence="Probable", sessions_revoked=1)
+
+		draft = doc.get_email_draft()
+
+		self.assertIn(site.name, draft["subject"])
+		self.assertIn("Site Config Read", draft["message"])
+		self.assertNotIn("Full Database Dump", draft["message"])
+		self.assertIn("We cannot confirm every item", draft["message"])
+		self.assertIn("We logged out all sessions", draft["message"])
+		self.assertIn(frappe.db.get_value("Team", site.team, "user"), draft["recipients"])
