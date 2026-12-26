@@ -6,7 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 
 
-class SecurityIncidentCommunication(Document):
+class SecurityIncident(Document):
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
 
@@ -23,7 +23,6 @@ class SecurityIncidentCommunication(Document):
 		backups_opened: DF.Check
 		bench_commands_run: DF.Check
 		confidence: DF.Literal["Confirmed", "Probable", "Inference"]
-		customer_notified: DF.Check
 		database_dumped: DF.Check
 		emails_read: DF.Check
 		evidence: DF.SmallText | None
@@ -39,6 +38,7 @@ class SecurityIncidentCommunication(Document):
 		site_config_read: DF.Check
 		site_database_scanned: DF.Check
 		sql_injection: DF.Check
+		status: DF.Literal["Uncommunicated", "Awaiting Acknowledgement", "Acknowledged", "Closed"]
 		stolen_login_used: DF.Check
 		stored_passwords_read: DF.Check
 		team: DF.Link | None
@@ -47,6 +47,11 @@ class SecurityIncidentCommunication(Document):
 
 	def validate(self):
 		self.validate_seen_window()
+		self.set_notified_on()
+
+	def set_notified_on(self):
+		if self.status != "Uncommunicated" and not self.notified_on:
+			self.notified_on = frappe.utils.today()
 
 	def validate_seen_window(self):
 		if self.first_seen and self.last_seen and self.last_seen < self.first_seen:

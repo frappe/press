@@ -1,6 +1,6 @@
 // Copyright (c) 2026, Frappe and contributors
 // For license information, please see license.txt
 
-// frappe.ui.form.on("Security Incident Communication", {
+// frappe.ui.form.on("Security Incident", {
 // 	refresh(frm) {},
 // });

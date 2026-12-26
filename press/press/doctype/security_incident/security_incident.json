@@ -8,6 +8,7 @@
   "site",
   "team",
   "column_break_site",
+  "status",
   "first_seen",
   "last_seen",
   "confidence",
@@ -36,7 +37,6 @@
   "scripts_disabled",
   "api_keys_revoked",
   "column_break_response",
-  "customer_notified",
   "notified_on",
   "notes_section",
   "evidence",
@@ -66,6 +66,16 @@
   {
    "fieldname": "column_break_site",
    "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Uncommunicated\nAwaiting Acknowledgement\nAcknowledged\nClosed",
+   "default": "Uncommunicated",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
   },
   {
    "fieldname": "first_seen",
@@ -243,17 +253,11 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "customer_notified",
-   "fieldtype": "Check",
-   "label": "Customer Notified",
-   "default": "0"
-  },
-  {
    "fieldname": "notified_on",
    "fieldtype": "Date",
    "label": "Notified On",
-   "depends_on": "customer_notified",
-   "mandatory_depends_on": "customer_notified"
+   "depends_on": "eval:doc.status != \"Uncommunicated\"",
+   "description": "Filled with today's date when the status leaves Uncommunicated."
   },
   {
    "fieldname": "notes_section",
@@ -274,10 +278,10 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-26 18:00:00.000000",
+ "modified": "2026-12-26 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Press",
- "name": "Security Incident Communication",
+ "name": "Security Incident",
  "owner": "Administrator",
  "permissions": [
   {
