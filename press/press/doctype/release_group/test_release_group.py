@@ -143,11 +143,21 @@ class TestReleaseGroup(FrappeTestCase):
 		older_group = create_test_release_group([app], frappe_version="Version 14")
 		self.assertNotIn("pulse_api_key", json.loads(older_group.common_site_config))
 
-	def test_saving_a_group_keeps_its_own_pulse_key(self):
+	def test_older_group_gets_the_pulse_key_once_when_it_is_saved(self):
 		frappe.db.set_single_value("Press Settings", "pulse_api_key", "")
 		group = create_test_release_group([create_test_app()], frappe_version="Version 15")
 		self.assertNotIn("pulse_api_key", json.loads(group.common_site_config))
 
+		frappe.db.set_single_value("Press Settings", "pulse_api_key", "test-pulse-key")
+		group.save()
+		group.reload()
+		group.save()
+		keys = [row.value for row in group.common_site_config_table if row.key == "pulse_api_key"]
+		self.assertEqual(keys, ["test-pulse-key"])
+
+	def test_saving_a_group_keeps_its_own_pulse_key(self):
+		frappe.db.set_single_value("Press Settings", "pulse_api_key", "")
+		group = create_test_release_group([create_test_app()], frappe_version="Version 15")
 		group.append("common_site_config_table", {"key": "pulse_api_key", "value": "own", "type": "String"})
 		frappe.db.set_single_value("Press Settings", "pulse_api_key", "test-pulse-key")
 		group.save()
