@@ -24,6 +24,7 @@ from press.api.client import dashboard_whitelist
 from press.api.server import usage
 from press.exceptions import ArchiveBenchError
 from press.overrides import get_permission_query_conditions_for_doctype
+from press.press.doctype.bench.bench_ssh import BenchSSH
 from press.press.doctype.bench_shell_log.bench_shell_log import (
 	ExecuteResult,
 	create_bench_shell_log,
@@ -617,10 +618,16 @@ class Bench(Document):
 		agent.add_ssh_user(self)
 
 	@frappe.whitelist()
-	def remove_ssh_user(self):
+	def remove_ssh_user(self, add_again: bool = False):
 		proxy_server = frappe.db.get_value("Server", self.server, "proxy_server")
 		agent = Agent(proxy_server, server_type="Proxy Server")
-		agent.remove_ssh_user(self)
+		agent.remove_ssh_user(self, add_again)
+
+	@frappe.whitelist()
+	def reconfigure_ssh(self):
+		"""Give the running bench new SSH keys and certificates."""
+		frappe.only_for(["System Manager", "Press Support Engineer"], message=True)
+		BenchSSH(self).reconfigure()
 
 	@frappe.whitelist()
 	def generate_nginx_config(self):
@@ -1501,6 +1508,13 @@ def process_add_ssh_user_job_update(job):
 def process_remove_ssh_user_job_update(job):
 	if job.status == "Success":
 		frappe.db.set_value("Bench", job.bench, "is_ssh_proxy_setup", False, update_modified=False)
+
+	# The removal also fails when the user is not on the proxy. Then the bench still needs its user.
+	add_again = json.loads(job.request_data).get("add_again")
+	if add_again and job.status in ("Success", "Failure"):
+		bench = Bench("Bench", job.bench)
+		if bench.status == "Active":
+			bench.add_ssh_user()
 
 
 class BenchLike(frappe._dict):

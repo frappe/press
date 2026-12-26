@@ -38,6 +38,11 @@ frappe.ui.form.on('Bench', {
 				'add_ssh_user',
 				!frm.doc.is_ssh_proxy_setup,
 			],
+			[
+				__('Reconfigure SSH'),
+				'reconfigure_ssh',
+				frm.doc.status === 'Active',
+			],
 			[__('Restart'), 'restart', frm.doc.status === 'Active'],
 			[__('Rebuild'), 'rebuild', frm.doc.status === 'Active'],
 			[__('Retry New Bench'), 'retry_bench', frm.doc.status === 'Broken'],
