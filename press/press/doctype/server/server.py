@@ -3103,18 +3103,11 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			if domain.domain == self.domain and self.doctype == "Proxy Server":
 				# self.domain certs are symlinks
 				continue
-			certificate_name = frappe.db.get_value(
-				"TLS Certificate", {"wildcard": True, "domain": domain.domain}, "name"
-			)
-			certificate = frappe.get_doc("TLS Certificate", certificate_name)
+			certificate = frappe.get_doc("TLS Certificate", {"wildcard": True, "domain": domain.domain})
 			wildcard_domains.append(
 				{
 					"domain": domain.domain,
-					"certificate": {
-						"privkey.pem": certificate.get_private_key(),
-						"fullchain.pem": certificate.full_chain,
-						"chain.pem": certificate.intermediate_chain,
-					},
+					"tls_certificate": certificate.name,
 					"code_server": domain.code_server,
 				}
 			)
