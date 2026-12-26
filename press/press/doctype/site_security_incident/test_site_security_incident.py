@@ -81,6 +81,8 @@ class TestSiteSecurityIncident(FrappeTestCase):
 			],
 			confidence="Probable",
 			sessions_revoked=1,
+			admin_password_reset=1,
+			encryption_key_rotated=1,
 		)
 
 		draft = doc.get_email_draft()
@@ -91,4 +93,18 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		self.assertNotIn("Full Database Dump", message)
 		self.assertIn("We cannot confirm every item", message)
 		self.assertIn("We logged out all sessions", message)
+		self.assertIn("We reset the Administrator password", message)
+		self.assertNotIn("We removed all database users", message)
+		self.assertNotIn("Change encryption key action", message)
+		self.assertIn("Change the login passwords of all users", message)
 		self.assertIn(frappe.db.get_value("Team", site.team, "user"), draft["recipients"])
+
+	def test_email_draft_thanks_customer_when_every_step_is_done(self):
+		from press.press.doctype.site_security_incident.site_security_incident import CUSTOMER_STEPS
+
+		doc = create_incident(create_test_site().name, **{field: 1 for field in CUSTOMER_STEPS})
+
+		message = doc.get_email_draft()["message"]
+
+		self.assertIn("Thank you for completing every step", message)
+		self.assertNotIn("What you need to do", message)

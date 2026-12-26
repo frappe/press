@@ -10,17 +10,30 @@
   "column_break_site",
   "status",
   "status_changed_on",
+  "notified_on",
   "first_seen",
   "last_seen",
   "confidence",
   "incident_section",
   "breaches",
-  "response_section",
+  "frappe_remediation_section",
   "sessions_revoked",
   "scripts_disabled",
   "api_keys_revoked",
-  "column_break_response",
-  "notified_on",
+  "admin_password_reset",
+  "column_break_frappe_remediation",
+  "admin_api_keys_reset",
+  "database_users_removed",
+  "direct_db_access_revoked",
+  "bench_ssh_disabled",
+  "customer_remediation_section",
+  "third_party_credentials_revoked",
+  "third_party_usage_reviewed",
+  "encryption_key_rotated",
+  "column_break_customer_remediation",
+  "site_credentials_updated",
+  "user_passwords_changed",
+  "site_reviewed",
   "notes_section",
   "evidence",
   "notes"
@@ -69,6 +82,13 @@
    "in_list_view": 1
   },
   {
+   "fieldname": "notified_on",
+   "fieldtype": "Date",
+   "label": "Notified On",
+   "depends_on": "eval:doc.status != \"Uncommunicated\"",
+   "description": "Filled with today's date when the status leaves Uncommunicated."
+  },
+  {
    "fieldname": "first_seen",
    "fieldtype": "Datetime",
    "label": "First Seen"
@@ -100,9 +120,9 @@
    "description": "One row for each event, in the order it happened."
   },
   {
-   "fieldname": "response_section",
+   "fieldname": "frappe_remediation_section",
    "fieldtype": "Section Break",
-   "label": "Response"
+   "label": "Remediation by Frappe"
   },
   {
    "fieldname": "sessions_revoked",
@@ -123,15 +143,84 @@
    "default": "0"
   },
   {
-   "fieldname": "column_break_response",
+   "fieldname": "admin_password_reset",
+   "fieldtype": "Check",
+   "label": "Administrator Password Reset",
+   "default": "0"
+  },
+  {
+   "fieldname": "column_break_frappe_remediation",
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "notified_on",
-   "fieldtype": "Date",
-   "label": "Notified On",
-   "depends_on": "eval:doc.status != \"Uncommunicated\"",
-   "description": "Filled with today's date when the status leaves Uncommunicated."
+   "fieldname": "admin_api_keys_reset",
+   "fieldtype": "Check",
+   "label": "Administrator API Keys Reset",
+   "default": "0"
+  },
+  {
+   "fieldname": "database_users_removed",
+   "fieldtype": "Check",
+   "label": "Database Users Removed",
+   "default": "0"
+  },
+  {
+   "fieldname": "direct_db_access_revoked",
+   "fieldtype": "Check",
+   "label": "Direct Database Connections Revoked",
+   "default": "0"
+  },
+  {
+   "fieldname": "bench_ssh_disabled",
+   "fieldtype": "Check",
+   "label": "Bench SSH Access Disabled",
+   "default": "0"
+  },
+  {
+   "fieldname": "customer_remediation_section",
+   "fieldtype": "Section Break",
+   "label": "Remediation by Customer",
+   "description": "Steps from the incident page. The email lists only the steps not ticked here."
+  },
+  {
+   "fieldname": "third_party_credentials_revoked",
+   "fieldtype": "Check",
+   "label": "Third-Party Credentials Revoked",
+   "default": "0"
+  },
+  {
+   "fieldname": "third_party_usage_reviewed",
+   "fieldtype": "Check",
+   "label": "Third-Party Usage and Billing Reviewed",
+   "default": "0"
+  },
+  {
+   "fieldname": "encryption_key_rotated",
+   "fieldtype": "Check",
+   "label": "Encryption Key Rotated",
+   "default": "0"
+  },
+  {
+   "fieldname": "column_break_customer_remediation",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "site_credentials_updated",
+   "fieldtype": "Check",
+   "label": "Site Credentials Updated",
+   "default": "0"
+  },
+  {
+   "fieldname": "user_passwords_changed",
+   "fieldtype": "Check",
+   "label": "User Passwords Changed",
+   "default": "0"
+  },
+  {
+   "fieldname": "site_reviewed",
+   "fieldtype": "Check",
+   "label": "Site Reviewed for Unauthorised Changes",
+   "default": "0"
   },
   {
    "fieldname": "notes_section",
@@ -152,7 +241,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-26 23:00:00.000000",
+ "modified": "2026-12-27 00:30:00.000000",
  "modified_by": "Administrator",
  "module": "Press",
  "name": "Site Security Incident",
