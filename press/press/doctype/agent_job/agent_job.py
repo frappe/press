@@ -465,11 +465,16 @@ class AgentJob(Document):
 
 
 def add_certificate_files(data: dict | list[dict]):
-	"""Request data stores only the certificate name, so that no private key stays in the job."""
+	"""Request data stores only the name of the document, so that no private key stays in the job."""
 	for host in data if isinstance(data, list) else [data]:
 		if isinstance(host, dict) and "tls_certificate" in host:
 			certificate = frappe.get_doc("TLS Certificate", host.pop("tls_certificate"))
 			host["certificate"] = certificate.get_agent_files()
+		elif isinstance(host, dict) and "deploy_candidate" in host:
+			from press.press.doctype.deploy_candidate.deploy_candidate import DeployCandidate
+
+			candidate = DeployCandidate("Deploy Candidate", host.pop("deploy_candidate"))
+			host["certificate"] = candidate.get_certificate()
 
 
 def job_detail(job):

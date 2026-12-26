@@ -829,12 +829,11 @@ class Agent:
 
 	def add_ssh_user(self, bench):
 		private_ip = frappe.db.get_value("Server", bench.server, "private_ip")
-		candidate = frappe.get_doc("Deploy Candidate", bench.candidate)
 		data = {
 			"name": bench.name,
 			"principal": bench.group,
 			"ssh": {"ip": private_ip, "port": 22000 + bench.port_offset},
-			"certificate": candidate.get_certificate(),
+			"deploy_candidate": bench.candidate,
 		}
 		return self.create_agent_job(
 			"Add User to Proxy", "ssh/users", data, bench=bench.name, upstream=bench.server
