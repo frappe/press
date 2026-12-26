@@ -72,12 +72,12 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "Frappe to Notify\nCustomer to Reply\nFrappe to Act\nClosed",
-   "default": "Frappe to Notify",
+   "options": "Uncommunicated\nAwaiting Customer Acknowledgement\nAwaiting Our Acknowledgement\nClosed",
+   "default": "Uncommunicated",
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "Whose move it is. Goes back and forth between Customer to Reply and Frappe to Act until Closed."
+   "description": "Goes back and forth between Awaiting Customer Acknowledgement and Awaiting Our Acknowledgement until Closed."
   },
   {
    "fieldname": "status_changed_on",
@@ -265,8 +265,8 @@
    "fieldname": "notified_on",
    "fieldtype": "Date",
    "label": "Notified On",
-   "depends_on": "eval:doc.status != \"Frappe to Notify\"",
-   "description": "Filled with today's date when the status leaves Frappe to Notify."
+   "depends_on": "eval:doc.status != \"Uncommunicated\"",
+   "description": "Filled with today's date when the status leaves Uncommunicated."
   },
   {
    "fieldname": "notes_section",
@@ -287,7 +287,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-26 21:00:00.000000",
+ "modified": "2026-12-26 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Press",
  "name": "Security Incident",
