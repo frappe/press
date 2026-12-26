@@ -16,7 +16,9 @@ from press.press.doctype.tls_certificate.tls_certificate import (
 	BaseCA,
 	LetsEncrypt,
 	TLSCertificate,
+	renew_tls_certificates,
 )
+from press.utils.test_dns import cloudflare_proxied_dns
 
 
 @patch.object(TLSCertificate, "obtain_certificate", new=Mock())
@@ -172,3 +174,30 @@ class TestTLSCertificate(FrappeTestCase):
 		):
 			cert._obtain_certificate()
 		mock_trigger_server_tls_setup.assert_called()
+
+	@patch("press.press.doctype.site.site._change_dns_record", new=Mock())
+	def test_renewal_obtains_a_new_certificate_for_a_cloudflare_proxied_custom_domain(self):
+		from press.press.doctype.site.test_site import create_test_site
+		from press.press.doctype.site_domain.test_site_domain import create_test_site_domain
+
+		site = create_test_site("proxiedrenewal")
+		site_domain = create_test_site_domain(site.name, "erp.proxied-renewal.com")
+		frappe.db.set_value(
+			"TLS Certificate",
+			site_domain.tls_certificate,
+			{"status": "Active", "retry_count": 0, "expires_on": frappe.utils.add_days(None, 10)},
+		)
+
+		with (
+			cloudflare_proxied_dns(),
+			patch.object(frappe.db, "commit", new=Mock()),
+			patch.object(TLSCertificate, "_obtain_certificate") as mock_obtain_certificate,
+		):
+			renew_tls_certificates()
+
+		mock_obtain_certificate.assert_called_once()
+		certificate = frappe.db.get_value(
+			"TLS Certificate", site_domain.tls_certificate, ["status", "retry_count", "error"], as_dict=True
+		)
+		self.assertEqual((certificate.status, certificate.retry_count), ("Active", 0), certificate.error)
+		self.assertEqual(frappe.db.get_value("Site Domain", site_domain.name, "status"), "Active")
