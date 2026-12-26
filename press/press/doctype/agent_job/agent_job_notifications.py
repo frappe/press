@@ -2,12 +2,14 @@
 # For license information, please see license.txt
 from __future__ import annotations
 
+import json
 import re
 import typing
 from enum import Enum, auto
 from typing import Protocol, TypedDict
 
 import frappe
+from frappe.utils import escape_html
 
 """
 Used to create notifications if the Agent Job error is something that can
@@ -38,6 +40,9 @@ APP_FRAME = re.compile(r"/apps/([a-z_][a-z0-9_]*)/")
 
 # `cp -LR sites/.` follows the sites/assets/<app> symlink into the app's public folder
 NODE_MODULES_SYMLINK = re.compile(r"cannot stat 'sites/\./assets/([a-z_][a-z0-9_]*)/node_modules'")
+
+# Job name to count that the agent adds when the site still has jobs at "Wait for Enqueued Jobs"
+QUEUED_JOBS = re.compile(r"Queued jobs: (\{.*\})$", re.MULTILINE)
 
 # Path in the error that Frappe raises when it tries to delete a folder as an old backup file
 BACKUP_FOLDER_PATH = re.compile(r"IsADirectoryError: .*?'([^']*/private/backups/[^']+)'")
@@ -441,8 +446,9 @@ def update_with_rq_jobs_in_queue_err(details: Details, job: AgentJob):
 	details["title"] = "High number of queued jobs"
 
 	details["message"] = (
-		"<p>The job could not be processed because there are too many jobs getting queued."
-		" If this continues to happen upon retry, please <b>deactivate</b> your site, wait for some time (5-10 minutes) and try again. You may activate it again once the update is finished</p>"
+		"<p>The job could not be processed because there are too many jobs getting queued.</p>"
+		f"{get_queued_jobs_message(job)}"
+		"<p>If this continues to happen upon retry, please <b>deactivate</b> your site, wait for some time (5-10 minutes) and try again. You may activate it again once the update is finished</p>"
 		"<p>Click <i>help</i> for instructions on how to deactivate your site.</p>"
 		"<p><b>NOTE</b>: This will cause downtime for that duration</p>"
 	)
@@ -450,6 +456,33 @@ def update_with_rq_jobs_in_queue_err(details: Details, job: AgentJob):
 	details["assistance_url"] = DOC_URLS[JobErr.RQ_JOBS_IN_QUEUE]
 
 	return True
+
+
+def get_queued_jobs_message(job: AgentJob) -> str:
+	jobs = get_queued_jobs(job)
+	if not jobs:
+		return ""
+
+	items = "".join(
+		f'<li><code class="break-all">{escape_html(name)}</code>{f" ({count} jobs)" if count > 1 else ""}</li>'
+		for name, count in jobs.items()
+	)
+	return (
+		"<p>These background jobs were queued or running on the site when the job stopped:</p>"
+		f'<ul class="list-disc pl-5">{items}</ul>'
+		"<p>Look at these jobs first. A job that runs for a long time, or a job that is added to the queue again and again, stops the update.</p>"
+	)
+
+
+def get_queued_jobs(job: AgentJob) -> dict[str, int]:
+	"""Job name to count, from the error of agents that list the jobs"""
+	match = QUEUED_JOBS.search(f"{job.traceback or ''}\n{job.output or ''}")
+	if not match:
+		return {}
+	try:
+		return json.loads(match.group(1))
+	except json.JSONDecodeError:  # a cut-off traceback
+		return {}
 
 
 def update_with_node_modules_symlink_err(details: Details, job: AgentJob):
