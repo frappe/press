@@ -3087,11 +3087,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			wildcard_domains.append(
 				{
 					"domain": domain.domain,
-					"certificate": {
-						"privkey.pem": certificate.get_private_key(),
-						"fullchain.pem": certificate.full_chain,
-						"chain.pem": certificate.intermediate_chain,
-					},
+					"tls_certificate": certificate.name,
 					"code_server": domain.code_server,
 				}
 			)

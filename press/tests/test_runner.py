@@ -1,3 +1,5 @@
+import json
+
 import frappe
 from ansible.playbook import Playbook
 from ansible.playbook.play_context import PlayContext
@@ -5,6 +7,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.press.doctype.server.test_server import create_test_server
 from press.runner import ANSIBLE_CONNECTION_TIMEOUT, Ansible
+from press.utils.redact import REDACTED
 
 
 class TestAnsibleConnectionTimeout(FrappeTestCase):
@@ -38,3 +41,15 @@ class TestAnsibleSecrets(FrappeTestCase):
 		saved = frappe.db.get_value("Ansible Play", ansible.play, "variables")
 		self.assertIn("master", saved)
 		self.assertNotIn("test-token", saved)
+
+	def test_play_record_hides_the_tls_private_key_but_ansible_still_gets_it(self):
+		ansible = Ansible(
+			server=create_test_server(),
+			playbook="tls.yml",
+			variables={"certificate_private_key": "fake-key", "certificate_full_chain": "fake-chain"},
+		)
+
+		stored = json.loads(frappe.db.get_value("Ansible Play", ansible.play, "variables"))
+		self.assertEqual(stored["certificate_private_key"], REDACTED)
+		self.assertEqual(stored["certificate_full_chain"], "fake-chain")
+		self.assertEqual(ansible.variable_manager.extra_vars["certificate_private_key"], "fake-key")
