@@ -89,8 +89,13 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		message = draft["message"]
 
 		self.assertIn(site.name, draft["subject"])
-		self.assertLess(message.index("Stored Passwords and Secrets Read"), message.index("Site Config Read"))
-		self.assertNotIn("Full Database Dump", message)
+		self.assertLess(
+			message.index("The attacker read passwords and API secrets"),
+			message.index("The attacker read your site config"),
+		)
+		self.assertIn("23 Dec, 19:00", message)
+		self.assertIn("and read passwords and API secrets saved in it", message)
+		self.assertNotIn("full copy of your site database", message)
 		self.assertIn("We cannot confirm every item", message)
 		self.assertIn("We logged out all sessions", message)
 		self.assertIn("We reset the Administrator password", message)
@@ -98,6 +103,25 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		self.assertNotIn("Change encryption key action", message)
 		self.assertIn("Change the login passwords of all users", message)
 		self.assertIn(frappe.db.get_value("Team", site.team, "user"), draft["recipients"])
+
+	def test_email_draft_greets_team_owner_and_is_signed(self):
+		site = create_test_site()
+		owner = frappe.db.get_value("Team", site.team, "user")
+		frappe.db.set_value("User", owner, {"first_name": "Asha", "last_name": "<b>Rao</b>"})
+
+		message = create_incident(site.name).get_email_draft()["message"]
+
+		self.assertIn("Hi Asha &lt;b&gt;Rao&lt;/b&gt;,", message)
+		self.assertIn(frappe.utils.get_fullname(), message)
+		self.assertIn("Neha Sankhe", message)
+		self.assertIn("neha@frappe.io", message)
+
+	def test_email_draft_without_breaches_does_not_claim_access(self):
+		message = create_incident(create_test_site().name).get_email_draft()["message"]
+
+		self.assertIn("We found no activity aimed at your site", message)
+		self.assertNotIn("may have accessed", message)
+		self.assertNotIn("What happened", message)
 
 	def test_email_draft_thanks_customer_when_every_step_is_done(self):
 		from press.press.doctype.site_security_incident.site_security_incident import CUSTOMER_STEPS
