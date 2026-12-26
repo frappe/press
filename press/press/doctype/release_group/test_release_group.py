@@ -133,6 +133,27 @@ class TestReleaseGroup(FrappeTestCase):
 		group.save()
 		self.assertEqual(json.loads(group.common_site_config)["test_ratio"], 1.5)
 
+	def test_new_group_gets_the_pulse_key_of_press_settings_from_version_15(self):
+		frappe.db.set_single_value("Press Settings", "pulse_api_key", "test-pulse-key")
+		app = create_test_app()
+
+		group = create_test_release_group([app], frappe_version="Version 15")
+		self.assertEqual(json.loads(group.common_site_config)["pulse_api_key"], "test-pulse-key")
+
+		older_group = create_test_release_group([app], frappe_version="Version 14")
+		self.assertNotIn("pulse_api_key", json.loads(older_group.common_site_config))
+
+	def test_saving_a_group_keeps_its_own_pulse_key(self):
+		frappe.db.set_single_value("Press Settings", "pulse_api_key", "")
+		group = create_test_release_group([create_test_app()], frappe_version="Version 15")
+		self.assertNotIn("pulse_api_key", json.loads(group.common_site_config))
+
+		group.append("common_site_config_table", {"key": "pulse_api_key", "value": "own", "type": "String"})
+		frappe.db.set_single_value("Press Settings", "pulse_api_key", "test-pulse-key")
+		group.save()
+		keys = [row.value for row in group.common_site_config_table if row.key == "pulse_api_key"]
+		self.assertEqual(keys, ["own"])
+
 	def test_get_doc_reports_no_commit_time_when_group_has_no_active_bench(self):
 		group = create_test_release_group([create_test_app()])
 
