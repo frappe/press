@@ -15,14 +15,18 @@
 
 <p><b>What we found on your site</b></p>
 {% if breaches %}
+<p>In the order it happened:</p>
 {% if not confirmed %}
 <p>Our logs suggest the following. We cannot confirm every item.</p>
 {% endif %}
-<ul>
+<ol>
 	{% for breach in breaches %}
-	<li><b>{{ breach.label }}:</b> {{ breach.explanation }}</li>
+	<li>
+		<b>{{ breach.label }}</b>{% if breach.seen_at %} ({{ breach.seen_at }}){% endif %}:
+		{{ breach.explanation }}
+	</li>
 	{% endfor %}
-</ul>
+</ol>
 {% else %}
 <p>
 	We found no activity aimed at your site in particular. The attacker scanned site databases

@@ -4,6 +4,7 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from press.press.doctype.security_breach_type.security_breach_type import create_december_2026_breach_types
 from press.press.doctype.site.test_site import create_test_site
 
 
@@ -12,18 +13,25 @@ def create_incident(site, **kwargs):
 
 
 class TestSiteSecurityIncident(FrappeTestCase):
+	def setUp(self):
+		create_december_2026_breach_types()
+
 	def tearDown(self):
 		frappe.db.rollback()
 
-	def test_team_is_fetched_and_single_breaches_are_saved(self):
+	def test_team_is_fetched_and_breaches_keep_their_order(self):
 		site = create_test_site()
-		doc = create_incident(site.name, site_database_scanned=1, api_key_created=1)
+		doc = create_incident(
+			site.name,
+			breaches=[{"breach_type": "Site Database Scanned"}, {"breach_type": "API Key Created"}],
+		)
 
 		self.assertEqual(doc.name, site.name)
 		self.assertEqual(doc.team, site.team)
-		self.assertTrue(doc.site_database_scanned)
-		self.assertTrue(doc.api_key_created)
-		self.assertFalse(doc.database_dumped)
+		self.assertEqual(
+			[row.breach_type for row in doc.breaches], ["Site Database Scanned", "API Key Created"]
+		)
+		self.assertTrue(doc.breaches[0].definition)
 		self.assertEqual(doc.status, "Uncommunicated")
 		self.assertTrue(doc.status_changed_on)
 		self.assertFalse(doc.notified_on)
@@ -63,15 +71,24 @@ class TestSiteSecurityIncident(FrappeTestCase):
 				last_seen="2026-12-23 18:00:00",
 			)
 
-	def test_email_draft_explains_only_ticked_breaches(self):
+	def test_email_draft_lists_breaches_in_order(self):
 		site = create_test_site()
-		doc = create_incident(site.name, site_config_read=1, confidence="Probable", sessions_revoked=1)
+		doc = create_incident(
+			site.name,
+			breaches=[
+				{"breach_type": "Stored Passwords and Secrets Read", "seen_at": "2026-12-23 19:00:00"},
+				{"breach_type": "Site Config Read", "seen_at": "2026-12-23 18:00:00"},
+			],
+			confidence="Probable",
+			sessions_revoked=1,
+		)
 
 		draft = doc.get_email_draft()
+		message = draft["message"]
 
 		self.assertIn(site.name, draft["subject"])
-		self.assertIn("Site Config Read", draft["message"])
-		self.assertNotIn("Full Database Dump", draft["message"])
-		self.assertIn("We cannot confirm every item", draft["message"])
-		self.assertIn("We logged out all sessions", draft["message"])
+		self.assertLess(message.index("Stored Passwords and Secrets Read"), message.index("Site Config Read"))
+		self.assertNotIn("Full Database Dump", message)
+		self.assertIn("We cannot confirm every item", message)
+		self.assertIn("We logged out all sessions", message)
 		self.assertIn(frappe.db.get_value("Team", site.team, "user"), draft["recipients"])
