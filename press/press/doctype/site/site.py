@@ -4811,15 +4811,15 @@ class Site(Document, TagHelpers):
 				"synced": True,
 			}
 
-		# Find "Refresh Database Usage" job in last 30 minutes
-		database_usage_refresh_job = frappe.db.exists(
+		# Reuse a failed job too, or each poll of the dashboard starts another one
+		database_usage_refresh_job = frappe.db.get_value(
 			"Agent Job",
 			{
 				"site": self.name,
 				"job_type": "Refresh Database Usage",
-				"status": ("not in", ("Failure", "Delivery Failure")),
 				"creation": (">", frappe.utils.add_to_date(None, minutes=-15)),
 			},
+			order_by="creation desc",
 		)
 		if not database_usage_refresh_job:
 			# If not found, create a new job to refresh database usage
@@ -4832,6 +4832,7 @@ class Site(Document, TagHelpers):
 		)
 		return {
 			"synced": job.status == "Success",
+			"failed": job.status in ("Failure", "Delivery Failure"),
 			"refresh_after_seconds": (
 				frappe.utils.add_to_date(job.creation, minutes=15) - frappe.utils.now_datetime()
 			).total_seconds(),
