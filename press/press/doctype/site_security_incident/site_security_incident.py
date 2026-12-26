@@ -3,6 +3,8 @@
 
 # cspell:ignore Uncommunicated
 
+import re
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
@@ -39,6 +41,16 @@ SECRET_BREACH_TYPES = {
 }
 
 EMAIL_TIME_FORMAT = "d MMM, HH:mm"
+EMAIL_TEMPLATE = "templates/emails/site_security_incident.md"
+EMAIL_LAYOUT = "templates/emails/site_security_incident.html"
+
+# Inline, because classes only work if email.css gets inlined on send. Bold-only paragraphs are headings.
+EMAIL_STYLES = (
+	(re.compile(r"<p>(<strong>[^<]*</strong>)</p>"), r'<p style="margin: 24px 0 8px 0">\1</p>'),
+	(re.compile(r"<(p|ul|ol)>"), r'<\1 style="margin: 0 0 16px 0">'),
+	(re.compile(r"<a href="), '<a style="color: #2563eb; text-decoration: underline" href='),
+	(re.compile(r"<hr />"), '<hr style="border: 0; border-top: 1px solid #e5e7eb; margin: 24px 0" />'),
+)
 
 
 class SiteSecurityIncident(Document):
@@ -101,44 +113,54 @@ class SiteSecurityIncident(Document):
 			frappe.throw(_("Last Seen cannot be before First Seen"))
 
 	@frappe.whitelist()
-	def get_email_draft(self) -> dict:
+	def get_text_draft(self) -> dict:
+		"""Recipients, subject and the message as Markdown, to edit before render_email_html."""
 		from press.press.doctype.communication_info.communication_info import get_communication_info
 
 		self.check_permission("email")
-		breaches = self.get_email_breaches()
 		recipients = get_communication_info("Email", "Incident", "Site", self.site)
-		timezone = frappe.utils.get_system_timezone()
-		message = frappe.render_template(
-			"templates/emails/site_security_incident.html",
-			{
-				"site": self.get_site_label(),
-				"incident_date": frappe.utils.format_date(self.first_seen, "d MMMM yyyy")
-				if self.first_seen
-				else "23 December 2026",
-				"breaches": breaches,
-				"secrets_read": any(row.breach_type in SECRET_BREACH_TYPES for row in self.breaches),
-				"confirmed": self.confidence == "Confirmed",
-				"last_seen": self.last_seen
-				and frappe.utils.format_datetime(self.last_seen, EMAIL_TIME_FORMAT),
-				"timezone": "IST" if timezone == "Asia/Kolkata" else timezone,
-				"actions": [
-					_(text) for field, text in RESPONSE_ACTIONS.items() if self.get(field) == "Completed"
-				],
-				"steps": [
-					_(text)
-					for field, text in CUSTOMER_STEPS.items()
-					if self.get(field) not in ("Completed", "Not Required")
-				],
-				"incident_page": INCIDENT_PAGE,
-				"customer_name": self.get_customer_name(recipients),
-				"sender_name": frappe.utils.get_fullname(),
-				"sender_email": frappe.db.get_value("User", frappe.session.user, "email"),
-			},
-		)
+		message = frappe.render_template(EMAIL_TEMPLATE, self.get_email_context(recipients))
 		return {
 			"recipients": recipients,
 			"subject": _("Security incident of 23-24 December 2026: what we found on {0}").format(self.site),
-			"message": message,
+			"message": tidy_markdown(message),
+		}
+
+	@frappe.whitelist()
+	def render_email_html(self, message: str) -> str:
+		"""The email HTML for a Markdown message, such as an edited get_text_draft message."""
+		self.check_permission("email")
+		return markdown_to_email_html(message)
+
+	@frappe.whitelist()
+	def get_email_draft(self) -> dict:
+		draft = self.get_text_draft()
+		return {**draft, "message": markdown_to_email_html(draft["message"])}
+
+	def get_email_context(self, recipients: list[str]) -> dict:
+		timezone = frappe.utils.get_system_timezone()
+		return {
+			"site": self.get_site_label(),
+			"incident_date": frappe.utils.format_date(self.first_seen, "d MMMM yyyy")
+			if self.first_seen
+			else "23 December 2026",
+			"breaches": self.get_email_breaches(),
+			"secrets_read": any(row.breach_type in SECRET_BREACH_TYPES for row in self.breaches),
+			"confirmed": self.confidence == "Confirmed",
+			"last_seen": self.last_seen and frappe.utils.format_datetime(self.last_seen, EMAIL_TIME_FORMAT),
+			"timezone": "IST" if timezone == "Asia/Kolkata" else timezone,
+			"actions": [
+				_(text) for field, text in RESPONSE_ACTIONS.items() if self.get(field) == "Completed"
+			],
+			"steps": [
+				_(text)
+				for field, text in CUSTOMER_STEPS.items()
+				if self.get(field) not in ("Completed", "Not Required")
+			],
+			"incident_page": INCIDENT_PAGE,
+			"customer_name": self.get_customer_name(recipients),
+			"sender_name": frappe.utils.get_fullname(),
+			"sender_email": frappe.db.get_value("User", frappe.session.user, "email"),
 		}
 
 	def get_email_breaches(self) -> list[dict]:
@@ -187,3 +209,19 @@ def format_seen_times(times: list) -> str | None:
 
 def join_with_and(items: list[str]) -> str:
 	return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def tidy_markdown(text: str) -> str:
+	"""Drop the blank lines template tags leave behind, keeping one between blocks."""
+	text = "\n".join(line.rstrip() for line in text.splitlines())
+	return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
+
+
+def markdown_to_email_html(message: str) -> str:
+	import markdown2  # type: ignore[import-not-found]
+
+	# A single newline is a line break, as in plain text; underscores in words are not italics.
+	content = markdown2.markdown(message, extras={"breaks": {"on_newline": True}, "code-friendly": None})
+	for pattern, replacement in EMAIL_STYLES:
+		content = pattern.sub(replacement, content)
+	return frappe.render_template(EMAIL_LAYOUT, {"content": content})
