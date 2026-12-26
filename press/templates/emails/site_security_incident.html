@@ -48,24 +48,17 @@
 </ul>
 {% endif %}
 
+{% if steps %}
 <p><b>What you need to do</b></p>
-<p>Containment does not cancel secrets that were already copied. Please:</p>
+<p>Containment does not cancel secrets that were already copied. In order of priority, please:</p>
 <ol>
-	<li>
-		Revoke third-party credentials at the provider now, then create new ones. Start with AI
-		provider keys, then payment, email, cloud storage and GitHub. Deleting a key only from your
-		site does not cancel it.
-	</li>
-	<li>Check provider usage and billing since 23 December for activity you do not recognise.</li>
-	<li>Rotate your site's <code>encryption_key</code>, before you enter new credentials.</li>
-	<li>
-		Enter the new credentials in your site config, bench environment variables and password
-		fields.
-	</li>
-	<li>Regenerate user API secrets, and remove API keys you do not recognise.</li>
-	<li>Review users, roles and Server Scripts for changes since 23 December.</li>
-	<li>Change Administrator and System Manager passwords.</li>
+	{% for step in steps %}
+	<li>{{ step }}</li>
+	{% endfor %}
 </ol>
+{% else %}
+<p>Thank you for completing every step on our incident page.</p>
+{% endif %}
 <p>
 	Please do not change <code>db_password</code>, as this can break your site. The steps are
 	explained in detail on our incident page:
