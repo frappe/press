@@ -71,3 +71,15 @@ class TestSSHCertificateAuthority(FrappeTestCase):
 		details, _ = read_certificate(self, ca.sign_host_key(create_test_host_public_key(self)))
 
 		self.assertIn("host certificate", details)
+
+	def test_ssh_proxy_image_trusts_benches_of_every_certificate_authority(self):
+		old_ca = create_test_ssh_certificate_authority(self)
+		new_ca = create_test_ssh_certificate_authority(self)
+
+		new_ca._prepare_build_directory()
+		new_ca._prepare_build_context()
+
+		with open(os.path.join(new_ca.build_directory, "known_hosts")) as f:
+			known_hosts = f.read().splitlines()
+		self.assertIn(f"@cert-authority * {old_ca.public_key.strip()}", known_hosts)
+		self.assertIn(f"@cert-authority * {new_ca.public_key.strip()}", known_hosts)

@@ -137,7 +137,9 @@ class SSHCertificateAuthority(Document):
 
 		known_hosts_file = os.path.join(self.build_directory, "known_hosts")
 		with open(known_hosts_file, "w") as f:
-			f.write(f"@cert-authority * {self.public_key}")
+			# A running bench keeps the host certificate of the authority that was active at its deploy.
+			for public_key in frappe.get_all("SSH Certificate Authority", pluck="public_key"):
+				f.write(f"@cert-authority * {public_key.strip()}\n")
 
 		self.run("ssh-keygen -t rsa -b 4096 -N '' -f ssh_host_rsa_key", directory=self.build_directory)
 
