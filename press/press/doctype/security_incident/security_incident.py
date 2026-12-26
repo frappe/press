@@ -38,7 +38,8 @@ class SecurityIncident(Document):
 		site_config_read: DF.Check
 		site_database_scanned: DF.Check
 		sql_injection: DF.Check
-		status: DF.Literal["Uncommunicated", "Awaiting Acknowledgement", "Acknowledged", "Closed"]
+		status: DF.Literal["Frappe to Notify", "Customer to Reply", "Frappe to Act", "Closed"]
+		status_changed_on: DF.Datetime | None
 		stolen_login_used: DF.Check
 		stored_passwords_read: DF.Check
 		team: DF.Link | None
@@ -48,9 +49,14 @@ class SecurityIncident(Document):
 	def validate(self):
 		self.validate_seen_window()
 		self.set_notified_on()
+		self.set_status_changed_on()
+
+	def set_status_changed_on(self):
+		if self.is_new() or self.has_value_changed("status"):
+			self.status_changed_on = frappe.utils.now_datetime()
 
 	def set_notified_on(self):
-		if self.status != "Uncommunicated" and not self.notified_on:
+		if self.status != "Frappe to Notify" and not self.notified_on:
 			self.notified_on = frappe.utils.today()
 
 	def validate_seen_window(self):
