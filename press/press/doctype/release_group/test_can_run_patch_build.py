@@ -9,21 +9,39 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.app.test_app import create_test_app
+from press.press.doctype.app_release.test_app_release import create_test_app_release
 from press.press.doctype.app_source.test_app_source import create_test_app_source
 from press.press.doctype.release_group.release_group import can_run_patch_build
 from press.press.doctype.release_group.test_release_group import create_test_release_group
 from press.press.doctype.site.test_site import create_test_bench
 
 
-def _setup(apps=None, public=False):
+def _setup(apps=None, public=False, packages=None):
 	"""Create release group + active bench, set intel_build on the candidate."""
 	if apps is None:
 		apps = [create_test_app()]
 	rg = create_test_release_group(apps, public=public)
+	for package in packages or []:
+		rg.append("packages", package)
+	if packages:
+		rg.save()
 	bench = create_test_bench(group=rg)
 	frappe.db.set_value("Deploy Candidate", bench.candidate, "intel_build", bench.build)
 	frappe.db.set_single_value("Press Settings", "allow_patch_builds", 1)
 	return rg, bench
+
+
+def _create_updated_candidate(rg, bench):
+	source = frappe.get_doc("App Source", rg.apps[0].source)
+	new_release = create_test_app_release(source, frappe.mock("sha1"))
+	previous_candidate = frappe.get_doc("Deploy Candidate", bench.candidate)
+	candidate = frappe.copy_doc(previous_candidate)
+	candidate.intel_build = None
+	candidate.arm_build = None
+	candidate.apps[0].release = new_release.name
+	candidate.apps[0].hash = new_release.hash
+	candidate.insert()
+	return candidate, previous_candidate.apps[0].hash, new_release.hash
 
 
 def _add_arm_build(rg, bench, create_bench=True):
@@ -171,3 +189,179 @@ class TestCanRunPatchBuild(FrappeTestCase):
 		rg, bench = _setup()
 		_add_arm_build(rg, bench, create_bench=True)
 		self.assertTrue(can_run_patch_build(rg.name))
+
+	def test_returns_true_when_multiple_apt_packages_match(self):
+		rg, _ = _setup(
+			packages=[
+				{
+					"package_manager": "apt",
+					"package": "libxml2-dev",
+					"package_prerequisites": "echo pre",
+					"after_install": "echo post",
+				},
+				{"package_manager": "apt", "package": "libxslt1-dev"},
+			]
+		)
+		self.assertTrue(can_run_patch_build(rg.name))
+
+	def test_returns_false_when_earlier_apt_package_changed(self):
+		rg, _ = _setup(
+			packages=[
+				{"package_manager": "apt", "package": "libxml2-dev"},
+				{"package_manager": "apt", "package": "libxslt1-dev"},
+			]
+		)
+		rg.packages[0].package = "libmagic1"
+		rg.save()
+		self.assertFalse(can_run_patch_build(rg.name))
+
+	def test_returns_false_when_earlier_apt_package_removed_with_same_last_row(self):
+		rg, _ = _setup(
+			packages=[
+				{"package_manager": "apt", "package": "libxml2-dev"},
+				{"package_manager": "apt", "package": "libxslt1-dev"},
+			]
+		)
+		rg.packages = [rg.packages[1]]
+		rg.save()
+		self.assertFalse(can_run_patch_build(rg.name))
+
+	def test_returns_false_when_apt_package_inserted_before_last_row(self):
+		rg, _ = _setup(
+			packages=[
+				{"package_manager": "apt", "package": "libxslt1-dev"},
+			]
+		)
+		rg.packages = []
+		rg.append("packages", {"package_manager": "apt", "package": "libxml2-dev"})
+		rg.append("packages", {"package_manager": "apt", "package": "libxslt1-dev"})
+		rg.save()
+		self.assertFalse(can_run_patch_build(rg.name))
+
+	def test_returns_false_when_apt_packages_reordered(self):
+		rg, _ = _setup(
+			packages=[
+				{"package_manager": "apt", "package": "libxml2-dev"},
+				{"package_manager": "apt", "package": "libxslt1-dev"},
+			]
+		)
+		rg.packages[0].package, rg.packages[1].package = "libxslt1-dev", "libxml2-dev"
+		rg.save()
+		self.assertFalse(can_run_patch_build(rg.name))
+
+	def test_returns_false_when_package_prerequisites_changed(self):
+		rg, _ = _setup(
+			packages=[
+				{
+					"package_manager": "apt",
+					"package": "libmagic1",
+					"package_prerequisites": "echo before-1",
+				}
+			]
+		)
+		rg.packages[0].package_prerequisites = "echo before-2"
+		rg.save()
+		self.assertFalse(can_run_patch_build(rg.name))
+
+	def test_returns_false_when_package_after_install_changed(self):
+		rg, _ = _setup(
+			packages=[
+				{
+					"package_manager": "apt",
+					"package": "libmagic1",
+					"after_install": "echo after-1",
+				}
+			]
+		)
+		rg.packages[0].after_install = "echo after-2"
+		rg.save()
+		self.assertFalse(can_run_patch_build(rg.name))
+
+	def test_returns_false_when_candidate_packages_differ_from_previous_candidate(self):
+		rg, bench = _setup()
+		previous_candidate = frappe.get_doc("Deploy Candidate", bench.candidate)
+		candidate = frappe.copy_doc(previous_candidate)
+		candidate.intel_build = None
+		candidate.arm_build = None
+		candidate.append("packages", {"package_manager": "apt", "package": "ffmpeg"})
+		candidate.insert()
+		self.assertFalse(can_run_patch_build(rg.name, candidate=candidate))
+
+	def test_returns_false_when_app_pyproject_apt_dependencies_added(self):
+		rg, bench = _setup()
+		candidate, previous_hash, new_hash = _create_updated_candidate(rg, bench)
+		pyprojects = {
+			previous_hash: {"tool": {"frappe-cloud": {"apt-dependencies": ["libxml2-dev"]}}},
+			new_hash: {"tool": {"frappe-cloud": {"apt-dependencies": ["libxml2-dev", "ffmpeg"]}}},
+		}
+
+		with patch(
+			"press.api.github._get_pyproject_from_commit", side_effect=lambda _, commit: pyprojects[commit]
+		):
+			self.assertFalse(can_run_patch_build(rg.name, candidate=candidate))
+
+	def test_returns_false_when_legacy_pyproject_apt_dependencies_changed(self):
+		rg, bench = _setup()
+		candidate, previous_hash, new_hash = _create_updated_candidate(rg, bench)
+		pyprojects = {
+			previous_hash: {"deploy": {"dependencies": {"apt": {"packages": ["libxml2-dev"]}}}},
+			new_hash: {"deploy": {"dependencies": {"apt": {"packages": ["libxml2-dev", "libxslt1-dev"]}}}},
+		}
+
+		with patch(
+			"press.api.github._get_pyproject_from_commit", side_effect=lambda _, commit: pyprojects[commit]
+		):
+			self.assertFalse(can_run_patch_build(rg.name, candidate=candidate))
+
+	def test_returns_true_when_app_pyproject_apt_dependencies_unchanged_across_keys(self):
+		rg, bench = _setup()
+		candidate, previous_hash, new_hash = _create_updated_candidate(rg, bench)
+		pyprojects = {
+			previous_hash: {
+				"deploy": {"dependencies": {"apt": {"packages": ["libxml2-dev", "libxslt1-dev"]}}}
+			},
+			new_hash: {"tool": {"frappe-cloud": {"apt-dependencies": ["libxslt1-dev", "libxml2-dev"]}}},
+		}
+
+		with patch(
+			"press.api.github._get_pyproject_from_commit", side_effect=lambda _, commit: pyprojects[commit]
+		):
+			self.assertTrue(can_run_patch_build(rg.name, candidate=candidate))
+
+	def test_skips_pyproject_fetch_when_candidate_commit_unchanged(self):
+		rg, bench = _setup()
+		previous_candidate = frappe.get_doc("Deploy Candidate", bench.candidate)
+
+		with patch("press.api.github._get_pyproject_from_commit") as fetch_pyproject:
+			self.assertTrue(can_run_patch_build(rg.name, candidate=previous_candidate))
+			fetch_pyproject.assert_not_called()
+
+	def test_returns_false_when_pyproject_fetch_fails(self):
+		rg, bench = _setup()
+		candidate, _, _ = _create_updated_candidate(rg, bench)
+
+		with patch(
+			"press.api.github._get_pyproject_from_commit",
+			side_effect=frappe.ValidationError("Error fetching app info from github"),
+		):
+			self.assertFalse(can_run_patch_build(rg.name, candidate=candidate))
+
+	def test_run_patch_build_rejects_candidate_when_app_apt_dependencies_changed(self):
+		rg, bench = _setup()
+		candidate, previous_hash, new_hash = _create_updated_candidate(rg, bench)
+		pyprojects = {
+			previous_hash: {},
+			new_hash: {"tool": {"frappe-cloud": {"apt-dependencies": ["ffmpeg"]}}},
+		}
+
+		with (
+			patch(
+				"press.api.github._get_pyproject_from_commit",
+				side_effect=lambda _, commit: pyprojects[commit],
+			),
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"This patch build can't be run. Please trigger a regular build instead.",
+			),
+		):
+			candidate.create_build(no_cache=False, deploy_after_build=True, patch_build=True).insert()
