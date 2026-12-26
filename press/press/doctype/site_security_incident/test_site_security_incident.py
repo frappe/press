@@ -80,9 +80,10 @@ class TestSiteSecurityIncident(FrappeTestCase):
 				{"breach_type": "Site Config Read", "seen_at": "2026-12-23 18:00:00"},
 			],
 			confidence="Probable",
-			sessions_revoked=1,
-			admin_password_reset=1,
-			encryption_key_rotated=1,
+			sessions_revoked="Completed",
+			admin_password_reset="Completed",  # pragma: allowlist secret
+			database_users_removed="Pending",
+			encryption_key_rotated="Completed",
 		)
 
 		draft = doc.get_email_draft()
@@ -127,9 +128,32 @@ class TestSiteSecurityIncident(FrappeTestCase):
 	def test_email_draft_thanks_customer_when_every_step_is_done(self):
 		from press.press.doctype.site_security_incident.site_security_incident import CUSTOMER_STEPS
 
-		doc = create_incident(create_test_site().name, **{field: 1 for field in CUSTOMER_STEPS})
+		doc = create_incident(create_test_site().name, **{field: "Completed" for field in CUSTOMER_STEPS})
 
 		message = doc.get_email_draft()["message"]
 
 		self.assertIn("Thank you for completing every step", message)
 		self.assertNotIn("What you need to do", message)
+
+	def test_remediation_defaults_to_pending(self):
+		from press.press.doctype.site_security_incident.site_security_incident import (
+			CUSTOMER_STEPS,
+			RESPONSE_ACTIONS,
+		)
+
+		doc = create_incident(create_test_site().name)
+
+		self.assertEqual({doc.get(field) for field in [*RESPONSE_ACTIONS, *CUSTOMER_STEPS]}, {"Pending"})
+
+	def test_email_draft_skips_not_required_steps(self):
+		doc = create_incident(
+			create_test_site().name,
+			sessions_revoked="Not Required",
+			user_passwords_changed="Not Required",  # pragma: allowlist secret
+		)
+
+		message = doc.get_email_draft()["message"]
+
+		self.assertNotIn("We logged out all sessions", message)
+		self.assertNotIn("Change the login passwords of all users", message)
+		self.assertIn("Review Users, roles, API keys", message)
