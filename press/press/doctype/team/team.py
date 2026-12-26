@@ -851,9 +851,8 @@ class Team(Document):
 
 	def has_unpaid_invoices(self):
 		"""Two or more unpaid subscription invoices blocks new sites and servers, matching the New Site and New Server forms."""
-		return (
-			frappe.db.count("Invoice", {"team": self.name, "status": "Unpaid", "type": "Subscription"}) >= 2
-		)
+		filters = {"team": self.name, "status": "Unpaid", "type": "Subscription", "docstatus": ("!=", 2)}
+		return frappe.db.count("Invoice", filters) >= 2
 
 	def owes_subscription_invoices(self) -> bool:
 		"""Any unpaid subscription invoice, the rule the suspension jobs use."""

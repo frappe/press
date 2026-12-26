@@ -460,6 +460,7 @@ def get_unpaid_invoices():
 			"team": team,
 			"status": "Unpaid",
 			"type": "Subscription",
+			"docstatus": ("!=", 2),
 		},
 		["name", "status", "period_end", "currency", "amount_due", "total", "stripe_invoice_url"],
 		order_by="creation asc",

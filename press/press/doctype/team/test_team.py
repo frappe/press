@@ -11,6 +11,7 @@ from frappe.tests.ui_test_helpers import create_test_user
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import getdate
 
+from press.api.billing import get_unpaid_invoices
 from press.press.doctype.account_request.test_account_request import (
 	create_test_account_request,
 )
@@ -280,6 +281,18 @@ class TestTeam(FrappeTestCase):
 
 		self.assertFalse(allow)
 		self.assertEqual(why, "Please settle your outstanding invoices to create new sites")
+
+	def test_cancelled_invoices_with_unpaid_status_do_not_count_as_unpaid(self):
+		team = create_test_team()
+		for _ in range(2):
+			invoice = frappe.get_doc(
+				{"doctype": "Invoice", "team": team.name, "type": "Subscription", "status": "Unpaid"}
+			).insert(ignore_permissions=True)
+			invoice.db_set("docstatus", 2)
+
+		self.assertFalse(team.has_unpaid_invoices())
+		with as_member(team.user, team.name):
+			self.assertEqual(get_unpaid_invoices(), [])
 
 	def test_validate_can_create_server_blocks_team_with_two_or_more_unpaid_subscription_invoices(self):
 		team = create_test_team()
