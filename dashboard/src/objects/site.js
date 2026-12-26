@@ -24,6 +24,7 @@ import { getToastErrorMessage } from '../utils/toast'
 import { getFrappeUpdateBanner, getUpsellBanner } from './common'
 import { getAppsTab } from './common/apps'
 import { getBackupsTab } from './site/backups'
+import { getPrimaryDomainBanner } from './site/domains'
 
 // prefilled so only the ticket id has to be typed; on its own it is not a reason
 const LOGIN_REASON_PREFIX = 'Investigating '
@@ -339,7 +340,7 @@ export default {
 							type: 'Badge',
 						},
 					],
-					banner({ documentResource: site }) {
+					banner({ documentResource: site, listResource: domains }) {
 						if (site.doc.broken_domain_error) {
 							return {
 								title:
@@ -373,7 +374,7 @@ export default {
 								},
 							}
 						} else {
-							return null
+							return getPrimaryDomainBanner(site.doc, domains.data)
 						}
 					},
 					primaryAction({ listResource: domains, documentResource: site }) {
@@ -428,7 +429,7 @@ export default {
 								onClick() {
 									confirmDialog({
 										title: `Set Primary Domain`,
-										message: `Are you sure you want to set the domain <b>${row.domain}</b> as the primary domain for the site <b>${site.doc?.name}</b>?`,
+										message: `Are you sure you want to set the domain <b>${row.domain}</b> as the primary domain for the site <b>${site.doc?.name}</b>? Links in emails from the site will use this domain.`,
 										onSuccess({ hide }) {
 											if (site.setPrimaryDomain.loading) return
 											toast.promise(
