@@ -1,0 +1,234 @@
+{
+	"actions": [],
+	"autoname": "hash",
+	"creation": "2026-12-26 12:00:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"site",
+		"team",
+		"column_break_main",
+		"detected_on",
+		"breach_types_section",
+		"access_column",
+		"compromised_credentials",
+		"brute_force_login",
+		"unauthorized_user_created",
+		"privilege_escalation",
+		"api_key_leak",
+		"code_column",
+		"malicious_script",
+		"malicious_file_upload",
+		"sql_injection",
+		"cross_site_scripting",
+		"website_defacement",
+		"data_column",
+		"data_exfiltration",
+		"data_tampering",
+		"ransomware",
+		"phishing_or_spam",
+		"denial_of_service",
+		"notes_section",
+		"notes"
+	],
+	"fields": [
+		{
+			"fieldname": "site",
+			"fieldtype": "Link",
+			"label": "Site",
+			"options": "Site",
+			"reqd": 1,
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"search_index": 1
+		},
+		{
+			"fieldname": "team",
+			"fieldtype": "Link",
+			"label": "Team",
+			"options": "Team",
+			"fetch_from": "site.team",
+			"read_only": 1,
+			"in_standard_filter": 1
+		},
+		{
+			"fieldname": "column_break_main",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "detected_on",
+			"fieldtype": "Date",
+			"label": "Detected On",
+			"default": "Today",
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "breach_types_section",
+			"fieldtype": "Section Break",
+			"label": "Breach Types"
+		},
+		{
+			"fieldname": "access_column",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "compromised_credentials",
+			"fieldtype": "Check",
+			"label": "Compromised Credentials",
+			"default": "0",
+			"description": "A leaked or stolen password was used to log in"
+		},
+		{
+			"fieldname": "brute_force_login",
+			"fieldtype": "Check",
+			"label": "Brute Force Login",
+			"default": "0",
+			"description": "Repeated login attempts guessed a password"
+		},
+		{
+			"fieldname": "unauthorized_user_created",
+			"fieldtype": "Check",
+			"label": "Unauthorized User Created",
+			"default": "0",
+			"description": "A user nobody on the team created was added"
+		},
+		{
+			"fieldname": "privilege_escalation",
+			"fieldtype": "Check",
+			"label": "Privilege Escalation",
+			"default": "0",
+			"description": "A user gained roles they should not have"
+		},
+		{
+			"fieldname": "api_key_leak",
+			"fieldtype": "Check",
+			"label": "API Key / Token Leak",
+			"default": "0",
+			"description": "API keys, OAuth tokens or secrets were exposed"
+		},
+		{
+			"fieldname": "code_column",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "malicious_script",
+			"fieldtype": "Check",
+			"label": "Malicious Server / Client Script",
+			"default": "0",
+			"description": "A Server Script, Client Script or custom code was planted"
+		},
+		{
+			"fieldname": "malicious_file_upload",
+			"fieldtype": "Check",
+			"label": "Malicious File Upload",
+			"default": "0",
+			"description": "A harmful file was uploaded to the site"
+		},
+		{
+			"fieldname": "sql_injection",
+			"fieldtype": "Check",
+			"label": "SQL Injection",
+			"default": "0"
+		},
+		{
+			"fieldname": "cross_site_scripting",
+			"fieldtype": "Check",
+			"label": "Cross-Site Scripting (XSS)",
+			"default": "0"
+		},
+		{
+			"fieldname": "website_defacement",
+			"fieldtype": "Check",
+			"label": "Website Defacement",
+			"default": "0",
+			"description": "Public web pages were changed"
+		},
+		{
+			"fieldname": "data_column",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "data_exfiltration",
+			"fieldtype": "Check",
+			"label": "Data Exfiltration",
+			"default": "0",
+			"description": "Data was read or exported by an outsider"
+		},
+		{
+			"fieldname": "data_tampering",
+			"fieldtype": "Check",
+			"label": "Data Tampering / Deletion",
+			"default": "0",
+			"description": "Records were changed or deleted"
+		},
+		{
+			"fieldname": "ransomware",
+			"fieldtype": "Check",
+			"label": "Ransomware",
+			"default": "0",
+			"description": "Data was encrypted or held for ransom"
+		},
+		{
+			"fieldname": "phishing_or_spam",
+			"fieldtype": "Check",
+			"label": "Phishing / Spam Emails Sent",
+			"default": "0",
+			"description": "The site's email was used to send phishing or spam"
+		},
+		{
+			"fieldname": "denial_of_service",
+			"fieldtype": "Check",
+			"label": "Denial of Service",
+			"default": "0",
+			"description": "The site was flooded with traffic"
+		},
+		{
+			"fieldname": "notes_section",
+			"fieldtype": "Section Break",
+			"label": "Notes"
+		},
+		{
+			"fieldname": "notes",
+			"fieldtype": "Text Editor",
+			"label": "Notes"
+		}
+	],
+	"index_web_pages_for_search": 1,
+	"links": [],
+	"modified": "2026-12-26 12:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Press",
+	"name": "Security Incident",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Press Security Manager",
+			"share": 1,
+			"write": 1
+		}
+	],
+	"sort_field": "creation",
+	"sort_order": "DESC",
+	"states": [],
+	"title_field": "site",
+	"track_changes": 1
+}
