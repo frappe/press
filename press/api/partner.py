@@ -17,6 +17,7 @@ from press.press.doctype.enterprise_contract.partner_contribution import (
 	contract_contribution_rows,
 )
 from press.utils import get_current_team
+from press.utils.school import get_school_connection
 
 
 def is_lead_team(lead: str) -> bool:
@@ -472,8 +473,6 @@ def parse_grouped_versions(versions):
 @frappe.whitelist()
 @role_guard.api("partner")
 def get_certification_requests() -> list[dict] | None:
-	from frappe.frappeclient import FrappeClient
-
 	team = get_current_team()
 	cert_requests = frappe.get_all(
 		"Partner Certificate Request",
@@ -485,12 +484,7 @@ def get_certification_requests() -> list[dict] | None:
 		d["course"] = "erpnext" if d["course"] == "erpnext-distribution" else "framework"
 		d["email"] = d["partner_member_email"]
 
-	press_settings = frappe.get_cached_doc("Press Settings")
-	school_url = press_settings.school_url
-	api_key = press_settings.school_api_key
-	api_secret = press_settings.get_password("school_api_secret")
-
-	client = FrappeClient(school_url, api_key=api_key, api_secret=api_secret)
+	client = get_school_connection()
 	res = client.get_api("get-certificate-request-status", {"data": json.dumps(cert_requests)})
 
 	if res:
