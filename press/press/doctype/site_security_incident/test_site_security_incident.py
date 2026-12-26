@@ -104,6 +104,8 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		self.assertNotIn("Change encryption key action", message)
 		self.assertIn("Change the login passwords of all users", message)
 		self.assertIn('href="https://support.frappe.io"', message)
+		self.assertIn('href="mailto:security@frappe.io"', message)
+		self.assertIn('<p style="margin: 0 0 16px 0">', message)
 		self.assertIn("<b>Please reply to confirm:</b>", message)
 		self.assertIn(frappe.db.get_value("Team", site.team, "user"), draft["recipients"])
 
@@ -157,3 +159,21 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		self.assertNotIn("We logged out all sessions", message)
 		self.assertNotIn("Change the login passwords of all users", message)
 		self.assertIn("Review Users, roles, API keys", message)
+
+	def test_email_draft_puts_repeated_breach_on_one_line(self):
+		doc = create_incident(
+			create_test_site().name,
+			breaches=[
+				{"breach_type": "API Key Created", "seen_at": "2026-12-23 10:20:00"},
+				{"breach_type": "Site Config Read", "seen_at": "2026-12-23 10:15:00"},
+				{"breach_type": "API Key Created", "seen_at": "2026-12-23 10:10:00"},
+				{"breach_type": "API Key Created", "seen_at": "2026-12-24 00:05:00"},
+			],
+		)
+
+		breaches = doc.get_email_breaches()
+
+		self.assertEqual(len(breaches), 2)
+		self.assertEqual(breaches[0]["seen_at"], "23 Dec, 10:10 and 10:20; 24 Dec, 00:05")
+		self.assertEqual(breaches[1]["seen_at"], "23 Dec, 10:15")
+		self.assertEqual(doc.get_email_draft()["message"].count("generated API keys"), 1)
