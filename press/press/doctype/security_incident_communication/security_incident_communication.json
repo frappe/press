@@ -1,0 +1,328 @@
+{
+ "actions": [],
+ "autoname": "field:site",
+ "creation": "2026-12-26 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "site",
+  "team",
+  "column_break_site",
+  "first_seen",
+  "last_seen",
+  "confidence",
+  "incident_section",
+  "all_breaches",
+  "breaches_section",
+  "access_column",
+  "admin_login_from_press",
+  "stolen_login_used",
+  "password_guessed",
+  "api_key_created",
+  "user_records_changed",
+  "code_column",
+  "server_script_created",
+  "sql_injection",
+  "bench_commands_run",
+  "ai_tools_called",
+  "data_column",
+  "site_database_scanned",
+  "site_config_read",
+  "stored_passwords_read",
+  "ai_settings_read",
+  "emails_read",
+  "database_dumped",
+  "backups_opened",
+  "response_section",
+  "sessions_revoked",
+  "scripts_disabled",
+  "api_keys_revoked",
+  "column_break_response",
+  "customer_notified",
+  "notified_on",
+  "notes_section",
+  "evidence",
+  "notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "site",
+   "fieldtype": "Link",
+   "label": "Site",
+   "options": "Site",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "team",
+   "fieldtype": "Link",
+   "label": "Team",
+   "options": "Team",
+   "fetch_from": "site.team",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_site",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "first_seen",
+   "fieldtype": "Datetime",
+   "label": "First Seen"
+  },
+  {
+   "fieldname": "last_seen",
+   "fieldtype": "Datetime",
+   "label": "Last Seen"
+  },
+  {
+   "fieldname": "confidence",
+   "fieldtype": "Select",
+   "label": "Confidence",
+   "options": "Confirmed\nProbable\nInference",
+   "default": "Confirmed",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "incident_section",
+   "fieldtype": "Section Break",
+   "label": "23–24 December 2026 Incident"
+  },
+  {
+   "fieldname": "all_breaches",
+   "fieldtype": "Check",
+   "label": "All Breaches of the 23–24 December 2026 Incident",
+   "default": "0",
+   "description": "Ticks every breach below. Unticking a breach unticks this."
+  },
+  {
+   "fieldname": "breaches_section",
+   "fieldtype": "Section Break",
+   "hide_border": 1
+  },
+  {
+   "fieldname": "access_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "admin_login_from_press",
+   "fieldtype": "Check",
+   "label": "Logged In as Administrator from Frappe Cloud",
+   "default": "0",
+   "description": "An abused Frappe Cloud account used Login as Administrator on the site."
+  },
+  {
+   "fieldname": "stolen_login_used",
+   "fieldtype": "Check",
+   "label": "Stolen Login or Session Used",
+   "default": "0",
+   "description": "A login, session or API key taken in the attack worked on the site."
+  },
+  {
+   "fieldname": "password_guessed",
+   "fieldtype": "Check",
+   "label": "Password Guessed",
+   "default": "0",
+   "description": "A user password was guessed, then used to log in."
+  },
+  {
+   "fieldname": "api_key_created",
+   "fieldtype": "Check",
+   "label": "API Key Created",
+   "default": "0",
+   "description": "The attacker generated API keys for a user of the site."
+  },
+  {
+   "fieldname": "user_records_changed",
+   "fieldtype": "Check",
+   "label": "User Records Changed",
+   "default": "0",
+   "description": "The attacker changed User records."
+  },
+  {
+   "fieldname": "code_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "server_script_created",
+   "fieldtype": "Check",
+   "label": "Server Script Created or Changed",
+   "default": "0",
+   "description": "The attacker created, changed or called Server Scripts or Reports."
+  },
+  {
+   "fieldname": "sql_injection",
+   "fieldtype": "Check",
+   "label": "SQL Injection Attempted",
+   "default": "0",
+   "description": "Requests to get_list_data with an injection in the limit argument."
+  },
+  {
+   "fieldname": "bench_commands_run",
+   "fieldtype": "Check",
+   "label": "Commands Run in the Bench",
+   "default": "0",
+   "description": "Commands run in the site's bench through bench SSH or the agent's docker_execute."
+  },
+  {
+   "fieldname": "ai_tools_called",
+   "fieldtype": "Check",
+   "label": "AI Tools Called",
+   "default": "0",
+   "description": "The attacker called the site's AI tools (MCP endpoint)."
+  },
+  {
+   "fieldname": "data_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "site_database_scanned",
+   "fieldtype": "Check",
+   "label": "Site Database Scanned",
+   "default": "0",
+   "description": "The site database was read as MariaDB root, including the password table."
+  },
+  {
+   "fieldname": "site_config_read",
+   "fieldtype": "Check",
+   "label": "Site Config Read",
+   "default": "0",
+   "description": "site_config.json was read, with the encryption_key and other secrets in it."
+  },
+  {
+   "fieldname": "stored_passwords_read",
+   "fieldtype": "Check",
+   "label": "Stored Passwords and Secrets Read",
+   "default": "0",
+   "description": "Passwords and API secrets saved in the site were decrypted or read with get_password."
+  },
+  {
+   "fieldname": "ai_settings_read",
+   "fieldtype": "Check",
+   "label": "AI Settings or Sessions Read",
+   "default": "0",
+   "description": "AI provider settings or AI chat sessions were read."
+  },
+  {
+   "fieldname": "emails_read",
+   "fieldtype": "Check",
+   "label": "Emails Read",
+   "default": "0",
+   "description": "Email Queue records were read."
+  },
+  {
+   "fieldname": "database_dumped",
+   "fieldtype": "Check",
+   "label": "Full Database Dump",
+   "default": "0",
+   "description": "The whole site database was dumped."
+  },
+  {
+   "fieldname": "backups_opened",
+   "fieldtype": "Check",
+   "label": "Offsite Backups Opened",
+   "default": "0",
+   "description": "The offsite backup download page of the site was opened."
+  },
+  {
+   "fieldname": "response_section",
+   "fieldtype": "Section Break",
+   "label": "Response"
+  },
+  {
+   "fieldname": "sessions_revoked",
+   "fieldtype": "Check",
+   "label": "Sessions Revoked",
+   "default": "0"
+  },
+  {
+   "fieldname": "scripts_disabled",
+   "fieldtype": "Check",
+   "label": "Attacker Scripts Disabled",
+   "default": "0"
+  },
+  {
+   "fieldname": "api_keys_revoked",
+   "fieldtype": "Check",
+   "label": "Attacker API Keys Revoked",
+   "default": "0"
+  },
+  {
+   "fieldname": "column_break_response",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "customer_notified",
+   "fieldtype": "Check",
+   "label": "Customer Notified",
+   "default": "0"
+  },
+  {
+   "fieldname": "notified_on",
+   "fieldtype": "Date",
+   "label": "Notified On",
+   "depends_on": "customer_notified",
+   "mandatory_depends_on": "customer_notified"
+  },
+  {
+   "fieldname": "notes_section",
+   "fieldtype": "Section Break",
+   "label": "Evidence and Notes"
+  },
+  {
+   "fieldname": "evidence",
+   "fieldtype": "Small Text",
+   "label": "Evidence",
+   "description": "Where the proof is, for example a findings entry or Agent Job. No secrets, tokens or raw log records."
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Text Editor",
+   "label": "Notes"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-26 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Press",
+ "name": "Security Incident Communication",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Press Security Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "site",
+ "track_changes": 1,
+ "naming_rule": "By fieldname"
+}
