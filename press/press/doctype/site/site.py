@@ -1682,6 +1682,20 @@ class Site(Document, TagHelpers):
 		return {"job": rotation.agent_job, "checklist_saved": checklist_saved}
 
 	@dashboard_whitelist()
+	@site_action(["Active", "Broken", "Inactive"])
+	def reset_user_passwords(self):
+		if not self.can_rotate_secrets():
+			frappe.throw(
+				"Only team admins can reset all user passwords. Ask your team owner or an admin to do it.",
+				frappe.PermissionError,
+			)
+		# Sessions are also kept in the cache
+		job = Agent(self.server).clear_site_cache(self, clear_sessions=True)
+		log_site_activity(self.name, "Update Configuration", reason="Reset all user passwords", job=job.name)
+		# Last, because press can't undo it. The job is sent after the commit, so an error here stops it too.
+		SavedSecrets(self).reset_user_passwords()
+
+	@dashboard_whitelist()
 	def read_saved_secrets(self):
 		self.check_can_change_encryption_key()
 		SavedSecrets(self).start_reading()
@@ -4444,6 +4458,36 @@ class Site(Document, TagHelpers):
 				"doc_method": "deactivate",
 			},
 			{
+				"action": "Reset all user passwords",
+				"description": "Make everyone who logs in to your site choose a new password",
+				"button_label": "Reset",
+				"doc_method": "reset_user_passwords",
+				"condition": self.status in ["Active", "Broken", "Inactive"]
+				and not self.hybrid_site
+				and self.can_rotate_secrets(),
+				"group": "Security Actions",
+			},
+			{
+				"action": "Change database password",
+				"description": "Set a new password for your site's database user",
+				"button_label": "Change",
+				"doc_method": "rotate_database_password",
+				"condition": self.status in ["Active", "Broken", "Inactive"]
+				and not self.hybrid_site
+				and self.can_rotate_secrets(),
+				"group": "Security Actions",
+			},
+			{
+				"action": "Change encryption key",
+				"description": "Set a new key for the passwords and secrets saved in your site",
+				"button_label": "Change",
+				"doc_method": "rotate_encryption_key",
+				"condition": self.status in ["Active", "Broken", "Inactive"]
+				and not self.hybrid_site
+				and self.can_rotate_secrets(),
+				"group": "Security Actions",
+			},
+			{
 				"action": "Configure compute allocation",
 				"description": "Adjust compute power to be allotted to this site",
 				"button_label": "Manage",
@@ -4477,26 +4521,6 @@ class Site(Document, TagHelpers):
 				"description": "Delete old public files, private files and onsite backups to free up disk space",
 				"button_label": "Prune",
 				"doc_method": "prune_files",
-				"group": "Dangerous Actions",
-			},
-			{
-				"action": "Change database password",
-				"description": "Set a new password for your site's database user",
-				"button_label": "Change",
-				"doc_method": "rotate_database_password",
-				"condition": self.status in ["Active", "Broken", "Inactive"]
-				and not self.hybrid_site
-				and self.can_rotate_secrets(),
-				"group": "Dangerous Actions",
-			},
-			{
-				"action": "Change encryption key",
-				"description": "Set a new key for the passwords and secrets saved in your site",
-				"button_label": "Change",
-				"doc_method": "rotate_encryption_key",
-				"condition": self.status in ["Active", "Broken", "Inactive"]
-				and not self.hybrid_site
-				and self.can_rotate_secrets(),
 				"group": "Dangerous Actions",
 			},
 			{
