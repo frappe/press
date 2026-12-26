@@ -18,6 +18,7 @@ from frappe.model.naming import make_autoname
 from frappe.permissions import is_system_user
 from frappe.query_builder.functions import Sum
 from frappe.utils import get_system_timezone
+from frappe.utils.synchronization import filelock
 
 from press.agent import Agent, check_log_name
 from press.api.client import dashboard_whitelist
@@ -631,7 +632,8 @@ class Bench(Document):
 	def reconfigure_ssh(self):
 		"""Give the running bench new SSH keys and certificates."""
 		frappe.only_for(["System Manager", "Press Support Engineer"], message=True)
-		BenchSSH(self).reconfigure()
+		with filelock(f"{self.name}-reconfigure-ssh", timeout=1):
+			BenchSSH(self).reconfigure()
 
 	@frappe.whitelist()
 	def generate_nginx_config(self):

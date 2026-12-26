@@ -7,6 +7,8 @@ from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils.file_lock import LockTimeoutError
+from frappe.utils.synchronization import filelock
 
 from press.press.doctype.agent_job.agent_job import AgentJob, add_certificate_files, process_job_updates
 from press.press.doctype.bench.bench import Bench
@@ -87,6 +89,16 @@ class TestBenchSSH(FrappeTestCase):
 		with (
 			patch.object(Bench, "docker_execute") as docker_execute,
 			self.assertRaisesRegex(frappe.ValidationError, "does not trust the SSH Certificate Authority"),
+		):
+			self.bench.reconfigure_ssh()
+
+		docker_execute.assert_not_called()
+
+	def test_bench_is_not_changed_while_another_call_reconfigures_it(self):
+		with (
+			filelock(f"{self.bench.name}-reconfigure-ssh"),
+			patch.object(Bench, "docker_execute") as docker_execute,
+			self.assertRaises(LockTimeoutError),
 		):
 			self.bench.reconfigure_ssh()
 
