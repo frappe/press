@@ -77,10 +77,11 @@
 			concern and extra work this causes.
 		</p>
 		{{ utils.separator() }}
+		<p class="mb-4">Regards,</p>
 		<p class="m-0">
-			Regards,<br />
-			{{ sender_name | e }}<br />
-			Frappe
+			<b>{{ sender_name | e }}</b><br />
+			<a class="text-sm text-gray-600" href="mailto:{{ sender_email | e }}">{{ sender_email | e }}</a><br />
+			<span class="text-sm text-gray-600">Frappe</span>
 		</p>
 	</div>
 </td>
