@@ -33,6 +33,8 @@
 		"column_break_qfwx",
 		"print_format",
 		"ic_key",
+		"india_payroll_api_key",
+		"india_payroll_api_secret",
 		"stripe_settings_section",
 		"stripe_publishable_key",
 		"stripe_secret_key",
@@ -1726,6 +1728,16 @@
 			"label": "IC Key"
 		},
 		{
+			"fieldname": "india_payroll_api_key",
+			"fieldtype": "Password",
+			"label": "India Payroll API Key"
+		},
+		{
+			"fieldname": "india_payroll_api_secret",
+			"fieldtype": "Password",
+			"label": "India Payroll API Secret"
+		},
+		{
 			"fieldname": "section_break_dhzi",
 			"fieldtype": "Section Break"
 		},
@@ -2183,7 +2195,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-25 16:10:00.000000",
+	"modified": "2026-12-26 21:50:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",
