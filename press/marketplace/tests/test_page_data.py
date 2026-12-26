@@ -53,6 +53,48 @@ class TestSearchPage(FrappeTestCase):
 		self.assertEqual(set(app), {"name", "title", "description", "image", "route"})
 
 
+class TestAppPage(FrappeTestCase):
+	def setUp(self):
+		create_test_app("asha_books", "Asha Books")
+		self.app = create_test_marketplace_app("asha_books")
+		self.app.db_set("after_install_script", "secret text")
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def get_data(self, name: str = "asha_books") -> frappe._dict:
+		with patch.dict(frappe.local.form_dict, {"app_name": name}, clear=True):
+			return page_data.get_app_page_data()
+
+	def test_shows_the_app_and_only_its_public_fields(self):
+		data = self.get_data()
+		self.assertEqual(data.app.title, self.app.title)
+		self.assertEqual(data.install_url, "/dashboard/install-app/asha_books")
+		self.assertNotIn("secret text", frappe.as_json(data))
+
+	def test_a_review_does_not_show_the_email_of_the_reviewer(self):
+		review = frappe._dict(
+			name="r1", title="Good", review="Works", rating=4, reviewer="ravi@example.com", user_name="Ravi"
+		)
+		review.creation = frappe.utils.now_datetime()
+		with patch.object(type(self.app), "get_user_reviews", return_value=[review]):
+			data = self.get_data()
+		self.assertEqual(len(data.user_reviews[0]["stars"]["full"]), 4)
+		self.assertEqual(data.page_data["ratings_summary"]["avg_rating"], 4)
+		self.assertNotIn("ravi@example.com", frappe.as_json(data))
+
+	def test_an_app_without_a_source_still_has_a_page(self):
+		frappe.db.delete("Marketplace App Version", {"parent": "asha_books"})
+		frappe.clear_document_cache("Marketplace App", "asha_books")
+		self.assertFalse(self.get_data().github_url)
+
+	def test_an_unknown_app_is_not_found(self):
+		self.assertRaises(frappe.DoesNotExistError, self.get_data, "no_such_app")
+
+	def test_long_numbers_are_short(self):
+		self.assertEqual([page_data.shorten_number(n) for n in (999, 8000, 12345)], ["999", "8k", "12.3k"])
+
+
 class TestBuilderPage(FrappeTestCase):
 	"""The test site does not have Builder, so a small class takes its place."""
 
