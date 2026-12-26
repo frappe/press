@@ -105,13 +105,7 @@ class SiteSecurityIncident(Document):
 		from press.press.doctype.communication_info.communication_info import get_communication_info
 
 		self.check_permission("email")
-		breaches = [
-			{
-				"explanation": _(frappe.db.get_value("Security Breach Type", row.breach_type, "definition")),
-				"seen_at": row.seen_at and frappe.utils.format_datetime(row.seen_at, EMAIL_TIME_FORMAT),
-			}
-			for row in self.breaches
-		]
+		breaches = self.get_email_breaches()
 		recipients = get_communication_info("Email", "Incident", "Site", self.site)
 		timezone = frappe.utils.get_system_timezone()
 		message = frappe.render_template(
@@ -147,6 +141,21 @@ class SiteSecurityIncident(Document):
 			"message": message,
 		}
 
+	def get_email_breaches(self) -> list[dict]:
+		"""One line per breach type, at its first row's place, with all its times."""
+		times_by_type: dict[str, list] = {}
+		for row in self.breaches:
+			times = times_by_type.setdefault(row.breach_type, [])
+			if row.seen_at:
+				times.append(frappe.utils.get_datetime(row.seen_at))
+		return [
+			{
+				"explanation": _(frappe.db.get_value("Security Breach Type", breach_type, "definition")),
+				"seen_at": format_seen_times(times),
+			}
+			for breach_type, times in times_by_type.items()
+		]
+
 	def get_customer_name(self, recipients: list[str]) -> str:
 		"""Name of the team's owner, or empty if the email doesn't go to them."""
 		owner = frappe.db.get_value("Team", self.team, "user")
@@ -158,3 +167,23 @@ class SiteSecurityIncident(Document):
 	def get_site_label(self) -> str:
 		host_name = frappe.db.get_value("Site", self.site, "host_name")
 		return f"{host_name} ({self.site})" if host_name and host_name != self.site else self.site
+
+
+def format_seen_times(times: list) -> str | None:
+	"""For example "23 Dec, 10:10 and 10:20; 24 Dec, 00:05"."""
+	days: dict = {}
+	for time in sorted(set(times)):
+		days.setdefault(time.date(), []).append(time)
+	return (
+		"; ".join(
+			frappe.utils.format_datetime(day_times[0], "d MMM")
+			+ ", "
+			+ join_with_and([frappe.utils.format_datetime(time, "HH:mm") for time in day_times])
+			for day_times in days.values()
+		)
+		or None
+	)
+
+
+def join_with_and(items: list[str]) -> str:
+	return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
