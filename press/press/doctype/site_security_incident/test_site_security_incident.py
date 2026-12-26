@@ -80,9 +80,10 @@ class TestSiteSecurityIncident(FrappeTestCase):
 				{"breach_type": "Site Config Read", "seen_at": "2026-12-23 18:00:00"},
 			],
 			confidence="Probable",
-			sessions_revoked=1,
-			admin_password_reset=1,
-			encryption_key_rotated=1,
+			sessions_revoked="Completed",
+			admin_password_reset="Completed",  # pragma: allowlist secret
+			database_users_removed="Pending",
+			encryption_key_rotated="Completed",
 		)
 
 		draft = doc.get_email_draft()
@@ -103,7 +104,11 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		self.assertNotIn("Change encryption key action", message)
 		self.assertIn("Change the login passwords of all users", message)
 		self.assertIn('href="https://support.frappe.io"', message)
-		self.assertIn("<b>Please reply to confirm:</b>", message)
+		self.assertIn('href="mailto:security@frappe.io"', message)
+		self.assertIn('<p style="margin: 0 0 16px 0">', message)
+		self.assertIn(
+			'<p style="margin: 24px 0 8px 0"><strong>Please reply to confirm:</strong></p>', message
+		)
 		self.assertIn(frappe.db.get_value("Team", site.team, "user"), draft["recipients"])
 
 	def test_email_draft_greets_team_owner_and_is_signed_by_sender(self):
@@ -127,9 +132,78 @@ class TestSiteSecurityIncident(FrappeTestCase):
 	def test_email_draft_thanks_customer_when_every_step_is_done(self):
 		from press.press.doctype.site_security_incident.site_security_incident import CUSTOMER_STEPS
 
-		doc = create_incident(create_test_site().name, **{field: 1 for field in CUSTOMER_STEPS})
+		doc = create_incident(create_test_site().name, **{field: "Completed" for field in CUSTOMER_STEPS})
 
 		message = doc.get_email_draft()["message"]
 
 		self.assertIn("Thank you for completing every step", message)
 		self.assertNotIn("What you need to do", message)
+
+	def test_remediation_defaults_to_pending(self):
+		from press.press.doctype.site_security_incident.site_security_incident import (
+			CUSTOMER_STEPS,
+			RESPONSE_ACTIONS,
+		)
+
+		doc = create_incident(create_test_site().name)
+
+		self.assertEqual({doc.get(field) for field in [*RESPONSE_ACTIONS, *CUSTOMER_STEPS]}, {"Pending"})
+
+	def test_email_draft_skips_not_required_steps(self):
+		doc = create_incident(
+			create_test_site().name,
+			sessions_revoked="Not Required",
+			user_passwords_changed="Not Required",  # pragma: allowlist secret
+		)
+
+		message = doc.get_email_draft()["message"]
+
+		self.assertNotIn("We logged out all sessions", message)
+		self.assertNotIn("Change the login passwords of all users", message)
+		self.assertIn("Review Users, roles, API keys", message)
+
+	def test_email_draft_puts_repeated_breach_on_one_line(self):
+		doc = create_incident(
+			create_test_site().name,
+			breaches=[
+				{"breach_type": "API Key Created", "seen_at": "2026-12-23 10:20:00"},
+				{"breach_type": "Site Config Read", "seen_at": "2026-12-23 10:15:00"},
+				{"breach_type": "API Key Created", "seen_at": "2026-12-23 10:10:00"},
+				{"breach_type": "API Key Created", "seen_at": "2026-12-24 00:05:00"},
+			],
+		)
+
+		breaches = doc.get_email_breaches()
+
+		self.assertEqual(len(breaches), 2)
+		self.assertEqual(breaches[0]["seen_at"], "23 Dec, 10:10 and 10:20; 24 Dec, 00:05")
+		self.assertEqual(breaches[1]["seen_at"], "23 Dec, 10:15")
+		self.assertEqual(doc.get_email_draft()["message"].count("generated API keys"), 1)
+
+	def test_text_draft_is_markdown_for_review(self):
+		doc = create_incident(
+			create_test_site().name,
+			breaches=[{"breach_type": "Site Config Read", "seen_at": "2026-12-23 18:00:00"}],
+			sessions_revoked="Completed",
+		)
+
+		draft = doc.get_text_draft()
+		message = draft["message"]
+
+		self.assertEqual(draft["recipients"], doc.get_email_draft()["recipients"])
+		self.assertNotIn("<p", message)
+		self.assertNotIn("\n\n\n", message)
+		self.assertIn("- **23 Dec, 18:00:** The attacker read your site config", message)
+		self.assertIn("- We logged out all sessions on your site.", message)
+		self.assertIn("1. Change the login passwords of all users", message)
+		self.assertIn("[security@frappe.io](mailto:security@frappe.io)", message)
+
+	def test_edited_text_draft_renders_into_email_layout(self):
+		doc = create_incident(create_test_site().name)
+
+		html = doc.render_email_html("Hi Asha,\n\n**What we have done**\n\n- Reset the encryption_key\n")
+
+		self.assertIn('<p style="margin: 0 0 16px 0">Hi Asha,</p>', html)
+		self.assertIn('<p style="margin: 24px 0 8px 0"><strong>What we have done</strong></p>', html)
+		self.assertIn("<li>Reset the encryption_key</li>", html)
+		self.assertIn("from-markdown", html)
