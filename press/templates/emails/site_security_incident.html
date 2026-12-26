@@ -79,8 +79,7 @@
 		{{ utils.separator() }}
 		<p class="m-0">
 			Regards,<br />
-			{% if sender_name != signatory.name %}{{ sender_name | e }}<br />{% endif %}
-			{{ signatory.name }} (<a class="link" href="mailto:{{ signatory.email }}">{{ signatory.email }}</a>)<br />
+			{{ sender_name | e }}<br />
 			Frappe
 		</p>
 	</div>
