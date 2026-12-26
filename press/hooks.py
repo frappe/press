@@ -507,6 +507,7 @@ override_doctype_class = {
 	"Scheduled Job Type": "press.overrides.PressScheduledJobType",
 	"System Console": "press.access.data_console.PressSystemConsole",
 	"Console Log": "press.access.console_log.PressConsoleLog",
+	"Builder Page": "press.marketplace.builder_page.PressBuilderPage",
 }
 
 # on_logout = "press.overrides.on_logout"

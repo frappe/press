@@ -197,6 +197,8 @@ class PressSettings(Document):
 		hybrid_cluster: DF.Link | None
 		hybrid_domain: DF.Link | None
 		ic_key: DF.Password | None
+		india_payroll_api_key: DF.Password | None
+		india_payroll_api_secret: DF.Password | None
 		latest_blog_url: DF.Data | None
 		log_server: DF.Link | None
 		mailgun_api_key: DF.Password | None
