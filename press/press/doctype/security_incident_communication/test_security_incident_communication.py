@@ -4,9 +4,6 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from press.press.doctype.security_incident_communication.security_incident_communication import (
-	BREACH_FIELDS,
-)
 from press.press.doctype.site.test_site import create_test_site
 
 
@@ -27,18 +24,6 @@ class TestSecurityIncidentCommunication(FrappeTestCase):
 		self.assertTrue(doc.site_database_scanned)
 		self.assertTrue(doc.api_key_created)
 		self.assertFalse(doc.database_dumped)
-		self.assertFalse(doc.all_breaches)
-
-	def test_all_breaches_ticks_every_breach(self):
-		doc = create_communication(create_test_site().name, all_breaches=1)
-
-		for field in BREACH_FIELDS:
-			self.assertTrue(doc.get(field), field)
-
-	def test_ticking_every_breach_ticks_all_breaches(self):
-		doc = create_communication(create_test_site().name, **{field: 1 for field in BREACH_FIELDS})
-
-		self.assertTrue(doc.all_breaches)
 
 	def test_one_record_per_site(self):
 		site = create_test_site()

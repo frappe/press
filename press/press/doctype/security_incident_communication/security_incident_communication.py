@@ -5,26 +5,6 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-# Breaches of the 23-24 December 2026 incident, ticked together by `all_breaches`.
-BREACH_FIELDS = (
-	"admin_login_from_press",
-	"stolen_login_used",
-	"password_guessed",
-	"api_key_created",
-	"user_records_changed",
-	"server_script_created",
-	"sql_injection",
-	"bench_commands_run",
-	"ai_tools_called",
-	"site_database_scanned",
-	"site_config_read",
-	"stored_passwords_read",
-	"ai_settings_read",
-	"emails_read",
-	"database_dumped",
-	"backups_opened",
-)
-
 
 class SecurityIncidentCommunication(Document):
 	# begin: auto-generated types
@@ -38,7 +18,6 @@ class SecurityIncidentCommunication(Document):
 		admin_login_from_press: DF.Check
 		ai_settings_read: DF.Check
 		ai_tools_called: DF.Check
-		all_breaches: DF.Check
 		api_key_created: DF.Check
 		api_keys_revoked: DF.Check
 		backups_opened: DF.Check
@@ -67,15 +46,7 @@ class SecurityIncidentCommunication(Document):
 	# end: auto-generated types
 
 	def validate(self):
-		self.sync_all_breaches()
 		self.validate_seen_window()
-
-	def sync_all_breaches(self):
-		if self.all_breaches:
-			for field in BREACH_FIELDS:
-				self.set(field, 1)
-		else:
-			self.all_breaches = int(all(self.get(field) for field in BREACH_FIELDS))
 
 	def validate_seen_window(self):
 		if self.first_seen and self.last_seen and self.last_seen < self.first_seen:
