@@ -848,10 +848,12 @@ class Agent:
 			"Add User to Proxy", "ssh/users", data, bench=bench.name, upstream=bench.server
 		)
 
-	def remove_ssh_user(self, bench):
+	def remove_ssh_user(self, bench, add_again: bool = False):
 		return self.create_agent_job(
 			"Remove User from Proxy",
 			f"ssh/users/{bench.name}",
+			# Not used by agent. Read in `process_remove_ssh_user_job_update`
+			data={"add_again": add_again},
 			method="DELETE",
 			bench=bench.name,
 			upstream=bench.server,
