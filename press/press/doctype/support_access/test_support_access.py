@@ -283,6 +283,26 @@ class IntegrationTestSupportAccessAnswer(IntegrationTestCase):
 		self.addCleanup(switched.stop)
 		return SupportAccess("Support Access", self.access.name)
 
+	def test_employee_can_request_access_and_the_target_team_is_notified(self):
+		user = frappe.get_doc("User", self.employee.user)
+		user.roles = []
+		user.add_roles("Press Employee")
+		frappe.set_user(user.name)
+		access = frappe.get_doc(
+			{
+				"doctype": "Support Access",
+				"requested_by": self.employee.user,
+				"requested_team": self.employee.name,
+				"reason": "Debugging",
+				"login_as_administrator": 1,
+				"resources": [{"document_type": "Site", "document_name": self.site.name}],
+			}
+		).insert()
+
+		self.assertTrue(
+			frappe.db.exists("Press Notification", {"document_name": access.name, "team": self.site.team})
+		)
+
 	def test_employee_switched_into_target_team_cannot_accept_their_own_request(self):
 		access = self.act_in_site_team_as(self.employee.user)
 		access.status = "Accepted"

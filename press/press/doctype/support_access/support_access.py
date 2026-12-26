@@ -374,7 +374,7 @@ class SupportAccess(Document):
 				"title": title,
 				"message": message,
 			}
-		).insert()
+		).insert(ignore_permissions=True)  # Staff who can only request access cannot create one
 
 		frappe.publish_realtime(
 			"press_notification",
