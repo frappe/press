@@ -31,18 +31,6 @@
     content: "{{ certificate_intermediate_chain }}"
     dest: /home/frappe/agent/tls/new/chain.pem
 
-<<<<<<< HEAD
-- name: Reload NGINX
-  command: nginx -s reload
-  ignore_errors: yes
-  register: nginx_reload
-
-- name: Restart NGINX if not running
-  service:
-    name: nginx
-    state: restarted
-  when: nginx_reload is failed
-=======
 - name: Back Up Agent TLS
   become: yes
   become_user: frappe
@@ -69,7 +57,6 @@
   loop:
     - new
     - old
->>>>>>> 1294f8b (fix(tls): Keep nginx up when a certificate push fails)
 
 - name: Copy ProxySQL TLS (Private Key)
   copy:
