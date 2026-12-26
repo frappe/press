@@ -1,0 +1,110 @@
+# Copyright (c) 2026, Frappe and Contributors
+# See license.txt
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+
+from press.press.doctype.security_breach_type.security_breach_type import create_december_2026_breach_types
+from press.press.doctype.site.test_site import create_test_site
+
+
+def create_incident(site, **kwargs):
+	return frappe.get_doc({"doctype": "Site Security Incident", "site": site, **kwargs}).insert()
+
+
+class TestSiteSecurityIncident(FrappeTestCase):
+	def setUp(self):
+		create_december_2026_breach_types()
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_team_is_fetched_and_breaches_keep_their_order(self):
+		site = create_test_site()
+		doc = create_incident(
+			site.name,
+			breaches=[{"breach_type": "Site Database Scanned"}, {"breach_type": "API Key Created"}],
+		)
+
+		self.assertEqual(doc.name, site.name)
+		self.assertEqual(doc.team, site.team)
+		self.assertEqual(
+			[row.breach_type for row in doc.breaches], ["Site Database Scanned", "API Key Created"]
+		)
+		self.assertTrue(doc.breaches[0].definition)
+		self.assertEqual(doc.status, "Uncommunicated")
+		self.assertTrue(doc.status_changed_on)
+		self.assertFalse(doc.notified_on)
+
+	def test_notified_on_is_set_when_status_leaves_uncommunicated(self):
+		doc = create_incident(create_test_site().name)
+		doc.status = "Awaiting Customer Acknowledgement"
+		doc.save()
+
+		self.assertEqual(str(doc.notified_on), frappe.utils.today())
+
+	def test_status_changed_on_moves_only_with_status(self):
+		doc = create_incident(create_test_site().name)
+		doc.db_set("status_changed_on", "2026-12-24 10:00:00")
+		doc.reload()
+
+		doc.notes = "Customer asked for a call"
+		doc.save()
+		self.assertEqual(str(doc.status_changed_on), "2026-12-24 10:00:00")
+
+		doc.status = "Awaiting Our Acknowledgement"
+		doc.save()
+		self.assertGreater(doc.status_changed_on, frappe.utils.get_datetime("2026-12-24 10:00:00"))
+
+	def test_one_record_per_site(self):
+		site = create_test_site()
+		create_incident(site.name)
+
+		with self.assertRaises(frappe.DuplicateEntryError):
+			create_incident(site.name)
+
+	def test_last_seen_before_first_seen_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			create_incident(
+				create_test_site().name,
+				first_seen="2026-12-23 22:00:00",
+				last_seen="2026-12-23 18:00:00",
+			)
+
+	def test_email_draft_lists_breaches_in_order(self):
+		site = create_test_site()
+		doc = create_incident(
+			site.name,
+			breaches=[
+				{"breach_type": "Stored Passwords and Secrets Read", "seen_at": "2026-12-23 19:00:00"},
+				{"breach_type": "Site Config Read", "seen_at": "2026-12-23 18:00:00"},
+			],
+			confidence="Probable",
+			sessions_revoked=1,
+			admin_password_reset=1,
+			encryption_key_rotated=1,
+		)
+
+		draft = doc.get_email_draft()
+		message = draft["message"]
+
+		self.assertIn(site.name, draft["subject"])
+		self.assertLess(message.index("Stored Passwords and Secrets Read"), message.index("Site Config Read"))
+		self.assertNotIn("Full Database Dump", message)
+		self.assertIn("We cannot confirm every item", message)
+		self.assertIn("We logged out all sessions", message)
+		self.assertIn("We reset the Administrator password", message)
+		self.assertNotIn("We removed all database users", message)
+		self.assertNotIn("Change encryption key action", message)
+		self.assertIn("Change the login passwords of all users", message)
+		self.assertIn(frappe.db.get_value("Team", site.team, "user"), draft["recipients"])
+
+	def test_email_draft_thanks_customer_when_every_step_is_done(self):
+		from press.press.doctype.site_security_incident.site_security_incident import CUSTOMER_STEPS
+
+		doc = create_incident(create_test_site().name, **{field: 1 for field in CUSTOMER_STEPS})
+
+		message = doc.get_email_draft()["message"]
+
+		self.assertIn("Thank you for completing every step", message)
+		self.assertNotIn("What you need to do", message)

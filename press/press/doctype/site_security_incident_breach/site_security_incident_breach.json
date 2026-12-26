@@ -1,0 +1,51 @@
+{
+ "actions": [],
+ "creation": "2026-12-26 23:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "breach_type",
+  "seen_at",
+  "definition"
+ ],
+ "fields": [
+  {
+   "fieldname": "breach_type",
+   "fieldtype": "Link",
+   "label": "Breach Type",
+   "options": "Security Breach Type",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 3
+  },
+  {
+   "fieldname": "seen_at",
+   "fieldtype": "Datetime",
+   "label": "Seen At",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "definition",
+   "fieldtype": "Small Text",
+   "label": "Definition",
+   "fetch_from": "breach_type.definition",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 5
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-26 23:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Press",
+ "name": "Site Security Incident Breach",
+ "owner": "Administrator",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1,
+ "permissions": []
+}
