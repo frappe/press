@@ -102,6 +102,8 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		self.assertNotIn("We removed all database users", message)
 		self.assertNotIn("Change encryption key action", message)
 		self.assertIn("Change the login passwords of all users", message)
+		self.assertIn('href="https://support.frappe.io"', message)
+		self.assertIn("<b>Please reply to confirm:</b>", message)
 		self.assertIn(frappe.db.get_value("Team", site.team, "user"), draft["recipients"])
 
 	def test_email_draft_greets_team_owner_and_is_signed_by_sender(self):
