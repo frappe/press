@@ -207,3 +207,12 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		self.assertIn('<p style="margin: 24px 0 8px 0"><strong>What we have done</strong></p>', html)
 		self.assertIn("<li>Reset the encryption_key</li>", html)
 		self.assertIn("from-markdown", html)
+
+	def test_preview_wraps_edited_message_like_a_sent_email(self):
+		doc = create_incident(create_test_site().name)
+
+		html = doc.preview_email("Hi Asha,\n\n- Reset the encryption_key\n")
+
+		self.assertIn("<title>", html)
+		self.assertIn("Hi Asha,", html)
+		self.assertIn("<li>Reset the encryption_key</li>", html)
