@@ -1,14 +1,13 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
-# cspell:ignore Neha Sankhe Uncommunicated
+# cspell:ignore Uncommunicated
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
 
 INCIDENT_PAGE = "https://docs.frappe.io/cloud/security-incident-2026-12-23"
-SIGNATORY = {"name": "Neha Sankhe", "email": "neha@frappe.io"}
 
 RESPONSE_ACTIONS = {
 	"sessions_revoked": "We logged out all sessions on your site.",
@@ -133,7 +132,6 @@ class SiteSecurityIncident(Document):
 				"incident_page": INCIDENT_PAGE,
 				"customer_name": self.get_customer_name(recipients),
 				"sender_name": frappe.utils.get_fullname(),
-				"signatory": SIGNATORY,
 			},
 		)
 		return {

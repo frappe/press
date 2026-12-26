@@ -104,7 +104,7 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		self.assertIn("Change the login passwords of all users", message)
 		self.assertIn(frappe.db.get_value("Team", site.team, "user"), draft["recipients"])
 
-	def test_email_draft_greets_team_owner_and_is_signed(self):
+	def test_email_draft_greets_team_owner_and_is_signed_by_sender(self):
 		site = create_test_site()
 		owner = frappe.db.get_value("Team", site.team, "user")
 		frappe.db.set_value("User", owner, {"first_name": "Asha", "last_name": "<b>Rao</b>"})
@@ -113,8 +113,6 @@ class TestSiteSecurityIncident(FrappeTestCase):
 
 		self.assertIn("Hi Asha &lt;b&gt;Rao&lt;/b&gt;,", message)
 		self.assertIn(frappe.utils.get_fullname(), message)
-		self.assertIn("Neha Sankhe", message)
-		self.assertIn("neha@frappe.io", message)
 
 	def test_email_draft_without_breaches_does_not_claim_access(self):
 		message = create_incident(create_test_site().name).get_email_draft()["message"]
