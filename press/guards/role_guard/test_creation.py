@@ -8,7 +8,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.api.account import user_permissions
 from press.api.bench import creation_server_options
-from press.api.site import _get_team_dedicated_server_info
+from press.api.site import _get_team_dedicated_server_info, validate_own_server
 from press.guards.role_guard import creation
 from press.press.doctype.app.test_app import create_test_app
 from press.press.doctype.app_source.test_app_source import create_test_app_source
@@ -119,6 +119,22 @@ class TestRoleCreationOnServers(FrappeTestCase):
 		with self.as_member():
 			servers = creation_server_options()
 		self.assertEqual([server.name for server in servers], [self.role_server])
+
+	def test_server_is_refused_until_its_create_server_job_and_that_of_its_database_complete(self):
+		database_server = frappe.db.get_value("Server", self.role_server, "database_server")
+		with self.as_member():
+			validate_own_server(self.role_server)
+			for doctype, name in (("Database Server", database_server), ("Server", self.role_server)):
+				frappe.db.set_value(doctype, name, "is_provisioning_press_job_completed", 0)
+				with self.assertRaisesRegex(frappe.ValidationError, "setup of this server is not complete"):
+					validate_own_server(self.role_server)
+				frappe.db.set_value(doctype, name, "is_provisioning_press_job_completed", 1)
+
+	def test_new_site_and_new_bench_options_hide_a_server_until_its_create_server_job_completes(self):
+		frappe.db.set_value("Server", self.role_server, "is_provisioning_press_job_completed", 0)
+		with self.as_member():
+			self.assertEqual(creation_server_options(), [])
+			self.assertEqual(_get_team_dedicated_server_info()["case"], "no_dedicated_server")
 
 	def test_member_with_the_permission_sees_site_and_bench_creation_in_the_dashboard(self):
 		frappe.cache.delete_keys("user_permissions")

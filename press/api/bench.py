@@ -299,7 +299,11 @@ def creation_server_options() -> list[dict]:
 		return []
 	return frappe.get_all(
 		"Server",
-		{"name": ("in", role_guard.creation.creation_servers()), "status": "Active"},
+		{
+			"name": ("in", role_guard.creation.creation_servers()),
+			"status": "Active",
+			"is_provisioning_press_job_completed": 1,
+		},
 		["name", "title", "cluster"],
 	)
 
