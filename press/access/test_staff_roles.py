@@ -27,7 +27,7 @@ DESK_BUTTON_CALLS = [
 SUPPORT_PROFILES = ("Press Support L1", "Press Support Engineer")
 # These run a console or an action, so they have nothing to read
 INFRASTRUCTURE_TOOLS = ["Ansible Console", "Inspect Trace ID", "System Console"]
-# Every support and infrastructure role updates these, and Frappe tracks the changes
+# Every support and infrastructure role creates and updates these, and Frappe tracks the changes
 READERS_UPDATE = ["Site Security Incident"]
 CHANGES = ("write", "create", "delete", "submit", "cancel", "amend", "import")
 

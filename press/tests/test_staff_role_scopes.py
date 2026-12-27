@@ -319,7 +319,7 @@ class TestStaffRoleScopes(FrappeTestCase):
 				for ptype in ("write", "create", "delete"):
 					self.assertFalse(frappe.has_permission(doctype, ptype, user=user), ptype)
 
-	def test_support_and_infrastructure_roles_update_security_incidents_with_tracked_changes(self):
+	def test_support_and_infrastructure_roles_create_and_update_security_incidents_with_tracked_changes(self):
 		doctype = "Site Security Incident"
 		self.assertTrue(frappe.get_meta(doctype).track_changes)
 		for role in (
@@ -331,8 +331,9 @@ class TestStaffRoleScopes(FrappeTestCase):
 			user = create_staff_user()
 			frappe.get_doc("User", user).add_roles(role)  # type: ignore[attr-defined]
 			with self.subTest(role=role):
-				self.assertTrue(frappe.has_permission(doctype, "write", user=user))
-				for ptype in ("create", "delete", "email", "export"):
+				for ptype in ("create", "write"):
+					self.assertTrue(frappe.has_permission(doctype, ptype, user=user), ptype)
+				for ptype in ("delete", "email", "export"):
 					self.assertFalse(frappe.has_permission(doctype, ptype, user=user), ptype)
 
 	def test_support_creates_only_the_safe_side_effect_records(self):
