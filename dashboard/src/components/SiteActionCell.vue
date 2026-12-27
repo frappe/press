@@ -11,7 +11,7 @@
 		>
 			<p
 				:class="
-					group === 'Dangerous Actions' ? 'text-red-600' : 'text-ink-gray-8'
+					redGroups.includes(group) ? 'text-red-600' : 'text-ink-gray-8'
 				"
 			>
 				{{ props.buttonLabel }}
@@ -39,6 +39,8 @@ const props = defineProps({
 	buttonLabel: { type: String, required: true },
 	group: { type: String, required: false },
 })
+
+const redGroups = ['Security Actions', 'Dangerous Actions']
 
 const site = getCachedDocumentResource('Site', props.siteName)
 const route = useRoute()
@@ -108,6 +110,7 @@ function getSiteActionHandler(action) {
 		'Transfer site': onTransferSite,
 		'Cancel transfer request': onCancelTransfer,
 		'Reset site': onSiteReset,
+		'Reset all user passwords': onResetUserPasswords,
 		'Change database password': onRotateDatabasePassword,
 		'Clear cache': onClearCache,
 		'Schedule backup': onScheduleBackup,
@@ -235,6 +238,54 @@ function onSiteReset() {
 					throw new Error('Site name does not match.')
 				}
 				return site.reinstall.submit().then(hide)
+			},
+		},
+	})
+}
+
+function onResetUserPasswords() {
+	// Before version 15, an agent without `clear_sessions` leaves them logged in. Remove this once all agents have it.
+	const mayKeepSessions = ['Version 12', 'Version 13', 'Version 14'].includes(
+		site.doc.version,
+	)
+	const sessions = mayKeepSessions
+		? '<b>Anyone who is already logged in may stay logged in</b> until they log out or their session expires.'
+		: 'Everyone will be logged out within a few minutes and will lose any unsaved work.'
+
+	return confirmDialog({
+		title: 'Reset All User Passwords',
+		message: `
+            Nobody will be able to log in to your site with their current password. That includes Administrator, and customers or anyone else with an account on your website.
+            <ul class="mt-2 list-disc space-y-1 pl-5">
+                <li>${sessions}</li>
+                <li>To get back in, they need to click <b>Forgot password?</b> on the login page and choose a new password. We won't email them about this, so please tell them.</li>
+                <li>The link to choose a new password comes by email, so check that your site can send email first. If it can't, click <b>Login As Administrator</b> here in the dashboard and set their passwords from the user list.</li>
+                <li>Password reset emails they already have will stop working.</li>
+                <li>Apps and scripts that log in with a username and password will stop working until you give them a new password.</li>
+                <li>API secrets and two-factor login won't change. You can reset those with <b>Change encryption key</b>.</li>
+                <li>If you restore an older backup, the old passwords come back, so you'll need to do this again.</li>
+            </ul>
+        `,
+		fields: [
+			{
+				label: 'Please type the site name to confirm.',
+				fieldname: 'confirmSiteName',
+			},
+		],
+		primaryAction: {
+			label: 'Reset passwords',
+			variant: 'solid',
+			theme: 'red',
+			onClick: ({ hide, values }) => {
+				if (values.confirmSiteName !== site.doc.name) {
+					throw new Error('Site name does not match.')
+				}
+				return site.resetUserPasswords.submit().then(() => {
+					hide()
+					toast.success(
+						'Passwords reset. Let your users know they need to choose a new one.',
+					)
+				})
 			},
 		},
 	})

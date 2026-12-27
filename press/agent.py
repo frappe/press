@@ -412,13 +412,18 @@ class Agent:
 			data=data,
 		)
 
-	def clear_site_cache(self, site):
+	def clear_site_cache(self, site, clear_sessions: bool = False):
+		"""`clear_sessions` logs everyone out, once their sessions are gone from the site's database."""
 		return self.create_agent_job(
 			"Clear Cache",
 			f"benches/{site.bench}/sites/{site.name}/cache",
+			# An older agent ignores this. It then clears only the cache, which has the sessions from version 15.
+			data={"clear_sessions": True} if clear_sessions else None,
 			method="DELETE",
 			bench=site.bench,
 			site=site.name,
+			# A job that is already running could clear the cache before the sessions are deleted
+			deduplicate=not clear_sessions,
 		)
 
 	def activate_site(self, site, reference_doctype=None, reference_name=None):
