@@ -221,6 +221,13 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		self.assertIn("<li>Reset the encryption_key</li>", html)
 		self.assertIn("from-markdown", html)
 
+	def test_signature_lines_stay_on_separate_lines(self):
+		doc = create_incident(create_test_site().name)
+
+		html = doc.render_email_html("Regards,\n\n**Asha**\nasha@example.com\nFrappe\n")
+
+		self.assertIn("<strong>Asha</strong><br />\nasha@example.com<br />\nFrappe", html)
+
 	def test_preview_wraps_edited_message_like_a_sent_email(self):
 		doc = create_incident(create_test_site().name)
 
