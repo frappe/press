@@ -7,6 +7,29 @@
 		}"
 	>
 		<template #body-content>
+			<p v-if="$site.doc" class="mb-3 text-p-sm text-ink-gray-6">
+				<template v-if="$site.doc.group_public">
+					This list shows the apps on the shared bench of your site. To install
+					another app, such as a Marketplace app,
+					<a :href="moveToPrivateBenchDocs" target="_blank" class="underline"
+						>move the site to a private bench group</a
+					>.
+				</template>
+				<template v-else>
+					This list shows the apps on the bench of your site. To install another
+					app,
+					<router-link
+						:to="{
+							name: 'Release Group Detail Apps',
+							params: { name: $site.doc.group },
+						}"
+						class="underline"
+						@click="show = false"
+						>add it to the bench group</router-link
+					>
+					and deploy. Then update the site.
+				</template>
+			</p>
 			<ObjectList :options="listOptions" />
 		</template>
 	</Dialog>
@@ -35,6 +58,8 @@ export default {
 	data() {
 		return {
 			show: true,
+			moveToPrivateBenchDocs:
+				'https://docs.frappe.io/cloud/site/site-migrations/move-site-from-shared-to-private-bench',
 		};
 	},
 	computed: {
@@ -110,6 +135,13 @@ export default {
 					);
 				}
 			};
+			const openSiteUpdate = () => {
+				this.show = false;
+				const SiteUpdateDialog = defineAsyncComponent(
+					() => import('../SiteUpdateDialog.vue'),
+				);
+				renderDialog(h(SiteUpdateDialog, { site: this.site }));
+			};
 			return {
 				label: 'App',
 				fieldname: 'app',
@@ -144,8 +176,14 @@ export default {
 						fieldname: '',
 						align: 'right',
 						type: 'Button',
-						width: '5rem',
+						width: '7rem',
 						Button({ row }) {
+							if (row.needs_update) {
+								return {
+									label: 'Update Site',
+									onClick: openSiteUpdate,
+								};
+							}
 							return {
 								label: 'Install',
 								onClick: () => {
