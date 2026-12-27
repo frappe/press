@@ -41,9 +41,6 @@ SECRET_BREACH_TYPES = {
 	"Full Database Dump",
 }
 
-# High Priority is confirmed evidence of the worst breaches, so it gets the confirmed wording
-CONFIRMED = ("High Priority", "Confirmed")
-
 EMAIL_TIME_FORMAT = "d MMM, HH:mm"
 EMAIL_TEMPLATE = "templates/emails/site_security_incident.md"
 EMAIL_LAYOUT = "templates/emails/site_security_incident.html"
@@ -75,12 +72,14 @@ class SiteSecurityIncident(Document):
 		api_keys_revoked: DF.Literal["Pending", "Completed", "Not Required"]
 		bench_ssh_disabled: DF.Literal["Pending", "Completed", "Not Required"]
 		breaches: DF.Table[SiteSecurityIncidentBreach]
-		confidence: DF.Literal["High Priority", "Confirmed", "Probable", "Inference"]
+		confidence: DF.Literal["Confirmed", "Probable", "Inference"]
 		database_users_removed: DF.Literal["Pending", "Completed", "Not Required"]
 		direct_db_access_revoked: DF.Literal["Pending", "Completed", "Not Required"]
 		encryption_key_rotated: DF.Literal["Pending", "Completed", "Not Required"]
 		evidence: DF.SmallText | None
 		first_seen: DF.Datetime | None
+		high_priority: DF.Check
+		is_partner_site: DF.Check
 		last_seen: DF.Datetime | None
 		notes: DF.TextEditor | None
 		notified_on: DF.Date | None
@@ -96,6 +95,9 @@ class SiteSecurityIncident(Document):
 		third_party_usage_reviewed: DF.Literal["Pending", "Completed", "Not Required"]
 		user_passwords_changed: DF.Literal["Pending", "Completed", "Not Required"]
 	# end: auto-generated types
+
+	def before_insert(self):
+		self.is_partner_site = is_partner_team(self.team or frappe.db.get_value("Site", self.site, "team"))
 
 	def validate(self):
 		self.validate_seen_window()
@@ -153,7 +155,7 @@ class SiteSecurityIncident(Document):
 			else "23 December 2026",
 			"breaches": self.get_email_breaches(),
 			"secrets_read": any(row.breach_type in SECRET_BREACH_TYPES for row in self.breaches),
-			"confirmed": self.confidence in CONFIRMED,
+			"confirmed": self.confidence == "Confirmed",
 			"last_seen": self.last_seen and frappe.utils.format_datetime(self.last_seen, EMAIL_TIME_FORMAT),
 			"timezone": "IST" if timezone == "Asia/Kolkata" else timezone,
 			"actions": [
@@ -196,6 +198,16 @@ class SiteSecurityIncident(Document):
 	def get_site_label(self) -> str:
 		host_name = frappe.db.get_value("Site", self.site, "host_name")
 		return f"{host_name} ({self.site})" if host_name and host_name != self.site else self.site
+
+
+def is_partner_team(team: str | None) -> bool:
+	"""A partner's own team, or a customer team linked to a partner."""
+	if not team:
+		return False
+	erpnext_partner, partner_email = frappe.db.get_value(
+		"Team", team, ["erpnext_partner", "partner_email"]
+	) or (0, None)
+	return bool(erpnext_partner or partner_email)
 
 
 def format_seen_times(times: list) -> str | None:
