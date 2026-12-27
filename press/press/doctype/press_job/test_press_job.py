@@ -190,6 +190,32 @@ class TestCreateServerJobAgentVolume(FrappeTestCase):
 			job.setup_agent_volume()
 
 
+class TestCreateServerJobKernelModules(FrappeTestCase):
+	def test_kernel_modules_are_blocked_before_the_benches_of_a_snapshot_start(self):
+		job = make_create_server_job("Server", has_data_volume=True)
+		job.virtual_machine = "f1-test.frappe.cloud"
+		job._virtual_machine_doc = Mock(status="Running", volumes=[Mock(), Mock()])
+		job.server_doc.provider = "AWS EC2"
+		job.server_doc.ping_ansible.return_value.status = "Success"
+		job.server_doc._block_kernel_modules.return_value.status = "Success"
+		job.server_doc._block_tls.return_value.status = "Success"
+		job.server_doc.mount_volumes.side_effect = Exception("benches started")
+
+		with self.assertRaisesRegex(Exception, "benches started"):
+			job.execute()
+		job.server_doc._block_kernel_modules.assert_called_once_with()
+		job.server_doc._block_tls.assert_called_once_with()
+
+	def test_failed_kernel_module_block_stops_the_job_after_both_plays(self):
+		job = make_create_server_job("Server", has_data_volume=True)
+		job.server_doc._block_kernel_modules.return_value = Mock(status="Failure")
+		job.server_doc._block_kernel_modules.return_value.name = "failed-play"
+		job.server_doc._block_tls.return_value.status = "Success"
+		with self.assertRaisesRegex(frappe.ValidationError, "Check Ansible Play failed-play"):
+			job.block_kernel_modules()
+		job.server_doc._block_tls.assert_called_once_with()
+
+
 def make_setup_agent_volume_job(server: str, age_hours: int) -> SetupAgentVolumeJob:
 	return SetupAgentVolumeJob(
 		{

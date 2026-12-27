@@ -2023,7 +2023,7 @@ class BaseServer(Document, TagHelpers):
 		frappe.enqueue_doc(self.doctype, self.name, "_block_kernel_modules")
 
 	def _block_kernel_modules(self):
-		Ansible(
+		return Ansible(
 			playbook="block_kernel_modules.yml",
 			server=self,
 			user=self._ssh_user(),
@@ -2034,7 +2034,7 @@ class BaseServer(Document, TagHelpers):
 		frappe.enqueue_doc(self.doctype, self.name, "_block_tls")
 
 	def _block_tls(self):
-		Ansible(
+		return Ansible(
 			playbook="block_tls.yml",
 			server=self,
 			user=self._ssh_user(),

@@ -21,6 +21,9 @@ class CreateServerJob(PressJob):
 		self.wait_for_server_to_be_accessible()
 		self.sync_default_volumes()
 
+		# Before mount_snapshotted_volume, because that step starts the benches of the snapshot
+		self.block_kernel_modules()
+
 		if self.virtual_machine_doc.data_disk_snapshot:
 			self.create_volume_from_snapshot()
 			self.attach_snapshotted_volume()
@@ -128,6 +131,17 @@ class CreateServerJob(PressJob):
 			pass
 
 		self.defer_current_task()
+
+	@task
+	def block_kernel_modules(self):
+		# Run both plays before the check, so that one failure does not skip the other block
+		plays = [self.server_doc._block_kernel_modules(), self.server_doc._block_tls()]
+		failed = [play.name for play in plays if play.status != "Success"]
+		if failed:
+			frappe.throw(
+				f"Could not block the unused kernel modules. Check Ansible Play {', '.join(failed)}. "
+				"If a module is in use, reboot the server and retry."
+			)
 
 	@task
 	def create_volume_from_snapshot(self):
