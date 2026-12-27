@@ -89,9 +89,7 @@ class SiteSecurityIncident(Document):
 		site: DF.Link
 		site_credentials_updated: DF.Literal["Pending", "Completed", "Not Required"]
 		site_reviewed: DF.Literal["Pending", "Completed", "Not Required"]
-		status: DF.Literal[
-			"Uncommunicated", "Awaiting Customer Acknowledgement", "Awaiting Our Acknowledgement", "Closed"
-		]
+		status: DF.Literal["Uncommunicated", "Communication Sent", "Awaiting Our Acknowledgement", "Closed"]
 		status_changed_on: DF.Datetime | None
 		team: DF.Link | None
 		third_party_credentials_revoked: DF.Literal["Pending", "Completed", "Not Required"]

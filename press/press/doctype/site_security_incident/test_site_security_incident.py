@@ -38,7 +38,7 @@ class TestSiteSecurityIncident(FrappeTestCase):
 
 	def test_notified_on_is_set_when_status_leaves_uncommunicated(self):
 		doc = create_incident(create_test_site().name)
-		doc.status = "Awaiting Customer Acknowledgement"
+		doc.status = "Communication Sent"
 		doc.save()
 
 		self.assertEqual(str(doc.notified_on), frappe.utils.today())

@@ -67,12 +67,12 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "Uncommunicated\nAwaiting Customer Acknowledgement\nAwaiting Our Acknowledgement\nClosed",
+   "options": "Uncommunicated\nCommunication Sent\nAwaiting Our Acknowledgement\nClosed",
    "default": "Uncommunicated",
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "Goes back and forth between Awaiting Customer Acknowledgement and Awaiting Our Acknowledgement until Closed."
+   "description": "Goes back and forth between Communication Sent and Awaiting Our Acknowledgement until Closed."
   },
   {
    "fieldname": "status_changed_on",
@@ -256,7 +256,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-27 20:00:00.000000",
+ "modified": "2026-12-27 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Press",
  "name": "Site Security Incident",
