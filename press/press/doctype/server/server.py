@@ -1992,12 +1992,12 @@ class BaseServer(Document, TagHelpers):
 		except Exception:
 			log_error("Swappiness Setup Exception", doc=self)
 
-	def block_sctp(self):
-		frappe.enqueue_doc(self.doctype, self.name, "_block_sctp")
+	def block_kernel_modules(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_block_kernel_modules")
 
-	def _block_sctp(self):
+	def _block_kernel_modules(self):
 		Ansible(
-			playbook="block_sctp.yml",
+			playbook="block_kernel_modules.yml",
 			server=self,
 			user=self._ssh_user(),
 			port=self._ssh_port(),
@@ -2981,7 +2981,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		"""Set both `Server` and `Database Server` additional config for Unified Servers"""
 		# Common config for both Server and Database Server
 		self.set_swappiness()
-		self.block_sctp()
+		self.block_kernel_modules()
 		self.block_tls()
 		self.add_glass_file()
 		self.install_filebeat()
@@ -3030,7 +3030,7 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				self.add_or_update_mariadb_variable("tmpdir", "value_str", "/opt/volumes/mariadb/tmp")
 
 		self.set_swappiness()
-		self.block_sctp()
+		self.block_kernel_modules()
 		self.block_tls()
 		self.add_glass_file()
 		self.install_filebeat()

@@ -1,8 +1,8 @@
 ---
-- name: Block SCTP Kernel Module
+- name: Block Kernel Modules
   hosts: all
   become: yes
   become_user: root
   gather_facts: no
   roles:
-    - role: block_sctp
+    - role: block_kernel_modules
