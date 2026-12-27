@@ -81,6 +81,7 @@ class SiteSecurityIncident(Document):
 		high_priority: DF.Check
 		is_partner_site: DF.Check
 		last_seen: DF.Datetime | None
+		monthly_subscription_amount: DF.Currency
 		notes: DF.TextEditor | None
 		notified_on: DF.Date | None
 		scripts_disabled: DF.Literal["Pending", "Completed", "Not Required"]
@@ -90,6 +91,7 @@ class SiteSecurityIncident(Document):
 		site_reviewed: DF.Literal["Pending", "Completed", "Not Required"]
 		status: DF.Literal["Uncommunicated", "Communication Sent", "Awaiting Our Acknowledgement", "Closed"]
 		status_changed_on: DF.Datetime | None
+		subscription_currency: DF.Link | None
 		team: DF.Link | None
 		third_party_credentials_revoked: DF.Literal["Pending", "Completed", "Not Required"]
 		third_party_usage_reviewed: DF.Literal["Pending", "Completed", "Not Required"]
@@ -97,7 +99,9 @@ class SiteSecurityIncident(Document):
 	# end: auto-generated types
 
 	def before_insert(self):
-		self.is_partner_site = is_partner_team(self.team or frappe.db.get_value("Site", self.site, "team"))
+		team = self.team or frappe.db.get_value("Site", self.site, "team")
+		self.is_partner_site = is_partner_team(team)
+		self.subscription_currency, self.monthly_subscription_amount = get_monthly_subscription(team)
 
 	def validate(self):
 		self.validate_seen_window()
@@ -198,6 +202,16 @@ class SiteSecurityIncident(Document):
 	def get_site_label(self) -> str:
 		host_name = frappe.db.get_value("Site", self.site, "host_name")
 		return f"{host_name} ({self.site})" if host_name and host_name != self.site else self.site
+
+
+def get_monthly_subscription(team: str | None) -> tuple[str | None, float]:
+	"""The team's currency and the monthly price of its paid plans, as Troubleshoot's usage limit counts them."""
+	from press.press.doctype.troubleshoot_conversation.usage_limit import paid_plans_price
+
+	if not team:
+		return None, 0
+	currency = frappe.db.get_value("Team", team, "currency")
+	return currency, paid_plans_price(team, currency)
 
 
 def is_partner_team(team: str | None) -> bool:

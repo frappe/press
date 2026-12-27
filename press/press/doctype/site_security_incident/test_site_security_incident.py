@@ -7,6 +7,7 @@ from frappe.tests.utils import FrappeTestCase
 from press.press.doctype.security_breach_type.security_breach_type import create_december_2026_breach_types
 from press.press.doctype.site.test_site import create_test_site
 from press.press.doctype.team.test_team import create_test_team
+from press.press.doctype.troubleshoot_conversation.test_usage_limit import subscribe_to_site_plan
 
 
 def create_incident(site, **kwargs):
@@ -126,6 +127,16 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		team = create_test_team()
 		frappe.db.set_value("Team", team.name, "partner_email", "partner@example.com")
 		self.assertTrue(create_incident(create_test_site(team=team.name).name).is_partner_site)
+
+	def test_monthly_subscription_is_paid_plans_in_team_currency(self):
+		team = create_test_team()
+		subscribe_to_site_plan(team.name, price_usd=20)
+		site = frappe.db.get_value("Site", {"team": team.name})
+
+		doc = create_incident(site)
+
+		self.assertEqual(doc.subscription_currency, team.currency)
+		self.assertEqual(doc.monthly_subscription_amount, 750 if team.currency == "INR" else 20)
 
 	def test_other_site_is_not_partner_site(self):
 		self.assertFalse(create_incident(create_test_site().name).is_partner_site)
