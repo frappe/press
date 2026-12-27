@@ -14,6 +14,10 @@
   "first_seen",
   "last_seen",
   "confidence",
+  "high_priority",
+  "is_partner_site",
+  "subscription_currency",
+  "monthly_subscription_amount",
   "incident_section",
   "breaches",
   "frappe_remediation_section",
@@ -102,10 +106,41 @@
    "fieldname": "confidence",
    "fieldtype": "Select",
    "label": "Confidence",
-   "options": "High Priority\nConfirmed\nProbable\nInference",
+   "options": "Confirmed\nProbable\nInference",
    "default": "Confirmed",
    "in_list_view": 1,
    "in_standard_filter": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "high_priority",
+   "fieldtype": "Check",
+   "label": "High Priority",
+   "in_standard_filter": 1
+  },
+  {
+   "default": "0",
+   "description": "Whether the site belonged to a partner at the time of creation",
+   "fieldname": "is_partner_site",
+   "fieldtype": "Check",
+   "label": "Is Partner Site",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "subscription_currency",
+   "fieldtype": "Link",
+   "label": "Subscription Currency",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "description": "Monthly price of the team's active paid site and server plans at the time of creation, trial plans left out",
+   "fieldname": "monthly_subscription_amount",
+   "fieldtype": "Currency",
+   "label": "Monthly Subscription Amount",
+   "options": "subscription_currency",
+   "read_only": 1
   },
   {
    "fieldname": "incident_section",
@@ -256,7 +291,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-27 21:00:00.000000",
+ "modified": "2026-12-27 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "Press",
  "name": "Site Security Incident",
