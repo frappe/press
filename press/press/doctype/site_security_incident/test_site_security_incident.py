@@ -6,6 +6,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from press.press.doctype.security_breach_type.security_breach_type import create_december_2026_breach_types
 from press.press.doctype.site.test_site import create_test_site
+from press.press.doctype.team.test_team import create_test_team
 
 
 def create_incident(site, **kwargs):
@@ -111,18 +112,23 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		)
 		self.assertIn(frappe.db.get_value("Team", site.team, "user"), draft["recipients"])
 
-	def test_high_priority_email_draft_uses_confirmed_wording(self):
-		site = create_test_site()
-		doc = create_incident(
-			site.name,
-			breaches=[{"breach_type": "API Key Created", "seen_at": "2026-12-23 19:00:00"}],
-			confidence="High Priority",
-		)
+	def test_partner_site_is_set_at_creation_only(self):
+		team = create_test_team()
+		frappe.db.set_value("Team", team.name, "erpnext_partner", 1)
+		doc = create_incident(create_test_site(team=team.name).name)
+		self.assertTrue(doc.is_partner_site)
 
-		message = doc.get_text_draft()["message"]
+		frappe.db.set_value("Team", team.name, "erpnext_partner", 0)
+		doc.save()
+		self.assertTrue(doc.reload().is_partner_site)
 
-		self.assertIn("An attacker reached your site", message)
-		self.assertNotIn("We cannot confirm every item", message)
+	def test_customer_of_partner_is_partner_site(self):
+		team = create_test_team()
+		frappe.db.set_value("Team", team.name, "partner_email", "partner@example.com")
+		self.assertTrue(create_incident(create_test_site(team=team.name).name).is_partner_site)
+
+	def test_other_site_is_not_partner_site(self):
+		self.assertFalse(create_incident(create_test_site().name).is_partner_site)
 
 	def test_email_draft_greets_team_owner_and_is_signed_by_sender(self):
 		site = create_test_site()

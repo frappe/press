@@ -30,7 +30,7 @@ def execute():
 		frappe.db.set_value(
 			"Site Security Incident",
 			{"name": ("in", names)},
-			"confidence",
-			"High Priority",
+			"high_priority",
+			1,
 			update_modified=False,
 		)
