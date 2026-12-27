@@ -40,7 +40,7 @@
 		</div>
 		<ListItem
 			title="Notification Settings"
-			subtitle="Manage notification channels"
+			subtitle="Choose the email addresses that get billing, incident and other notifications"
 			v-if="$team?.doc?.user === $session?.user"
 		>
 			<template #actions>
