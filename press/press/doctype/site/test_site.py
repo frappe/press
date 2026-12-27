@@ -2057,6 +2057,8 @@ class TestRotateDatabasePasswordFromDashboard(FrappeTestCase):
 			self.assertNotIn("Reset all user passwords", self.site_action_names())
 			with self.assertRaisesRegex(frappe.PermissionError, "Only team admins"):
 				frappe.get_doc("Site", self.site.name).reset_user_passwords()
+			with self.assertRaisesRegex(frappe.PermissionError, "Only team admins"):
+				frappe.get_doc("Site", self.site.name).request_password_reset_code()
 		run_query.assert_not_called()
 
 		self.role.db_set("admin_access", 1)
