@@ -1,0 +1,20 @@
+{% import "templates/emails/macros.html" as utils %}
+{% extends "templates/emails/saas.html" %}
+{% set title = title %}
+{% set image_path = image_path %}
+{% set otp = otp %}
+
+{% block content %}
+
+<td class="text-base leading-6 text-gray-900">
+    <div class="p-8 bg-white from-markdown">
+        <p>Enter this code in Frappe Cloud to {{ action }} on <b>{{ site }}</b>. It works for 10 minutes.</p>
+        <p class="font-medium">Verification Code</p>
+        <div class="text-xl font-bold">{{ otp }}</div>
+        <p>If you didn't ask for this, someone else may be logged in to your Frappe Cloud account. Don't share the code, and change your Frappe Cloud password now.</p>
+        {{ utils.separator() }}
+        <p class="my-0">Team Frappe</p>
+    </div>
+</td>
+
+{% endblock %}

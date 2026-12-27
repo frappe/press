@@ -120,6 +120,7 @@ from press.utils import (
 	unique,
 	validate_subdomain,
 )
+from press.utils.confirmation_code import ConfirmationCode
 from press.utils.dns import _change_dns_record, check_dns_cname_a, create_dns_record
 
 if TYPE_CHECKING:
@@ -1616,12 +1617,15 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@site_action(["Active", "Broken", "Inactive"])
-	def reset_user_passwords(self):
-		if not self.can_rotate_secrets():
-			frappe.throw(
-				"Only team admins can reset all user passwords. Ask your team owner or an admin to do it.",
-				frappe.PermissionError,
-			)
+	def request_password_reset_code(self) -> dict:
+		self.check_can_reset_user_passwords()
+		return ConfirmationCode(frappe.session.user, self.name).request("reset all user passwords")
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Broken", "Inactive"])
+	def reset_user_passwords(self, verification_code: str | None = None):
+		self.check_can_reset_user_passwords()
+		ConfirmationCode(frappe.session.user, self.name).check(verification_code)
 		# Sessions are also kept in the cache
 		job = Agent(self.server).clear_site_cache(self, clear_sessions=True)
 		log_site_activity(self.name, "Update Configuration", reason="Reset all user passwords", job=job.name)
@@ -1666,6 +1670,13 @@ class Site(Document, TagHelpers):
 		from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import rename_site
 
 		rename_site(old, new)
+
+	def check_can_reset_user_passwords(self):
+		if not self.can_rotate_secrets():
+			frappe.throw(
+				"Only team admins can reset all user passwords. Ask your team owner or an admin to do it.",
+				frappe.PermissionError,
+			)
 
 	def check_can_change_encryption_key(self):
 		if not self.can_rotate_secrets():
