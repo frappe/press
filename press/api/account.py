@@ -1318,7 +1318,10 @@ def verify_2fa(user, totp_code):
 
 @frappe.whitelist()
 def get_2fa_qr_code_url():
-	"""Get the QR code URL for 2FA provisioning"""
+	"""Get the QR code URL for 2FA provisioning, until 2FA is on"""
+
+	if frappe.db.get_value("User 2FA", frappe.session.user, "enabled"):
+		return None
 
 	if frappe.db.exists("User 2FA", frappe.session.user):
 		user_totp_secret = get_decrypted_password("User 2FA", frappe.session.user, "totp_secret")
