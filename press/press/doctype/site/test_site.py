@@ -2183,6 +2183,17 @@ class TestRotateDatabasePasswordFromDashboard(FrappeTestCase):
 		with self.as_member():
 			self.assertIn("Reset all user passwords", self.site_action_names())
 
+	def test_only_team_admins_can_require_two_factor_login_and_see_the_action(self):
+		with self.as_member(), patch.object(Agent, "run_sql_query_in_database") as run_query:
+			self.assertNotIn("Require two-factor login", self.site_action_names())
+			with self.assertRaisesRegex(frappe.PermissionError, "Only team admins"):
+				frappe.get_doc("Site", self.site.name).require_two_factor_login()
+		run_query.assert_not_called()
+
+		self.role.db_set("admin_access", 1)
+		with self.as_member():
+			self.assertIn("Require two-factor login", self.site_action_names())
+
 	def test_support_engineer_can_rotate_without_being_in_the_team(self):
 		self.act_as_new_employee("Press Support Engineer")
 
