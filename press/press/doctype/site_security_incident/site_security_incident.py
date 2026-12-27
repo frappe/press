@@ -227,8 +227,9 @@ def tidy_markdown(text: str) -> str:
 def markdown_to_email_html(message: str) -> str:
 	import markdown2  # type: ignore[import-not-found]
 
-	# A single newline is a line break, as in plain text; underscores in words are not italics.
-	content = markdown2.markdown(message, extras={"breaks": {"on_newline": True}, "code-friendly": None})
+	# A single newline is a line break; underscores in words are not italics.
+	# break-on-newline, not breaks: the markdown2 on prod (2.4.10) ignores the breaks extra.
+	content = markdown2.markdown(message, extras={"break-on-newline": True, "code-friendly": None})
 	for pattern, replacement in EMAIL_STYLES:
 		content = pattern.sub(replacement, content)
 	return frappe.render_template(EMAIL_LAYOUT, {"content": content})
