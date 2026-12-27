@@ -46,6 +46,7 @@ function siteMock(version: string) {
 async function openResetDialog(
 	page: Parameters<typeof test>[1]['page'],
 	version = 'Version 15',
+	codeSource: object = { method: 'app' },
 ) {
 	const json = (body: object) => ({
 		status: 200,
@@ -68,7 +69,9 @@ async function openResetDialog(
 	await page.route(
 		/\/api\/method\/press\.api\.client\.run_doc_method/,
 		(route) =>
-			route.fulfill(json({ docs: [siteMock(version).message], message: null })),
+			route.fulfill(
+				json({ docs: [siteMock(version).message], message: codeSource }),
+			),
 	)
 
 	await page.goto(`/dashboard/sites/${SITE_NAME}/actions`)
@@ -79,28 +82,56 @@ async function openResetDialog(
 	return dialog
 }
 
-test('reset all user passwords needs the site name before it is sent', async ({
+test('reset all user passwords needs the site name and a code before it is sent', async ({
 	page,
 }) => {
-	const sent: string[] = []
+	const sent: { method: string; args: object }[] = []
 	page.on('request', (request) => {
 		if (/client\.run_doc_method/.test(request.url())) {
-			sent.push(request.postDataJSON()?.method)
+			const { method, args } = request.postDataJSON()
+			sent.push({ method, args })
 		}
 	})
+	const methods = () => sent.map(({ method }) => method)
 	const dialog = await openResetDialog(page)
-	const confirm = dialog.getByRole('button', { name: 'Reset passwords' })
+	const next = dialog.getByRole('button', { name: 'Continue' })
 
 	await dialog.getByRole('textbox').fill('another-site')
-	await confirm.click()
+	await next.click()
 	await expect(dialog.getByText('Site name does not match.')).toBeVisible()
-	expect(sent).not.toContain('reset_user_passwords')
+	expect(methods()).not.toContain('request_password_reset_code')
 
 	await dialog.getByRole('textbox').fill(SITE_NAME)
+	await next.click()
+	await expect(dialog.getByText('Open your authenticator app')).toBeVisible()
+	const confirm = dialog.getByRole('button', { name: 'Reset passwords' })
+	await expect(confirm).toBeDisabled()
+	expect(methods()).not.toContain('reset_user_passwords')
+
+	await dialog.getByLabel('Verification code').fill('123456')
 	await confirm.click()
 	await expect(page.getByText(/^Passwords reset\./)).toBeVisible()
-	expect(sent).toContain('reset_user_passwords')
+	expect(sent).toContainEqual({
+		method: 'reset_user_passwords',
+		args: { verification_code: '123456' },
+	})
 	await expect(dialog).toBeHidden()
+})
+
+test('reset all user passwords says where the code was emailed', async ({
+	page,
+}) => {
+	const dialog = await openResetDialog(page, 'Version 15', {
+		method: 'email',
+		email: 'owner@example.com',
+		sent: true,
+	})
+	await dialog.getByRole('textbox').fill(SITE_NAME)
+	await dialog.getByRole('button', { name: 'Continue' }).click()
+
+	await expect(dialog.getByText('owner@example.com')).toBeVisible()
+	await dialog.getByRole('button', { name: 'Send a new code' }).click()
+	await expect(page.getByText('We sent you a new code.')).toBeVisible()
 })
 
 for (const [version, text] of [
