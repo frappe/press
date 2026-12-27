@@ -72,7 +72,6 @@ SUPPORT_READ_ONLY = [
 	"Product Trial",
 	"Partner Lead",
 	"Agent Job",
-	"Site Security Incident",
 ]
 
 SUPPORT_CREATES = {"TLS Certificate": True, "Server Activity": True, "Press Notification": True}
@@ -318,6 +317,23 @@ class TestStaffRoleScopes(FrappeTestCase):
 			with self.subTest(doctype=doctype):
 				self.assertTrue(frappe.has_permission(doctype, "read", user=user))
 				for ptype in ("write", "create", "delete"):
+					self.assertFalse(frappe.has_permission(doctype, ptype, user=user), ptype)
+
+	def test_support_and_infrastructure_roles_create_and_update_security_incidents_with_tracked_changes(self):
+		doctype = "Site Security Incident"
+		self.assertTrue(frappe.get_meta(doctype).track_changes)
+		for role in (
+			"Press Support L1",
+			"Press Support Engineer",
+			"Press Infrastructure Manager",
+			"Press Infrastructure Reader",
+		):
+			user = create_staff_user()
+			frappe.get_doc("User", user).add_roles(role)  # type: ignore[attr-defined]
+			with self.subTest(role=role):
+				for ptype in ("create", "write"):
+					self.assertTrue(frappe.has_permission(doctype, ptype, user=user), ptype)
+				for ptype in ("delete", "email", "export"):
 					self.assertFalse(frappe.has_permission(doctype, ptype, user=user), ptype)
 
 	def test_support_creates_only_the_safe_side_effect_records(self):

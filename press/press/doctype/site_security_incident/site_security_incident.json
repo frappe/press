@@ -287,28 +287,36 @@
    "write": 1
   },
   {
+   "create": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Press Support Engineer"
+   "role": "Press Support Engineer",
+   "write": 1
   },
   {
+   "create": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Press Support L1"
+   "role": "Press Support L1",
+   "write": 1
   },
   {
+   "create": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Press Infrastructure Manager"
+   "role": "Press Infrastructure Manager",
+   "write": 1
   },
   {
+   "create": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Press Infrastructure Reader"
+   "role": "Press Infrastructure Reader",
+   "write": 1
   }
  ],
  "sort_field": "creation",
