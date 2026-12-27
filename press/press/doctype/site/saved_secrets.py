@@ -36,6 +36,12 @@ RESET_LOGIN_SECRETS_QUERY = """
 DELETE FROM `__Auth` WHERE encrypted = 1 AND doctype = 'User' AND fieldname = 'api_secret';
 DELETE FROM `tabDefaultValue` WHERE RIGHT(defkey, 10) = '_otpsecret' OR RIGHT(defkey, 9) = '_otplogin'
 """
+# Login passwords are hashed, not encrypted. A reset link that was already sent could set a new one.
+RESET_USER_PASSWORDS_QUERY = """
+DELETE FROM `__Auth` WHERE doctype = 'User' AND fieldname = 'password';
+UPDATE `tabUser` SET reset_password_key = NULL WHERE reset_password_key IS NOT NULL;
+DELETE FROM `tabSessions`
+"""
 
 
 TWO_FACTOR_LOGIN = "two-factor login"
@@ -58,7 +64,7 @@ STEPS = {
 
 
 class SavedSecrets:
-	"""The passwords and secrets that a site keeps encrypted in its database. Never reads their values."""
+	"""The passwords and secrets that a site keeps in its database. Never reads their values."""
 
 	def __init__(self, site: Site):
 		self.site = site
@@ -219,6 +225,13 @@ class SavedSecrets:
 			frappe.throw(
 				"We couldn't reset the API secrets and two-factor login, so we didn't change your encryption key. "
 				"Please try again in a few minutes."
+			)
+
+	def reset_user_passwords(self):
+		"""Users set a new password with the Forgot Password link of the site."""
+		if not self._run(RESET_USER_PASSWORDS_QUERY.strip(), commit=True):
+			frappe.throw(
+				"We couldn't reset the passwords, so nothing has changed. Please try again in a few minutes."
 			)
 
 	def _run(self, query: str, commit: bool = False) -> list[dict] | None:
