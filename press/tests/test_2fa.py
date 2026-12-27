@@ -89,6 +89,11 @@ class Test2FA(FrappeTestCase):
 		self.assertIs(result, None)
 		self.assertEqual(tfa_doc.enabled, 0)
 
+	def test_qr_code_url_is_not_shown_once_2fa_is_enabled(self):
+		secret = self.extract_secret_from_url(get_2fa_qr_code_url())
+		enable_2fa(pyotp.totp.TOTP(secret).now())
+		self.assertIsNone(get_2fa_qr_code_url())
+
 	def test_recover_2fa_wrong_code(self):
 		get_2fa_qr_code_url()
 		with self.assertRaises(frappe.ValidationError):
