@@ -111,6 +111,19 @@ class TestSiteSecurityIncident(FrappeTestCase):
 		)
 		self.assertIn(frappe.db.get_value("Team", site.team, "user"), draft["recipients"])
 
+	def test_high_priority_email_draft_uses_confirmed_wording(self):
+		site = create_test_site()
+		doc = create_incident(
+			site.name,
+			breaches=[{"breach_type": "API Key Created", "seen_at": "2026-12-23 19:00:00"}],
+			confidence="High Priority",
+		)
+
+		message = doc.get_text_draft()["message"]
+
+		self.assertIn("An attacker reached your site", message)
+		self.assertNotIn("We cannot confirm every item", message)
+
 	def test_email_draft_greets_team_owner_and_is_signed_by_sender(self):
 		site = create_test_site()
 		owner = frappe.db.get_value("Team", site.team, "user")

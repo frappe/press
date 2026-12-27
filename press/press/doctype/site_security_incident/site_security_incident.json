@@ -102,7 +102,7 @@
    "fieldname": "confidence",
    "fieldtype": "Select",
    "label": "Confidence",
-   "options": "Confirmed\nProbable\nInference",
+   "options": "High Priority\nConfirmed\nProbable\nInference",
    "default": "Confirmed",
    "in_list_view": 1,
    "in_standard_filter": 1
@@ -256,7 +256,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-27 13:25:00.000000",
+ "modified": "2026-12-27 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Press",
  "name": "Site Security Incident",

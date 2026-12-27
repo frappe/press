@@ -41,6 +41,9 @@ SECRET_BREACH_TYPES = {
 	"Full Database Dump",
 }
 
+# High Priority is confirmed evidence of the worst breaches, so it gets the confirmed wording
+CONFIRMED = ("High Priority", "Confirmed")
+
 EMAIL_TIME_FORMAT = "d MMM, HH:mm"
 EMAIL_TEMPLATE = "templates/emails/site_security_incident.md"
 EMAIL_LAYOUT = "templates/emails/site_security_incident.html"
@@ -72,7 +75,7 @@ class SiteSecurityIncident(Document):
 		api_keys_revoked: DF.Literal["Pending", "Completed", "Not Required"]
 		bench_ssh_disabled: DF.Literal["Pending", "Completed", "Not Required"]
 		breaches: DF.Table[SiteSecurityIncidentBreach]
-		confidence: DF.Literal["Confirmed", "Probable", "Inference"]
+		confidence: DF.Literal["High Priority", "Confirmed", "Probable", "Inference"]
 		database_users_removed: DF.Literal["Pending", "Completed", "Not Required"]
 		direct_db_access_revoked: DF.Literal["Pending", "Completed", "Not Required"]
 		encryption_key_rotated: DF.Literal["Pending", "Completed", "Not Required"]
@@ -152,7 +155,7 @@ class SiteSecurityIncident(Document):
 			else "23 December 2026",
 			"breaches": self.get_email_breaches(),
 			"secrets_read": any(row.breach_type in SECRET_BREACH_TYPES for row in self.breaches),
-			"confirmed": self.confidence == "Confirmed",
+			"confirmed": self.confidence in CONFIRMED,
 			"last_seen": self.last_seen and frappe.utils.format_datetime(self.last_seen, EMAIL_TIME_FORMAT),
 			"timezone": "IST" if timezone == "Asia/Kolkata" else timezone,
 			"actions": [
