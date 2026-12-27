@@ -27,6 +27,8 @@ DESK_BUTTON_CALLS = [
 SUPPORT_PROFILES = ("Press Support L1", "Press Support Engineer")
 # These run a console or an action, so they have nothing to read
 INFRASTRUCTURE_TOOLS = ["Ansible Console", "Inspect Trace ID", "System Console"]
+# Every support and infrastructure role creates and updates these, and Frappe tracks the changes
+READERS_UPDATE = ["Site Security Incident"]
 CHANGES = ("write", "create", "delete", "submit", "cancel", "amend", "import")
 
 
@@ -162,7 +164,9 @@ class TestStaffRoles(FrappeTestCase):
 			with self.subTest(doctype=doctype):
 				self.assertTrue(frappe.has_permission(doctype, "read", user=user))
 		changes = ("write", "create", "delete", "submit", "cancel", "amend", "import")
-		for permission in frappe.get_all("DocPerm", {"role": "Press Support L1"}, ["*"]):
+		for permission in frappe.get_all(
+			"DocPerm", {"role": "Press Support L1", "parent": ("not in", READERS_UPDATE)}, ["*"]
+		):
 			with self.subTest(doctype=permission.parent):
 				self.assertEqual([ptype for ptype in changes if permission[ptype]], [])
 
@@ -191,9 +195,10 @@ class TestStaffRoles(FrappeTestCase):
 				with self.subTest(profile=profile, doctype=doctype):
 					self.assertTrue(frappe.has_permission(doctype, "read", user=user))
 
-	def test_infrastructure_reader_role_changes_nothing(self):
+	def test_infrastructure_reader_role_changes_nothing_else(self):
 		for table in ("DocPerm", "Custom DocPerm"):
-			for permission in frappe.get_all(table, {"role": "Press Infrastructure Reader"}, ["*"]):
+			rule = {"role": "Press Infrastructure Reader", "parent": ("not in", READERS_UPDATE)}
+			for permission in frappe.get_all(table, rule, ["*"]):
 				with self.subTest(table=table, doctype=permission.parent):
 					self.assertEqual([ptype for ptype in CHANGES if permission[ptype]], [])
 
