@@ -72,6 +72,7 @@ SUPPORT_READ_ONLY = [
 	"Product Trial",
 	"Partner Lead",
 	"Agent Job",
+	"Site Security Incident",
 ]
 
 SUPPORT_CREATES = {"TLS Certificate": True, "Server Activity": True, "Press Notification": True}
@@ -115,6 +116,7 @@ SUPPORT_READS = [
 	"Invoice",
 	"Marketplace App",
 	"Partner Lead",
+	"Site Security Incident",
 ]
 SUPPORT_DENIED = ["Payout Order", "Audit Log", "Wazuh Vulnerability", "SSH Certificate"]
 
@@ -122,7 +124,7 @@ PROFILE_SCOPES = {
 	"Press Support L1": (SUPPORT_READS, SUPPORT_DENIED),
 	"Press Support Engineer": (SUPPORT_READS, SUPPORT_DENIED),
 	"Press Site Reliability Engineer": (
-		["Server", "Agent Job", "Site", "Bench"],
+		["Server", "Agent Job", "Site", "Bench", "Site Security Incident"],
 		["Payout Order", "Audit Log"],
 	),
 	"Press Security Engineer": (["Wazuh Vulnerability", "Audit Log", "Server"], ["Site", "SSH Certificate"]),
