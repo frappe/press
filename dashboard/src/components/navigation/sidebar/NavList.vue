@@ -106,6 +106,15 @@ const list = computed(() => {
 		},
 
 		{
+			name: 'Security Report',
+			icon: LucideShieldAlert,
+			route: '/security-report',
+			isActive: routeName === 'Security Report',
+			condition: Boolean($team.doc.can_view_security_report),
+			disabled: enforce2FA,
+		},
+
+		{
 			name: 'Dev Tools',
 			icon: LucideCode,
 			route: '/devtools',

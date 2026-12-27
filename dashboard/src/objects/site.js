@@ -1082,6 +1082,20 @@ export default {
 			},
 
 			{
+				label: 'Security Report',
+				icon: icon('shield'),
+				route: 'security-report',
+				type: 'Component',
+				// Also called before the site loads. False there drops the tab for good.
+				condition: (site) => !site.doc || site.doc.can_view_security_report,
+				component: defineAsyncComponent(
+					() => import('../components/site/SiteSecurityReport.vue'),
+				),
+				props: (site) => {
+					return { site: site.doc?.name }
+				},
+			},
+			{
 				label: 'Activity',
 				icon: icon('activity'),
 				route: 'activity',

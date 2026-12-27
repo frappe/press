@@ -19,6 +19,7 @@ from frappe.utils import add_to_date, get_fullname, get_last_day, getdate, rando
 from press.access.staff_roles import safe_for_readers
 from press.access.utils import is_outside_employee
 from press.api.client import dashboard_whitelist
+from press.api.security_report import can_view_security_report
 from press.exceptions import FrappeioServerNotSet
 from press.guards import role_guard
 from press.guards.team_guard import only_admin
@@ -277,6 +278,7 @@ class Team(Document):
 		)
 
 		doc.has_partner_onboarding = has_partner_onboarding(self.name)
+		doc.can_view_security_report = can_view_security_report(self.name)
 
 	def onload(self):
 		load_address_and_contact(self)

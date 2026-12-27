@@ -89,6 +89,7 @@ from frappe.utils.password import get_decrypted_password
 
 from press.agent import Agent, AgentRequestSkippedException, check_log_name
 from press.api.client import dashboard_whitelist
+from press.api.security_report import can_view_security_report
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.marketplace_app.marketplace_app import (
 	get_plans_for_app,
@@ -515,6 +516,7 @@ class Site(Document, TagHelpers):
 		)
 		doc.archival_details = self.get_archival_details() if self.status == "Archived" else None
 		doc.communication_infos = self.get_communication_infos()
+		doc.can_view_security_report = can_view_security_report(self.team)
 		if doc.owner == "Administrator":
 			doc.signup_by = frappe.db.get_value("Account Request", doc.account_request, "email")
 

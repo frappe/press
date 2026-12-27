@@ -101,6 +101,7 @@ class SecurityBreachType(Document):
 		breach_type: DF.Data
 		category: DF.Literal["Access", "Code", "Data"]
 		definition: DF.SmallText
+		show_in_dashboard: DF.Check
 	# end: auto-generated types
 
 	pass
@@ -115,5 +116,6 @@ def create_december_2026_breach_types():
 					"breach_type": breach_type,
 					"category": category,
 					"definition": definition,
+					"show_in_dashboard": 1,
 				}
 			).insert(ignore_permissions=True)

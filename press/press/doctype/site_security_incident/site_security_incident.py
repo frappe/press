@@ -144,7 +144,6 @@ class SiteSecurityIncident(Document):
 		return {**draft, "message": markdown_to_email_html(draft["message"])}
 
 	def get_email_context(self, recipients: list[str]) -> dict:
-		timezone = frappe.utils.get_system_timezone()
 		return {
 			"site": self.get_site_label(),
 			"incident_date": frappe.utils.format_date(self.first_seen, "d MMMM yyyy")
@@ -154,10 +153,8 @@ class SiteSecurityIncident(Document):
 			"secrets_read": any(row.breach_type in SECRET_BREACH_TYPES for row in self.breaches),
 			"confirmed": self.confidence == "Confirmed",
 			"last_seen": self.last_seen and frappe.utils.format_datetime(self.last_seen, EMAIL_TIME_FORMAT),
-			"timezone": "IST" if timezone == "Asia/Kolkata" else timezone,
-			"actions": [
-				_(text) for field, text in RESPONSE_ACTIONS.items() if self.get(field) == "Completed"
-			],
+			"timezone": get_timezone_label(),
+			"actions": self.get_completed_actions(),
 			"steps": [
 				_(text)
 				for field, text in CUSTOMER_STEPS.items()
@@ -169,10 +166,13 @@ class SiteSecurityIncident(Document):
 			"sender_email": frappe.db.get_value("User", frappe.session.user, "email"),
 		}
 
-	def get_email_breaches(self) -> list[dict]:
+	def get_completed_actions(self) -> list[str]:
+		return [_(text) for field, text in RESPONSE_ACTIONS.items() if self.get(field) == "Completed"]
+
+	def get_email_breaches(self, rows: list | None = None) -> list[dict]:
 		"""One line per breach type, at its first row's place, with all its times."""
 		times_by_type: dict[str, list] = {}
-		for row in self.breaches:
+		for row in self.breaches if rows is None else rows:
 			times = times_by_type.setdefault(row.breach_type, [])
 			if row.seen_at:
 				times.append(frappe.utils.get_datetime(row.seen_at))
@@ -195,6 +195,11 @@ class SiteSecurityIncident(Document):
 	def get_site_label(self) -> str:
 		host_name = frappe.db.get_value("Site", self.site, "host_name")
 		return f"{host_name} ({self.site})" if host_name and host_name != self.site else self.site
+
+
+def get_timezone_label() -> str:
+	timezone = frappe.utils.get_system_timezone()
+	return "IST" if timezone == "Asia/Kolkata" else timezone
 
 
 def format_seen_times(times: list) -> str | None:

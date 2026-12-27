@@ -6,7 +6,8 @@
  "field_order": [
   "breach_type",
   "category",
-  "definition"
+  "definition",
+  "show_in_dashboard"
  ],
  "fields": [
   {
@@ -31,11 +32,20 @@
    "label": "Definition",
    "reqd": 1,
    "description": "Plain-language explanation. The Site Security Incident email shows it to the site owner."
+  },
+  {
+   "default": "0",
+   "fieldname": "show_in_dashboard",
+   "fieldtype": "Check",
+   "label": "Show in Dashboard",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Site owners see this breach type in the security report of their site."
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-26 23:00:00.000000",
+ "modified": "2026-12-27 17:30:00.000000",
  "modified_by": "Administrator",
  "module": "Press",
  "name": "Security Breach Type",

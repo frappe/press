@@ -544,6 +544,12 @@ let router = createRouter({
 			meta: { title: 'Troubleshoot' },
 		},
 		{
+			path: '/security-report',
+			name: 'Security Report',
+			component: () => import('./pages/SecurityReport.vue'),
+			meta: { title: 'Security Report' },
+		},
+		{
 			path: '/sql-playground',
 			name: 'SQL Playground',
 			component: () =>

@@ -310,6 +310,7 @@
 		"enable_email_pre_verification",
 		"execute_incident_action",
 		"block_resource_deletion",
+		"show_site_security_reports",
 		"enable_server_snapshot_recovery",
 		"use_new_deploy_flow",
 		"auto_upgrade_dependencies",
@@ -1215,6 +1216,13 @@
 			"fieldname": "block_resource_deletion",
 			"fieldtype": "Check",
 			"label": "Block Resource Deletion"
+		},
+		{
+			"default": "0",
+			"description": "Team admins see the Site Security Incident result of their sites in the dashboard. Staff who can read the records always see it.",
+			"fieldname": "show_site_security_reports",
+			"fieldtype": "Check",
+			"label": "Show Site Security Reports"
 		},
 		{
 			"default": "0",
@@ -2195,7 +2203,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-26 21:50:00.000000",
+	"modified": "2026-12-27 17:30:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",
