@@ -71,5 +71,11 @@ class TestResetUserPasswords(FrappeTestCase):
 
 		security = {action for action, group in groups.items() if group == "Security Actions"}
 		self.assertEqual(
-			security, {"Reset all user passwords", "Change database password", "Change encryption key"}
+			security,
+			{
+				"Reset all user passwords",
+				"Require two-factor login",
+				"Change database password",
+				"Change encryption key",
+			},
 		)

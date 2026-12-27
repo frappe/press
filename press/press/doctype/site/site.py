@@ -67,6 +67,7 @@ from press.press.doctype.site.site_plan_utils import (
 	get_available_warranty_quota_for_server,
 	get_next_allowed_dedicated_product_warranty_change_date,
 )
+from press.press.doctype.site.two_factor_login import TwoFactorLogin
 from press.press.doctype.team_change.pending_request import cancel_transfer_requests, transfer_action
 from press.press.doctype.team_change.team_change import request_transfer
 from press.saas.doctype.product_trial.product_trial import create_free_app_subscription
@@ -1626,6 +1627,22 @@ class Site(Document, TagHelpers):
 		log_site_activity(self.name, "Update Configuration", reason="Reset all user passwords", job=job.name)
 		# Last, because press can't undo it. The job is sent after the commit, so an error here stops it too.
 		SavedSecrets(self).reset_user_passwords()
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Broken", "Inactive"])
+	def require_two_factor_login(self, everyone: bool = False):
+		if not self.can_rotate_secrets():
+			frappe.throw(
+				"Only team admins can turn on two-factor login. Ask your team owner or an admin to do it.",
+				frappe.PermissionError,
+			)
+		# The site keeps its system settings in the cache. The job is sent after the commit.
+		job = Agent(self.server).clear_site_cache(self)
+		who = "everyone" if everyone else "System Managers"
+		log_site_activity(
+			self.name, "Update Configuration", reason=f"Require two-factor login for {who}", job=job.name
+		)
+		TwoFactorLogin(self).turn_on(everyone)
 
 	@dashboard_whitelist()
 	def read_saved_secrets(self):
@@ -4360,6 +4377,16 @@ class Site(Document, TagHelpers):
 				"description": "Make everyone who logs in to your site choose a new password",
 				"button_label": "Reset",
 				"doc_method": "reset_user_passwords",
+				"condition": self.status in ["Active", "Broken", "Inactive"]
+				and not self.hybrid_site
+				and self.can_rotate_secrets(),
+				"group": "Security Actions",
+			},
+			{
+				"action": "Require two-factor login",
+				"description": "Ask for a code from an authenticator app when people log in to your site",
+				"button_label": "Turn on",
+				"doc_method": "require_two_factor_login",
 				"condition": self.status in ["Active", "Broken", "Inactive"]
 				and not self.hybrid_site
 				and self.can_rotate_secrets(),
