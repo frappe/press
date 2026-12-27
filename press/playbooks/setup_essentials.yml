@@ -5,7 +5,7 @@
   gather_facts: yes
   roles:
     - role: essentials
-    - role: block_sctp
+    - role: block_kernel_modules
     - role: block_tls
     - role: user
     - role: nginx
