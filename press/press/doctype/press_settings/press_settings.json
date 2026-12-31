@@ -259,6 +259,9 @@
 		"general_section",
 		"production_server_ip",
 		"blocked_ips",
+		"column_break_blocked_proxy_ips",
+		"blocked_proxy_ips",
+		"block_public_proxies",
 		"cloudflare_section",
 		"cloudflare_account_id",
 		"cloudflare_ip_list_id",
@@ -1932,6 +1935,23 @@
 			"label": "Blocked IPs"
 		},
 		{
+			"fieldname": "column_break_blocked_proxy_ips",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "Like Blocked IPs, but Cloudflare does not get them. Use it for proxies, because a Cloudflare list has a size limit. This list is public.",
+			"fieldname": "blocked_proxy_ips",
+			"fieldtype": "Small Text",
+			"label": "Blocked Proxy IPs"
+		},
+		{
+			"default": "0",
+			"description": "Servers also block Tor exits and public lists of open proxies. The lists arrive with the next download, at most 2 hours later.",
+			"fieldname": "block_public_proxies",
+			"fieldtype": "Check",
+			"label": "Block Tor and Public Proxies"
+		},
+		{
 			"fieldname": "cloudflare_section",
 			"fieldtype": "Section Break",
 			"label": "Cloudflare"
@@ -2195,7 +2215,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-26 21:50:00.000000",
+	"modified": "2026-12-31 18:40:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Press Settings",

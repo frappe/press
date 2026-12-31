@@ -21,6 +21,7 @@ class NetworkBlocklist(Document):
 
 		artex_networks: DF.Code | None
 		networks: DF.Code | None
+		proxy_networks: DF.Code | None
 		spamhaus_networks: DF.Code | None
 		total: DF.Int
 	# end: auto-generated types
@@ -38,7 +39,7 @@ class NetworkBlocklist(Document):
 
 	def validate(self):
 		downloaded = f"{self.spamhaus_networks or ''}\n{self.artex_networks or ''}"
-		networks = ip_blocklist.blockable_networks(downloaded.split())
+		networks = ip_blocklist.server_networks(downloaded.split(), (self.proxy_networks or "").split())
 		self.networks = "\n".join(networks)
 		self.total = len(networks)
 

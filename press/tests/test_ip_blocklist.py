@@ -110,6 +110,84 @@ class TestIPBlocklist(FrappeTestCase):
 
 		self.assertEqual(self.get_new_list(), ["1.10.16.0/20", "8.134.154.188/32", "2a06:e480::/29"])
 
+	def refresh_with_proxies(self, *proxy_lists, spamhaus="1.10.16.0/20"):
+		"""The lists are in the order of PROXY_URLS. The lists after them have a private address, which Press leaves out."""
+		with responses.RequestsMock(assert_all_requests_are_fired=False) as api:
+			for index, url in enumerate(ip_blocklist.PROXY_URLS):
+				api.get(url, body=proxy_lists[index] if index < len(proxy_lists) else "192.168.0.1")
+			api.get(ip_blocklist.ARTEX_URL, body="192.168.0.1:8787")
+			v4_url, v6_url = ip_blocklist.SPAMHAUS_URLS
+			api.get(v4_url, body=spamhaus_response(spamhaus))
+			api.get(v6_url, body=spamhaus_response("2a06:e480::/29"))
+			ip_blocklist.refresh()
+
+	def block_public_proxies(self, block=1):
+		self.settings.reload()
+		self.settings.block_public_proxies = block
+		self.settings.save()
+
+	def test_servers_get_the_proxies_and_cloudflare_does_not(self):
+		self.settings.blocked_ips = "198.51.100.7"
+		self.settings.blocked_proxy_ips = "198.51.100.9"
+		self.settings.save()
+		self.block_public_proxies()
+
+		self.refresh_with_proxies(
+			"8.8.1.1\n",
+			"socks5://8.8.2.2:1080\nhttp://8.8.2.2:80\n",
+			"8.8.3.3:3128\n",
+			"# A comment\n#\n8.8.4.4\n8.8.5.4/31\n",
+		)
+
+		spamhaus, blocked_ip, spamhaus_ipv6 = "1.10.16.0/20", "198.51.100.7/32", "2a06:e480::/29"
+		proxies = ["8.8.1.1/32", "8.8.2.2/32", "8.8.3.3/32", "8.8.4.4/32", "8.8.5.4/31"]
+		self.assertEqual(
+			self.get_new_list(), [spamhaus, *proxies, blocked_ip, "198.51.100.9/32", spamhaus_ipv6]
+		)
+		self.assertEqual(ip_blocklist.cloudflare_networks(), [spamhaus, blocked_ip, spamhaus_ipv6])
+
+	def test_proxies_leave_the_list_without_a_download_when_the_setting_is_off(self):
+		self.block_public_proxies()
+		self.refresh_with_proxies("8.8.1.1")
+		self.assertIn("8.8.1.1/32", self.get_new_list())
+
+		with responses.RequestsMock():
+			self.block_public_proxies(0)
+		self.assertEqual(self.get_new_list(), ["1.10.16.0/20", "2a06:e480::/29"])
+
+		self.refresh("1.10.16.0/20")  # Fails if it downloads a proxy list
+		self.assertEqual(self.get_new_list(), ["1.10.16.0/20", "2a06:e480::/29"])
+
+	def test_list_leaves_out_downloaded_proxies_on_cloudflare_addresses(self):
+		self.block_public_proxies()
+
+		self.refresh_with_proxies("104.16.1.1\n104.28.1.1\n8.8.1.1")
+
+		self.assertEqual(self.get_new_list(), ["1.10.16.0/20", "8.8.1.1/32", "2a06:e480::/29"])
+
+	def test_invalid_and_wide_lines_of_a_proxy_list_are_skipped(self):
+		self.block_public_proxies()
+
+		self.refresh_with_proxies("999.8.1.1\n8.8.0.0/16\n1.2.3.4 }; flush ruleset:80\n8.8.1.1")
+
+		self.assertEqual(self.get_new_list(), ["1.10.16.0/20", "8.8.1.1/32", "2a06:e480::/29"])
+
+	def test_proxy_list_without_ip_addresses_keeps_the_last_list(self):
+		self.block_public_proxies()
+		self.refresh_with_proxies("8.8.1.1")
+
+		for proxies in ("# Only a comment", "<html>Not found</html>"):
+			with self.subTest(proxies=proxies):
+				self.assertRaisesRegex(
+					frappe.ValidationError,
+					"has no IP addresses",
+					self.refresh_with_proxies,
+					proxies,
+					spamhaus="2.57.122.0/24",
+				)
+
+		self.assertEqual(self.get_new_list(), ["1.10.16.0/20", "8.8.1.1/32", "2a06:e480::/29"])
+
 	def test_list_leaves_out_networks_that_include_a_proxy_or_the_press_host_or_a_private_network(self):
 		create_test_proxy_server().db_set("ip", "1.10.16.9")
 		self.settings.db_set("production_server_ip", "1.19.0.5")
@@ -303,6 +381,13 @@ class TestIPBlocklist(FrappeTestCase):
 			with self.assertRaises(frappe.ValidationError) as context:
 				self.settings.save()
 			self.assertIn(message, str(context.exception))
+
+	def test_press_settings_rejects_a_private_network_in_the_blocked_proxy_ips(self):
+		self.settings.blocked_proxy_ips = "10.1.2.3"
+
+		self.assertRaisesRegex(
+			frappe.ValidationError, "10.1.2.3/32 in Blocked Proxy IPs is too wide", self.settings.save
+		)
 
 	def use_cloudflare_list(self):
 		self.settings.cloudflare_account_id = "account"

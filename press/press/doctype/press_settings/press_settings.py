@@ -55,8 +55,10 @@ class PressSettings(Document):
 		bank_name: DF.Data | None
 		backup_rotation_scheme: DF.Literal["FIFO", "Grandfather-father-son"]
 		bench_configuration: DF.Code
+		block_public_proxies: DF.Check
 		block_resource_deletion: DF.Check
 		blocked_ips: DF.SmallText | None
+		blocked_proxy_ips: DF.SmallText | None
 		branch: DF.Data | None
 		build_affinity_window: DF.Int
 		build_cpu_threshold: DF.Float
@@ -320,8 +322,7 @@ class PressSettings(Document):
 	def validate(self):
 		fail2ban.validate_ips(self.fail2ban_ignore_ips)
 		self.validate_production_server_ips()
-		if self.blocked_ips and self.has_value_changed("blocked_ips"):
-			ip_blocklist.validate_ips(self.blocked_ips)
+		self.validate_blocked_ips()
 
 		if self.max_concurrent_physical_restorations > 5:
 			frappe.throw("Please set Max Concurrent Physical Restorations to less than 5.")
@@ -340,6 +341,11 @@ class PressSettings(Document):
 			frappe.throw("Please set the minimum rebuild memory to 2 GB or more.")
 
 		self.validate_build_scheduler_settings()
+
+	def validate_blocked_ips(self):
+		for field in ("blocked_ips", "blocked_proxy_ips"):
+			if self.get(field) and self.has_value_changed(field):
+				ip_blocklist.validate_ips(self.get(field), label=self.meta.get_label(field))
 
 	def validate_build_scheduler_settings(self):
 		"""The scheduler divides by each threshold. A ramp cost of 0 would send every build to one server."""
@@ -368,7 +374,10 @@ class PressSettings(Document):
 
 	def on_update(self):
 		self.sync_firewalls_on_production_ip_change()
-		if self.has_value_changed("blocked_ips"):
+		if any(
+			self.has_value_changed(field)
+			for field in ("blocked_ips", "blocked_proxy_ips", "block_public_proxies")
+		):
 			ip_blocklist.rebuild()
 
 	def sync_firewalls_on_production_ip_change(self):
