@@ -2246,7 +2246,7 @@ def clear_cache(name):
 
 @frappe.whitelist()
 @protected("Site")
-def restore(name, files, skip_failing_patches=False):
+def restore(name, files, skip_failing_patches=False, backup_encryption_key: str | None = None):
 	if not files.get("database") and not files.get("public") and not files.get("private"):
 		frappe.throw(
 			f"At least one file must be provided for restoration. Please provide either of database, public or private file to begin restoration of the site {name}."
@@ -2264,7 +2264,9 @@ def restore(name, files, skip_failing_patches=False):
 		},
 	)
 	site: Site = frappe.get_doc("Site", name)
-	return site.restore_site(skip_failing_patches=skip_failing_patches)
+	return site.restore_site(
+		skip_failing_patches=skip_failing_patches, backup_encryption_key=backup_encryption_key
+	)
 
 
 @frappe.whitelist()

@@ -39,6 +39,13 @@
 					@uploadComplete="(files) => startRestore(files)"
 					@abortUpload="(e) => failureHandler(e)"
 				/>
+				<FormControl
+					label="Backup encryption key"
+					type="password"
+					autocomplete="new-password"
+					description="Only for an encrypted backup. Copy it with Get Backup Encryption Key on the Download Backups page of the site the backup was taken from."
+					v-model="backupEncryptionKey"
+				/>
 			</div>
 			<div class="mt-3">
 				<!-- Skip Failing Checkbox -->
@@ -103,6 +110,7 @@ export default {
 				config: null,
 			},
 			skipFailingPatches: false,
+			backupEncryptionKey: '',
 			errorMessageFromUploader: '',
 			uploadingFiles: false,
 		};
@@ -128,6 +136,7 @@ export default {
 				name: this.site,
 				files: this.selectedFiles,
 				skip_failing_patches: this.skipFailingPatches,
+				backup_encryption_key: this.backupEncryptionKey || null,
 			});
 		},
 		failureHandler(e) {

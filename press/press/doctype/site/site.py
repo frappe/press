@@ -1848,7 +1848,7 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@site_action(["Active", "Broken", "Inactive"])
-	def restore_site(self, skip_failing_patches=False):
+	def restore_site(self, skip_failing_patches=False, backup_encryption_key: str | None = None):
 		self.validate_restorer()
 		if (
 			self.remote_database_file
@@ -1860,7 +1860,9 @@ class Site(Document, TagHelpers):
 			raise Exception(f"Remote File {self.remote_config_file} is unavailable on S3")
 
 		agent = Agent(self.server)
-		job = agent.restore_site(self, skip_failing_patches=skip_failing_patches)
+		job = agent.restore_site(
+			self, skip_failing_patches=skip_failing_patches, backup_encryption_key=backup_encryption_key
+		)
 		log_site_activity(self.name, "Restore", job=job.name)
 		self.status = "Pending"
 		self.save()
@@ -1924,7 +1926,9 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@site_action(["Active", "Broken", "Inactive"])
-	def restore_site_from_files(self, files, skip_failing_patches=False):
+	def restore_site_from_files(
+		self, files, skip_failing_patches=False, backup_encryption_key: str | None = None
+	):
 		from press.press.doctype.remote_file.remote_file import validate_files_belong_to_team
 
 		validate_files_belong_to_team(files, self.team)
@@ -1934,7 +1938,9 @@ class Site(Document, TagHelpers):
 		self.remote_config_file = files.get("config", "")
 		self.save()
 		self.reload()
-		return self.restore_site(skip_failing_patches=skip_failing_patches)
+		return self.restore_site(
+			skip_failing_patches=skip_failing_patches, backup_encryption_key=backup_encryption_key
+		)
 
 	@frappe.whitelist()
 	def physical_backup(self, for_site_update: bool = False):

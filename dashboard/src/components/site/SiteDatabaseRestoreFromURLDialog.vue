@@ -30,6 +30,13 @@
 				>
 					Get Backups
 				</Button>
+				<FormControl
+					label="Backup encryption key"
+					type="password"
+					autocomplete="new-password"
+					description="Only for an encrypted backup. Copy it with Get Backup Encryption Key on the Download Backups page of the site the backup was taken from."
+					v-model="backupEncryptionKey"
+				/>
 			</div>
 			<div class="mt-3">
 				<FormControl
@@ -82,6 +89,7 @@ export default {
 			},
 			showRestoreDialog: true,
 			skipFailingPatches: false,
+			backupEncryptionKey: '',
 		};
 	},
 	resources: {
@@ -118,6 +126,7 @@ export default {
 					name: this.site,
 					files: this.selectedFiles,
 					skip_failing_patches: this.skipFailingPatches,
+					backup_encryption_key: this.backupEncryptionKey || null,
 				},
 				validate() {
 					if (!this.selectedFiles.database) {
@@ -130,6 +139,7 @@ export default {
 					this.siteURL = '';
 					this.email = '';
 					this.password = '';
+					this.backupEncryptionKey = '';
 					this.showRestoreDialog = false;
 
 					this.$router.push({

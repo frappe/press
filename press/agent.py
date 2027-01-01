@@ -194,7 +194,10 @@ class Agent:
 			site=site.name,
 		)
 
-	def restore_site(self, site: "Site", skip_failing_patches=False):
+	def restore_site(
+		self, site: "Site", skip_failing_patches=False, backup_encryption_key: str | None = None
+	):
+		from press.press.doctype.site.backup_config import BackupConfig
 		from press.utils import sanitize_config
 
 		site.check_space_on_server_for_restore()
@@ -206,10 +209,8 @@ class Agent:
 			public_link = frappe.get_doc("Remote File", site.remote_public_file).download_link
 		if site.remote_private_file:
 			private_link = frappe.get_doc("Remote File", site.remote_private_file).download_link
-		if site.remote_config_file:
-			config_content = frappe.get_doc("Remote File", site.remote_config_file).get_content()
-			sanitized_config_content = sanitize_config(config_content) if config_content else None
-			sanitized_config_content.update({"maintenance_mode": 0}) if sanitized_config_content else None
+		if config_content := BackupConfig(site, backup_encryption_key).read():
+			sanitized_config_content = {**sanitize_config(config_content), "maintenance_mode": 0}
 
 		data = {
 			"apps": apps,
@@ -318,10 +319,10 @@ class Agent:
 		def sanitized_site_config(site):
 			sanitized_config = {}
 			if site.remote_config_file:
+				from press.press.doctype.site.backup_config import BackupConfig
 				from press.press.doctype.site_activity.site_activity import log_site_activity
 
-				site_config = frappe.get_doc("Remote File", site.remote_config_file)
-				new_config = site_config.get_content()
+				new_config = BackupConfig(site).read()
 				new_config["maintenance_mode"] = 0  # Don't allow deactivated sites to be created
 				sanitized_config = sanitize_config(new_config)
 				existing_config = json.loads(site.config) if site.config else {}

@@ -393,12 +393,14 @@ class RemoteFile(Document):
 			or 3600,
 		)
 
-	def get_content(self):
+	def read(self) -> bytes:
 		if self.url:
-			return json.loads(ssrf.get(self.url).content)
+			return ssrf.get(self.url).content
 
-		obj = self.s3_client.get_object(Bucket=self.bucket, Key=self.file_path)
-		return json.loads(obj["Body"].read().decode("utf-8"))
+		return self.s3_client.get_object(Bucket=self.bucket, Key=self.file_path)["Body"].read()
+
+	def get_content(self):
+		return json.loads(self.read())
 
 	@property
 	def size(self) -> int:
