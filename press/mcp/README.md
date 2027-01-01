@@ -82,10 +82,13 @@ only what the caller sees in the dashboard.
   browser sends it. `server_fetch.py` fetches instead when the chat page has left.
 - `github_code.py`: `read_github_code` and `find_github_files` read public
   GitHub code through the user's browser. Troubleshoot's chat only.
-- `troubleshoot_kb.py`: `search_troubleshoot_kb` and `read_troubleshoot_kb`
-  search and read the support knowledge base (a public GitHub repository of
-  common problems by product, built from support tickets), through the user's
-  browser. Troubleshoot's chat only.
+- `troubleshoot_kb.py`: `search_troubleshoot_kb`, `read_troubleshoot_kb` and
+  `read_troubleshoot_issue` search and read the support knowledge base (a public
+  GitHub repository of issues by product, one page each, built from support
+  tickets), through the user's browser. The search scores the issues in its
+  `index.json` by tags and title, and puts the most recently seen first among
+  equal matches. Each result says how many tickets reported the issue and when
+  the first and last were opened. Troubleshoot's chat only.
 - `frappe_docs.py`: `search_frappe_docs` and `read_frappe_docs` search and
   read docs.frappe.io. Press fetches them, because docs.frappe.io doesn't allow
   calls from other sites' pages.
