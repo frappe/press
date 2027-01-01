@@ -430,6 +430,8 @@ scheduler_events = {
 			"press.press.doctype.server.server_monitoring.alert_on_servers_with_stuck_agent_jobs",
 			"press.press.doctype.server.build_server_monitoring.alert_on_stuck_build_servers",
 			"press.press.doctype.agent_job.agent_job_cleanup.delete_old_cleanup_unused_files_jobs",
+			"press.press.doctype.agent_job.agent_job_cleanup.delete_old_database_schema_jobs",
+			"press.press.doctype.agent_job.agent_job_cleanup.delete_old_binlog_purge_jobs",
 			"press.press.doctype.agent_job.agent_job_cleanup.delete_agent_jobs_for_archived_benches",
 			"press.press.doctype.agent_job.agent_job_cleanup.delete_site_updates_for_archived_sites",
 		],
