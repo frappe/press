@@ -175,6 +175,7 @@ class SupportAccess(Document):
 
 	def validate(self):
 		self.validate_status_change()
+		self.validate_validity_change()
 		self.validate_expiry()
 		self.validate_target_team()
 
@@ -246,10 +247,13 @@ class SupportAccess(Document):
 		self.target_team = teams.pop()
 
 	def validate_validity_change(self):
-		if self.has_value_changed("allowed_for") and not self.acts_for_target_team:
+		if self.is_new() or not self.has_value_changed("allowed_for"):
+			return
+		# A guest answering from the email has no team
+		if not (self.flags.ignore_permissions or self.acts_for_target_team):
 			message = _("You are not allowed to change the validity period.")
 			frappe.throw(message, frappe.ValidationError)
-		if self.status != "Pending":
+		if self.get_doc_before_save().status != "Pending":
 			message = _("Cannot change validity period of a processed request.")
 			frappe.throw(message, frappe.ValidationError)
 
