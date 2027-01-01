@@ -18,6 +18,10 @@ SPAMHAUS_URLS = (
 )
 # Servers with a public console of ARTEX, an AI attack tool. ThreatBook updates the list daily.
 ARTEX_URL = "https://threatbook.io/hubfs/Feeds/ARTEX.txt"
+# Attackers that use ARTEX, and /24 networks with many ARTEX consoles
+DEFENSIVE_NETWORKS_URL = (
+	"https://raw.githubusercontent.com/Defensive-Networks/ARTEX_IOC_FEED/main/firewall/ip_block_all.txt"
+)
 
 RESERVED_NETWORKS = (
 	"0.0.0.0/8",
@@ -84,14 +88,19 @@ def fetch_spamhaus(url: str) -> list[str]:
 
 
 def fetch_artex() -> list[str]:
-	"""Each line is ip:port. The port is only the console, so block the whole IP."""
-	response = requests.get(ARTEX_URL, timeout=30)
+	"""Each ThreatBook line is ip:port. The port is only the console, so block the whole IP."""
+	ips = [ipaddress.ip_address(line.rpartition(":")[0]) for line in fetch_lines(ARTEX_URL)]
+	networks = [ipaddress.ip_network(value) for value in [*ips, *fetch_lines(DEFENSIVE_NETWORKS_URL)]]
+	return [str(network) for network in dict.fromkeys(networks)]
+
+
+def fetch_lines(url: str) -> list[str]:
+	response = requests.get(url, timeout=30)
 	response.raise_for_status()
-	endpoints = [line for line in response.text.splitlines() if line and not line.startswith("#")]
-	if not endpoints:
-		frappe.throw(f"{ARTEX_URL} is empty. Check if ThreatBook moved the list, then change ARTEX_URL.")
-	ips = dict.fromkeys(endpoint.rpartition(":")[0] for endpoint in endpoints)
-	return [str(ipaddress.ip_network(ipaddress.ip_address(ip))) for ip in ips]
+	lines = [line for line in response.text.splitlines() if line and not line.startswith("#")]
+	if not lines:
+		frappe.throw(f"{url} is empty. Check if the list moved, then change its URL in ip_blocklist.py.")
+	return lines
 
 
 def own_ips() -> list[str]:

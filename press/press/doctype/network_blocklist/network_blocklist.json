@@ -14,7 +14,7 @@
 			"read_only": 1
 		},
 		{
-			"description": "The list that servers get: Spamhaus DROP, ThreatBook ARTEX and the Blocked IPs of Press Settings, without the Network Blocklist Exceptions and networks that are unsafe to block",
+			"description": "The list that servers get: Spamhaus DROP, the ThreatBook and Defensive Networks ARTEX lists, and the Blocked IPs of Press Settings, without the Network Blocklist Exceptions and networks that are unsafe to block",
 			"fieldname": "networks",
 			"fieldtype": "Code",
 			"label": "Networks",
@@ -28,7 +28,7 @@
 			"read_only": 1
 		},
 		{
-			"description": "As downloaded from ThreatBook, without the ports",
+			"description": "As downloaded from ThreatBook, without the ports, and from Defensive Networks",
 			"fieldname": "artex_networks",
 			"fieldtype": "Code",
 			"label": "ARTEX Networks",
@@ -38,7 +38,7 @@
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-24 05:00:00.000000",
+	"modified": "2027-01-01 20:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Network Blocklist",

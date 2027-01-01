@@ -58,12 +58,13 @@ class TestIPBlocklist(FrappeTestCase):
 		ip_blocklist.get.clear_cache()
 
 	def refresh(self, *networks, artex="192.168.0.1:8787"):
-		"""The default ARTEX address is private, so the list leaves it out."""
+		"""The default ARTEX addresses are private, so the list leaves them out."""
 		v4_url, v6_url = ip_blocklist.SPAMHAUS_URLS
 		with responses.RequestsMock() as spamhaus:
 			spamhaus.get(v4_url, body=spamhaus_response(*networks))
 			spamhaus.get(v6_url, body=spamhaus_response("2a06:e480::/29"))
 			spamhaus.get(ip_blocklist.ARTEX_URL, body=f"# Last updated: 2026-12-23 10:00:01\n{artex}\n")
+			spamhaus.get(ip_blocklist.DEFENSIVE_NETWORKS_URL, body="# data as of 2026-12-22\n192.168.0.2\n")
 			ip_blocklist.refresh()
 		ip_blocklist.get.clear_cache()
 
@@ -79,7 +80,10 @@ class TestIPBlocklist(FrappeTestCase):
 
 		networks = ["1.10.16.0/20", "8.134.154.188/32", "2a06:e480::/29"]
 		self.assertEqual(ip_blocklist.get(), networks)
-		self.assertEqual(ip_blocklist.last("artex_networks").split(), ["8.134.154.188/32", "1.10.16.9/32"])
+		self.assertEqual(
+			ip_blocklist.last("artex_networks").split(),
+			["8.134.154.188/32", "1.10.16.9/32", "192.168.0.2/32"],
+		)
 
 		ip_blocklist.rebuild()
 		self.assertEqual(self.get_new_list(), networks)

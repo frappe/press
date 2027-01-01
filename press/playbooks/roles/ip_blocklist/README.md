@@ -6,11 +6,12 @@ This role blocks known abusive networks on a server, in both directions.
 
 - the [Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) list
 - the [ThreatBook ARTEX](https://threatbook.io/hubfs/Feeds/ARTEX.txt) list: servers with a public console of ARTEX, an AI attack tool
+- the [Defensive Networks ARTEX IOC Feed](https://github.com/Defensive-Networks/ARTEX_IOC_FEED): attackers that use ARTEX, and `/24` networks with many ARTEX consoles. Its license is [CC BY-NC 4.0](https://github.com/Defensive-Networks/ARTEX_IOC_FEED/blob/main/LICENSE-DATA.md)
 - the IP addresses in **Press Settings > General > Blocked IPs**
 
-A job downloads both lists every 2 hours. When one download fails, Press keeps the last version of both lists.
+A job downloads the lists every 2 hours. When one download fails, Press keeps the last version of all lists.
 
-The ARTEX list shows where ARTEX is installed. It does not prove that a server attacks others, so expect more false positives than from Spamhaus.
+The ThreatBook list shows where ARTEX is installed. It does not prove that a server attacks others. A `/24` network of Defensive Networks can also include servers without ARTEX. Expect more false positives from both lists than from Spamhaus.
 
 To unblock a false positive, add a **Network Blocklist Exception**. Press removes only that IP address or network from the list. The rest of a larger blocked network stays blocked. An exception also applies to the **Blocked IPs**.
 
