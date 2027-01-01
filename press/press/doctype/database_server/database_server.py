@@ -822,6 +822,7 @@ class DatabaseServer(BaseServer):
 
 	@dashboard_whitelist()
 	def update_innodb_buffer_pool_size(self, size_mb: int):
+		size_mb = cint(size_mb)  # An emptied field arrives as null
 		# InnoDB need to be at least 20% of RAM
 		if size_mb < int(self.ram_for_mariadb * 0.2):
 			frappe.throw(f"InnoDB Buffer Size cannot be less than {int(self.ram_for_mariadb * 0.2)}MB.")
@@ -835,8 +836,8 @@ class DatabaseServer(BaseServer):
 
 	@dashboard_whitelist()
 	def update_binlog_retention(self, days: str | int):
-		if isinstance(days, str):
-			if not days.isdigit():
+		if not isinstance(days, int):  # An emptied field arrives as null
+			if not str(days).isdigit():
 				frappe.throw("Please enter the binlog retention as a whole number of days (for example 7).")
 			days = int(days)
 		if days < 1:
@@ -869,6 +870,7 @@ class DatabaseServer(BaseServer):
 
 	@dashboard_whitelist()
 	def update_max_db_connections(self, max_connections: int):
+		max_connections = cint(max_connections)  # An emptied field arrives as null
 		max_possible_connections = int(self.ram_for_mariadb / self.memory_per_db_connection)
 		if max_connections > max_possible_connections:
 			frappe.throw(
