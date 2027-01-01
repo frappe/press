@@ -146,3 +146,43 @@ class TestHetznerFirewallRetry(FrappeTestCase):
 		for method in ("attach_to_firewall", "detach_from_firewall"):
 			with self.assertRaises(APIException):
 				self.firewall_call(method, "forbidden")
+
+
+class TestAWSProvisioning(FrappeTestCase):
+	def test_provision_aws_requires_imdsv2_with_hop_limit_one(self):
+		vm = frappe.get_doc(
+			{
+				"doctype": "Virtual Machine",
+				"name": "test-aws-vm",
+				"cloud_provider": "AWS EC2",
+				"series": "f",
+				"machine_image": "ami-12345678",
+				"machine_type": "c6i.large",
+				"ssh_key": "test-key",
+				"availability_zone": "eu-west-2a",
+				"private_ip_address": "10.0.0.10",
+				"subnet_id": "subnet-12345678",
+				"root_disk_size": 20,
+			}
+		)
+		client = MagicMock()
+		client.run_instances.return_value = {
+			"Instances": [{"InstanceId": "i-0123456789abcdef0", "State": {"Name": "pending"}}]
+		}
+
+		with (
+			patch.object(VirtualMachine, "client", return_value=client),
+			patch.object(VirtualMachine, "get_security_groups", return_value=["sg-12345678"]),
+			patch.object(VirtualMachine, "save"),
+		):
+			vm._provision_aws()
+
+		client.run_instances.assert_called_once()
+		self.assertEqual(
+			client.run_instances.call_args.kwargs["MetadataOptions"],
+			{
+				"HttpEndpoint": "enabled",
+				"HttpTokens": "required",
+				"HttpPutResponseHopLimit": 1,
+			},
+		)
