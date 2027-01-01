@@ -1,0 +1,20 @@
+---
+# Nothing on our servers uses these modules, so stop the kernel from loading them.
+- name: Prevent the kernel modules from loading
+  copy:
+    dest: /etc/modprobe.d/disable-kernel-modules.conf
+    content: |
+      {% for module in blocked_kernel_modules %}
+      install {{ module }} /bin/false
+      blacklist {{ module }}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: '0644'
+
+# A module in use refuses to unload. The block then applies only after a
+# reboot, so let the task fail.
+- name: Unload the kernel modules
+  shell: test ! -d /sys/module/{{ item }} || modprobe -r {{ item }}
+  loop: "{{ blocked_kernel_modules }}"
+  changed_when: false

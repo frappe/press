@@ -54,16 +54,16 @@
 				<h2 class="mt-8 text-xl font-bold text-gray-800">{{ title }}</h2>
 				<div class="grid grid-cols-1 gap-4 mt-4 md:grid-cols-2 lg:grid-cols-2 sm:grid-cols-2">
 					{%- for app in app_list -%}
-					<a href="/{{ app.route }}" id="{{app.name}}" data-title="{{ app.title }}"
-						data-description="{{ app.description }}"
-						data-categories="{{ app.categories }}"
+					<a href="/{{ app.route | e }}" id="{{ app.name | e }}" data-title="{{ app.title | e }}"
+						data-description="{{ app.description | e }}"
+						data-categories="{{ app.categories | e }}"
 						class="no-underline group app-card flex justify-start p-4 border border-gray-100 rounded cursor-pointer transition hover:bg-gray-50 focus:outline-none focus:border-gray-500 focus:shadow-outline">
-						<img alt="{{app.title}} Logo" src="{{ app.image }}"
+						<img alt="{{ app.title | e }} Logo" src="{{ app.image | e }}"
 							class="group-hover:shadow-lg w-12 h-12 mr-4 border border-gray-200 rounded-lg" />
 						<div>
-							<span class="font-semibold text-lg">{{ app.title }}</span>
+							<span class="font-semibold text-lg">{{ app.title | e }}</span>
 							<p class="mt-1 text-base text-gray-600 line-clamp">
-								{{ app.description }}
+								{{ app.description | e }}
 							</p>
 						</div>
 					</a>

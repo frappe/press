@@ -214,6 +214,7 @@ scheduler_events = {
 	"daily": [
 		"press.experimental.doctype.referral_bonus.referral_bonus.credit_referral_bonuses",
 		"press.press.doctype.log_counter.log_counter.record_counts",
+		"press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation.delete_old_checklists",
 		"press.press.doctype.site_version_audit.site_version_audit.record_audit",
 		"press.press.doctype.database_server.database_server.unindex_mariadb_binlogs",
 		"press.press.doctype.database_server.database_server.remove_uploaded_binlogs_from_disk",
@@ -362,6 +363,7 @@ scheduler_events = {
 		],
 		"0 */2 * * *": [
 			"press.signup_e2e.run_signup_e2e",
+			"press.security.ip_blocklist.refresh",
 		],
 		"0 */6 * * *": [
 			"press.press.doctype.server.server.cleanup_unused_files",
@@ -514,6 +516,7 @@ override_doctype_class = {
 	"Scheduled Job Type": "press.overrides.PressScheduledJobType",
 	"System Console": "press.access.data_console.PressSystemConsole",
 	"Console Log": "press.access.console_log.PressConsoleLog",
+	"Builder Page": "press.marketplace.builder_page.PressBuilderPage",
 }
 
 # on_logout = "press.overrides.on_logout"
@@ -545,6 +548,7 @@ export_python_type_annotations = True
 default_log_clearing_doctypes = {
 	"Alertmanager Webhook Log": 60,
 	"Request Abuse Daily": 90,
+	"Network Blocklist": 30,
 	# Payment logs hold personal data of the payer. A year covers refunds, disputes and reconciliation.
 	"Mpesa Request Log": 365,
 	"Razorpay Webhook Log": 365,
@@ -569,6 +573,7 @@ __persistent_cache_keys = [
 	"rl:*",
 	"press_otp:*",
 	"press_otp_sent:*",
+	"saved_secrets:*",
 	"v1_migration_request||*",
 ]
 

@@ -524,6 +524,10 @@ def update_with_app_failure_err(details: Details, job: AgentJob):
 	if job.job_type not in ["Update Site Migrate", "Update Site Pull"]:
 		return False
 
+	# The output of a stopped command can name an app that did not raise an error
+	if "rq.timeouts.JobTimeoutException" in (job.traceback or ""):
+		return False
+
 	app_and_source = get_failing_app_and_source(job)
 	if not app_and_source:
 		return False

@@ -544,9 +544,8 @@ class TestIncidentInvestigator(FrappeTestCase):
 	def test_wait_for_database_fails_when_mariadb_is_still_down_after_the_timeout(self):
 		investigator, wait_step, _ = self._investigator_after_reboot(reboot_status="Success")
 		reboot_step = investigator.action_steps[0]
-		reboot_step.db_set(
-			"modified", frappe.utils.add_to_date(minutes=-11), update_modified=False
-		)  # Rebooted 11 minutes ago
+		reboot_step.db_set("finished_at", frappe.utils.add_to_date(minutes=-11))
+		self._save_as_the_runner_does(investigator, wait_step)
 
 		with self._database_state(booted=booted_after_reboot, mariadb_up=False):
 			DatabaseInvestigationActions(investigator).wait_for_database(wait_step)
@@ -554,6 +553,26 @@ class TestIncidentInvestigator(FrappeTestCase):
 		self.assertEqual(wait_step.status, "Failure")
 		self.assertEqual(wait_step.output, "MariaDB did not come back within the wait time")
 		self.assertTrue(investigator.reload().database_did_not_recover)
+
+	def test_wait_for_database_sees_a_boot_that_is_older_than_the_last_save_of_the_investigator(self):
+		investigator, wait_step, _ = self._investigator_after_reboot(reboot_status="Success")
+		investigator.action_steps[0].db_set("finished_at", frappe.utils.add_to_date(minutes=-8))
+		self._save_as_the_runner_does(investigator, wait_step)
+
+		with self._database_state(booted=lambda: time.time() - 5 * 60, mariadb_up=True):
+			DatabaseInvestigationActions(investigator).wait_for_database(wait_step)
+
+		self.assertEqual(wait_step.status, "Success")
+
+	def test_wait_for_database_fails_when_the_reboot_has_no_recorded_time(self):
+		investigator, wait_step, _ = self._investigator_after_reboot(reboot_status="Success")
+		investigator.action_steps[0].db_set("finished_at", None)
+
+		with self._database_state(booted=booted_after_reboot, mariadb_up=False):
+			DatabaseInvestigationActions(investigator).wait_for_database(wait_step)
+
+		self.assertEqual(wait_step.status, "Failure")
+		self.assertEqual(wait_step.output, "The time of the reboot is not known, so the wait cannot end")
 
 	def test_wait_for_database_keeps_waiting_while_the_monitor_server_is_down(self):
 		investigator, wait_step, _ = self._investigator_after_reboot(reboot_status="Success")
@@ -595,8 +614,14 @@ class TestIncidentInvestigator(FrappeTestCase):
 			("restart_benches", "Pending"),
 		):
 			investigator.append("action_steps", {"step_name": name, "method_name": name, "status": status})
+		investigator.action_steps[0].finished_at = frappe.utils.now_datetime()
 		investigator.save()
 		return investigator, investigator.action_steps[1], investigator.action_steps[2]
+
+	def _save_as_the_runner_does(self, investigator: IncidentInvestigator, step: "ActionStep"):
+		"""The save before each pass sets modified on every step, then the runner reloads the step"""
+		investigator.reload().save()
+		step.reload()
 
 	@contextmanager
 	def _database_state(self, booted: "Callable[[], float]", mariadb_up: bool):

@@ -24,6 +24,7 @@
 		"column_break_xsdu",
 		"restart_web_workers",
 		"restart_rq_workers",
+		"kill_running_jobs",
 		"restart_redis",
 		"agent_startup_timeout_minutes",
 		"column_break_ylpr",
@@ -187,6 +188,15 @@
 			"read_only_depends_on": "eval: doc.status != \"Draft\" && doc.status != \"Planning\" && doc.status != \"Pending\""
 		},
 		{
+			"default": "0",
+			"depends_on": "eval: doc.restart_rq_workers",
+			"description": "Running jobs fail",
+			"fieldname": "kill_running_jobs",
+			"fieldtype": "Check",
+			"label": "Kill Running Jobs",
+			"read_only_depends_on": "eval: doc.status != \"Draft\" && doc.status != \"Planning\" && doc.status != \"Pending\""
+		},
+		{
 			"fieldname": "agent_startup_timeout_minutes",
 			"fieldtype": "Int",
 			"label": "Agent Startup Timeout (Minutes)",
@@ -240,7 +250,7 @@
 	],
 	"index_web_pages_for_search": 1,
 	"links": [],
-	"modified": "2026-11-18 12:00:00.000000",
+	"modified": "2026-12-26 00:15:00.000000",
 	"modified_by": "Administrator",
 	"module": "Press",
 	"name": "Agent Update",

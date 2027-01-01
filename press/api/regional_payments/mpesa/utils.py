@@ -5,12 +5,19 @@ import frappe
 import requests
 from frappe import _
 from frappe.query_builder import DocType
+from frappe.utils import flt
+from frappe.utils.caching import redis_cache
 from frappe.utils.password import get_decrypted_password
 
 from press.press.doctype.mpesa_setup.mpesa_connector import MpesaConnector
-from press.utils import get_current_team
+from press.utils import get_current_team, ssrf
+from press.utils.user import is_desk_user
 
 supported_mpesa_currencies = ["KES"]
+
+USD_EXCHANGE_RATES_URL = (
+	"https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json"
+)
 
 
 @frappe.whitelist()
@@ -261,6 +268,29 @@ def display_payment_gateway():
 	return [gateway["gateway"] for gateway in gateways]
 
 
+def get_payment_amounts(request_amount, partner: str) -> dict:
+	"""The credit in USD and the charge with tax for an amount in KES."""
+	request_amount = flt(request_amount, 2)
+	if request_amount <= 0:
+		frappe.throw(_("Amount must be greater than zero"))
+
+	exchange_rate = get_usd_to_kes_rate()
+	tax = request_amount * flt(get_tax_percentage(partner)) / 100
+	return {
+		"request_amount": request_amount,
+		"amount_with_tax": round(request_amount + tax),
+		"amount_usd": flt(request_amount / exchange_rate, 2),
+		"exchange_rate": exchange_rate,
+	}
+
+
+@redis_cache(ttl=60 * 60)
+def get_usd_to_kes_rate() -> int:
+	response = requests.get(USD_EXCHANGE_RATES_URL, timeout=10)
+	response.raise_for_status()
+	return round(response.json()["usd"]["kes"])
+
+
 def get_details_from_request_log(transaction_id):
 	"""Get the team and partner associated with the Mpesa Request Log."""
 	request_log = frappe.get_doc("Mpesa Request Log", {"request_id": transaction_id, "status": "Queued"})
@@ -394,7 +424,7 @@ def create_exchange_rate(**kwargs):
 			}
 		)
 
-		exchange_rate_doc.insert(ignore_permissions=True)
+		exchange_rate_doc.insert()
 		return exchange_rate_doc.name
 
 	except Exception as e:
@@ -427,11 +457,20 @@ def create_payment_partner_transaction(
 	return transaction_doc.name
 
 
+def check_partner_access(partner: str | None):
+	if is_desk_user(frappe.session.user):
+		return
+
+	if not partner or partner != get_current_team():
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
 @frappe.whitelist()
 def fetch_payments(payment_gateway, partner, from_date, to_date):
 	partner = (
 		partner if frappe.db.exists("Team", partner) else frappe.get_value("Team", {"user": partner}, "name")
 	)
+	check_partner_access(partner)
 	filters = {
 		"docstatus": 1,
 		"submitted_to_frappe": 0,
@@ -456,7 +495,6 @@ def fetch_percentage_commission(partner):
 	return frappe.get_value("Team", {"user": partner}, "partner_commission")
 
 
-@frappe.whitelist()
 def create_invoice_partner_site(data, gateway_controller):
 	gateway = frappe.get_doc("Payment Gateway", gateway_controller)
 	api_url_ = gateway.url
@@ -491,7 +529,7 @@ def create_invoice_partner_site(data, gateway_controller):
 
 	# Make the POST request to your API
 	try:
-		response = requests.post(api_url, data=payload, headers=headers)
+		response = ssrf.post(api_url, data=payload, headers=headers)
 		if response.status_code == 200:
 			response_data = response.json()
 			download_link = response_data.get("message", "")
@@ -504,7 +542,7 @@ def create_invoice_partner_site(data, gateway_controller):
 			)
 		)
 
-	except requests.exceptions.RequestException as e:
+	except (requests.exceptions.RequestException, ssrf.SSRFError) as e:
 		frappe.log_error(f"Error calling API: {e}")
 		frappe.throw(
 			_(
@@ -516,6 +554,8 @@ def create_invoice_partner_site(data, gateway_controller):
 @frappe.whitelist()
 def display_payment_gateways(payment_partner):
 	"""Display the list of payment gateways for the partner."""
+	check_partner_access(frappe.db.get_value("Team", {"user": payment_partner}, "name"))
+
 	Team = DocType("Team")
 	PaymentGateway = DocType("Payment Gateway")
 

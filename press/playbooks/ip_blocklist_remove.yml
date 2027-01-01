@@ -1,8 +1,8 @@
 ---
-- name: Block SCTP Kernel Module
+- name: Remove IP Blocklist
   hosts: all
   become: yes
   become_user: root
   gather_facts: no
   roles:
-    - role: block_sctp
+    - role: ip_blocklist_remove

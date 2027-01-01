@@ -200,6 +200,7 @@ class AgentJob(Document):
 				return
 
 			data = json.loads(self.request_data)
+			add_certificate_files(data)
 			files = json.loads(self.request_files)
 
 			self.job_id = agent.request(self.request_method, self.request_path, data, files, agent_job=self)[
@@ -280,6 +281,14 @@ class AgentJob(Document):
 			)
 			doc.insert(ignore_permissions=True)
 
+	def validate_retry(self):
+		from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import (
+			validate_retry,
+		)
+
+		self.validate_not_a_superseded_password_rotation()
+		validate_retry(self)
+
 	def validate_not_a_superseded_password_rotation(self):
 		# Resending an older rotation's db_password after a newer rotation would break the site
 		if self.job_type != "Update Site Configuration" or '"db_password"' not in (self.request_data or ""):
@@ -297,7 +306,7 @@ class AgentJob(Document):
 
 	@frappe.whitelist()
 	def retry(self):
-		self.validate_not_a_superseded_password_rotation()
+		self.validate_retry()
 		return frappe.get_doc(
 			{
 				"doctype": "Agent Job",
@@ -318,7 +327,7 @@ class AgentJob(Document):
 
 	@frappe.whitelist()
 	def retry_in_place(self):
-		self.validate_not_a_superseded_password_rotation()
+		self.validate_retry()
 		self.enqueue_http_request()
 		frappe.db.commit()
 
@@ -452,6 +461,19 @@ class AgentJob(Document):
 	@property
 	def on_public_server(self):
 		return bool(frappe.db.get_value(self.server_type, self.server, "public"))
+
+
+def add_certificate_files(data: dict | list[dict]):
+	"""Request data stores only the name of the document, so that no private key stays in the job."""
+	for host in data if isinstance(data, list) else [data]:
+		if isinstance(host, dict) and "tls_certificate" in host:
+			certificate = frappe.get_doc("TLS Certificate", host.pop("tls_certificate"))
+			host["certificate"] = certificate.get_agent_files()
+		elif isinstance(host, dict) and "deploy_candidate" in host:
+			from press.press.doctype.deploy_candidate.deploy_candidate import DeployCandidate
+
+			candidate = DeployCandidate("Deploy Candidate", host.pop("deploy_candidate"))
+			host["certificate"] = candidate.get_certificate()
 
 
 def job_detail(job):
@@ -1244,6 +1266,12 @@ def process_job_updates(job_name: str, response_data: dict | None = None):  # no
 			from press.press.doctype.site.file_pruning import process_prune_files_job_update
 
 			process_prune_files_job_update(job)
+		elif job.job_type == "Rotate Encryption Key":
+			from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import (
+				process_rotate_encryption_key_job_update,
+			)
+
+			process_rotate_encryption_key_job_update(job)
 		elif job.job_type == "Fetch Backup Jobs":
 			from press.press.doctype.site_backup.backup_history import (
 				process_fetch_backup_jobs_update,

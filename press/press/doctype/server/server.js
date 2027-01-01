@@ -383,6 +383,20 @@ frappe.ui.form.on('Server', {
 				__('Setup'),
 			],
 			[
+				__('Setup IP Blocklist'),
+				'setup_ip_blocklist',
+				true,
+				frm.doc.is_server_setup,
+				__('Setup'),
+			],
+			[
+				__('Remove IP Blocklist'),
+				'remove_ip_blocklist',
+				true,
+				frm.doc.is_server_setup,
+				__('Setup'),
+			],
+			[
 				__('Setup Auditd'),
 				'setup_auditd',
 				true,

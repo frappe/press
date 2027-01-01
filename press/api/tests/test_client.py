@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import Mock, patch
 
 import frappe
@@ -709,6 +710,21 @@ class TestRunDocMethod(FrappeTestCase):
 		self.addCleanup(delattr, frappe.local, "request")
 		with self.assertRaisesRegex(frappe.ValidationError, "This site has no failed update"):
 			run_doc_method(**repeat_call)
+
+	@patch.object(AgentJob, "enqueue_http_request", new=Mock())
+	def test_delete_config_does_not_return_the_site_config(self):
+		site = create_test_site(team=self.team.name)
+		site.update_site_config({"test_secret": "s3cret", "test_key": "value"})  # pragma: allowlist secret
+
+		sign_in_as(self.team)
+		frappe.local.request = frappe._dict(method="POST", headers={})
+		self.addCleanup(delattr, frappe.local, "request")
+		frappe.local.response = frappe._dict(docs=[])
+		run_doc_method(dt="Site", dn=site.name, method="delete_config", args={"key": "test_key"})
+
+		self.assertNotIn("s3cret", frappe.as_json(frappe.response))
+		site.reload()
+		self.assertNotIn("test_key", json.loads(site.config))
 
 
 @patch("frappe.sendmail", new=Mock())

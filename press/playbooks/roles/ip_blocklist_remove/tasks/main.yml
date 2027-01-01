@@ -1,0 +1,32 @@
+---
+- name: Check IP Blocklist Timer
+  stat:
+    path: /etc/systemd/system/ip-blocklist.timer
+  register: ip_blocklist_timer
+
+- name: Stop IP Blocklist Timer
+  systemd:
+    name: ip-blocklist.timer
+    state: stopped
+    enabled: no
+  when: ip_blocklist_timer.stat.exists
+
+- name: Remove IP Blocklist
+  file:
+    path: '{{ item }}'
+    state: absent
+  with_items:
+    - /etc/systemd/system/ip-blocklist.timer
+    - /etc/systemd/system/ip-blocklist.service
+    - /usr/local/sbin/ip-blocklist
+
+- name: Reload systemd
+  systemd:
+    daemon_reload: yes
+
+# nft fails to delete a table that does not exist, so create it first
+- name: Unblock Listed Networks
+  shell: |
+    if command -v nft; then
+      nft add table inet ip_blocklist && nft delete table inet ip_blocklist
+    fi

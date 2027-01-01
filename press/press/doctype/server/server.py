@@ -60,6 +60,10 @@ from press.runner import Ansible
 from press.security import fail2ban
 from press.utils import docs, fmt_timedelta, log_error
 from press.utils.raven import send_raven_message
+from press.utils.resource_deletion import (
+	ensure_resource_deletion_allowed,
+	skip_if_resource_deletion_blocked,
+)
 from press.utils.user import is_desk_user
 from press.wazuh import WazuhManager
 
@@ -384,6 +388,7 @@ class BaseServer(Document, TagHelpers):
 			)
 		else:
 			server_doc: DatabaseServer = frappe.get_doc("Database Server", server)
+			server_doc.check_permission("write")
 			mountpoint = (
 				mountpoint or server_doc.guess_data_disk_mountpoint()
 			)  # Name will now be changed to m*
@@ -1134,6 +1139,11 @@ class BaseServer(Document, TagHelpers):
 				server=self,
 				user=self._ssh_user(),
 				port=self._ssh_port(),
+				secrets={
+					"agent_github_access_token": frappe.db.get_single_value(
+						"Press Settings", "agent_github_access_token"
+					)
+				},
 			)
 			play = ansible.run()
 			if throw_on_failure and play.status != "Success":
@@ -1588,6 +1598,8 @@ class BaseServer(Document, TagHelpers):
 				self.disable_subscription()
 				return
 
+		ensure_resource_deletion_allowed(_("Servers"))
+
 		if frappe.db.exists(
 			"Press Job",
 			{
@@ -2008,12 +2020,23 @@ class BaseServer(Document, TagHelpers):
 		except Exception:
 			log_error("Swappiness Setup Exception", doc=self)
 
-	def block_sctp(self):
-		frappe.enqueue_doc(self.doctype, self.name, "_block_sctp")
+	def block_kernel_modules(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_block_kernel_modules")
 
-	def _block_sctp(self):
+	def _block_kernel_modules(self):
 		Ansible(
-			playbook="block_sctp.yml",
+			playbook="block_kernel_modules.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+		).run()
+
+	def block_tls(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_block_tls")
+
+	def _block_tls(self):
+		Ansible(
+			playbook="block_tls.yml",
 			server=self,
 			user=self._ssh_user(),
 			port=self._ssh_port(),
@@ -2181,6 +2204,33 @@ class BaseServer(Document, TagHelpers):
 	def _remove_fail2ban(self):
 		Ansible(
 			playbook="fail2ban_remove.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+		).run()
+
+	@frappe.whitelist()
+	def setup_ip_blocklist(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_setup_ip_blocklist", queue="long", timeout=1200)
+
+	def _setup_ip_blocklist(self):
+		Ansible(
+			playbook="ip_blocklist.yml",
+			server=self,
+			user=self._ssh_user(),
+			port=self._ssh_port(),
+			variables={
+				"ip_blocklist_url": frappe.utils.get_url("/api/method/press.security.ip_blocklist.get")
+			},
+		).run()
+
+	@frappe.whitelist()
+	def remove_ip_blocklist(self):
+		frappe.enqueue_doc(self.doctype, self.name, "_remove_ip_blocklist", queue="long", timeout=1200)
+
+	def _remove_ip_blocklist(self):
+		Ansible(
+			playbook="ip_blocklist_remove.yml",
 			server=self,
 			user=self._ssh_user(),
 			port=self._ssh_port(),
@@ -2785,8 +2835,8 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				mountpoint=mountpoint or self.guess_data_disk_mountpoint(),
 				is_auto_triggered=True,
 				is_warning=True,
-				database_server=server.name if server.name[0] == "m" else None,
-				server=server.name if server.name[0] == "f" else None,
+				database_server=server.name if server.doctype == "Database Server" else None,
+				server=server.name if server.doctype == "Server" else None,
 			)
 
 			return False
@@ -2959,7 +3009,8 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 		"""Set both `Server` and `Database Server` additional config for Unified Servers"""
 		# Common config for both Server and Database Server
 		self.set_swappiness()
-		self.block_sctp()
+		self.block_kernel_modules()
+		self.block_tls()
 		self.add_glass_file()
 		self.install_filebeat()
 
@@ -3007,7 +3058,8 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 				self.add_or_update_mariadb_variable("tmpdir", "value_str", "/opt/volumes/mariadb/tmp")
 
 		self.set_swappiness()
-		self.block_sctp()
+		self.block_kernel_modules()
+		self.block_tls()
 		self.add_glass_file()
 		self.install_filebeat()
 		self.install_wazuh_agent_if_configured()
@@ -3052,18 +3104,11 @@ node_filesystem_avail_bytes{{instance="{self.name}", mountpoint="{mountpoint}"}}
 			if domain.domain == self.domain and self.doctype == "Proxy Server":
 				# self.domain certs are symlinks
 				continue
-			certificate_name = frappe.db.get_value(
-				"TLS Certificate", {"wildcard": True, "domain": domain.domain}, "name"
-			)
-			certificate = frappe.get_doc("TLS Certificate", certificate_name)
+			certificate = frappe.get_doc("TLS Certificate", {"wildcard": True, "domain": domain.domain})
 			wildcard_domains.append(
 				{
 					"domain": domain.domain,
-					"certificate": {
-						"privkey.pem": certificate.get_private_key(),
-						"fullchain.pem": certificate.full_chain,
-						"chain.pem": certificate.intermediate_chain,
-					},
+					"tls_certificate": certificate.name,
 					"code_server": domain.code_server,
 				}
 			)
@@ -5211,6 +5256,7 @@ def get_teams_with_unpaid_invoices_over_threshold():
 	return {d.team for d in teams}
 
 
+@skip_if_resource_deletion_blocked
 def archive_servers_with_unpaid_invoices():  # noqa: C901
 	def _archive_server(server):
 		try:

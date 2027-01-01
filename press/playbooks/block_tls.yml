@@ -1,0 +1,8 @@
+---
+- name: Block TLS Kernel Module
+  hosts: all
+  become: yes
+  become_user: root
+  gather_facts: no
+  roles:
+    - role: block_tls

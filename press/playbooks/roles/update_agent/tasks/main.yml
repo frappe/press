@@ -9,9 +9,26 @@
 - name: Fetch Agent Upstream
   become: yes
   become_user: frappe
-  command: 'git fetch upstream'
+  # Git asks for the token only when the repository is private. The empty helper turns off
+  # the helpers of the server, so nothing saves the token there.
+  # Not in `environment`: Ansible puts that in the command line, which sudo logs.
+  shell: |
+    read -r TOKEN
+    export TOKEN GIT_TERMINAL_PROMPT=0
+    git -c credential.helper= \
+      -c credential.https://github.com.helper='!f() { echo username=x-access-token; echo "password=$TOKEN"; }; f' \
+      fetch upstream
   args:
     chdir: /home/frappe/agent/repo
+    stdin: "{{ agent_github_access_token | default('') }}"
+  no_log: true
+  register: agent_fetch
+  failed_when: false
+
+- name: Check Agent Fetch
+  fail:
+    msg: '{{ agent_fetch.stderr | default("Fetch did not run", true) }}'
+  when: agent_fetch.rc | default(1) != 0
 
 - name: Checkout specified commit or branch
   become: yes
@@ -48,6 +65,15 @@
   command: /home/frappe/agent/env/bin/agent run-patches
   args:
     chdir: /home/frappe/agent
+
+- name: Stop Agent Workers and Kill Running Jobs
+  become: yes
+  become_user: frappe
+  script:
+    cmd: stop_workers_and_kill_jobs.py
+    chdir: /home/frappe/agent
+    executable: /home/frappe/agent/env/bin/python
+  when: kill_running_jobs | default(false) | bool
 
 - name: Update Agent
   become: yes

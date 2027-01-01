@@ -1,0 +1,363 @@
+{
+ "actions": [],
+ "autoname": "field:site",
+ "creation": "2026-12-26 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "site",
+  "team",
+  "column_break_site",
+  "status",
+  "status_changed_on",
+  "notified_on",
+  "first_seen",
+  "last_seen",
+  "confidence",
+  "high_priority",
+  "is_partner_site",
+  "subscription_currency",
+  "monthly_subscription_amount",
+  "incident_section",
+  "breaches",
+  "frappe_remediation_section",
+  "sessions_revoked",
+  "scripts_disabled",
+  "api_keys_revoked",
+  "admin_password_reset",
+  "column_break_frappe_remediation",
+  "admin_api_keys_reset",
+  "database_users_removed",
+  "direct_db_access_revoked",
+  "bench_ssh_disabled",
+  "customer_remediation_section",
+  "third_party_credentials_revoked",
+  "third_party_usage_reviewed",
+  "encryption_key_rotated",
+  "column_break_customer_remediation",
+  "site_credentials_updated",
+  "user_passwords_changed",
+  "site_reviewed",
+  "notes_section",
+  "evidence",
+  "notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "site",
+   "fieldtype": "Link",
+   "label": "Site",
+   "options": "Site",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "team",
+   "fieldtype": "Link",
+   "label": "Team",
+   "options": "Team",
+   "fetch_from": "site.team",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_site",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Uncommunicated\nCommunication Sent\nAwaiting Our Acknowledgement\nClosed",
+   "default": "Uncommunicated",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Goes back and forth between Communication Sent and Awaiting Our Acknowledgement until Closed."
+  },
+  {
+   "fieldname": "status_changed_on",
+   "fieldtype": "Datetime",
+   "label": "Status Changed On",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "notified_on",
+   "fieldtype": "Date",
+   "label": "Notified On",
+   "depends_on": "eval:doc.status != \"Uncommunicated\"",
+   "description": "Filled with today's date when the status leaves Uncommunicated."
+  },
+  {
+   "fieldname": "first_seen",
+   "fieldtype": "Datetime",
+   "label": "First Seen"
+  },
+  {
+   "fieldname": "last_seen",
+   "fieldtype": "Datetime",
+   "label": "Last Seen"
+  },
+  {
+   "fieldname": "confidence",
+   "fieldtype": "Select",
+   "label": "Confidence",
+   "options": "Confirmed\nProbable\nInference",
+   "default": "Confirmed",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "high_priority",
+   "fieldtype": "Check",
+   "label": "High Priority",
+   "in_standard_filter": 1
+  },
+  {
+   "default": "0",
+   "description": "Whether the site belonged to a partner at the time of creation",
+   "fieldname": "is_partner_site",
+   "fieldtype": "Check",
+   "label": "Is Partner Site",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "subscription_currency",
+   "fieldtype": "Link",
+   "label": "Subscription Currency",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "description": "Monthly price of the team's active paid site and server plans at the time of creation, trial plans left out",
+   "fieldname": "monthly_subscription_amount",
+   "fieldtype": "Currency",
+   "label": "Monthly Subscription Amount",
+   "options": "subscription_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "incident_section",
+   "fieldtype": "Section Break",
+   "label": "Breaches"
+  },
+  {
+   "fieldname": "breaches",
+   "fieldtype": "Table",
+   "label": "Breaches",
+   "options": "Site Security Incident Breach",
+   "description": "One row for each event, in the order it happened."
+  },
+  {
+   "fieldname": "frappe_remediation_section",
+   "fieldtype": "Section Break",
+   "label": "Remediation by Frappe",
+   "description": "The email lists only the actions marked Completed."
+  },
+  {
+   "fieldname": "sessions_revoked",
+   "fieldtype": "Select",
+   "label": "Sessions Revoked",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "scripts_disabled",
+   "fieldtype": "Select",
+   "label": "Attacker Scripts Disabled",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "api_keys_revoked",
+   "fieldtype": "Select",
+   "label": "Attacker API Keys Revoked",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "admin_password_reset",
+   "fieldtype": "Select",
+   "label": "Administrator Password Reset",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "column_break_frappe_remediation",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "admin_api_keys_reset",
+   "fieldtype": "Select",
+   "label": "Administrator API Keys Reset",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "database_users_removed",
+   "fieldtype": "Select",
+   "label": "Database Users Removed",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "direct_db_access_revoked",
+   "fieldtype": "Select",
+   "label": "Direct Database Connections Revoked",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "bench_ssh_disabled",
+   "fieldtype": "Select",
+   "label": "Bench SSH Access Disabled",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "customer_remediation_section",
+   "fieldtype": "Section Break",
+   "label": "Remediation by Customer",
+   "description": "Steps from the incident page. The email lists only the steps still Pending."
+  },
+  {
+   "fieldname": "third_party_credentials_revoked",
+   "fieldtype": "Select",
+   "label": "Third-Party Credentials Revoked",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "third_party_usage_reviewed",
+   "fieldtype": "Select",
+   "label": "Third-Party Usage and Billing Reviewed",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "encryption_key_rotated",
+   "fieldtype": "Select",
+   "label": "Encryption Key Rotated",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "column_break_customer_remediation",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "site_credentials_updated",
+   "fieldtype": "Select",
+   "label": "Site Credentials Updated",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "user_passwords_changed",
+   "fieldtype": "Select",
+   "label": "User Passwords Changed",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "site_reviewed",
+   "fieldtype": "Select",
+   "label": "Site Reviewed for Unauthorised Changes",
+   "default": "Pending",
+   "options": "Pending\nCompleted\nNot Required"
+  },
+  {
+   "fieldname": "notes_section",
+   "fieldtype": "Section Break",
+   "label": "Evidence and Notes"
+  },
+  {
+   "fieldname": "evidence",
+   "fieldtype": "Small Text",
+   "label": "Evidence",
+   "description": "Where the proof is, for example a findings entry or Agent Job. No secrets, tokens or raw log records."
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Text Editor",
+   "label": "Notes"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-27 23:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Press",
+ "name": "Site Security Incident",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Press Security Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Press Support Engineer",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Press Support L1",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Press Infrastructure Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Press Infrastructure Reader",
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "site",
+ "track_changes": 1,
+ "naming_rule": "By fieldname"
+}

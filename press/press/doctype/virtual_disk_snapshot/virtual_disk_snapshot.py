@@ -12,6 +12,7 @@ import frappe.utils
 import pytz
 import rq
 from botocore.exceptions import ClientError
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils.data import cint
 from hcloud import Client as HetznerClient
@@ -22,6 +23,10 @@ from pypika.terms import ExistsCriterion
 from press.frappe_compute_client.client import Client as FrappeComputeClient
 from press.utils import log_error
 from press.utils.jobs import has_job_timeout_exceeded
+from press.utils.resource_deletion import (
+	ensure_resource_deletion_allowed,
+	skip_if_resource_deletion_blocked,
+)
 
 
 class VirtualDiskSnapshot(Document):
@@ -176,6 +181,8 @@ class VirtualDiskSnapshot(Document):
 
 	@frappe.whitelist()
 	def delete_snapshot(self, ignore_validation: bool | None = None):  # noqa: C901
+		ensure_resource_deletion_allowed(_("Snapshots"))
+
 		if ignore_validation is None:
 			ignore_validation = False
 
@@ -430,6 +437,7 @@ def sync_physical_backup_snapshots():
 			)
 
 
+@skip_if_resource_deletion_blocked
 def delete_old_snapshots():
 	snapshots = frappe.get_all(
 		"Virtual Disk Snapshot",
@@ -455,6 +463,7 @@ def delete_old_snapshots():
 			frappe.db.rollback()
 
 
+@skip_if_resource_deletion_blocked
 def delete_expired_snapshots():
 	snapshots = frappe.get_all(
 		"Virtual Disk Snapshot",
@@ -513,6 +522,7 @@ def enqueue_delete_orphaned_dedicated_snapshots():
 	)
 
 
+@skip_if_resource_deletion_blocked
 def delete_orphaned_dedicated_snapshots():
 	for snapshot in get_orphaned_dedicated_snapshots():
 		if has_job_timeout_exceeded():

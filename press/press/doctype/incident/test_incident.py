@@ -58,6 +58,10 @@ if typing.TYPE_CHECKING:
 	)
 
 
+# TestIncident patches this property, so keep the real one
+DOWN_BENCH = Incident.__dict__["down_bench"]
+
+
 class MockTwilioCallInstance:
 	def __init__(self, sid="test", status="queued"):
 		self.sid = sid
@@ -467,6 +471,52 @@ class TestIncident(FrappeTestCase):
 		validate_incidents()
 		incident.reload()
 		self.assertEqual(incident.status, "Validating")
+
+	def _create_incident_due_for_confirmation(self) -> Incident:
+		create_test_alertmanager_webhook_log(site=create_test_site())
+		incident: Incident = frappe.get_last_doc("Incident")
+		incident.db_set("creation", frappe.utils.add_to_date(frappe.utils.now(), minutes=-17))
+		return incident
+
+	def test_incident_is_confirmed_when_monitor_server_reports_down_benches(self):
+		incident = self._create_incident_due_for_confirmation()
+		monitor_server = Mock(get_benches_down_for_server=Mock(return_value={"bench-0001"}))
+		with (
+			patch.object(Incident, "down_bench", new=property(DOWN_BENCH.func)),
+			patch.object(Incident, "monitor_server", new=monitor_server),
+			patch.object(Incident, "identify_affected_resource", new=Mock()),
+			patch.object(Incident, "identify_problem", new=Mock()),
+			patch.object(Incident, "take_grafana_screenshots", new=Mock()),
+			patch.object(Incident, "add_bench_web_error_log") as add_log,
+		):
+			validate_incidents()
+		add_log.assert_called_once_with("bench-0001")
+		incident.reload()
+		self.assertEqual(incident.status, "Confirmed")
+
+	def test_down_bench_is_none_when_no_bench_is_down(self):
+		incident = Mock(monitor_server=Mock(get_benches_down_for_server=Mock(return_value=set())))
+		self.assertIsNone(DOWN_BENCH.func(incident))
+
+	def test_incident_that_fails_to_confirm_does_not_stop_the_other_incidents(self):
+		incidents = [self._create_incident_due_for_confirmation() for _ in range(2)]
+		# The newest incident comes first in the run
+		failing, other = incidents[1].name, incidents[0].name
+		confirm = Incident.confirm
+
+		def fail_for_one(incident):
+			if incident.name == failing:
+				raise frappe.LinkValidationError("Could not find Resource: None")
+			confirm(incident)
+
+		with (
+			patch.object(Incident, "confirm", new=fail_for_one),
+			patch("press.press.doctype.incident.incident.log_error") as log_error,
+		):
+			validate_incidents()
+		log_error.assert_called_once_with(f"Error while confirming incident {failing}")
+		self.assertEqual(frappe.db.get_value("Incident", failing, "status"), "Validating")
+		self.assertEqual(frappe.db.get_value("Incident", other, "status"), "Confirmed")
 
 	@patch(
 		"press.press.doctype.incident.test_incident.MockTwilioCallList.create",

@@ -1,0 +1,10 @@
+[Unit]
+Description=Update the blocked networks every 5 minutes
+
+[Timer]
+OnActiveSec=0
+OnUnitActiveSec=5min
+RandomizedDelaySec=1min
+
+[Install]
+WantedBy=timers.target

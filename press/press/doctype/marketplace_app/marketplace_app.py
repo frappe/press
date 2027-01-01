@@ -18,6 +18,7 @@ from frappe.website.website_generator import WebsiteGenerator
 from press.access.staff_roles import needs_staff_role, safe_for_readers
 from press.api.client import dashboard_whitelist
 from press.api.github import get_access_token, get_app_info
+from press.marketplace.app_site_config import add_app_config, remove_app_config
 from press.marketplace.doctype.marketplace_app_plan.marketplace_app_plan import (
 	get_app_plan_features,
 )
@@ -913,6 +914,10 @@ def run_script(app, site: Site, op):
 		script = frappe.db.get_value("Marketplace App", app, script)
 		local = {"doc": site}
 		safe_exec(script, _locals=local)
+	elif op == "install":
+		add_app_config(app, site)
+	else:
+		remove_app_config(app, site)
 
 
 @redis_cache(ttl=60 * 60 * 24)

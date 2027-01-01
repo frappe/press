@@ -12,6 +12,24 @@ RAVEN_BOT_ID = "Frappe Notifications"
 
 
 def send_raven_message(text: str, channel: str) -> None:
+	"""Bridge signs the message, so a site that has it needs no API key of frappe.io."""
+	if "bridge" in frappe.get_installed_apps():
+		send_through_bridge(text, channel)
+	else:
+		send_with_api_key(text, channel)
+
+
+def send_through_bridge(text: str, channel: str) -> None:
+	import bridge
+	from bridge.core.errors import BridgeError
+
+	try:
+		bridge.call("frappe_io", "raven.send_message", channel=channel, text=text)
+	except BridgeError as exc:
+		log_error("Failed to send message to Raven", exception=exc, channel=channel)
+
+
+def send_with_api_key(text: str, channel: str) -> None:
 	settings = frappe.get_single("Press Settings")
 	url = settings.raven_url
 	api_key = settings.raven_access_key_id

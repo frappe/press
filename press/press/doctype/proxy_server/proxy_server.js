@@ -183,6 +183,20 @@ frappe.ui.form.on('Proxy Server', {
 				__('Setup'),
 			],
 			[
+				__('Setup IP Blocklist'),
+				'setup_ip_blocklist',
+				true,
+				frm.doc.is_server_setup,
+				__('Setup'),
+			],
+			[
+				__('Remove IP Blocklist'),
+				'remove_ip_blocklist',
+				true,
+				frm.doc.is_server_setup,
+				__('Setup'),
+			],
+			[
 				__('Setup Wireguard'),
 				'setup_wireguard',
 				true,

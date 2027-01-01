@@ -1,0 +1,14 @@
+[Unit]
+Description=Block the networks that Press lists
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ip-blocklist {{ ip_blocklist_url }}
+TimeoutStartSec=60
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

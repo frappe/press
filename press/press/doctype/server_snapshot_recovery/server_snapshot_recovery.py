@@ -5,6 +5,7 @@ import json
 from typing import TYPE_CHECKING
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_to_date
 
@@ -18,6 +19,10 @@ from press.press.doctype.press_notification.press_notification import notify_bac
 from press.press.doctype.remote_file.remote_file import delete_remote_backup_objects
 from press.press.doctype.site_activity.site_activity import log_site_activity
 from press.press.doctype.site_backup.site_backup import get_backup_bucket
+from press.utils.resource_deletion import (
+	ensure_resource_deletion_allowed,
+	skip_if_resource_deletion_blocked,
+)
 
 if TYPE_CHECKING:
 	from press.press.doctype.server_snapshot.server_snapshot import ServerSnapshot
@@ -434,6 +439,8 @@ class ServerSnapshotRecovery(Document):
 
 	@frappe.whitelist()
 	def expire_backups(self):
+		ensure_resource_deletion_allowed(_("Backups"))
+
 		frappe.enqueue_doc(
 			self.doctype,
 			self.name,
@@ -537,6 +544,7 @@ def process_backup_database_from_snapshot_job_callback(job: AgentJob):
 	record._process_backup_database_from_snapshot_job_callback(job)
 
 
+@skip_if_resource_deletion_blocked
 def expire_backups():
 	records = frappe.get_all(
 		"Server Snapshot Recovery",

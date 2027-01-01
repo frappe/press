@@ -22,6 +22,7 @@ from press.press.doctype.site.site import Site
 from press.press.doctype.site_backup.site_backup import REMOTE_FILE_FIELDS, SiteBackup
 from press.press.doctype.subscription.subscription import Subscription
 from press.utils import log_error
+from press.utils.resource_deletion import skip_if_resource_deletion_blocked
 
 # DAYOFWEEK gives 1-7 for SUN-SAT, but Python's weekday() gives 0-6
 # and isoweekday() gives 1-7, both for MON-SUN
@@ -437,6 +438,7 @@ def cleanup_offsite():
 	frappe.enqueue("press.press.doctype.site.backups._cleanup_offsite", queue="long", timeout=3600)
 
 
+@skip_if_resource_deletion_blocked
 def _cleanup_offsite():
 	scheme = frappe.db.get_single_value("Press Settings", "backup_rotation_scheme") or "FIFO"
 	if scheme == "FIFO":
@@ -459,6 +461,7 @@ def expire_physical():
 	frappe.enqueue("press.press.doctype.site.backups._expire_physical_backups")
 
 
+@skip_if_resource_deletion_blocked
 def _expire_physical_backups():
 	scheme = frappe.db.get_single_value("Press Settings", "backup_rotation_scheme") or "FIFO"
 	if scheme == "FIFO":

@@ -29,12 +29,12 @@ def parse_ips(value) -> list[str]:
 	return cstr(value).split()
 
 
-def validate_ips(value):
+def validate_ips(value, label: str = "Fail2Ban Ignore IPs"):
 	for ip in parse_ips(value):
 		try:
 			ipaddress.ip_network(ip, strict=False)
 		except ValueError:
 			frappe.throw(
-				f"{ip} in Fail2Ban Ignore IPs is not an IP address or network. "
+				f"{ip} in {label} is not an IP address or network. "
 				"Enter one IP address or CIDR network, like 203.0.113.7 or 203.0.113.0/24, per line."
 			)

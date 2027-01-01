@@ -412,13 +412,18 @@ class Agent:
 			data=data,
 		)
 
-	def clear_site_cache(self, site):
+	def clear_site_cache(self, site, clear_sessions: bool = False):
+		"""`clear_sessions` logs everyone out, once their sessions are gone from the site's database."""
 		return self.create_agent_job(
 			"Clear Cache",
 			f"benches/{site.bench}/sites/{site.name}/cache",
+			# An older agent ignores this. It then clears only the cache, which has the sessions from version 15.
+			data={"clear_sessions": True} if clear_sessions else None,
 			method="DELETE",
 			bench=site.bench,
 			site=site.name,
+			# A job that is already running could clear the cache before the sessions are deleted
+			deduplicate=not clear_sessions,
 		)
 
 	def activate_site(self, site, reference_doctype=None, reference_name=None):
@@ -521,9 +526,29 @@ class Agent:
 			site=site.name,
 		)
 
+	def rotate_encryption_key(self, site):
+		return self.create_agent_job(
+			"Rotate Encryption Key",
+			f"benches/{site.bench}/sites/{site.name}/encryption-key/rotate",
+			bench=site.bench,
+			site=site.name,
+		)
+
+	def _get_site_config(self, site) -> dict:
+		from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import (
+			has_running_rotation,
+		)
+
+		config = json.loads(site.config) if site.config else {}
+		if has_running_rotation(site.name):
+			# These would undo the rotation: its result isn't in press yet
+			for key in ("encryption_key", "backup_encryption_key", "maintenance_mode"):
+				config.pop(key, None)
+		return config
+
 	def update_site_config(self, site):
 		data = {
-			"config": json.loads(site.config) if site.config else {},
+			"config": self._get_site_config(site),
 			"remove": json.loads(site._keys_removed_in_last_update)
 			if site._keys_removed_in_last_update
 			else {},
@@ -678,15 +703,10 @@ class Agent:
 		)
 
 	def new_host(self, domain):
-		certificate = frappe.get_doc("TLS Certificate", domain.tls_certificate)
 		data = {
 			"name": domain.domain,
 			"target": domain.site,
-			"certificate": {
-				"privkey.pem": certificate.get_private_key(),
-				"fullchain.pem": certificate.full_chain,
-				"chain.pem": certificate.intermediate_chain,
-			},
+			"tls_certificate": domain.tls_certificate,
 		}
 		return self.create_agent_job(
 			"Add Host to Proxy", "proxy/hosts", data, host=domain.domain, site=domain.site
@@ -823,21 +843,22 @@ class Agent:
 
 	def add_ssh_user(self, bench):
 		private_ip = frappe.db.get_value("Server", bench.server, "private_ip")
-		candidate = frappe.get_doc("Deploy Candidate", bench.candidate)
 		data = {
 			"name": bench.name,
 			"principal": bench.group,
 			"ssh": {"ip": private_ip, "port": 22000 + bench.port_offset},
-			"certificate": candidate.get_certificate(),
+			"deploy_candidate": bench.candidate,
 		}
 		return self.create_agent_job(
 			"Add User to Proxy", "ssh/users", data, bench=bench.name, upstream=bench.server
 		)
 
-	def remove_ssh_user(self, bench):
+	def remove_ssh_user(self, bench, add_again: bool = False):
 		return self.create_agent_job(
 			"Remove User from Proxy",
 			f"ssh/users/{bench.name}",
+			# Not used by agent. Read in `process_remove_ssh_user_job_update`
+			data={"add_again": add_again},
 			method="DELETE",
 			bench=bench.name,
 			upstream=bench.server,

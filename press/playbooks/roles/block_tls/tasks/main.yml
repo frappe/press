@@ -1,0 +1,40 @@
+---
+# DirtyWrap (CVE-2026-145930) lets a local user get root through kernel TLS.
+# OpenSSL does TLS in user space without this module, so block it.
+
+# The mlx5 network driver depends on tls. Without it, the server loses its network.
+- name: Check if the network driver needs the TLS kernel module
+  shell: grep -qs 0x15b3 /sys/bus/pci/devices/*/vendor || test -d /sys/module/mlx5_core
+  register: mlx5_driver
+  failed_when: false
+  changed_when: false
+
+- name: Block the TLS kernel module
+  when: mlx5_driver.rc != 0
+  block:
+    - name: Prevent the TLS kernel module from loading
+      copy:
+        dest: /etc/modprobe.d/disable-tls.conf
+        content: |
+          install tls /bin/false
+        owner: root
+        group: root
+        mode: '0644'
+
+    # Open TLS connections hold the module, so retry until there is a gap
+    - name: Unload the TLS kernel module
+      shell: test ! -d /sys/module/tls || modprobe -r tls
+      register: tls_unload
+      until: tls_unload.rc == 0
+      retries: 40
+      delay: 1
+      failed_when: false
+      changed_when: false
+
+    - name: Fail if the TLS kernel module is still loaded
+      fail:
+        msg: >-
+          The tls kernel module is loaded and cannot be unloaded
+          ({{ tls_unload.stderr | trim }}). The block is in place, but the host
+          stays exposed until the open connections close or you reboot it.
+      when: tls_unload.rc != 0

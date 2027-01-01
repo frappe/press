@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import re
 from collections import defaultdict
 from contextlib import suppress
 from datetime import datetime, timedelta
@@ -61,14 +62,17 @@ from press.press.doctype.server.server import (
 	is_dedicated_server,
 	notice_message_id,
 )
+from press.press.doctype.site.saved_secrets import SavedSecrets
 from press.press.doctype.site.site_plan_utils import (
 	get_available_warranty_quota_for_server,
 	get_next_allowed_dedicated_product_warranty_change_date,
 )
+from press.press.doctype.site.two_factor_login import TwoFactorLogin
 from press.press.doctype.team_change.pending_request import cancel_transfer_requests, transfer_action
 from press.press.doctype.team_change.team_change import request_transfer
 from press.saas.doctype.product_trial.product_trial import create_free_app_subscription
 from press.utils.jobs import has_job_timeout_exceeded
+from press.utils.resource_deletion import is_resource_deletion_blocked
 from press.utils.webhook import create_webhook_event
 
 try:
@@ -112,9 +116,11 @@ from press.utils import (
 	human_readable,
 	is_list,
 	log_error,
+	mariadb_password_hash,
 	unique,
 	validate_subdomain,
 )
+from press.utils.confirmation_code import ConfirmationCode
 from press.utils.dns import _change_dns_record, check_dns_cname_a, create_dns_record
 
 if TYPE_CHECKING:
@@ -140,8 +146,6 @@ DOCTYPE_SERVER_TYPE_MAP = {
 }
 
 ARCHIVE_AFTER_SUSPEND_DAYS = 21
-# The sites of a disabled account. The Disable Account dialog promises a week.
-ARCHIVE_AFTER_DISABLE_DAYS = 7
 # Disk and database usage are percentages of the plan limit. A site above this value exceeds its plan.
 SITE_USAGE_LIMIT_PERCENT = 100
 SUSPEND_AFTER_USAGE_EXCEEDED_DAYS = 5
@@ -157,7 +161,10 @@ SERVER_SCRIPT_DISABLED_VERSION = (
 	15  # version from which server scripts were disabled on public benches. No longer set in site
 )
 TRANSITORY_STATES = ["Updating", "Recovering", "Pending", "Installing"]
+# A site can't read its saved passwords or encrypted backups without these, so press never removes them
 ENCRYPTION_KEYS = ("encryption_key", "backup_encryption_key")
+# Staff who can rotate any site's database password or encryption key. Everyone else must be an admin of the site's team.
+SECRET_ROTATION_ROLES = {"System Manager", "Press Support L1", "Press Support Engineer"}
 
 # Fallback when max_statement_time isn't explicitly set on the database server.
 # Ref: press/fixtures/mariadb_variable.json
@@ -596,6 +603,12 @@ class Site(Document, TagHelpers):
 		self.validate_auto_update_fields()
 		self.validate_site_plan()
 		self.validate_backup_times()
+
+	def validate_dashboard_insert(self):
+		from press.api.site import validate_group_for_new_site
+
+		if self.group:
+			validate_group_for_new_site(self.group)
 
 	def before_insert(self):
 		self.validate_remote_files_downloadable()
@@ -1170,6 +1183,10 @@ class Site(Document, TagHelpers):
 		if find(self.apps, lambda x: x.app == app):
 			return None
 
+		bench_apps = frappe.get_doc("Bench", self.bench).apps
+		if not find(bench_apps, lambda x: x.app == app):
+			frappe.throw(_("App {0} is not available on the bench of this site").format(app))
+
 		agent = Agent(self.server)
 		job = agent.install_app_site(self, app)
 		log_site_activity(self.name, "Install App", app, job.name)
@@ -1186,6 +1203,9 @@ class Site(Document, TagHelpers):
 		from press.marketplace.doctype.marketplace_app_feedback.marketplace_app_feedback import (
 			collect_app_uninstall_feedback,
 		)
+
+		if not find(self.apps, lambda x: x.app == app):
+			frappe.throw(_("App {0} is not installed on this site").format(app))
 
 		collect_app_uninstall_feedback(app, feedback, self.name)
 		agent = Agent(self.server)
@@ -1606,9 +1626,14 @@ class Site(Document, TagHelpers):
 
 		log_site_activity(self.name, "Clear Cache", job=job.name)
 
-	@frappe.whitelist()
+	@dashboard_whitelist()
+	@site_action(["Active", "Broken", "Inactive"])
 	def rotate_database_password(self):
-		frappe.only_for(["System Manager", "Press Support L1", "Press Support Engineer"], message=True)
+		if not self.can_rotate_secrets():
+			frappe.throw(
+				"Only team admins can change the database password. Ask your team owner or an admin to do it.",
+				frappe.PermissionError,
+			)
 		self.validate_no_password_rotation_in_progress()
 		frappe.enqueue_doc(
 			self.doctype,
@@ -1619,6 +1644,114 @@ class Site(Document, TagHelpers):
 			job_id=f"rotate_database_password:{self.name}",
 			deduplicate=True,
 		)
+
+	def can_rotate_secrets(self) -> bool:
+		if SECRET_ROTATION_ROLES.intersection(frappe.get_roles()):
+			return True
+		# Employees can switch into any team, so the current team alone doesn't make them a member
+		if is_outside_employee(self.team) or self.team != get_current_team():
+			return False
+		return not role_guard.is_restricted()
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Broken", "Inactive"])
+	def rotate_encryption_key(self, reset_login_secrets: bool = False) -> dict:
+		self.check_can_change_encryption_key()
+		saved_secrets = SavedSecrets(self)
+		# Read once, before anything can wait for a lock, so the list can't expire or change on the way
+		checklist = saved_secrets.get_cached_checklist()
+		if reset_login_secrets:
+			saved_secrets.check_list_is_ready(checklist)
+		# Lock the site until this request commits, so only one rotation can start
+		status = frappe.db.get_value("Site", self.name, "status", for_update=True)
+		if status not in ("Active", "Broken", "Inactive"):
+			frappe.throw(f"The encryption key can't be changed while the site is {status.lower()}.")
+
+		rotation = frappe.get_doc({"doctype": "Site Encryption Key Rotation", "site": self.name})
+		rotation.insert(ignore_permissions=True)
+		checklist_saved = saved_secrets.save_checklist(rotation.name, checklist)
+		reason = "Change encryption key"
+		if reset_login_secrets:
+			reason += ", and reset API secrets and two-factor login"
+		self.status_before_update = status
+		self.status = "Pending"
+		self.save()
+		log_site_activity(self.name, "Update Configuration", reason=reason, job=rotation.agent_job)
+		if reset_login_secrets:
+			# Last, because press can't undo it if a later step fails. The job is sent after the commit,
+			# so an error here also stops the key change.
+			saved_secrets.reset_login_secrets()
+		return {"job": rotation.agent_job, "checklist_saved": checklist_saved}
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Broken", "Inactive"])
+	def request_password_reset_code(self) -> dict:
+		self.check_can_reset_user_passwords()
+		return ConfirmationCode(frappe.session.user, self.name).request("reset all user passwords")
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Broken", "Inactive"])
+	def reset_user_passwords(self, verification_code: str | None = None):
+		self.check_can_reset_user_passwords()
+		ConfirmationCode(frappe.session.user, self.name).check(verification_code)
+		# Sessions are also kept in the cache
+		job = Agent(self.server).clear_site_cache(self, clear_sessions=True)
+		log_site_activity(self.name, "Update Configuration", reason="Reset all user passwords", job=job.name)
+		# Last, because press can't undo it. The job is sent after the commit, so an error here stops it too.
+		SavedSecrets(self).reset_user_passwords()
+
+	@dashboard_whitelist()
+	@site_action(["Active", "Broken", "Inactive"])
+	def require_two_factor_login(self, everyone: bool = False):
+		if not self.can_rotate_secrets():
+			frappe.throw(
+				"Only team admins can turn on two-factor login. Ask your team owner or an admin to do it.",
+				frappe.PermissionError,
+			)
+		# The site keeps its system settings in the cache. The job is sent after the commit.
+		job = Agent(self.server).clear_site_cache(self)
+		who = "everyone" if everyone else "System Managers"
+		log_site_activity(
+			self.name, "Update Configuration", reason=f"Require two-factor login for {who}", job=job.name
+		)
+		TwoFactorLogin(self).turn_on(everyone)
+
+	@dashboard_whitelist()
+	def read_saved_secrets(self):
+		self.check_can_change_encryption_key()
+		SavedSecrets(self).start_reading()
+
+	def _read_saved_secrets(self):
+		SavedSecrets(self).read()
+
+	@dashboard_whitelist()
+	def get_saved_secrets(self) -> dict:
+		self.check_can_change_encryption_key()
+		return SavedSecrets(self).get_preview()
+
+	@dashboard_whitelist()
+	def download_saved_secrets(self, job: str | None = None) -> dict:
+		self.check_can_change_encryption_key()
+		return SavedSecrets(self).get_checklist(job)
+
+	def after_rename(self, old: str, new: str, merge: bool = False):
+		from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import rename_site
+
+		rename_site(old, new)
+
+	def check_can_reset_user_passwords(self):
+		if not self.can_rotate_secrets():
+			frappe.throw(
+				"Only team admins can reset all user passwords. Ask your team owner or an admin to do it.",
+				frappe.PermissionError,
+			)
+
+	def check_can_change_encryption_key(self):
+		if not self.can_rotate_secrets():
+			frappe.throw(
+				"Only team admins can change the encryption key. Ask your team owner or an admin to do it.",
+				frappe.PermissionError,
+			)
 
 	def validate_no_password_rotation_in_progress(self):
 		# An older rotation's job delivered after a newer one would set a stale password
@@ -1632,13 +1765,16 @@ class Site(Document, TagHelpers):
 			},
 		):
 			frappe.throw(
-				"A database password rotation is still running for this site. Please try again after it finishes."
+				"A database password change is still running for this site. Please try again after it finishes."
 			)
 
 	def _rotate_database_password(self):
 		self.validate_no_password_rotation_in_progress()
 		config = self.fetch_info()["config"]
 		db_user = config.get("db_user") or config["db_name"]
+		# It comes from the site's own config, so allow only a plain name
+		if not re.fullmatch(r"[A-Za-z0-9_.-]+", db_user):
+			frappe.throw("The database user in the site config isn't valid.")
 		password = frappe.generate_hash(length=32)
 
 		# The bench's database server is the one in its db_host, so the one the site connects to
@@ -1653,14 +1789,18 @@ class Site(Document, TagHelpers):
 			server=database_server,
 			user=database_server.ssh_user or "root",
 			port=database_server.ssh_port or 22,
-			variables={"db_user": db_user, "db_password": password},
+			variables={
+				"db_user": db_user,
+				"db_password": password,
+				"current_password_hash": mariadb_password_hash(config["db_password"]),
+			},
 		)
 		play = ansible.run()
 		if play.status != "Success":
 			frappe.throw(f"Couldn't change the database password. See Ansible Play {play.name}")
 
 		job = self.update_site_config_without_deduplication({"db_password": password})
-		log_site_activity(self.name, "Update Configuration", reason="Rotate database password", job=job.name)
+		log_site_activity(self.name, "Update Configuration", reason="Change database password", job=job.name)
 
 	def update_site_config_without_deduplication(self, config: dict) -> AgentJob:
 		# Reusing a pending config job would drop a rotated secret
@@ -1996,6 +2136,14 @@ class Site(Document, TagHelpers):
 		doc.status = "Cancelled"
 		doc.save()
 
+	def validate_move_destination(self, group: str | None, server: str | None):
+		from press.api.site import validate_group_for_new_site, validate_own_server
+
+		if group and group != self.group:
+			validate_group_for_new_site(group)
+		if server and server != self.server and not frappe.db.get_value("Server", server, "public"):
+			validate_own_server(server)
+
 	@dashboard_whitelist()
 	def create_migration_plan(  # noqa: C901
 		self,
@@ -2028,6 +2176,8 @@ class Site(Document, TagHelpers):
 				frappe.throw(
 					"Please provide either of group or new group name. Move site would not work if both of them are provided."
 				)
+
+			self.validate_move_destination(group, server)
 
 			if not server:
 				# Server choice might not be provided in case
@@ -2445,6 +2595,11 @@ class Site(Document, TagHelpers):
 		)
 
 		for snapshot in site_db_snapshots:
+			if is_resource_deletion_blocked():
+				# delete_expired_snapshots deletes it after the block ends
+				frappe.db.set_value("Virtual Disk Snapshot", snapshot, "expired", True)
+				continue
+
 			# Take lock on the row, because in case of Pending snapshot
 			# the background sync job might cause timestamp mismatch error or version error
 			frappe.get_doc("Virtual Disk Snapshot", snapshot, for_update=True).delete_snapshot()
@@ -2482,6 +2637,9 @@ class Site(Document, TagHelpers):
 			delete_remote_backup_objects,
 		)
 		from press.press.doctype.site_backup.site_backup import REMOTE_FILE_FIELDS
+
+		if is_resource_deletion_blocked():
+			return None
 
 		log_site_activity(self.name, "Drop Offsite Backups")
 		self.unavail_bahrain_backups()  # TODO remove this after bahrain issue is resolved at aws
@@ -2928,11 +3086,16 @@ class Site(Document, TagHelpers):
 		Args:
 		config (list): List of dicts with key, value, and type
 		"""
-		blacklisted_config = [x for x in self.configuration if x.key in get_client_blacklisted_keys()]
+		sent_keys = {d["key"] for d in config if cstr(d.get("value")).strip()}
+		# Maintain keys that aren't accessible to Dashboard user, and encryption keys that weren't sent
+		kept_config = [
+			x
+			for x in self.configuration
+			if x.key in get_client_blacklisted_keys() or (x.key in ENCRYPTION_KEYS and x.key not in sent_keys)
+		]
 		self.configuration = []
 
-		# Maintain keys that aren't accessible to Dashboard user
-		for i, _config in enumerate(blacklisted_config):
+		for i, _config in enumerate(kept_config):
 			_config.idx = i + 1
 			self.configuration.append(_config)
 
@@ -2972,6 +3135,11 @@ class Site(Document, TagHelpers):
 		if save:
 			self.save()
 
+	def set_encryption_keys(self, server_config: dict, save=True):
+		"""Take the keys that are on the server. A config update with other keys would break saved passwords."""
+		keys = {key: server_config[key] for key in ENCRYPTION_KEYS if server_config.get(key)}
+		self._update_configuration(keys, save=save)
+
 	def check_server_script_enabled_on_public_bench(self, key: str):
 		if (
 			key == "server_script_enabled"
@@ -2982,15 +3150,19 @@ class Site(Document, TagHelpers):
 				f"You <a class='underline' href='https://docs.frappe.io/cloud/enable-server-script'>cannot enable server scripts</a> on public benches. Please move to a <a class='underline' href='{PRIVATE_BENCH_DOC}'>private bench</a>."
 			)
 
-	def validate_encryption_key(self, key: str, value: Any):
-		# The dashboard sends the masked value when a password key is saved unchanged
-		if key not in ENCRYPTION_KEYS or value == "*******":
+	def validate_encryption_key(self, config: dict | list[dict]):
+		"""Check encryption_key only. Frappe uses backup_encryption_key as a passphrase, so any text works."""
+		if isinstance(config, list):
+			config = {d["key"]: d.get("value") for d in config}
+		value = config.get("encryption_key")
+		# A site that already has a bad key can still save its other config
+		if not value or value == self.get_config_value_for_key("encryption_key"):
 			return
-		from cryptography.fernet import Fernet, InvalidToken
+		from cryptography.fernet import Fernet
 
 		try:
 			Fernet(value)
-		except (ValueError, InvalidToken):
+		except (ValueError, TypeError):
 			frappe.throw(
 				_(
 					"This is not a valid encryption key. Please copy it exactly. Check <a href='https://docs.frappe.io/cloud/sites/migrate-an-existing-site#encryption-key' class='underline' target='_blank'>this document</a> if you have lost the encryption key."
@@ -3020,7 +3192,6 @@ class Site(Document, TagHelpers):
 					_(f"The key <b>{key}</b> is blacklisted or internal and cannot be updated")
 				)  # nosemgrep
 			self.check_server_script_enabled_on_public_bench(key)
-			self.validate_encryption_key(key, value)
 
 			_type = self._site_config_key_type(key, value)
 
@@ -3053,14 +3224,19 @@ class Site(Document, TagHelpers):
 	def delete_config(self, key):
 		"""Deletes a key from site configuration, meant for dashboard and API users"""
 		if key in get_client_blacklisted_keys():
-			return None
+			return
+		if key in ENCRYPTION_KEYS:
+			frappe.throw(
+				f"You can't delete <b>{key}</b>. The site needs it to read the data it has already encrypted."
+			)
 
 		updated_config = []
 		for row in self.configuration:
 			if row.key != key and not row.internal:
 				updated_config.append({"key": row.key, "value": row.value, "type": row.type})
 
-		return self.update_site_config(updated_config)
+		# Do not return the agent job: it is internal
+		self.update_site_config(updated_config)
 
 	def delete_multiple_config(self, keys: list[str]):
 		# relies on self._keys_removed_in_last_update in self.validate
@@ -3087,6 +3263,7 @@ class Site(Document, TagHelpers):
 		"""
 		if config is None:
 			config = {}
+		self.validate_encryption_key(config)
 		if isinstance(config, list):
 			self._set_configuration(config)
 		else:
@@ -4307,6 +4484,46 @@ class Site(Document, TagHelpers):
 				"button_label": "Deactivate",
 				"condition": self.status == "Active",
 				"doc_method": "deactivate",
+			},
+			{
+				"action": "Reset all user passwords",
+				"description": "Make everyone who logs in to your site choose a new password",
+				"button_label": "Reset",
+				"doc_method": "reset_user_passwords",
+				"condition": self.status in ["Active", "Broken", "Inactive"]
+				and not self.hybrid_site
+				and self.can_rotate_secrets(),
+				"group": "Security Actions",
+			},
+			{
+				"action": "Require two-factor login",
+				"description": "Ask for a code from an authenticator app when people log in to your site",
+				"button_label": "Turn on",
+				"doc_method": "require_two_factor_login",
+				"condition": self.status in ["Active", "Broken", "Inactive"]
+				and not self.hybrid_site
+				and self.can_rotate_secrets(),
+				"group": "Security Actions",
+			},
+			{
+				"action": "Change database password",
+				"description": "Set a new password for your site's database user",
+				"button_label": "Change",
+				"doc_method": "rotate_database_password",
+				"condition": self.status in ["Active", "Broken", "Inactive"]
+				and not self.hybrid_site
+				and self.can_rotate_secrets(),
+				"group": "Security Actions",
+			},
+			{
+				"action": "Change encryption key",
+				"description": "Set a new key for the passwords and secrets saved in your site",
+				"button_label": "Change",
+				"doc_method": "rotate_encryption_key",
+				"condition": self.status in ["Active", "Broken", "Inactive"]
+				and not self.hybrid_site
+				and self.can_rotate_secrets(),
+				"group": "Security Actions",
 			},
 			{
 				"action": "Configure compute allocation",
@@ -5730,6 +5947,10 @@ def process_restore_job_update(job, force=False):
 					site=site
 				)  # In case the permissions are missing correct them
 			process_marketplace_hooks_for_backup_restore(set(apps_from_backup), site)
+			# The agent has put the keys of the backup's config file on the site
+			site.set_encryption_keys(
+				json.loads(job.request_data or "{}").get("sanitized_config_content") or {}
+			)
 			site.set_apps(apps_from_backup)
 			site.db_set("creation_failed", None)
 			site.db_set("fatal_site_update", None)
@@ -6139,11 +6360,27 @@ def get_suspended_time(site: str):
 
 
 def archive_suspended_sites():
+	from press.account_deletion.schedule import get_teams_scheduled_for_deletion
+
 	archive_at_once = 6
-	sites_to_drop = get_suspended_sites(ARCHIVE_AFTER_SUSPEND_DAYS).limit(archive_at_once).run(as_dict=True)
-	if len(sites_to_drop) < archive_at_once:
-		query = get_notified_sites_of_disabled_teams().limit(archive_at_once - len(sites_to_drop))
-		sites_to_drop += query.run(as_dict=True)
+	archive_threshold = frappe.utils.add_to_date(frappe.utils.now(), days=-ARCHIVE_AFTER_SUSPEND_DAYS)
+
+	SiteTable = frappe.qb.DocType("Site")
+
+	query = (
+		frappe.qb.from_(SiteTable)
+		.where(
+			(SiteTable.status == "Suspended")
+			& (SiteTable.suspended_at.isnotnull())
+			& (SiteTable.suspended_at <= archive_threshold)
+		)
+		.select(SiteTable.name, SiteTable.bench)
+		.limit(archive_at_once)
+	)
+	# The account deletion archives these itself, without an offsite backup
+	if teams := get_teams_scheduled_for_deletion():
+		query = query.where(SiteTable.team.notin(teams))
+	sites_to_drop = query.run(as_dict=True)
 
 	for site_dict in sites_to_drop:
 		try:
@@ -6160,70 +6397,24 @@ def archive_suspended_sites():
 			frappe.db.rollback()
 
 
-def get_suspended_sites(days: int):
+def notify_sites_before_archival():
+	notify_threshold = frappe.utils.add_to_date(
+		frappe.utils.now(), days=-(ARCHIVE_AFTER_SUSPEND_DAYS - NOTIFY_BEFORE_ARCHIVAL_DAYS)
+	)
+	archive_threshold = frappe.utils.add_to_date(frappe.utils.now(), days=-ARCHIVE_AFTER_SUSPEND_DAYS)
+
 	SiteTable = frappe.qb.DocType("Site")
-	return (
+	sites_to_notify = (
 		frappe.qb.from_(SiteTable)
 		.where(
 			(SiteTable.status == "Suspended")
 			& (SiteTable.suspended_at.isnotnull())
-			& (SiteTable.suspended_at <= frappe.utils.add_to_date(frappe.utils.now(), days=-days))
+			& (SiteTable.suspended_at <= notify_threshold)
+			& (SiteTable.suspended_at > archive_threshold)
 		)
 		.select(SiteTable.name, SiteTable.bench, SiteTable.host_name)
+		.run(as_dict=True)
 	)
-
-
-def get_suspended_sites_of_disabled_teams(days: int):
-	"""Only the sites that the disable suspended. A site suspended before it keeps its old clock."""
-	from frappe.query_builder import Interval
-
-	SiteTable, TeamTable = frappe.qb.DocType("Site"), frappe.qb.DocType("Team")
-	ActivityTable = frappe.qb.DocType("Site Activity")
-	# Suspend logs the activity just before it sets suspended_at
-	suspended_by_disable = (
-		frappe.qb.from_(ActivityTable)
-		.select(ActivityTable.site)
-		.where(
-			(ActivityTable.action == "Suspend Site")
-			& (ActivityTable.reason == "Account disabled")
-			& (ActivityTable.creation >= SiteTable.suspended_at - Interval(minutes=1))
-		)
-	)
-	query = get_suspended_sites(days).inner_join(TeamTable).on(TeamTable.name == SiteTable.team)
-	return query.where((TeamTable.enabled == 0) & SiteTable.name.isin(suspended_by_disable))
-
-
-def get_notified_sites_of_disabled_teams():
-	"""Only after the notice, so a site suspended before the shorter period also gets its notice."""
-	SiteTable, ActivityTable = frappe.qb.DocType("Site"), frappe.qb.DocType("Site Activity")
-	notified = (
-		frappe.qb.from_(ActivityTable)
-		.select(ActivityTable.site)
-		.where(
-			(ActivityTable.action == "Archive Notification")
-			& (ActivityTable.creation >= SiteTable.suspended_at)
-			& (
-				ActivityTable.creation
-				<= frappe.utils.add_to_date(frappe.utils.now(), days=-NOTIFY_BEFORE_ARCHIVAL_DAYS)
-			)
-		)
-	)
-	# The query of all suspended sites already returns the sites past the longer period
-	archive_threshold = frappe.utils.add_to_date(frappe.utils.now(), days=-ARCHIVE_AFTER_SUSPEND_DAYS)
-	query = get_suspended_sites_of_disabled_teams(ARCHIVE_AFTER_DISABLE_DAYS)
-	return query.where(SiteTable.name.isin(notified) & (SiteTable.suspended_at > archive_threshold))
-
-
-def notify_sites_before_archival():
-	SiteTable = frappe.qb.DocType("Site")
-	archive_threshold = frappe.utils.add_to_date(frappe.utils.now(), days=-ARCHIVE_AFTER_SUSPEND_DAYS)
-	notify_after = ARCHIVE_AFTER_SUSPEND_DAYS - NOTIFY_BEFORE_ARCHIVAL_DAYS
-	query = get_suspended_sites(notify_after).where(SiteTable.suspended_at > archive_threshold)
-	sites = query.run(as_dict=True)
-	# No lower bound: the archive of these sites waits for the notice
-	disabled = get_suspended_sites_of_disabled_teams(ARCHIVE_AFTER_DISABLE_DAYS - NOTIFY_BEFORE_ARCHIVAL_DAYS)
-	sites += disabled.run(as_dict=True)
-	sites_to_notify = {site.name: site for site in sites}.values()
 
 	for site_dict in sites_to_notify:
 		if frappe.db.get_value("Bench", site_dict.bench, "managed_database_service"):

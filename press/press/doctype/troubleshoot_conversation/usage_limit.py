@@ -39,19 +39,19 @@ def monthly_limit(team: str) -> float:
 	return max(share, flt(settings.min_monthly_allowance))
 
 
-def paid_plans_price(team: str) -> float:
-	return sum(plans_price(team, plan_type) for plan_type in PAID_PLAN_TYPES)
+def paid_plans_price(team: str, currency: str = "USD") -> float:
+	return sum(plans_price(team, plan_type, currency) for plan_type in PAID_PLAN_TYPES)
 
 
-def plans_price(team: str, plan_type: str) -> float:
-	"""The monthly price in USD of the team's active plans of one type, trial plans left out."""
+def plans_price(team: str, plan_type: str, currency: str = "USD") -> float:
+	"""The monthly price of the team's active plans of one type, in USD or INR, trial plans left out."""
 	subscription = frappe.qb.DocType("Subscription")
 	plan = frappe.qb.DocType(plan_type)
 	query = (
 		frappe.qb.from_(subscription)
 		.join(plan)
 		.on(plan.name == subscription.plan)
-		.select(Sum(plan.price_usd))
+		.select(Sum(plan.price_inr if currency == "INR" else plan.price_usd))
 		.where(subscription.team == team)
 		.where(subscription.enabled == 1)
 		.where(subscription.plan_type == plan_type)

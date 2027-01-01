@@ -680,6 +680,7 @@
 		"Ujung",
 		"Ulaanbaatar",
 		"Ulan",
+		"uids",
 		"unarchived",
 		"Unbilled",
 		"uncollectible",
@@ -840,6 +841,8 @@
 		"recognised",
 		"nocase",
 		"ossec",
+		"otplogin",
+		"untick",
 		"otpsecret",
 		"popen",
 		"syscheck",
@@ -847,6 +850,12 @@
 		"yarac",
 		"certifi",
 		"frappectl",
-		"TCPOFO"
+		"TCPOFO",
+		"Spamhaus",
+		"ARTEX",
+		"nftables",
+		"saddr",
+		"daddr",
+		"getaddrinfo"
 	]
 }

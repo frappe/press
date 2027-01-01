@@ -9,7 +9,10 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
+
+from press.utils.resource_deletion import ensure_resource_deletion_allowed
 
 if TYPE_CHECKING:
 	from press.infrastructure.doctype.virtual_machine_migration_step.virtual_machine_migration_step import (
@@ -45,6 +48,8 @@ class VirtualMachineReplacement(Document):
 
 	def before_insert(self):
 		self.validate_aws_only()
+		# The last steps terminate the old machine, so a block would leave the server stopped
+		ensure_resource_deletion_allowed(_("The old machine of this server"))
 		self.validate_existing_replacement()
 		self.add_steps()
 		self.create_machine_copy()

@@ -295,6 +295,14 @@ class TLSCertificate(Document):
 		"""
 		return self.get_password("private_key", raise_exception=False)
 
+	def get_agent_files(self) -> dict[str, str | None]:
+		"""The files that the agent writes. Send them, but do not store them in a record."""
+		return {
+			"chain.pem": self.intermediate_chain,
+			"fullchain.pem": self.full_chain,
+			"privkey.pem": self.get_private_key(),
+		}
+
 	def _get_private_key_object(self):
 		try:
 			return OpenSSL.crypto.load_privatekey(OpenSSL.crypto.FILETYPE_PEM, self.get_private_key())

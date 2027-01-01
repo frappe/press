@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from press.agent import Agent
 from press.press.doctype.agent_job.agent_job import AgentJob
 from press.press.doctype.proxy_server.proxy_server import ProxyServer
 from press.press.doctype.proxy_server.test_proxy_server import create_test_proxy_server
@@ -99,6 +100,41 @@ class TestTLSCertificate(FrappeTestCase):
 		# The accessor is the only supported way to read it back.
 		cert.reload()
 		self.assertEqual(cert.get_private_key(), private_key)
+
+	def create_certificate_with_key(self, domain: str, wildcard: bool = False) -> TLSCertificate:
+		certificate = create_test_tls_certificate(domain, wildcard=wildcard)
+		certificate.update(
+			{"private_key": "fake-key", "full_chain": "fake-full-chain", "intermediate_chain": "fake-chain"}
+		)
+		return certificate.save(ignore_permissions=True)
+
+	def assert_only_the_request_has_the_key(self, job: AgentJob, get_host):
+		self.assertNotIn("fake-key", frappe.db.get_value("Agent Job", job.name, "request_data"))
+
+		with patch.object(Agent, "request", return_value={"job": 1}) as request:
+			job.create_http_request()
+
+		self.assertEqual(
+			get_host(request.call_args.args[2])["certificate"],
+			{"chain.pem": "fake-chain", "fullchain.pem": "fake-full-chain", "privkey.pem": "fake-key"},
+		)
+		self.assertNotIn("fake-key", frappe.db.get_value("Agent Job", job.name, "request_data"))
+
+	def test_wildcard_hosts_job_sends_the_private_key_but_does_not_store_it(self):
+		domain = create_test_root_domain("wildcard-key.dev")
+		self.create_certificate_with_key(domain.name, wildcard=True)
+		proxy = create_test_proxy_server("n1", domains=[{"domain": "fc.dev"}, {"domain": domain.name}])
+
+		self.assert_only_the_request_has_the_key(proxy.setup_wildcard_hosts(), lambda data: data[0])
+
+	def test_new_host_job_sends_the_private_key_but_does_not_store_it(self):
+		certificate = self.create_certificate_with_key("host-key.dev")
+		proxy = create_test_proxy_server("n1")
+		site_domain = frappe._dict(domain="host-key.dev", site=None, tls_certificate=certificate.name)
+
+		with patch.object(AgentJob, "_validate_links", new=Mock()):  # the Site Domain does not exist
+			job = Agent(proxy.name, server_type="Proxy Server").new_host(site_domain)
+			self.assert_only_the_request_has_the_key(job, lambda data: data)
 
 	def test_patch_moves_existing_plaintext_private_key_into_encrypted_store(self):
 		from frappe.utils.password import get_decrypted_password, remove_encrypted_password

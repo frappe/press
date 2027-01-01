@@ -1,6 +1,7 @@
 # Copyright (c) 2022, Frappe and contributors
 # For license information, please see license.txt
 
+import ipaddress
 import json
 import os
 import traceback
@@ -10,8 +11,15 @@ import frappe
 PRESS_AUTH_KEY = "press-auth-logs"
 PRESS_AUTH_MAX_ENTRIES = 1000000
 
+# The v0_8_0 patch merged Press Admin and Press Member into Press User, but many accounts still have them.
+# Frappe gives every website user All and Guest.
+CUSTOMER_ROLES = {"Press User", "Press Admin", "Press Member", "Partner", "All", "Guest"}
+# The realtime server checks a user's rooms with these methods, and its calls skip the staff network
+REALTIME_PATH = "/api/method/frappe.realtime."
+
 
 ALLOWED_PATHS = [
+	"/api/method/bridge.api.receive",
 	"/api/method/create-site-migration",
 	"/api/method/create-version-upgrade",
 	"/api/method/migrate-to-private-bench",
@@ -59,6 +67,7 @@ ALLOWED_PATHS = [
 	"/api/method/frappe.core.doctype.user.user.update_password",
 	"/api/method/get_central_migration_data",
 	"/api/method/press.mcp.handler",
+	"/api/method/press.security.ip_blocklist.get",
 ]
 
 ALLOWED_WILDCARD_PATHS = [
@@ -104,7 +113,36 @@ def hook():
 	if frappe.request.method == "OPTIONS" and path in ALLOWED_OPTIONS_ENDPOINTS:
 		return
 
+	validate_staff_network(path)
 	validate_path(path)
+
+
+def validate_staff_network(path: str):
+	"""Throw if a staff account calls from outside `staff_networks`. Off until the config sets them."""
+	networks = frappe.conf.staff_networks
+	user = frappe.session.user
+	if not networks or path.startswith(REALTIME_PATH) or not is_staff_account(user):
+		return
+	if is_on_staff_network(networks):
+		return
+
+	log(path, "Staff outside the staff network")
+	frappe.throw("Connect to the staff VPN to use this account", frappe.AuthenticationError)
+
+
+def is_staff_account(user: str) -> bool:
+	"""Any user who is not a Website User, or a Website User with a role besides the customer roles."""
+	if user == "Guest":
+		return False
+	if frappe.get_cached_value("User", user, "user_type") != "Website User":
+		return True
+	return bool(set(frappe.get_roles(user)) - CUSTOMER_ROLES)
+
+
+def is_on_staff_network(networks: list[str]) -> bool:
+	"""Nginx sets X-Forwarded-For to the client address in each location, so the client cannot choose it."""
+	address = ipaddress.ip_address(frappe.local.request_ip)
+	return any(address in ipaddress.ip_network(network) for network in networks)
 
 
 def validate_path(path: str):
@@ -121,10 +159,7 @@ def validate_path(path: str):
 
 	for denied in DENIED_WILDCARD_PATHS:
 		if path.startswith(denied):
-			for allowed in ALLOWED_WILDCARD_PATHS:
-				if path.startswith(allowed):
-					return
-			if path in ALLOWED_PATHS:
+			if path in ALLOWED_PATHS or is_defined_in_allowed_module(path):
 				return
 
 			log(path, user_type)
@@ -138,6 +173,20 @@ def is_denied_web_form(web_form) -> bool:
 	if not isinstance(web_form, str):
 		return True
 	return frappe.db.get_value("Web Form", web_form, "doc_type") in DENIED_WEB_FORM_DOCTYPES
+
+
+def is_defined_in_allowed_module(path: str) -> bool:
+	"""Match a method by the module that defines it."""
+	allowed = tuple(ALLOWED_WILDCARD_PATHS)
+	if not path.startswith(allowed):
+		return False
+
+	try:
+		method = frappe.get_attr(path.removeprefix("/api/method/").split("/")[0])
+	except Exception:
+		return False
+
+	return f"/api/method/{method.__module__}.".startswith(allowed)
 
 
 def reject_disabled_user():

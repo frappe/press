@@ -23,6 +23,7 @@ from press.press.doctype.communication_info.communication_info import get_commun
 from press.press.doctype.server.server_monitoring import RAVEN_SERVER_ALERTS_CHANNEL
 from press.utils import docs
 from press.utils.raven import send_raven_message
+from press.utils.resource_deletion import skip_if_resource_deletion_blocked
 
 if TYPE_CHECKING:
 	from datetime import date
@@ -178,6 +179,7 @@ class SiteBackup(Document):
 				"This site is being updated. Please take a backup after the update finishes.",
 				SiteUpdateInProgress,
 			)
+		self.validate_no_encryption_key_rotation()
 
 		if getattr(self, "force", False):
 			if self.physical:
@@ -199,6 +201,18 @@ class SiteBackup(Document):
 			frappe.throw("Too many pending backups", SiteTooManyPendingBackups)
 
 		self.validate_and_setup_physical_backup()
+
+	def validate_no_encryption_key_rotation(self):
+		"""The backup could get the new key in its config, and passwords saved with the old one."""
+		from press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation import (
+			has_running_rotation,
+		)
+
+		if has_running_rotation(self.site):
+			frappe.throw(
+				"The encryption key of this site is being changed. Please take a backup after that finishes.",
+				SiteUpdateInProgress,
+			)
 
 	def after_insert(self):
 		# Skip backup creation if this record was created from 'Archive Site' or 'Unistall App From Site' jobs (backup already performed, just recording it)
@@ -890,6 +904,7 @@ def delete_site_activity_records_for_archived_sites():
 		frappe.db.commit()
 
 
+@skip_if_resource_deletion_blocked
 def delete_backups_for_archived_sites_after_retention():
 	"""
 	Delete all backups of archived sites if 6 months have passed since archival.

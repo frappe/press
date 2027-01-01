@@ -97,6 +97,20 @@ class SSHCertificateAuthority(Document):
 			with open(os.path.join(directory, "host_key-cert.pub")) as f:
 				return f.read()
 
+	def create_user_keys(self, identity: str, principals: list[str]) -> dict[str, str]:
+		"""Return a new key pair and its certificate, by the file names that ssh expects."""
+		with tempfile.TemporaryDirectory() as directory:
+			self.run(
+				f"ssh-keygen -q -t rsa -b 4096 -N '' -C {shlex.quote(identity)} -f id_rsa",
+				directory=directory,
+			)
+			self.sign(identity, principals, "+52w", os.path.join(directory, "id_rsa.pub"), 0)
+			keys = {}
+			for name in ("id_rsa", "id_rsa.pub", "id_rsa-cert.pub"):
+				with open(os.path.join(directory, name)) as f:
+					keys[name] = f.read()
+			return keys
+
 	@property
 	def private_key_file(self):
 		return os.path.join(self.directory, "ca")

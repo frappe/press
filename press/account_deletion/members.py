@@ -29,11 +29,7 @@ class TeamMembers:
 
 	def record(self, owned_teams: list[str]):
 		"""On each run until the erasure of the teams removes the members, so a member who left is not kept."""
-		rows: set[tuple[str, str]] = set()
-		if owned_teams:
-			skipped = (self.owner, DELETED_USER, *frappe.STANDARD_USERS)
-			filters = {"parenttype": "Team", "parent": ("in", owned_teams), "user": ("not in", skipped)}
-			rows.update(frappe.get_all("Team Member", filters, ["parent", "user"], as_list=True))
+		rows = get_members(owned_teams, self.owner)
 		self.request.db_set(
 			"members", "\n".join(f"{team} {user}" for team, user in sorted(rows)), commit=True
 		)
@@ -75,6 +71,15 @@ class TeamMembers:
 		if team.lower() == self.owner.lower() and not frappe.db.exists("Team", team):
 			return str(self.request.name)
 		return team
+
+
+def get_members(teams: list[str], owner: str) -> set[tuple[str, str]]:
+	"""Each team with each of its members, without the owner."""
+	if not teams:
+		return set()
+	skipped = (owner, DELETED_USER, *frappe.STANDARD_USERS)
+	filters = {"parenttype": "Team", "parent": ("in", teams), "user": ("not in", skipped)}
+	return set(frappe.get_all("Team Member", filters, ["parent", "user"], as_list=True))
 
 
 def is_alone(user: str) -> bool:

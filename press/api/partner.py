@@ -17,6 +17,7 @@ from press.press.doctype.enterprise_contract.partner_contribution import (
 	contract_contribution_rows,
 )
 from press.utils import get_current_team
+from press.utils.school import get_school_connection
 
 
 def is_lead_team(lead: str) -> bool:
@@ -68,6 +69,11 @@ def update_website_info(website_info: dict[str, Any]) -> None:
 		return
 
 	client = get_frappe_io_connection()
+	partner_email = get_current_team(get_doc=True).partner_email
+	partner = client.get_value("Partner", "name", {"email": partner_email}) if partner_email else None
+	if not partner or partner["name"] != website_info.get("name"):
+		frappe.throw("You can only update the details of your own partner profile", frappe.PermissionError)
+
 	try:
 		website_info["doctype"] = "Partner"
 		client.update(website_info)
@@ -182,6 +188,12 @@ def transfer_credits(amount: float, customer: str) -> float | None:
 		)
 
 	amt = frappe.utils.flt(amount)
+	if amt <= 0:
+		frappe.throw("Please enter an amount greater than zero")
+
+	if customer not in [team.name for team in get_partner_customers()]:
+		frappe.throw("You can only transfer credits to your own customers", frappe.PermissionError)
+
 	partner_doc = frappe.get_doc("Team", partner)
 	credits_available = partner_doc.get_balance()
 	partner_level = partner_doc.get_partner_level()
@@ -461,8 +473,6 @@ def parse_grouped_versions(versions):
 @frappe.whitelist()
 @role_guard.api("partner")
 def get_certification_requests() -> list[dict] | None:
-	from frappe.frappeclient import FrappeClient
-
 	team = get_current_team()
 	cert_requests = frappe.get_all(
 		"Partner Certificate Request",
@@ -474,12 +484,7 @@ def get_certification_requests() -> list[dict] | None:
 		d["course"] = "erpnext" if d["course"] == "erpnext-distribution" else "framework"
 		d["email"] = d["partner_member_email"]
 
-	press_settings = frappe.get_cached_doc("Press Settings")
-	school_url = press_settings.school_url
-	api_key = press_settings.school_api_key
-	api_secret = press_settings.get_password("school_api_secret")
-
-	client = FrappeClient(school_url, api_key=api_key, api_secret=api_secret)
+	client = get_school_connection()
 	res = client.get_api("get-certificate-request-status", {"data": json.dumps(cert_requests)})
 
 	if res:
@@ -517,9 +522,9 @@ def get_partner_invoices(due_date: str | None = None, status: str | None = None)
 @role_guard.api("partner")
 def get_invoice_items(invoice: str) -> list[dict] | None:
 	team = get_current_team(get_doc=True)
-	if team.name != frappe.db.get_value(
-		"Invoice", invoice, "team"
-	) and team.partner_email != frappe.db.get_value("Invoice", invoice, "partner_email"):
+	owner = frappe.db.get_value("Invoice", invoice, ["team", "partner_email"], as_dict=True)
+	is_own_customer = owner and team.partner_email and team.partner_email == owner.partner_email
+	if not owner or (team.name != owner.team and not is_own_customer):
 		return None
 	data = frappe.get_all(
 		"Invoice Item",

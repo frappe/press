@@ -26,6 +26,7 @@ from frappe.utils import cstr
 from frappe.utils import now_datetime as now
 
 from press.press.doctype.ansible_play.ansible_play import AnsiblePlay
+from press.utils.redact import REDACTED
 
 if typing.TYPE_CHECKING:
 	from press.press.doctype.agent_job.agent_job import AgentJob
@@ -203,13 +204,15 @@ class AnsibleCallback(CallbackBase):
 
 
 class Ansible:
-	def __init__(self, server, playbook, user="root", variables=None, port=22):
+	def __init__(self, server, playbook, user="root", variables=None, port=22, secrets=None):
+		"""`secrets` are variables that the Ansible Play record does not show"""
 		self.server = server
 		self.playbook = playbook
 		self.playbook_path = frappe.get_app_path("press", "playbooks", self.playbook)
 		self.host = server.ip if server.ip else server.private_ip
 		# Every playbook gets the provider, so templates don't depend on the caller passing it
 		self.variables = {"cloud_provider": server.get("provider") or ""} | (variables or {})
+		extra_vars = self.variables | (secrets or {})
 
 		constants.HOST_KEY_CHECKING = False
 		context.CLIARGS = ImmutableDict(
@@ -217,7 +220,7 @@ class Ansible:
 			check=False,
 			connection="ssh",
 			# This is the only way to pass variables that preserves newlines
-			extra_vars=[f"{cstr(key)}='{cstr(value)}'" for key, value in self.variables.items()],
+			extra_vars=[f"{cstr(key)}='{cstr(value)}'" for key, value in extra_vars.items()],
 			remote_user=user,
 			start_at_task=None,
 			syntax=False,
@@ -285,7 +288,7 @@ class Ansible:
 				"doctype": "Ansible Play",
 				"server_type": self.server.doctype,
 				"server": self.server.name,
-				"variables": json.dumps(self.variables, indent=4),
+				"variables": json.dumps(mask_private_keys(self.variables), indent=4),
 				"playbook": self.playbook,
 				"play": play.get_name(),
 			}
@@ -305,6 +308,13 @@ class Ansible:
 				).insert(ignore_permissions=True)
 				self.tasks.setdefault(role.get_name(), {})[task.name] = task_doc.name
 				self.task_list.append(task_doc.name)
+
+
+def mask_private_keys(variables: dict) -> dict:
+	return {
+		name: REDACTED if value and name.endswith("private_key") else value
+		for name, value in variables.items()
+	}
 
 
 def tasks_of(blocks: list[Block]) -> typing.Iterator[Task]:

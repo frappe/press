@@ -40,7 +40,7 @@ jobs:
             PYSEC-2026-2275
             # sqlparse 0.5.5: fc-prod pins sqlparse~=0.5.0.
             PYSEC-2026-3696 PYSEC-2026-3697 PYSEC-2026-3698 PYSEC-2026-3699
-            PYSEC-2026-3923
+            PYSEC-2026-3923 CVE-2026-112307
             # setuptools 80.9.0: the fixes are in 83+, which has no
             # pkg_resources. The dropbox, google-api-python-client,
             # google-api-core and passlib that fc-prod pins import it.
@@ -56,7 +56,7 @@ jobs:
             PYSEC-2026-4141 PYSEC-2026-4144 PYSEC-2026-4145 PYSEC-2026-4146
             PYSEC-2026-4147 PYSEC-2026-4148 PYSEC-2026-4149 PYSEC-2026-4152
             PYSEC-2026-4183
-            CVE-2026-115563 CVE-2026-126360 CVE-2026-132276
+            CVE-2026-115563 CVE-2026-126360 CVE-2026-132276 CVE-2026-141598
             # ansible 3.4.0: the fixes need ansible 12.2 (Python 3.11+) and a
             # runner migration. They are in community.general Keycloak,
             # ansible-galaxy and amazon.aws, which press does not use.

@@ -292,16 +292,7 @@ def insert(doc=None):
 
 	doc = frappe._dict(doc)
 	if frappe.is_table(doc.doctype):
-		if not (doc.parenttype and doc.parent and doc.parentfield):
-			frappe.throw(frappe._("Parenttype, Parent and Parentfield are required to insert a child record"))
-
-		# inserting a child record
-		parent = frappe.get_doc(doc.parenttype, doc.parent)
-		check_document_write_access(parent.doctype, parent.name)
-
-		parent.append(doc.parentfield, doc)
-		parent.save()
-		return get(parent.doctype, parent.name)
+		return insert_child(doc)
 
 	_doc = frappe.get_doc(filter_insertable_fields(doc.doctype, doc))
 
@@ -317,8 +308,26 @@ def insert(doc=None):
 		# don't allow a dashboard user to create an already-submitted document
 		_doc.docstatus = 0
 
+	if not frappe.local.system_user() and hasattr(_doc, "validate_dashboard_insert"):
+		_doc.validate_dashboard_insert()
+
 	_doc.insert()
 	return get(_doc.doctype, _doc.name)
+
+
+def insert_child(doc):
+	if not frappe.local.system_user():
+		raise_not_permitted()
+
+	if not (doc.parenttype and doc.parent and doc.parentfield):
+		frappe.throw(frappe._("Parenttype, Parent and Parentfield are required to insert a child record"))
+
+	parent = frappe.get_doc(doc.parenttype, doc.parent)
+	check_document_write_access(parent.doctype, parent.name)
+
+	parent.append(doc.parentfield, doc)
+	parent.save()
+	return get(parent.doctype, parent.name)
 
 
 @frappe.whitelist(methods=["POST", "PUT"])
