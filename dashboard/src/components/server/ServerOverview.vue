@@ -430,6 +430,7 @@ export default {
 			let currentPlan = doc.current_plan
 			let currentUsage = doc.usage
 			let diskSize = doc.disk_size
+			let memory = doc.ram || currentPlan?.memory
 			let additionalStorage = diskSize - (currentPlan?.disk || 0)
 			let additionalStorageIncrementRecommendation =
 				doc.recommended_storage_increment
@@ -534,11 +535,11 @@ export default {
 					label: 'Memory',
 					type: 'progress',
 					progress_value: currentPlan
-						? (currentUsage.memory / currentPlan.memory) * 100
+						? (currentUsage.memory / memory) * 100
 						: 0,
 					value: currentPlan
 						? `${formatBytes(currentUsage.memory || 0)} of ${formatBytes(
-								currentPlan.memory,
+								memory,
 							)}`
 						: formatBytes(currentUsage.memory || 0),
 				},
