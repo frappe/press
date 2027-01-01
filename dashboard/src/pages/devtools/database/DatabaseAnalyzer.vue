@@ -638,7 +638,12 @@ export default {
 					let isSynced = e?.message?.synced ?? true;
 					let refreshAfterSeconds = e?.message?.refresh_after_seconds ?? 0;
 					let refreshAfterMinutes = Math.ceil(refreshAfterSeconds / 60);
-					if (isSynced) {
+					if (e?.message?.failed) {
+						this.refreshingDatabaseUsage = false;
+						toast.error(
+							`Database usage refresh failed. You can try again after ${refreshAfterMinutes} minute(s).`,
+						);
+					} else if (isSynced) {
 						this.refreshingDatabaseUsage = false;
 						let message = refreshAfterSeconds
 							? `Database usage refreshed. You can refresh again after ${refreshAfterMinutes} minute(s).`
