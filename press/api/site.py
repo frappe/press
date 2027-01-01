@@ -428,9 +428,19 @@ def validate_own_server(server: str):
 	if is_desk_user(frappe.session.user):
 		return
 
-	if frappe.db.get_value("Server", server, "team") != get_current_team():
+	job_completed = "is_provisioning_press_job_completed"
+	team, database_server, is_ready = frappe.db.get_value(
+		"Server", server, ["team", "database_server", job_completed]
+	) or (None, None, None)
+	if team != get_current_team():
 		# Keep this message generic
 		frappe.throw("You can only create benches on your servers", frappe.PermissionError)
+
+	# The status is Active as soon as the machine runs, even if a later setup step fails
+	if database_server:
+		is_ready = is_ready and frappe.db.get_value("Database Server", database_server, job_completed)
+	if not is_ready:
+		frappe.throw("The setup of this server is not complete. Try again when the server is Active.")
 
 
 def validate_group_for_new_site(group: str):
@@ -1006,6 +1016,7 @@ def _get_team_dedicated_server_info(for_server: str | None = None):
 	filters = {
 		"team": team,
 		"status": "Active",
+		"is_provisioning_press_job_completed": 1,
 		**({"name": for_server} if for_server else {}),
 	}
 
@@ -3066,6 +3077,7 @@ def change_server_options(name):
 			{
 				"team": get_current_team(),
 				"status": "Active",
+				"is_provisioning_press_job_completed": 1,
 				"name": ("!=", site.server),
 			},
 			["name", "title"],

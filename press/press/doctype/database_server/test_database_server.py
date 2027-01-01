@@ -42,6 +42,7 @@ def create_test_database_server(ip=None, cluster="Default") -> DatabaseServer:
 			"ram": 16384,
 			"virtual_machine": create_test_virtual_machine().name,
 			"provider": "AWS EC2",
+			"is_provisioning_press_job_completed": True,
 		}
 	).insert(ignore_if_duplicate=True)
 	server.reload()

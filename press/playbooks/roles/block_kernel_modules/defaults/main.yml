@@ -1,8 +1,11 @@
 ---
 # tls is not here: the block_tls role skips servers whose network driver needs it.
-# algif_aead is before af_alg: a module unloads only after the modules that use it.
+# The algif modules are before af_alg: a module unloads only after the modules that use it.
 blocked_kernel_modules:
   - algif_aead
+  - algif_hash
+  - algif_rng
+  - algif_skcipher
   - af_alg
   - esp4
   - esp6

@@ -145,6 +145,8 @@ def successful_wait_for_cloud_init(self: BaseServer, *args, **kwargs):
 @patch.object(BaseServer, "update_tls_certificate", new=successful_tls_certificate)
 @patch.object(BaseServer, "update_agent_ansible", new=successful_update_agent_ansible)
 @patch.object(BaseServer, "_update_agent_ansible", new=successful_update_agent_ansible)
+@patch.object(BaseServer, "_block_kernel_modules", new=Mock(return_value=Mock(status="Success")))
+@patch.object(BaseServer, "_block_tls", new=Mock(return_value=Mock(status="Success")))
 @patch.object(Server, "_setup_agent_volume", new=Mock())
 @patch.object(Cluster, "check_machine_availability", new=available_check_machine_availability)
 class TestAPIServer(FrappeTestCase):

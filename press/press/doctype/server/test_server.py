@@ -105,6 +105,7 @@ def create_test_server(
 			"auto_increase_storage": auto_increase_storage,
 			"provider": provider,
 			"has_data_volume": has_data_volume,
+			"is_provisioning_press_job_completed": True,
 		}
 	).insert()
 	server.reload()
