@@ -32,6 +32,18 @@ Press validates the list, and the servers load it without a check. Press leaves 
 
 The endpoint needs no login, so anyone can read the list, also the **Blocked IPs**.
 
+## Push
+
+When a new **Network Blocklist** has other networks than the last one, Press starts `ip-blocklist.service` on all active servers over SSH. Proxy and NAT servers are first, then the servers with a public IP address. A push takes a few minutes.
+
+The document shows how many servers loaded the list, and why the others failed. A failed push is not repeated: the timer of the server updates it. Press refuses a server whose SSH host key changed.
+
+To push the current list again:
+
+```bash
+bench --site <site> execute press.security.ip_blocklist_push.push
+```
+
 ## On Cloudflare
 
 Hosts behind the Cloudflare proxy, such as `cloud.frappe.io`, get their traffic from Cloudflare IP addresses. The nftables rules do not see the client there, so Cloudflare must block it.
