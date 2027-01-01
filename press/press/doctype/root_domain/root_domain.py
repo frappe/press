@@ -88,26 +88,32 @@ class RootDomain(Document):
 		zones = self.boto3_client.list_hosted_zones_by_name()["HostedZones"]
 		return find(reversed(zones), lambda x: self.name.endswith(x["Name"][:-1]))["Id"]
 
-	def get_dns_record_pages(self) -> Iterable:
+	@property
+	def own_hosted_zone(self) -> str | None:
+		"""The zone named exactly after this domain. hosted_zone falls back to a parent zone."""
+		zones = self.boto3_client.list_hosted_zones_by_name(DNSName=self.name, MaxItems="1")["HostedZones"]
+		if zones and zones[0]["Name"] == f"{self.name}.":
+			return zones[0]["Id"]
+		return None
+
+	def get_dns_record_pages(self, zone: str) -> Iterable:
 		try:
 			paginator = self.boto3_client.get_paginator("list_resource_record_sets")
 			return paginator.paginate(
 				PaginationConfig={"MaxItems": 20000, "PageSize": 300, "StartingToken": "0"},
-				HostedZoneId=self.hosted_zone.split("/")[-1],
+				HostedZoneId=zone.split("/")[-1],
 			)
 		except Exception:
 			log_error("Route 53 Pagination Error", domain=self.name)
 		return []
 
-	def delete_dns_records(self, records: list[str]):
+	def delete_dns_records(self, zone: str, records: list[dict]):
 		try:
 			changes = []
 			for record in records:
 				changes.append({"Action": "DELETE", "ResourceRecordSet": record})
 
-			self.boto3_client.change_resource_record_sets(
-				ChangeBatch={"Changes": changes}, HostedZoneId=self.hosted_zone
-			)
+			self.boto3_client.change_resource_record_sets(ChangeBatch={"Changes": changes}, HostedZoneId=zone)
 
 		except Exception:
 			log_error("Route 53 Record Deletion Error", domain=self.name)
@@ -142,32 +148,44 @@ class RootDomain(Document):
 		)
 
 	def remove_unused_cname_records(self):
+		# Without a zone of its own, hosted_zone gives the parent zone, where every other
+		# site looks unused: jh.frappe.cloud on 15 Jul 2025, before its zone existed
+		zone = self.own_hosted_zone
+		if not zone:
+			return
+
+		for page in self.get_unused_cname_records(zone):
+			if page:
+				self.delete_dns_records(zone, [record for record, _ in page])
+
+	def get_unused_cname_records(self, zone: str) -> Iterable[list[tuple[dict, str]]]:
+		"""For each page of the zone, the CNAME records to delete, each with its reason."""
 		proxies = frappe.get_all("Proxy Server", {"status": "Active"}, pluck="name")
 
 		default_proxies = self.get_default_cluster_proxies()
 
-		for page in self.get_dns_record_pages():
-			to_delete = []
+		for page in self.get_dns_record_pages(zone):
+			unused = []
 
 			frappe.db.commit()
 			active_domains = self.get_active_domains()
 
 			for record in page["ResourceRecordSets"]:
 				# Only look at CNAME records that point to a proxy server
+				if record["Type"] != "CNAME":
+					continue
 				value = record["ResourceRecords"][0]["Value"]
-				if record["Type"] == "CNAME" and value in proxies:
-					domain = record["Name"].strip(".")
-					# Delete inactive records
-					if domain not in active_domains:  # noqa: SIM114
-						record["Name"] = domain
-						to_delete.append(record)
-					# Delete records that point to a proxy in the default_cluster
-					# These are covered by * records
-					elif value in default_proxies:
-						record["Name"] = domain
-						to_delete.append(record)
-			if to_delete:
-				self.delete_dns_records(to_delete)
+				if value not in proxies:
+					continue
+				domain = record["Name"].strip(".")
+				if domain not in active_domains:
+					record["Name"] = domain
+					unused.append((record, "inactive"))
+				# Records that point to a proxy in the default_cluster are covered by * records
+				elif value in default_proxies:
+					record["Name"] = domain
+					unused.append((record, "default cluster"))
+			yield unused
 
 	def update_dns_records_for_sites(
 		self, sites: list[str], proxy_server: str, batch_size: int = 500, ttl: int = 600
