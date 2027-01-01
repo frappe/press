@@ -90,14 +90,18 @@ class AppPatch(Document):
 	def before_insert(self):
 		patches = frappe.get_all(
 			"App Patch",
-			fields=["name", "filename"],
-			filters={"bench": self.bench, "patch": self.patch},
+			fields=["name", "filename", "status"],
+			filters={"bench": self.bench, "app": self.app, "patch": self.patch},
+			limit=1,
 		)
-		if not len(patches):
+		if not patches:
 			return
 
-		filename = patches[0].get("filename")
-		frappe.throw(f"Patch already exists for {self.bench} by the filename {filename}")
+		existing = patches[0]
+		frappe.throw(
+			f"Patch already exists for {self.bench} and app {self.app}: "
+			f"App Patch {existing.name} ({existing.filename}), status {existing.status}"
+		)
 
 	def after_insert(self):
 		self.apply_patch()
@@ -116,9 +120,9 @@ class AppPatch(Document):
 
 	@frappe.whitelist()
 	def delete_patch(self):
-		if self.status != "Not Applied":
+		if self.status not in ("Not Applied", "Failed"):
 			frappe.throw(
-				f"Cannot delete patch if status is not 'Not Applied'. Current status is '{self.status}'"
+				f"Cannot delete patch if status is not 'Not Applied' or 'Failed'. Current status is '{self.status}'"
 			)
 
 		self.delete()
